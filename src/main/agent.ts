@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import { promisify } from 'node:util'
 import { grabDisplay } from './screenshot'
+import { getChat, getPet, isChatVisible } from './windows'
 import { axAct, snapshotAx } from './ax'
 import type {
   AgentCapture,
@@ -73,6 +74,24 @@ function describeNodes(nodes: AxNode[], max = 120): string {
 
 /** 抓当前屏幕 + 无障碍树，交给模型看 */
 export async function captureForAgent(): Promise<AgentCapture | null> {
+  // 先把知了自己的窗口藏起来，否则截图里全是它自己
+  const pet = getPet()
+  const chat = getChat()
+  const petVisible = pet?.isVisible() ?? false
+  const chatVisible = isChatVisible()
+  pet?.hide()
+  if (chatVisible) chat?.hide()
+  await new Promise((r) => setTimeout(r, 220))
+
+  try {
+    return await captureAndSnapshot()
+  } finally {
+    if (petVisible) pet?.showInactive()
+    if (chatVisible) chat?.showInactive()
+  }
+}
+
+async function captureAndSnapshot(): Promise<AgentCapture | null> {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const grabbed = await grabDisplay(display)
   if (!grabbed) return null

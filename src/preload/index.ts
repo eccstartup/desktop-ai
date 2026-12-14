@@ -47,6 +47,7 @@ const api: ZhiliaoApi = {
   agentCapture: () => ipcRenderer.invoke('agent:capture'),
   agentAutomation: () => ipcRenderer.invoke('agent:automation'),
   lookAtScreen: () => ipcRenderer.invoke('ui:look'),
+  ensureChat: () => ipcRenderer.invoke('ui:ensure'),
   agentRun: (token, steps, map) => ipcRenderer.invoke('agent:run', token, steps, map),
   petDragStart: (x, y) => ipcRenderer.send('pet:drag-start', x, y),
   petDragMove: (x, y) => ipcRenderer.send('pet:drag-move', x, y),

@@ -31,6 +31,7 @@ import {
   emitChat,
   emitPet,
   hideChat,
+  isChatVisible,
   notifySettings,
   openSettings,
   showChat
@@ -247,6 +248,10 @@ export function registerIpc(): void {
   ipcMain.handle('diag:screen', () => diagScreen())
   ipcMain.handle('agent:capture', () => captureForAgent())
   ipcMain.handle('agent:automation', () => diagAutomation())
+  ipcMain.handle('ui:ensure', () => {
+    if (!isChatVisible()) showChat('bubble')
+    return { ok: true }
+  })
   ipcMain.handle('ui:look', () => {
     triggerLookAtScreen()
     return { ok: true }

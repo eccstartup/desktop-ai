@@ -204,7 +204,6 @@ export function ChatApp() {
     Map<string, { token: string; goal: string; nodeTitles: Record<number, string> }>
   >(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
-  const [agentMode, setAgentMode] = useState(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
 
@@ -682,12 +681,6 @@ export function ChatApp() {
     }
     if (!text) return
 
-    // 动手模式：先把当前屏幕带进去，模型才能给可执行的步骤
-    if (agentMode) {
-      setInput('')
-      await askScreen(text, text)
-      return
-    }
     const id = crypto.randomUUID()
     const question = text || '这块区域里有什么我需要弄明白的？'
     setTurns((prev) => [
@@ -755,9 +748,11 @@ export function ChatApp() {
     async (displayText: string, goal: string) => {
       const shot = await window.zhiliao.agentCapture()
       if (!shot) {
+        await window.zhiliao.ensureChat()
         showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
         return
       }
+      await window.zhiliao.ensureChat()
       const id = crypto.randomUUID()
       const nodeTitles: Record<number, string> = {}
       for (const n of shot.nodes) nodeTitles[n.id] = n.title || n.role.replace(/^AX/, '')
@@ -799,7 +794,7 @@ export function ChatApp() {
   )
 
   const lookAtScreen = useCallback(async () => {
-    await askScreen('看了一眼我的屏幕', '看我的屏幕，告诉我这是什么界面、哪里该改或该填。')
+    await askScreen('看了一眼我的屏幕', '看一眼我现在的屏幕。')
   }, [askScreen])
 
   const lookAtScreenRef = useRef(lookAtScreen)
@@ -807,8 +802,36 @@ export function ChatApp() {
 
   const runPlan = useCallback(
     async (msg: Msg) => {
-      if (!msg.plan || !msg.map) {
-        showToast('这次没有界面快照，重新看一次屏幕再试', 'warn')
+      if (!msg.plan) return
+      if (!msg.map || !msg.token) {
+        // 这次计划不是基于快照给的，重新看一眼，让它用当前界面元素重排
+        const shot = await window.zhiliao.agentCapture()
+        if (!shot) {
+          showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+          return
+        }
+        const planned = msg.plan.map((st) => describeStep(st, msg.nodeTitles)).join('\n')
+        const text = [
+          '这是当前界面，请把下面这份计划改成能直接执行的版本：',
+          planned,
+          '',
+          '要求：优先用界面元素列表里的 id（press / set_value），没有合适元素才用坐标。'
+        ].join('\n')
+        const newTurnsId = crypto.randomUUID()
+        setTurns((prev) => [
+          ...prev,
+          { id: `${newTurnsId}-q`, role: 'user', text: '按这个计划重排一下', image: shot.dataUrl },
+          { id: newTurnsId, role: 'assistant', text: '', pending: true }
+        ])
+        startChat({
+          id: newTurnsId,
+          text,
+          mode: answerMode,
+          source: 'image',
+          intent: 'screen',
+          imageDataUrl: shot.dataUrl,
+          history: historyOf(turnsRef.current)
+        })
         return
       }
       setPlanRunning(msg.id)
@@ -1348,15 +1371,18 @@ export function ChatApp() {
               <FrameIcon />
             </button>
             <button
-              className={`icon-btn ${agentMode ? 'icon-btn--on' : ''}`}
-              title={agentMode ? '动手模式已开：发送时会先看屏幕' : '开启动手模式（发送前先看屏幕，允许给操作步骤）'}
-              onClick={() => setAgentMode((v) => !v)}
+              className="icon-btn"
+              title="带屏幕执行：先看你的屏幕，再给可执行的步骤"
+              onClick={() => {
+                const text = input.trim()
+                setInput('')
+                if (text) void askScreen(text, text)
+                else void lookAtScreen()
+              }}
             >
               <BoltIcon />
             </button>
-            <span className="composer-hint">
-              {agentMode ? '动手模式：先看屏幕，再给操作步骤' : MODES.find((m) => m.key === answerMode)?.hint}
-            </span>
+            <span className="composer-hint">{MODES.find((m) => m.key === answerMode)?.hint}</span>
           </div>
           {busyId ? (
             <button className="send send--stop" onClick={stopCurrent} title="停止">

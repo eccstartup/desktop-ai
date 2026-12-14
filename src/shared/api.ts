@@ -75,6 +75,7 @@ export interface ZhiliaoApi {
   agentCapture(): Promise<AgentCapture | null>
   agentAutomation(): Promise<{ ok: boolean; error?: string }>
   lookAtScreen(): Promise<{ ok: boolean }>
+  ensureChat(): Promise<{ ok: boolean }>
   agentRun(
     token: string,
     steps: AgentStep[],
