@@ -216,6 +216,7 @@ export function ChatApp() {
   const [capturing, setCapturing] = useState(false)
   const [autoMode, setAutoMode] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
+  const [jevReady, setJevReady] = useState(false)
   const autoStopRef = useRef(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
@@ -253,6 +254,10 @@ export function ChatApp() {
       setAnswerMode(s.mode)
     })
   }, [])
+
+  useEffect(() => {
+    void window.zhiliao.jevReady().then(setJevReady)
+  }, [settings])
 
   useEffect(() => {
     const el = threadRef.current
@@ -738,6 +743,21 @@ export function ChatApp() {
             break
           }
           await window.zhiliao.ensureChat()
+
+          // Jev 判断：已经做过动作时，先看目标完成没有、页面是不是还在加载
+          if (log.length && jevReady) {
+            const verdict = await window.zhiliao.jevJudge(goal, shot.dataUrl)
+            if (verdict.ok) {
+              if (verdict.completed >= 0.85) {
+                showToast('Jev 判断：目标已完成 ✓', 'info', 5000)
+                break
+              }
+              if (verdict.state === 'loading') {
+                await new Promise((r) => setTimeout(r, 1200))
+                continue
+              }
+            }
+          }
 
           const id = crypto.randomUUID()
           const nodeTitles: Record<number, string> = {}

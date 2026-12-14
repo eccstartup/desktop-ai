@@ -74,6 +74,14 @@ export interface ZhiliaoApi {
   diagnoseScreen(): Promise<{ status: string; ok: boolean; size: string; method: string }>
   agentCapture(): Promise<AgentCapture | null>
   agentAutomation(): Promise<{ ok: boolean; error?: string }>
+  jevReady(): Promise<boolean>
+  jevJudge(
+    goal: string,
+    imageDataUrl: string
+  ): Promise<{ ok: boolean; completed: number; state: string; confidence: number; error?: string }>
+  jevTest(): Promise<{ ok: boolean; tokens?: number; error?: string }>
+  setJevKey(key: string): Promise<{ ok: boolean; hasKey: boolean }>
+  hasJevKey(): Promise<boolean>
   lookAtScreen(): Promise<{ ok: boolean }>
   ensureChat(): Promise<{ ok: boolean }>
   agentRun(

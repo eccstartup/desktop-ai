@@ -22,6 +22,8 @@ const DEFAULTS: Settings = {
   orbSize: 132,
   stepDelay: 900,
   roundDelay: 1500,
+  jevEnabled: false,
+  jevModel: 'jev-latest',
   position: null
 }
 
@@ -121,6 +123,45 @@ export function setApiKey(key: string): void {
     const encrypted = Buffer.concat([cipher.update(k, 'utf8'), cipher.final()])
     const tag = cipher.getAuthTag()
     fs.writeFileSync(file(SECRET), Buffer.concat([iv, tag, encrypted]), { mode: 0o600 })
+  } catch {
+    /* ignore */
+  }
+}
+
+const JEV_SECRET = 'jev.bin'
+
+export function getJevKey(): string {
+  try {
+    const buf = fs.readFileSync(file(JEV_SECRET))
+    if (buf.length < 29) throw new Error('bad')
+    const iv = buf.subarray(0, 12)
+    const tag = buf.subarray(12, 28)
+    const data = buf.subarray(28)
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deviceKey(), iv)
+    decipher.setAuthTag(tag)
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
+  } catch {
+    return process.env['JEVMODEL_API_KEY'] ?? ''
+  }
+}
+
+export function hasJevKey(): boolean {
+  return getJevKey().trim().length > 0
+}
+
+export function setJevKey(key: string): void {
+  const k = key.trim()
+  try {
+    fs.mkdirSync(dir(), { recursive: true })
+    if (!k) {
+      fs.rmSync(file(JEV_SECRET), { force: true })
+      return
+    }
+    const iv = crypto.randomBytes(12)
+    const cipher = crypto.createCipheriv('aes-256-gcm', deviceKey(), iv)
+    const encrypted = Buffer.concat([cipher.update(k, 'utf8'), cipher.final()])
+    const tag = cipher.getAuthTag()
+    fs.writeFileSync(file(JEV_SECRET), Buffer.concat([iv, tag, encrypted]), { mode: 0o600 })
   } catch {
     /* ignore */
   }

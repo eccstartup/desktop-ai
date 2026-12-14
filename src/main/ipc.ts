@@ -9,6 +9,8 @@ import {
   listSessions,
   saveSession,
   getApiKey,
+  hasJevKey,
+  setJevKey,
   getSettings,
   getStats,
   hasApiKey,
@@ -25,6 +27,7 @@ import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './scree
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { diagnoseSelection } from './selection'
 import { captureForAgent, diagAutomation, runAgentSteps } from './agent'
+import { isJevReady, judgeRound, jevDecide } from './judge'
 import {
   applyOrbSize,
   applyTopLevel,
@@ -248,6 +251,19 @@ export function registerIpc(): void {
   ipcMain.handle('diag:screen', () => diagScreen())
   ipcMain.handle('agent:capture', () => captureForAgent())
   ipcMain.handle('agent:automation', () => diagAutomation())
+  ipcMain.handle('jev:ready', () => isJevReady())
+  ipcMain.handle('jev:judge', (_e, goal: string, imageDataUrl: string) => judgeRound(goal, imageDataUrl))
+  ipcMain.handle('jev:test', async () => {
+    const res = await jevDecide('今天天气不错。', {
+      positive: { type: 'noul', instructions: '这段话是正面的吗？' }
+    })
+    return res.ok ? { ok: true, tokens: res.tokens } : { ok: false, error: res.error }
+  })
+  ipcMain.handle('settings:setJevKey', (_e, key: string) => {
+    setJevKey(key)
+    return { ok: true, hasKey: hasJevKey() }
+  })
+  ipcMain.handle('settings:hasJevKey', () => hasJevKey())
   ipcMain.handle('ui:ensure', () => {
     if (!isChatVisible()) showChat('bubble')
     return { ok: true }

@@ -46,16 +46,21 @@ export function SettingsApp() {
   const [diag, setDiag] = useState<{ trusted: boolean; via: string; length: number } | null>(null)
   const [screenDiag, setScreenDiag] = useState<{ status: string; ok: boolean; size: string; method: string } | null>(null)
   const [autoDiag, setAutoDiag] = useState<{ ok: boolean; error?: string } | null>(null)
+  const [jevKey, setJevKeyInput] = useState('')
+  const [hasJev, setHasJev] = useState(false)
+  const [jevTesting, setJevTesting] = useState(false)
 
   const refresh = useCallback(() => {
     void Promise.all([
       window.zhiliao.getSettings(),
       window.zhiliao.hasApiKey().catch(() => false),
+      window.zhiliao.hasJevKey().catch(() => false),
       window.zhiliao.permissions().catch(() => null),
       window.zhiliao.stats().catch(() => null)
-    ]).then(([s, hk, pm, st]) => {
+    ]).then(([s, hk, hj, pm, st]) => {
       setSettings(s)
       setHasKey(hk)
+      setHasJev(hj)
       setPerms(pm)
       setStats(st)
     })
@@ -142,6 +147,28 @@ export function SettingsApp() {
     const r = await window.zhiliao.agentAutomation()
     setAutoDiag(r)
     setNote(r.ok ? '自动化已可用，可以执行操作计划了' : `自动化还不可用：${r.error ?? '未知原因'}`)
+  }, [])
+
+  const saveJevKey = useCallback(async () => {
+    const key = jevKey.trim()
+    if (!key) {
+      setNote('先粘贴 Jev 的 Key')
+      return
+    }
+    const res = await window.zhiliao.setJevKey(key)
+    setHasJev(res.hasKey)
+    setJevKeyInput('')
+    setNote('Jev Key 已保存')
+  }, [jevKey])
+
+  const testJev = useCallback(async () => {
+    setJevTesting(true)
+    try {
+      const r = await window.zhiliao.jevTest()
+      setNote(r.ok ? `Jev 通了（这次用了 ${r.tokens ?? 0} 个输入 token）` : `Jev 没通：${r.error ?? '未知'}`)
+    } finally {
+      setJevTesting(false)
+    }
   }, [])
 
   const preview = useCallback(() => {
@@ -510,6 +537,42 @@ export function SettingsApp() {
               },
               '请求授权'
             )}
+        </section>
+
+        <section className="sec">
+          <h2>自动执行的判断（Jev）</h2>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">
+                用 Jev 判断「做完了吗」
+                <span className={`pill ${settings.jevEnabled ? 'pill--ok' : 'pill--warn'}`}>
+                  {settings.jevEnabled ? '已开' : '关'}
+                </span>
+              </div>
+              <div className="row-desc">
+                Jev 是只下判断、不写字的模型：每轮执行后看一张图，判断目标完成没有、页面是否还在加载。比让大模型猜更稳也更便宜。
+              </div>
+            </div>
+            <Toggle value={settings.jevEnabled} onChange={(v) => void patch({ jevEnabled: v })} />
+          </div>
+          <div className="key-row">
+            <input
+              className="input"
+              type="password"
+              placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（jevmodel.org 注册即送 10 万 token）'}
+              value={jevKey}
+              onChange={(e) => setJevKeyInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveJevKey()
+              }}
+            />
+            <button className="btn btn--primary" onClick={() => void saveJevKey()}>
+              保存
+            </button>
+            <button className="btn btn--ghost" disabled={jevTesting} onClick={() => void testJev()}>
+              {jevTesting ? '测试中…' : '测试'}
+            </button>
+          </div>
         </section>
 
         <section className="sec">

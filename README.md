@@ -113,6 +113,15 @@ node scripts/dev/e2e-chat.mjs  # 输入 → 流式 → 朗读 → 多轮
 node scripts/dev/shots.mjs     # 生成 docs/screenshots
 ```
 
+### Jev 判断层（可选）
+
+[ Jev ](https://jevmodel.org/zh/docs/) 是只下判断、不生成文字的 System One 模型。知了用它做自动执行里的两个高频判断：
+
+- `noul`：目标完成了吗（概率 ≥ 0.85 就停）
+- `choice`：界面现在是「加载中 / 待输入 / 已完成 / 出错」，加载中就先等，不重复点
+
+在「设置 → 自动执行的判断（Jev）」里填 key 即可，不填也能用（退回无障碍树指纹判断）。
+
 ### 自动化是怎么跑通的
 
 ```

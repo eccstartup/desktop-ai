@@ -66,6 +66,9 @@ export interface Settings {
   stepDelay: number
   /** 自动执行时每轮之间（重新抓屏前）的等待（毫秒） */
   roundDelay: number
+  /** 用 Jev 判断模型做「做完了吗 / 还在加载吗」 */
+  jevEnabled: boolean
+  jevModel: string
   /** 折叠时小球位置 */
   position: { x: number; y: number } | null
 }
