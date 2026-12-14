@@ -307,6 +307,10 @@ async function execStep(
   }
 
   if (step.action === 'shell') {
+    const risky = /(^|\s)(sudo|mkfs|shutdown|reboot|halt)\b|rm\s+-rf\s+\/|dd\s+if=|git\s+push\s+--force|:\(\)\s*\{/
+    if (risky.test(step.command)) {
+      return { ok: false, error: `命令风险太高，自动模式不执行：${step.command.slice(0, 60)}` }
+    }
     const res = await execFileAsync('/bin/zsh', ['-lc', step.command], {
       cwd: step.cwd || process.env.HOME,
       timeout: 120000,
@@ -342,8 +346,8 @@ export async function runAgentSteps(
   if (!Array.isArray(steps) || !steps.length) {
     return { ok: false, done: 0, error: '没有可执行的步骤', results }
   }
-  if (steps.length > 20) {
-    return { ok: false, done: 0, error: '步骤太多，先收敛到 20 步以内', results }
+  if (steps.length > 100) {
+    return { ok: false, done: 0, error: '步骤太多，先收敛到 100 步以内', results }
   }
 
   const ctx = snapshots.get(token)

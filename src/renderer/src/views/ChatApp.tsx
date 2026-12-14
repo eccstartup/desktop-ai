@@ -74,7 +74,7 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
           a === 'shell'
         )
       })
-      .slice(0, 20)
+      .slice(0, 100)
     if (!steps.length) return null
     const cleaned = (text.slice(0, m.index) + text.slice(m.index! + m[0].length)).trim()
     return { text: cleaned, steps }
@@ -214,6 +214,9 @@ export function ChatApp() {
   >(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
+  const [autoMode, setAutoMode] = useState(false)
+  const [autoRunning, setAutoRunning] = useState(false)
+  const autoStopRef = useRef(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
 
@@ -293,9 +296,14 @@ export function ChatApp() {
       .slice(-8)
       .map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }))
 
+  const chatWaiters = useRef<Map<string, (r: { text: string; error?: string }) => void>>(new Map())
+
   const startChat = useCallback((args: ChatArgs) => {
     streamRef.current.set(args.id, '')
     setBusyId(args.id)
+    const done = new Promise<{ text: string; error?: string }>((resolve) => {
+      chatWaiters.current.set(args.id, resolve)
+    })
     void window.zhiliao.chat({
       id: args.id,
       text: args.text,
@@ -306,6 +314,7 @@ export function ChatApp() {
       context: args.appName ? { appName: args.appName } : undefined,
       history: args.history
     })
+    return done
   }, [])
 
   const askSelection = useCallback(
@@ -654,6 +663,10 @@ export function ChatApp() {
                 : m
             )
           )
+          const waiter = chatWaiters.current.get(evt.id)
+          chatWaiters.current.delete(evt.id)
+          waiter?.({ text: full, error: evt.error })
+
           const s = settingsRef.current
           if (!evt.error && full) {
             if (callRef.current) {
@@ -706,6 +719,100 @@ export function ChatApp() {
     []
   )
 
+  /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，最多 50 步 / 10 轮 */
+  const runAuto = useCallback(
+    async (goal: string) => {
+      autoStopRef.current = false
+      setAutoRunning(true)
+      let stepCount = 0
+      const log: string[] = []
+      try {
+        for (let round = 0; round < 10; round++) {
+          if (autoStopRef.current) break
+          const shot = await window.zhiliao.agentCapture()
+          if (!shot) {
+            await window.zhiliao.ensureChat()
+            showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+            break
+          }
+          await window.zhiliao.ensureChat()
+
+          const id = crypto.randomUUID()
+          const nodeTitles: Record<number, string> = {}
+          for (const n of shot.nodes) nodeTitles[n.id] = n.title || n.role.replace(/^AX/, '')
+          const map: ScreenMap = {
+            pixelWidth: shot.pixelWidth,
+            pixelHeight: shot.pixelHeight,
+            screenWidth: shot.screenWidth,
+            screenHeight: shot.screenHeight,
+            originX: shot.originX,
+            originY: shot.originY
+          }
+          pendingMapRef.current.set(id, map)
+          pendingExtraRef.current.set(id, { token: shot.token, goal, nodeTitles })
+
+          const prompt = [
+            '你处于自动模式：用户已经给出目标，你要按这个目标一步步把活干完。',
+            '每一轮只做「下一步该做的事」；只做目标明确需要的事，不要顺手做别的；完成后不要再给 actions。',
+            '',
+            `目标：${goal}`,
+            `（当前屏幕截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点）`,
+            shot.treeText
+              ? `界面元素（能对上就用 id 操作）：\n${shot.treeText}`
+              : '（没有读到界面元素，只能用坐标）',
+            log.length
+              ? `已经做过：\n${log.join('\n')}\n如果目标已经完成，直接说清楚结果，不要再给 actions。`
+              : ''
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: `${id}-q`,
+              role: 'user',
+              text: round === 0 ? goal : `继续（第 ${round + 1} 轮）`,
+              image: shot.dataUrl
+            },
+            { id, role: 'assistant', text: '', pending: true }
+          ])
+
+          const reply = await startChat({
+            id,
+            text: prompt,
+            mode: answerMode,
+            source: 'image',
+            intent: 'screen',
+            imageDataUrl: shot.dataUrl,
+            history: []
+          })
+          if (autoStopRef.current) break
+
+          const parsed = reply.error ? null : extractActions(reply.text)
+          if (!parsed?.steps.length) break
+
+          const remaining = 50 - stepCount
+          if (remaining <= 0) break
+          const toRun = parsed.steps.slice(0, remaining)
+          const runRes = await window.zhiliao.agentRun(shot.token, toRun, map)
+          stepCount += runRes.done
+          setTurns((list) => list.map((m) => (m.id === id ? { ...m, results: runRes.results } : m)))
+          log.push(
+            `${round + 1}. 执行 ${toRun.length} 步，${
+              runRes.ok ? '成功' : `停在第 ${runRes.done + 1} 步：${runRes.error ?? ''}`
+            }`
+          )
+          if (!runRes.ok || stepCount >= 50) break
+          await new Promise((r) => setTimeout(r, 400))
+        }
+      } finally {
+        setAutoRunning(false)
+      }
+    },
+    [answerMode, showToast, startChat]
+  )
+
   const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
@@ -714,6 +821,13 @@ export function ChatApp() {
       return
     }
     if (!text) return
+
+    // 自动模式：交给它自己判断和连续执行
+    if (autoMode) {
+      setInput('')
+      await runAuto(text)
+      return
+    }
 
     // 说的是「动手」的话：自动抓一次屏幕，带着界面上下文去答/去执行
     if (ACTION_HINT.test(text)) {
@@ -1490,32 +1604,23 @@ export function ChatApp() {
               <FrameIcon />
             </button>
             <button
-              className="icon-btn"
+              className={`icon-btn ${autoMode ? 'icon-btn--on' : ''}`}
               title={
-                image
-                  ? '把这张图发出去'
-                  : input.trim()
-                    ? '抓屏并用这句话提问'
-                    : '看我的屏幕（抓一张图挂到输入框）'
+                autoMode
+                  ? '自动模式已开：你说目标，它自己拆步骤、连续执行（最多 50 步）'
+                  : '开自动模式：说一句目标，它自己拆解步骤并连续执行'
               }
-              disabled={capturing}
-              onClick={() => {
-                if (image) {
-                  sendWithImage()
-                  return
-                }
-                const text = input.trim()
-                if (text) {
-                  setInput('')
-                  void askScreen(text, text)
-                } else {
-                  void attachScreen()
-                }
-              }}
+              onClick={() => setAutoMode((v) => !v)}
             >
               <BoltIcon />
             </button>
-            <span className="composer-hint">{MODES.find((m) => m.key === answerMode)?.hint}</span>
+            <span className="composer-hint">
+              {autoRunning
+                ? '自动执行中…（点右边停止）'
+                : autoMode
+                  ? '自动模式：说一句目标，它自己拆步骤并连续执行'
+                  : MODES.find((m) => m.key === answerMode)?.hint}
+            </span>
           </div>
           {busyId ? (
             <button className="send send--stop" onClick={stopCurrent} title="停止">
@@ -1523,15 +1628,19 @@ export function ChatApp() {
             </button>
           ) : (
             <button
-              className="send"
-              disabled={!canSend}
+              className={`send ${autoRunning ? 'send--stop' : ''}`}
+              disabled={!canSend && !autoRunning}
               onClick={() => {
+                if (autoRunning) {
+                  autoStopRef.current = true
+                  return
+                }
                 if (image) sendWithImage()
                 else void sendTyped()
               }}
-              title="发送"
+              title={autoRunning ? '停止' : '发送'}
             >
-              <SendIcon size={18} />
+              {autoRunning ? <StopIcon size={18} /> : <SendIcon size={18} />}
             </button>
           )}
         </div>
