@@ -74,6 +74,14 @@ export function SendIcon({ size = 18, className }: IconProps) {
   )
 }
 
+export function BoltIcon({ size = 17, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12l1-8Z" />
+    </svg>
+  )
+}
+
 export function EyeIcon({ size = 17, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>

@@ -307,6 +307,11 @@ kbd {
   color: var(--text);
 }
 
+.icon-btn--on {
+  color: var(--accent);
+  background: rgba(255, 178, 87, 0.16);
+}
+
 .icon-btn--rec {
   color: #ff8a8a;
   background: rgba(255, 107, 107, 0.14);

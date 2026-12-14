@@ -57,9 +57,20 @@ const INTENT: Partial<Record<ShotIntent, string>> = {
   screen: `你在看用户此刻的整块屏幕截图。按这个顺序回答：
 1. 一句话说清这是哪个界面、停在哪一步。
 2. 如果他问「这里该填什么 / 该点哪个 / 哪里不对」，给出具体、可照着做的建议（填哪个字段、选哪个选项、改成什么）。
-3. 如果他要你动手（比如「帮我填」「帮我改」），在回答最后附一个 \`\`\`actions 代码块，里面是 JSON 数组，按顺序执行：
+3. 如果他要你动手（比如「帮我填」「帮我改」），在回答最后附一个 \`\`\`actions 代码块，里面是 JSON 数组，按顺序执行。可用动作：
 \`\`\`actions
-[{"action":"click","x":840,"y":420,"note":"点搜索框"},{"action":"type","text":"上海天气"},{"action":"key","key":"enter"}]
+[
+  {"action":"click","x":840,"y":420,"note":"点搜索框"},
+  {"action":"type","text":"上海天气","note":"输入关键词"},
+  {"action":"key","key":"enter"},
+  {"action":"double_click","x":300,"y":500,"note":"双击选中"},
+  {"action":"right_click","x":300,"y":500,"note":"右键菜单"},
+  {"action":"scroll","dy":600,"note":"往下翻"},
+  {"action":"key","key":"cmd+a"},
+  {"action":"open","target":"https://example.com","note":"打开网页"},
+  {"action":"activate","app":"Safari","note":"切到浏览器"},
+  {"action":"wait","ms":800,"note":"等页面加载"}
+]
 \`\`\`
 规则：
 - x/y 用截图的像素坐标（截图尺寸在用户消息里给出），只点你确实看得清的位置

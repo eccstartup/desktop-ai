@@ -9,6 +9,7 @@ import {
   CopyIcon,
   FrameIcon,
   GearIcon,
+  BoltIcon,
   EyeIcon,
   HistoryIcon,
   MicIcon,
@@ -57,7 +58,17 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
       .filter((s): s is AgentStep => {
         if (!s || typeof s !== 'object') return false
         const a = (s as { action?: string }).action
-        return a === 'click' || a === 'type' || a === 'key'
+        return (
+          a === 'click' ||
+          a === 'double_click' ||
+          a === 'right_click' ||
+          a === 'type' ||
+          a === 'key' ||
+          a === 'scroll' ||
+          a === 'wait' ||
+          a === 'open' ||
+          a === 'activate'
+        )
       })
       .slice(0, 20)
     if (!steps.length) return null
@@ -69,13 +80,28 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
 }
 
 function describeStep(step: AgentStep): string {
-  if (step.action === 'click') {
-    return step.note ? `点击：${step.note}` : `点击坐标 (${Math.round(step.x)}, ${Math.round(step.y)})`
+  switch (step.action) {
+    case 'click':
+      return step.note || `点击 (${Math.round(step.x)}, ${Math.round(step.y)})`
+    case 'double_click':
+      return step.note || `双击 (${Math.round(step.x)}, ${Math.round(step.y)})`
+    case 'right_click':
+      return step.note || `右键 (${Math.round(step.x)}, ${Math.round(step.y)})`
+    case 'type':
+      return step.note ? `输入：${step.note}` : `输入「${step.text.slice(0, 28)}」`
+    case 'key':
+      return step.note ? `按键：${step.note}` : `按键 ${step.key}`
+    case 'scroll':
+      return step.note || (step.dy > 0 ? '向下滚动' : '向上滚动')
+    case 'wait':
+      return step.note || `等待 ${step.ms}ms`
+    case 'open':
+      return step.note || `打开 ${step.target}`
+    case 'activate':
+      return step.note || `切到 ${step.app}`
+    default:
+      return '未知动作'
   }
-  if (step.action === 'type') {
-    return step.note ? `输入：${step.note}` : `输入「${step.text.slice(0, 28)}」`
-  }
-  return step.note ? `按键：${step.note}` : `按键 ${step.key}`
 }
 
 function formatWhen(ts: number): string {
@@ -154,6 +180,7 @@ export function ChatApp() {
   const createdAtRef = useRef(Date.now())
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
+  const [agentMode, setAgentMode] = useState(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
 
@@ -617,7 +644,7 @@ export function ChatApp() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const sendTyped = useCallback(() => {
+  const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
     if (img) {
@@ -625,6 +652,38 @@ export function ChatApp() {
       return
     }
     if (!text) return
+
+    // 动手模式：先把当前屏幕带进去，模型才能给可执行的步骤
+    if (agentMode) {
+      const shot = await window.zhiliao.agentCapture()
+      if (!shot) {
+        showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+        return
+      }
+      const id = crypto.randomUUID()
+      pendingMapRef.current.set(id, {
+        pixelWidth: shot.pixelWidth,
+        pixelHeight: shot.pixelHeight,
+        screenWidth: shot.screenWidth,
+        screenHeight: shot.screenHeight
+      })
+      setTurns((prev) => [
+        ...prev,
+        { id: `${id}-q`, role: 'user', text, image: shot.dataUrl },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text: `${text}\n\n（当前屏幕截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点）`,
+        mode: answerMode,
+        source: 'image',
+        intent: 'screen',
+        imageDataUrl: shot.dataUrl,
+        history: historyOf(turnsRef.current)
+      })
+      setInput('')
+      return
+    }
     const id = crypto.randomUUID()
     const question = text || '这块区域里有什么我需要弄明白的？'
     setTurns((prev) => [
@@ -1214,7 +1273,16 @@ export function ChatApp() {
             <button className="icon-btn" title="框选屏幕 ⌥⇧Space" onClick={() => void window.zhiliao.capture()}>
               <FrameIcon />
             </button>
-            <span className="composer-hint">{MODES.find((m) => m.key === answerMode)?.hint}</span>
+            <button
+              className={`icon-btn ${agentMode ? 'icon-btn--on' : ''}`}
+              title={agentMode ? '动手模式已开：发送时会先看屏幕' : '开启动手模式（发送前先看屏幕，允许给操作步骤）'}
+              onClick={() => setAgentMode((v) => !v)}
+            >
+              <BoltIcon />
+            </button>
+            <span className="composer-hint">
+              {agentMode ? '动手模式：先看屏幕，再给操作步骤' : MODES.find((m) => m.key === answerMode)?.hint}
+            </span>
           </div>
           {busyId ? (
             <button className="send send--stop" onClick={stopCurrent} title="停止">

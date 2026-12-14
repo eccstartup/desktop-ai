@@ -146,8 +146,14 @@ export interface SessionMeta {
 
 export type AgentStep =
   | { action: 'click'; x: number; y: number; note?: string }
+  | { action: 'double_click'; x: number; y: number; note?: string }
+  | { action: 'right_click'; x: number; y: number; note?: string }
   | { action: 'type'; text: string; note?: string }
   | { action: 'key'; key: string; note?: string }
+  | { action: 'scroll'; dy: number; note?: string }
+  | { action: 'wait'; ms: number; note?: string }
+  | { action: 'open'; target: string; note?: string }
+  | { action: 'activate'; app: string; note?: string }
 
 export interface ScreenMap {
   pixelWidth: number

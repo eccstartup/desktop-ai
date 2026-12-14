@@ -120,15 +120,57 @@ function keyScript(combo: string): string {
   return `tell application "System Events" to keystroke ${appleString(key)}${using}`
 }
 
+function toPoints(step: { x: number; y: number }, map: ScreenMap): [number, number] {
+  return [
+    Math.round((step.x * map.screenWidth) / Math.max(1, map.pixelWidth)),
+    Math.round((step.y * map.screenHeight) / Math.max(1, map.pixelHeight))
+  ]
+}
+
 async function runStep(step: AgentStep, map: ScreenMap): Promise<void> {
-  if (step.action === 'click') {
-    const x = Math.round((step.x * map.screenWidth) / Math.max(1, map.pixelWidth))
-    const y = Math.round((step.y * map.screenHeight) / Math.max(1, map.pixelHeight))
-    await osa(`tell application "System Events" to click at {${x}, ${y}}`)
+  if (step.action === 'click' || step.action === 'double_click' || step.action === 'right_click') {
+    const [x, y] = toPoints(step, map)
+    if (step.action === 'click') {
+      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
+    } else if (step.action === 'double_click') {
+      // 双击：连点两次，中间留 60ms
+      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
+      await new Promise((r) => setTimeout(r, 60))
+      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
+    } else {
+      // macOS 上 control+点击 = 右键
+      await osa(`tell application "System Events" to click at {${x}, ${y}} using {control down}`)
+    }
     return
   }
   if (step.action === 'key') {
     await osa(keyScript(step.key))
+    return
+  }
+  if (step.action === 'scroll') {
+    const times = Math.min(10, Math.max(1, Math.round(Math.abs(step.dy) / 400)))
+    const code = step.dy > 0 ? 121 : 116 // Page Down / Page Up
+    for (let i = 0; i < times; i++) {
+      await osa(`tell application "System Events" to key code ${code}`)
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    return
+  }
+  if (step.action === 'wait') {
+    await new Promise((r) => setTimeout(r, Math.min(10000, Math.max(100, step.ms))))
+    return
+  }
+  if (step.action === 'open') {
+    const target = step.target.trim()
+    if (/^https?:\/\//i.test(target)) {
+      await osa(`open location ${appleString(target)}`)
+    } else {
+      await osa(`tell application ${appleString(target)} to activate`)
+    }
+    return
+  }
+  if (step.action === 'activate') {
+    await osa(`tell application ${appleString(step.app)} to activate`)
     return
   }
   // 多行文本：逐行输入，中间补回车
