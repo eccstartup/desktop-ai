@@ -200,6 +200,12 @@ export function ChatApp() {
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
+  const screenCtxRef = useRef<{
+    token: string
+    map: ScreenMap
+    treeText: string
+    nodeTitles: Record<number, string>
+  } | null>(null)
   const pendingExtraRef = useRef<
     Map<string, { token: string; goal: string; nodeTitles: Record<number, string> }>
   >(new Map())
@@ -498,6 +504,20 @@ export function ChatApp() {
         setCallHint(text)
         const id = crypto.randomUUID()
         const img = imageRef.current
+        const ctx = screenCtxRef.current
+        let prompt = text
+        if (img && ctx) {
+          prompt = [
+            text,
+            '',
+            `（当前屏幕截图 ${ctx.map.pixelWidth}×${ctx.map.pixelHeight} 像素，对应屏幕 ${ctx.map.screenWidth}×${ctx.map.screenHeight} 点）`,
+            ctx.treeText
+              ? `界面元素（能对上就用 id 操作）：\n${ctx.treeText}`
+              : '（没有读到界面元素，只能用坐标）'
+          ].join('\n')
+          pendingMapRef.current.set(id, ctx.map)
+          pendingExtraRef.current.set(id, { token: ctx.token, goal: text, nodeTitles: ctx.nodeTitles })
+        }
         setTurns((prev) => [
           ...prev,
           { id: `${id}-q`, role: 'user', text, image: img ?? undefined, fromVoice: inCall },
@@ -505,13 +525,17 @@ export function ChatApp() {
         ])
         startChat({
           id,
-          text,
+          text: prompt,
           mode: modeRef.current,
           source: img ? 'image' : 'voice',
+          intent: img && ctx ? 'screen' : undefined,
           imageDataUrl: img ?? undefined,
           history: historyOf(turnsRef.current)
         })
-        if (img) setImage(null)
+        if (img) {
+          setImage(null)
+          screenCtxRef.current = null
+        }
       } finally {
         if (!inCall) setTranscribing(false)
       }
@@ -703,24 +727,46 @@ export function ChatApp() {
   const sendWithImage = useCallback(
     (preset?: string) => {
       const img = imageRef.current
-      const text = (preset ?? input).trim() || '这块区域里有什么我需要弄明白的？'
       if (!img) return
+      const ctx = screenCtxRef.current
+      const question =
+        (preset ?? input).trim() ||
+        (ctx ? '这个界面，我接下来该怎么做？' : '这块区域里有什么我需要弄明白的？')
       const id = crypto.randomUUID()
+      let prompt = question
+      if (ctx) {
+        prompt = [
+          question,
+          '',
+          `（当前屏幕截图 ${ctx.map.pixelWidth}×${ctx.map.pixelHeight} 像素，对应屏幕 ${ctx.map.screenWidth}×${ctx.map.screenHeight} 点）`,
+          ctx.treeText
+            ? `界面元素（能对上就用 id 操作）：\n${ctx.treeText}`
+            : '（没有读到界面元素，只能用坐标）'
+        ].join('\n')
+        pendingMapRef.current.set(id, ctx.map)
+        pendingExtraRef.current.set(id, {
+          token: ctx.token,
+          goal: question,
+          nodeTitles: ctx.nodeTitles
+        })
+      }
       setTurns((prev) => [
         ...prev,
-        { id: `${id}-q`, role: 'user', text, image: img },
+        { id: `${id}-q`, role: 'user', text: question, image: img },
         { id, role: 'assistant', text: '', pending: true }
       ])
       startChat({
         id,
-        text,
+        text: prompt,
         mode: answerMode,
         source: 'image',
+        intent: ctx ? 'screen' : undefined,
         imageDataUrl: img,
         history: historyOf(turnsRef.current)
       })
       setInput('')
       setImage(null)
+      screenCtxRef.current = null
     },
     [answerMode, input, startChat]
   )
@@ -793,9 +839,32 @@ export function ChatApp() {
     [answerMode, showToast, startChat]
   )
 
-  const lookAtScreen = useCallback(async () => {
-    await askScreen('看了一眼我的屏幕', '看一眼我现在的屏幕。')
-  }, [askScreen])
+  /** 点身体 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
+  const attachScreen = useCallback(async () => {
+    const shot = await window.zhiliao.agentCapture()
+    await window.zhiliao.ensureChat()
+    if (!shot) {
+      showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+      return
+    }
+    const nodeTitles: Record<number, string> = {}
+    for (const n of shot.nodes) nodeTitles[n.id] = n.title || n.role.replace(/^AX/, '')
+    screenCtxRef.current = {
+      token: shot.token,
+      map: {
+        pixelWidth: shot.pixelWidth,
+        pixelHeight: shot.pixelHeight,
+        screenWidth: shot.screenWidth,
+        screenHeight: shot.screenHeight
+      },
+      treeText: shot.treeText,
+      nodeTitles
+    }
+    setImage(shot.dataUrl)
+    window.setTimeout(() => inputRef.current?.focus(), 140)
+  }, [showToast])
+
+  const lookAtScreen = attachScreen
 
   const lookAtScreenRef = useRef(lookAtScreen)
   lookAtScreenRef.current = lookAtScreen
@@ -985,7 +1054,13 @@ export function ChatApp() {
     lastBotIndex > 0
       ? [...turns.slice(0, lastBotIndex)].reverse().find((t) => t.role === 'user')
       : undefined
-  const statusText = busyId ? '正在想…' : transcribing ? '正在转成文字…' : '回答好了'
+  const statusText = busyId
+    ? '正在想…'
+    : transcribing
+      ? '正在转成文字…'
+      : image
+        ? '图挂好了，说说你想做什么'
+        : '回答好了'
   const isCall = callPhase !== 'off'
   const canSend = Boolean(input.trim() || image)
 
@@ -1104,7 +1179,14 @@ export function ChatApp() {
         <div className="shot-compose">
           <div className="shot-preview">
             <img src={image} alt="框选区域" />
-            <button className="shot-x" onClick={() => setImage(null)} aria-label="移除">
+            <button
+              className="shot-x"
+              onClick={() => {
+                setImage(null)
+                screenCtxRef.current = null
+              }}
+              aria-label="移除"
+            >
               ×
             </button>
           </div>
@@ -1375,9 +1457,12 @@ export function ChatApp() {
               title="带屏幕执行：先看你的屏幕，再给可执行的步骤"
               onClick={() => {
                 const text = input.trim()
-                setInput('')
-                if (text) void askScreen(text, text)
-                else void lookAtScreen()
+                if (text) {
+                  setInput('')
+                  void askScreen(text, text)
+                } else {
+                  void attachScreen()
+                }
               }}
             >
               <BoltIcon />
