@@ -1,7 +1,7 @@
 {
   "name": "zhiliao",
   "productName": "知了",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "常驻桌面的 AI 助手：划词、识图、语音，一次问清楚",
   "main": "./out/main/index.js",
   "author": "eccstartup",

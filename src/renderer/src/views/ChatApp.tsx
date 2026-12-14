@@ -210,6 +210,7 @@ export function ChatApp() {
     Map<string, { token: string; goal: string; nodeTitles: Record<number, string> }>
   >(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
+  const [capturing, setCapturing] = useState(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
 
@@ -843,7 +844,14 @@ export function ChatApp() {
 
   /** 点身体 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
   const attachScreen = useCallback(async () => {
-    const shot = await window.zhiliao.agentCapture()
+    if (capturing) return
+    setCapturing(true)
+    let shot = null
+    try {
+      shot = await window.zhiliao.agentCapture()
+    } finally {
+      setCapturing(false)
+    }
     await window.zhiliao.ensureChat()
     if (!shot) {
       showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
@@ -865,8 +873,9 @@ export function ChatApp() {
       nodeTitles
     }
     setImage(shot.dataUrl)
+    showToast('图挂好了，说说你想让我做什么', 'info', 2600)
     window.setTimeout(() => inputRef.current?.focus(), 140)
-  }, [showToast])
+  }, [capturing, showToast])
 
   const lookAtScreen = attachScreen
 
@@ -1458,8 +1467,19 @@ export function ChatApp() {
             </button>
             <button
               className="icon-btn"
-              title="带屏幕执行：先看你的屏幕，再给可执行的步骤"
+              title={
+                image
+                  ? '把这张图发出去'
+                  : input.trim()
+                    ? '抓屏并用这句话提问'
+                    : '看我的屏幕（抓一张图挂到输入框）'
+              }
+              disabled={capturing}
               onClick={() => {
+                if (image) {
+                  sendWithImage()
+                  return
+                }
                 const text = input.trim()
                 if (text) {
                   setInput('')
@@ -1478,7 +1498,15 @@ export function ChatApp() {
               <StopIcon size={18} />
             </button>
           ) : (
-            <button className="send" disabled={!canSend} onClick={sendTyped} title="发送">
+            <button
+              className="send"
+              disabled={!canSend}
+              onClick={() => {
+                if (image) sendWithImage()
+                else void sendTyped()
+              }}
+              title="发送"
+            >
               <SendIcon size={18} />
             </button>
           )}
