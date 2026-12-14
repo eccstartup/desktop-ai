@@ -807,7 +807,9 @@ export function ChatApp() {
         pixelWidth: shot.pixelWidth,
         pixelHeight: shot.pixelHeight,
         screenWidth: shot.screenWidth,
-        screenHeight: shot.screenHeight
+        screenHeight: shot.screenHeight,
+        originX: shot.originX,
+        originY: shot.originY
       })
       pendingExtraRef.current.set(id, { token: shot.token, goal, nodeTitles })
 
@@ -855,7 +857,9 @@ export function ChatApp() {
         pixelWidth: shot.pixelWidth,
         pixelHeight: shot.pixelHeight,
         screenWidth: shot.screenWidth,
-        screenHeight: shot.screenHeight
+        screenHeight: shot.screenHeight,
+        originX: shot.originX,
+        originY: shot.originY
       },
       treeText: shot.treeText,
       nodeTitles

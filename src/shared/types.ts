@@ -171,6 +171,9 @@ export interface ScreenMap {
   pixelHeight: number
   screenWidth: number
   screenHeight: number
+  /** 这块屏幕在全局坐标系里的原点（多点屏幕时必须加） */
+  originX: number
+  originY: number
 }
 
 export interface AgentCapture extends ScreenMap {

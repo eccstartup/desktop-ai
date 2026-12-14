@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { grabDisplay } from './screenshot'
 import { getChat, getPet, isChatVisible } from './windows'
 import { axAct, snapshotAx } from './ax'
+import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import type {
   AgentCapture,
   AgentStep,
@@ -24,8 +25,57 @@ export type AgentRunResult = {
 }
 
 interface SnapshotCtx {
+  /** 无障碍树所属进程 */
   pid: number
+  /** 执行时要切到前台的目标进程 */
+  targetPid: number
+  targetName: string
   paths: Map<number, number[]>
+}
+
+let lastForeground: { pid: number; name: string } | null = null
+let trackTimer: NodeJS.Timeout | null = null
+
+async function frontmost(): Promise<{ pid: number; name: string } | null> {
+  try {
+    const asn = (await execFileAsync('/usr/bin/lsappinfo', ['front'], { timeout: 2000 })).stdout.trim()
+    if (!asn) return null
+    const out = (
+      await execFileAsync('/usr/bin/lsappinfo', ['info', '-only', 'name,pid', asn], { timeout: 2000 })
+    ).stdout
+    const pid = Number(/pid"?=(\d+)/.exec(out)?.[1] ?? 0)
+    const name = /"LSDisplayName"="([^"]*)"/.exec(out)?.[1] ?? ''
+    return pid ? { pid, name } : null
+  } catch {
+    return null
+  }
+}
+
+async function activateApp(pid: number): Promise<boolean> {
+  if (!pid) return false
+  try {
+    const script = `ObjC.import('Cocoa')
+const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid})
+if (!app) { 'no' } else { app.activateWithOptions(1); 'ok' }`
+    const out = await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], {
+      timeout: 3000
+    })
+    return out.stdout.trim() === 'ok'
+  } catch {
+    return false
+  }
+}
+
+/** 每 2 秒记一下「不是知了」的前台应用，用户点身体时才知道他刚才在用什么 */
+export function startForegroundTracker(): void {
+  if (trackTimer) return
+  const tick = async (): Promise<void> => {
+    const f = await frontmost()
+    if (f && f.pid !== process.pid) lastForeground = f
+  }
+  void tick()
+  trackTimer = setInterval(() => void tick(), 2000)
+  trackTimer.unref?.()
 }
 
 /** 每次「看屏幕」生成一个 token，记住当时元素 id 到子节点路径的映射 */
@@ -79,12 +129,18 @@ export async function captureForAgent(): Promise<AgentCapture | null> {
   const chat = getChat()
   const petVisible = pet?.isVisible() ?? false
   const chatVisible = isChatVisible()
+  const target = lastForeground
   pet?.hide()
   if (chatVisible) chat?.hide()
-  await new Promise((r) => setTimeout(r, 220))
+
+  // 切回用户刚才在用的应用，否则截到的是桌面/知了自己
+  if (target) await activateApp(target.pid)
+  await new Promise((r) => setTimeout(r, 280))
 
   try {
-    return await captureAndSnapshot()
+    const shot = await captureAndSnapshot()
+    if (shot && target && !shot.app) shot.app = target.name
+    return shot
   } finally {
     if (petVisible) pet?.showInactive()
     if (chatVisible) chat?.showInactive()
@@ -117,7 +173,13 @@ async function captureAndSnapshot(): Promise<AgentCapture | null> {
   }
 
   const token = crypto.randomUUID()
-  snapshots.set(token, { pid: ax.pid ?? 0, paths: ax.paths })
+  const target = lastForeground
+  snapshots.set(token, {
+    pid: ax.pid ?? 0,
+    targetPid: ax.pid || target?.pid || 0,
+    targetName: app ?? target?.name ?? '',
+    paths: ax.paths
+  })
   if (snapshots.size > 20) {
     const oldest = snapshots.keys().next().value
     if (oldest) snapshots.delete(oldest)
@@ -130,6 +192,8 @@ async function captureAndSnapshot(): Promise<AgentCapture | null> {
     pixelHeight: grabbed.pixelHeight,
     screenWidth: display.size.width,
     screenHeight: display.size.height,
+    originX: display.bounds.x,
+    originY: display.bounds.y,
     app,
     title,
     nodes: ax.nodes,
@@ -141,51 +205,14 @@ function appleString(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-function keyScript(combo: string): string {
-  const parts = combo
-    .toLowerCase()
-    .split('+')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const key = parts.pop() ?? ''
-  const mods = parts.map((m) => {
-    if (m === 'cmd' || m === 'command' || m === 'meta') return 'command down'
-    if (m === 'shift') return 'shift down'
-    if (m === 'alt' || m === 'option') return 'option down'
-    return 'control down'
-  })
-  const using = mods.length ? ` using {${mods.join(', ')}}` : ''
-  const codes: Record<string, number> = {
-    return: 36,
-    enter: 36,
-    tab: 48,
-    space: 49,
-    escape: 53,
-    esc: 53,
-    delete: 51,
-    backspace: 51,
-    up: 126,
-    down: 125,
-    left: 123,
-    right: 124
-  }
-  if (key.length === 1) {
-    return `tell application "System Events" to keystroke ${appleString(key)}${using}`
-  }
-  if (codes[key] !== undefined) {
-    return `tell application "System Events" to key code ${codes[key]}${using}`
-  }
-  return `tell application "System Events" to keystroke ${appleString(key)}${using}`
-}
-
 function osa(script: string, timeout = 8000): Promise<string> {
   return execFileAsync('/usr/bin/osascript', ['-e', script], { timeout }).then((r) => r.stdout)
 }
 
 function toPoints(step: { x: number; y: number }, map: ScreenMap): [number, number] {
   return [
-    Math.round((step.x * map.screenWidth) / Math.max(1, map.pixelWidth)),
-    Math.round((step.y * map.screenHeight) / Math.max(1, map.pixelHeight))
+    Math.round(map.originX + (step.x * map.screenWidth) / Math.max(1, map.pixelWidth)),
+    Math.round(map.originY + (step.y * map.screenHeight) / Math.max(1, map.pixelHeight))
   ]
 }
 
@@ -251,39 +278,24 @@ async function execStep(
 
   if (step.action === 'click' || step.action === 'double_click' || step.action === 'right_click') {
     const [x, y] = toPoints(step, map)
-    if (step.action === 'click') {
-      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
-    } else if (step.action === 'double_click') {
-      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
-      await new Promise((r) => setTimeout(r, 60))
-      await osa(`tell application "System Events" to click at {${x}, ${y}}`)
-    } else {
-      await osa(`tell application "System Events" to click at {${x}, ${y}} using {control down}`)
-    }
+    const button = step.action === 'right_click' ? 'right' : 'left'
+    const clickCount = step.action === 'double_click' ? 2 : 1
+    await mouseClick(x, y, { button, clickCount })
     return { ok: true, verified: false }
   }
 
   if (step.action === 'key') {
-    await osa(keyScript(step.key))
+    await keyPress(step.key)
     return { ok: true, verified: false }
   }
 
   if (step.action === 'type') {
-    const lines = step.text.split('\n')
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i]) await osa(`tell application "System Events" to keystroke ${appleString(lines[i])}`)
-      if (i < lines.length - 1) await osa('tell application "System Events" to key code 36')
-    }
+    await pasteText(step.text)
     return { ok: true, verified: false }
   }
 
   if (step.action === 'scroll') {
-    const times = Math.min(10, Math.max(1, Math.round(Math.abs(step.dy) / 400)))
-    const code = step.dy > 0 ? 121 : 116
-    for (let i = 0; i < times; i++) {
-      await osa(`tell application "System Events" to key code ${code}`)
-      await new Promise((r) => setTimeout(r, 120))
-    }
+    await mouseScroll(step.dy)
     return { ok: true, verified: false }
   }
 
@@ -321,6 +333,33 @@ export async function runAgentSteps(
   }
 
   const ctx = snapshots.get(token)
+  const petWin = getPet()
+  const chatWin = getChat()
+  const petWasVisible = petWin?.isVisible() ?? false
+  const chatWasVisible = isChatVisible()
+  petWin?.hide()
+  if (chatWasVisible) chatWin?.hide()
+
+  try {
+    if (ctx?.targetPid) {
+      await activateApp(ctx.targetPid)
+      await new Promise((r) => setTimeout(r, 320))
+      let front = await frontmost()
+      if (!front || front.pid !== ctx.targetPid) {
+        await activateApp(ctx.targetPid)
+        await new Promise((r) => setTimeout(r, 320))
+        front = await frontmost()
+      }
+      if (!front || front.pid !== ctx.targetPid) {
+        return {
+          ok: false,
+          done: 0,
+          error: `没能把「${ctx.targetName || '目标应用'}」切到前台，先手动点一下它再试`,
+          results
+        }
+      }
+    }
+
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]
     try {
@@ -348,7 +387,11 @@ export async function runAgentSteps(
       }
     }
   }
-  return { ok: true, done: steps.length, results }
+    return { ok: true, done: steps.length, results }
+  } finally {
+    if (petWasVisible) petWin?.showInactive()
+    if (chatWasVisible) chatWin?.showInactive()
+  }
 }
 
 /** 自检：能不能通过 System Events 控制别的应用（自动化权限） */
