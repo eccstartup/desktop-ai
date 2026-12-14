@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 下载 `知了-0.8.2-arm64.dmg`，打开后把「知了」拖进「应用程序」
+1. 下载 `zhiliao-0.8.2-arm64.dmg`，打开后把「知了」拖进「应用程序」
 2. 首次启动被 Gatekeeper 拦下是正常的（本地自签名）：
    - 右键点图标 →「打开」→ 再点「打开」
    - 或者 `xattr -dr com.apple.quarantine "/Applications/知了.app"`
