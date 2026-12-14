@@ -746,7 +746,15 @@ export function ChatApp() {
 
           // Jev 判断：已经做过动作时，先看目标完成没有、页面是不是还在加载
           if (log.length && jevReady) {
-            const verdict = await window.zhiliao.jevJudge(goal, shot.dataUrl)
+            const contextText = [
+              shot.app ? `前台应用：${shot.app}` : '',
+              shot.title ? `窗口：${shot.title}` : '',
+              shot.treeText ? `界面元素：\n${shot.treeText.slice(0, 3000)}` : '',
+              `已做过的动作：\n${log.join('\n')}`
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+            const verdict = await window.zhiliao.jevJudge(goal, contextText)
             if (verdict.ok) {
               if (verdict.completed >= 0.85) {
                 showToast('Jev 判断：目标已完成 ✓', 'info', 5000)

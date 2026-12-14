@@ -252,7 +252,7 @@ export function registerIpc(): void {
   ipcMain.handle('agent:capture', () => captureForAgent())
   ipcMain.handle('agent:automation', () => diagAutomation())
   ipcMain.handle('jev:ready', () => isJevReady())
-  ipcMain.handle('jev:judge', (_e, goal: string, imageDataUrl: string) => judgeRound(goal, imageDataUrl))
+  ipcMain.handle('jev:judge', (_e, goal: string, contextText: string) => judgeRound(goal, contextText))
   ipcMain.handle('jev:test', async () => {
     const res = await jevDecide('今天天气不错。', {
       positive: { type: 'noul', instructions: '这段话是正面的吗？' }

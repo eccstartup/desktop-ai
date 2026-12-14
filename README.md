@@ -115,12 +115,12 @@ node scripts/dev/shots.mjs     # 生成 docs/screenshots
 
 ### Jev 判断层（可选）
 
-[ Jev ](https://jevmodel.org/zh/docs/) 是只下判断、不生成文字的 System One 模型。知了用它做自动执行里的两个高频判断：
+[Jev](https://typesafe.ai/) 是 TypeSafe 的 System One 决策模型：只对文本下判断、不生成文字。知了用它做自动执行里的两个高频判断：
 
 - `noul`：目标完成了吗（概率 ≥ 0.85 就停）
 - `choice`：界面现在是「加载中 / 待输入 / 已完成 / 出错」，加载中就先等，不重复点
 
-在「设置 → 自动执行的判断（Jev）」里填 key 即可，不填也能用（退回无障碍树指纹判断）。
+官方端点 `https://api.typesafe.ai/v1/systemone`（设置里可改），Key 在 [console.typesafe.ai](https://console.typesafe.ai/) 创建。注意：**官方 Jev 只接收文本/JSON，不支持图片**，所以知了喂给它的是「无障碍树文本 + 已执行动作」，不是截图。不填 Key 也能用，退回无障碍树指纹判断。
 
 ### 自动化是怎么跑通的
 

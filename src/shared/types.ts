@@ -69,6 +69,8 @@ export interface Settings {
   /** 用 Jev 判断模型做「做完了吗 / 还在加载吗」 */
   jevEnabled: boolean
   jevModel: string
+  /** 官方端点，默认 https://api.typesafe.ai */
+  jevBaseUrl: string
   /** 折叠时小球位置 */
   position: { x: number; y: number } | null
 }

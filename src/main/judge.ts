@@ -8,7 +8,10 @@ import { getJevKey, getSettings } from './store'
  *   - 目标达成了吗（noul）
  */
 
-const ENDPOINT = 'https://jevmodel.org/v1/systemone'
+function endpoint(): string {
+  const base = (getSettings().jevBaseUrl || 'https://api.typesafe.ai').replace(/\/+$/, '')
+  return `${base}/v1/systemone`
+}
 
 export interface JevAnswer {
   type: string
@@ -27,16 +30,9 @@ export interface JevResult {
   tokens?: number
 }
 
-function dataUrlToAsset(dataUrl: string): { format: string; data_base64: string } | null {
-  const m = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(dataUrl)
-  if (!m) return null
-  return { format: m[1].toLowerCase().replace('jpg', 'jpeg') === 'jpeg' ? 'jpg' : 'png', data_base64: m[2] }
-}
-
 export async function jevDecide(
   state: string,
-  questions: Record<string, unknown>,
-  imageDataUrl?: string
+  questions: Record<string, unknown>
 ): Promise<JevResult> {
   const key = getJevKey().trim()
   if (!key) return { ok: false, error: '没填 Jev API Key' }
@@ -47,18 +43,10 @@ export async function jevDecide(
     questions
   }
 
-  if (imageDataUrl) {
-    const asset = dataUrlToAsset(imageDataUrl)
-    if (asset) {
-      body['assets'] = { 'screen-1': { type: 'image', ...asset } }
-      body['state'] = `${state}\n\n当前屏幕截图：screen-1`
-    }
-  }
-
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30000)
   try {
-    const res = await fetch(ENDPOINT, {
+    const res = await fetch(endpoint(), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -83,7 +71,7 @@ export async function jevDecide(
     return { ok: true, answers: json.answers ?? {}, tokens: json.usage?.input_tokens ?? 0 }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { ok: false, error: `连不上 jevmodel.org：${msg.slice(0, 120)}` }
+    return { ok: false, error: `连不上 ${endpoint()}：${msg.slice(0, 120)}` }
   } finally {
     clearTimeout(timer)
   }
@@ -93,11 +81,11 @@ const QUESTIONS = {
   completed: {
     type: 'noul',
     instructions:
-      '用户的这个目标是否已经完成了？看 screen-1 判断。目标：{GOAL}。只有明确完成才算完成；还在加载、还没点、刚填了但没提交都不算。'
+      '根据下面这段界面状态与动作记录，判断用户的目标是否已经完成。目标：{GOAL}。只有明确完成才算完成；还在加载、还没点、刚填了但没提交都不算。'
   },
   state: {
     type: 'choice',
-    instructions: 'screen-1 这个界面现在处于什么状态？',
+    instructions: '根据下面这段界面状态与动作记录，界面现在处于什么状态？',
     criteria: {
       loading: '还在加载、转圈、页面没出来',
       waiting: '等着用户输入或点击',
@@ -115,17 +103,18 @@ export interface RoundJudgement {
   error?: string
 }
 
-/** 一轮动作做完后：目标完成了吗 / 界面什么状态 */
-export async function judgeRound(goal: string, imageDataUrl: string): Promise<RoundJudgement> {
+/** 一轮动作做完后：目标完成了吗 / 界面什么状态（文本输入，官方不支持图片） */
+export async function judgeRound(goal: string, context: string): Promise<RoundJudgement> {
   const qs = JSON.parse(JSON.stringify(QUESTIONS).replace('{GOAL}', goal.slice(0, 300)))
-  const res = await jevDecide('自动执行中的桌面截图。', qs, imageDataUrl)
+  const contextText = `目标：${goal.slice(0, 400)}\n\n界面状态与动作记录：\n${context.slice(0, 6000)}`
+  const res = await jevDecide(contextText, qs)
   if (!res.ok || !res.answers) {
     return { ok: false, completed: 0, state: 'unknown', confidence: 0, error: res.error }
   }
   const completed = res.answers['completed']?.noul ?? 0
-  const state = res.answers['state']?.choice ?? 'unknown'
+  const phase = res.answers['state']?.choice ?? 'unknown'
   const confidence = res.answers['state']?.confidence ?? 0
-  return { ok: true, completed, state, confidence }
+  return { ok: true, completed, state: phase, confidence }
 }
 
 export function isJevReady(): boolean {

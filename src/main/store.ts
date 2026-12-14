@@ -24,6 +24,7 @@ const DEFAULTS: Settings = {
   roundDelay: 1500,
   jevEnabled: false,
   jevModel: 'jev-latest',
+  jevBaseUrl: 'https://api.typesafe.ai',
   position: null
 }
 

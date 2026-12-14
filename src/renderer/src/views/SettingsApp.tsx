@@ -544,13 +544,13 @@ export function SettingsApp() {
           <div className="row">
             <div className="row-main">
               <div className="row-label">
-                用 Jev 判断「做完了吗」
+                用 Jev 判断「做完了吗」（TypeSafe 官方）
                 <span className={`pill ${settings.jevEnabled ? 'pill--ok' : 'pill--warn'}`}>
                   {settings.jevEnabled ? '已开' : '关'}
                 </span>
               </div>
               <div className="row-desc">
-                Jev 是只下判断、不写字的模型：每轮执行后看一张图，判断目标完成没有、页面是否还在加载。比让大模型猜更稳也更便宜。
+                Jev 是 TypeSafe 的 System One 决策模型：只对文本下判断、不生成文字。知了每轮把「界面元素 + 已做动作」喂给它，判断目标完成没有、页面是否还在加载。官方文档明确不支持图片输入。
               </div>
             </div>
             <Toggle value={settings.jevEnabled} onChange={(v) => void patch({ jevEnabled: v })} />
@@ -559,7 +559,7 @@ export function SettingsApp() {
             <input
               className="input"
               type="password"
-              placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（jevmodel.org 注册即送 10 万 token）'}
+              placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（typesafe.ai 控制台创建）'}
               value={jevKey}
               onChange={(e) => setJevKeyInput(e.target.value)}
               onKeyDown={(e) => {
@@ -572,6 +572,17 @@ export function SettingsApp() {
             <button className="btn btn--ghost" disabled={jevTesting} onClick={() => void testJev()}>
               {jevTesting ? '测试中…' : '测试'}
             </button>
+          </div>
+          <div className="key-row">
+            <input
+              className="input"
+              value={settings.jevBaseUrl}
+              onChange={(e) => void patch({ jevBaseUrl: e.target.value })}
+              placeholder="https://api.typesafe.ai"
+            />
+            <span className="row-desc" style={{ whiteSpace: 'nowrap' }}>
+              官方端点
+            </span>
           </div>
         </section>
 

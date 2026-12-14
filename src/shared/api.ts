@@ -77,7 +77,7 @@ export interface ZhiliaoApi {
   jevReady(): Promise<boolean>
   jevJudge(
     goal: string,
-    imageDataUrl: string
+    contextText: string
   ): Promise<{ ok: boolean; completed: number; state: string; confidence: number; error?: string }>
   jevTest(): Promise<{ ok: boolean; tokens?: number; error?: string }>
   setJevKey(key: string): Promise<{ ok: boolean; hasKey: boolean }>
