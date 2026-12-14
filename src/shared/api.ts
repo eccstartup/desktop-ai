@@ -73,6 +73,8 @@ export interface ZhiliaoApi {
   petDragEnd(): void
   diagnoseScreen(): Promise<{ status: string; ok: boolean; size: string; method: string }>
   agentCapture(): Promise<AgentCapture | null>
+  agentAutomation(): Promise<{ ok: boolean; error?: string }>
+  lookAtScreen(): Promise<{ ok: boolean }>
   agentRun(steps: AgentStep[], map: ScreenMap): Promise<{ ok: boolean; done: number; error?: string }>
   overlay: {
     ready(): Promise<OverlaySource | null>

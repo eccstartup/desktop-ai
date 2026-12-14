@@ -140,6 +140,20 @@ async function runStep(step: AgentStep, map: ScreenMap): Promise<void> {
   }
 }
 
+/** 自检：能不能通过 System Events 控制别的应用（自动化权限） */
+export async function diagAutomation(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await osa('tell application "System Events" to get name of first process whose frontmost is true')
+    return { ok: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      error: /not authorized|25211|1743|-1002/i.test(msg) ? '系统里没允许「自动化」' : msg.slice(0, 120)
+    }
+  }
+}
+
 export interface AgentRunResult {
   ok: boolean
   done: number

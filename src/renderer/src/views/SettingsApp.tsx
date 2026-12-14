@@ -45,6 +45,7 @@ export function SettingsApp() {
   const [testing, setTesting] = useState(false)
   const [diag, setDiag] = useState<{ trusted: boolean; via: string; length: number } | null>(null)
   const [screenDiag, setScreenDiag] = useState<{ status: string; ok: boolean; size: string; method: string } | null>(null)
+  const [autoDiag, setAutoDiag] = useState<{ ok: boolean; error?: string } | null>(null)
 
   const refresh = useCallback(() => {
     void Promise.all([
@@ -135,6 +136,12 @@ export function SettingsApp() {
         ? `屏幕录制已可用：${r.method} 抓到 ${r.size} 的画面`
         : `没抓到画面（${r.method}）· 系统状态 ${r.status}。去 隐私与安全性 → 屏幕录制，删掉「知了」再重新添加一次`
     )
+  }, [])
+
+  const runAutomationTest = useCallback(async () => {
+    const r = await window.zhiliao.agentAutomation()
+    setAutoDiag(r)
+    setNote(r.ok ? '自动化已可用，可以执行操作计划了' : `自动化还不可用：${r.error ?? '未知原因'}`)
   }, [])
 
   const preview = useCallback(() => {
@@ -432,6 +439,22 @@ export function SettingsApp() {
               <div className="row-desc">先在任何应用里选中一段字，再点这里，看走的是哪条通道</div>
             </div>
             <button className="btn btn--ghost btn--sm" onClick={() => void runDiag()}>
+              测一下
+            </button>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">
+                自动化（控制其他应用）
+                {autoDiag && (
+                  <span className={`pill ${autoDiag.ok ? 'pill--ok' : 'pill--warn'}`}>
+                    {autoDiag.ok ? '已可用' : '未授权'}
+                  </span>
+                )}
+              </div>
+              <div className="row-desc">执行「操作计划」时要用；第一次执行会弹「知了 想要控制 System Events」</div>
+            </div>
+            <button className="btn btn--ghost btn--sm" onClick={() => void runAutomationTest()}>
               测一下
             </button>
           </div>

@@ -24,7 +24,9 @@ mac:
     LSUIElement: true
     NSMicrophoneUsageDescription: 知了需要使用麦克风，把你的语音问题转成文字。
     NSSpeechRecognitionUsageDescription: 知了需要使用语音识别，把你的话转成文字。
-    NSScreenCaptureUsageDescription: 知了需要读取屏幕画面，让你框选区域来提问。
+    NSScreenCaptureUsageDescription: 知了需要读取屏幕画面，让你框选区域来提问，或者看你在做什么。
+    NSAppleEventsUsageDescription: 知了需要控制其他应用（帮你点按钮、填表单、改文字），这需要「自动化」权限。
+    NSAccessibilityUsageDescription: 知了需要读取当前界面的文字和控件，才能回答「这里该填什么」。
     NSAudioCaptureUsageDescription: 知了需要采集麦克风音频来做语音提问。
 dmg:
   title: 知了

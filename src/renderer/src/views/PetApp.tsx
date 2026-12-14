@@ -68,7 +68,7 @@ export function PetApp() {
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
     >
-      <div className="pet-drag" />
+      <div className="pet-drag" onClick={act(() => void window.zhiliao.lookAtScreen())} />
       <Mascot className="pet-art" />
 
       <button
@@ -90,7 +90,7 @@ export function PetApp() {
         title=""
       />
 
-      <div className="pet-tip tip--drag">按住拖动</div>
+      <div className="pet-tip tip--drag">看屏幕</div>
       <div className="pet-tip tip--head">展开窗口</div>
       <div className="pet-tip tip--l">截图提问</div>
       <div className="pet-tip tip--r">打电话</div>

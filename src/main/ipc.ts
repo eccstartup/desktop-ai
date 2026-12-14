@@ -24,7 +24,7 @@ import { listVoices, speak, stopSpeaking } from './tts'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { diagnoseSelection } from './selection'
-import { captureForAgent, runAgentSteps } from './agent'
+import { captureForAgent, diagAutomation, runAgentSteps } from './agent'
 import {
   applyOrbSize,
   applyTopLevel,
@@ -35,7 +35,7 @@ import {
   openSettings,
   showChat
 } from './windows'
-import { askFromScreen, toggleChatPanel, toggleVoice } from './actions'
+import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, refreshTray } from './tray'
 import { getPet } from './windows'
 import { clamp } from './util'
@@ -246,6 +246,11 @@ export function registerIpc(): void {
   ipcMain.handle('diag:selection', () => diagnoseSelection())
   ipcMain.handle('diag:screen', () => diagScreen())
   ipcMain.handle('agent:capture', () => captureForAgent())
+  ipcMain.handle('agent:automation', () => diagAutomation())
+  ipcMain.handle('ui:look', () => {
+    triggerLookAtScreen()
+    return { ok: true }
+  })
   ipcMain.handle('agent:run', (_e, steps: AgentStep[], map: ScreenMap) => runAgentSteps(steps, map))
   ipcMain.handle('perms:requestMic', () => requestMicrophone())
   ipcMain.handle('perms:requestAccessibility', () => {
