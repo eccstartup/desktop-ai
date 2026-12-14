@@ -165,6 +165,7 @@ export type AgentStep =
   | { action: 'wait'; ms: number; note?: string }
   | { action: 'open'; target: string; note?: string }
   | { action: 'activate'; app: string; note?: string }
+  | { action: 'shell'; command: string; cwd?: string; note?: string }
 
 export interface ScreenMap {
   pixelWidth: number
@@ -191,4 +192,5 @@ export interface AgentStepResult {
   ok: boolean
   note: string
   verified?: boolean
+  output?: string
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
 import { Mascot } from '../components/Mascot'
@@ -70,7 +70,8 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
           a === 'scroll' ||
           a === 'wait' ||
           a === 'open' ||
-          a === 'activate'
+          a === 'activate' ||
+          a === 'shell'
         )
       })
       .slice(0, 20)
@@ -112,6 +113,8 @@ function describeStep(step: AgentStep, nodes?: Record<number, string>): string {
       return step.note || `打开 ${step.target}`
     case 'activate':
       return step.note || `切到 ${step.app}`
+    case 'shell':
+      return step.note || `运行命令：${step.command.slice(0, 60)}`
     default:
       return '未知动作'
   }
@@ -697,6 +700,12 @@ export function ChatApp() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const ACTION_HINT = useMemo(
+    () =>
+      /(帮我|替我|你来|执行|操作|填上|填写|改成|点击|点一下|双击|打开|切到|切换|运行|提交|跑一下|命令|粘贴|输入)/,
+    []
+  )
+
   const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
@@ -705,6 +714,13 @@ export function ChatApp() {
       return
     }
     if (!text) return
+
+    // 说的是「动手」的话：自动抓一次屏幕，带着界面上下文去答/去执行
+    if (ACTION_HINT.test(text)) {
+      setInput('')
+      await askScreen(text, text)
+      return
+    }
 
     const id = crypto.randomUUID()
     const question = text || '这块区域里有什么我需要弄明白的？'
@@ -793,7 +809,14 @@ export function ChatApp() {
   /** 抓屏 + 生成快照，把截图、坐标映射、无障碍元素列表一起挂到这次提问上 */
   const askScreen = useCallback(
     async (displayText: string, goal: string) => {
-      const shot = await window.zhiliao.agentCapture()
+      if (capturing) return
+      setCapturing(true)
+      let shot = null
+      try {
+        shot = await window.zhiliao.agentCapture()
+      } finally {
+        setCapturing(false)
+      }
       if (!shot) {
         await window.zhiliao.ensureChat()
         showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
@@ -1103,6 +1126,7 @@ export function ChatApp() {
                   {r.ok ? (r.verified ? '✓ 已校验' : '✓ 已执行') : '✗ 失败'}
                 </span>
               )}
+              {r?.output && <pre className="plan-output">{r.output}</pre>}
             </li>
           )
         })}

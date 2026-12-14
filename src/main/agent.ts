@@ -242,6 +242,8 @@ function stepLabel(step: AgentStep): string {
       return `打开 ${step.target}`
     case 'activate':
       return `切到 ${step.app}`
+    case 'shell':
+      return `运行命令：${step.command.slice(0, 60)}`
     default:
       return '未知动作'
   }
@@ -252,7 +254,7 @@ async function execStep(
   step: AgentStep,
   ctx: SnapshotCtx | undefined,
   map: ScreenMap
-): Promise<{ ok: boolean; error?: string; verified?: boolean }> {
+): Promise<{ ok: boolean; error?: string; verified?: boolean; output?: string }> {
   if (step.action === 'press' || step.action === 'focus' || step.action === 'set_value') {
     if (!ctx?.pid) return { ok: false, error: '这次没有无障碍快照，无法按控件操作' }
     const path = ctx.paths.get(step.id)
@@ -302,6 +304,18 @@ async function execStep(
   if (step.action === 'wait') {
     await new Promise((r) => setTimeout(r, Math.min(10000, Math.max(100, step.ms))))
     return { ok: true, verified: true }
+  }
+
+  if (step.action === 'shell') {
+    const res = await execFileAsync('/bin/zsh', ['-lc', step.command], {
+      cwd: step.cwd || process.env.HOME,
+      timeout: 120000,
+      maxBuffer: 4 * 1024 * 1024
+    }).catch((err: { stdout?: string; stderr?: string; message?: string }) => {
+      throw new Error((err.stderr || err.stdout || err.message || '命令执行失败').trim().slice(0, 800))
+    })
+    const out = `${res.stdout ?? ''}${res.stderr ?? ''}`.trim()
+    return { ok: true, verified: true, output: out.slice(0, 2000) }
   }
 
   if (step.action === 'open') {
@@ -367,8 +381,9 @@ export async function runAgentSteps(
       results.push({
         index: i,
         ok: r.ok,
-        note: r.ok ? stepLabel(step) : stepLabel(step),
-        verified: r.verified
+        note: stepLabel(step),
+        verified: r.verified,
+        output: r.output
       })
       if (!r.ok) {
         return { ok: false, done: i, error: r.error ?? '执行失败', results }
