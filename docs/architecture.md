@@ -1,0 +1,148 @@
+# 架构说明
+
+写给要改代码的人。记录「为什么是这么做的」，避免以后把踩过的坑再踩一遍。
+
+---
+
+## 一、进程与窗口
+
+```
+Electron 主进程
+├─ pet 窗        132×132 透明、无边框、置顶、跨桌面
+├─ chat 窗       380–460 宽，气泡/面板两种尺寸，同一个 renderer
+├─ settings 窗   普通窗口，hiddenInset 标题栏
+└─ overlay 窗    框选时临时创建，全屏覆盖光标所在显示器
+```
+
+三个常驻窗口共用一份 preload 和 renderer 代码，靠 URL hash 区分：`#/pet`、`#/chat`、`#/settings`、`#/overlay`。
+
+**为什么宠物和对话拆成两个窗口**：早期是一个窗口从 96px 动画拉成 690px，透明窗口缩放非常卡；拆开后宠物窗永远不缩放，对话窗直接出现。拖动也不再依赖 `-webkit-app-region`（透明窗口上不可靠），改成自己算屏幕坐标移动窗口。
+
+---
+
+## 二、取词（读选中文字）
+
+三级降级，前两级都只需要「辅助功能」：
+
+```
+1. JXA + AXUIElement 直接读 AXSelectedText      ← 不动剪贴板，最快
+2. JXA + CGEvent 合成 ⌘C，读剪贴板后还原        ← 兼容老应用
+3. System Events keystroke ⌘C                   ← 需要「自动化」权限，最后兜底
+4. 什么都没有：用剪贴板里已有的内容
+```
+
+设置里的「选词自检」会告诉你实际走了哪条。
+
+---
+
+## 三、截图
+
+```
+抓图：desktopCapturer → 失败则 /usr/sbin/screencapture -x -D <n>
+     （不再用 getMediaAccessStatus 当开关——那个状态在 macOS 上经常是错的）
+裁剪：在 overlay 的 canvas 里按像素裁，可缩放、可画红点
+```
+
+抓图前会**隐藏宠物窗和对话窗**，抓完再显示；否则截图里有它自己，模型会看串。
+
+坐标一律用**相对值**（0~1）在模型与执行层之间传递。原因：图片传给模型时会被缩放到 ~1300px，按原始像素换算必然偏移。
+
+---
+
+## 四、模型调用
+
+- 主模型 `deepseek-flash`：OpenAI 兼容 `/chat/completions`，SSE 流式，`thinking: disabled`（要快）
+- 提示词按「口径」和「意图」分层：
+  - 口径：秒懂 / 展开 / 往外挖（生成结构）
+  - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）
+- 截图请求会把无障碍树文本一起作为 user 消息发过去，模型优先用 `id` 定位控件
+
+---
+
+## 五、自动化执行
+
+```
+快照 = 截图 + 无障碍树（AXUIElement，JXA 桥，节点 ≤ 240，深度 ≤ 6）
+       每个节点带「从窗口根开始的子节点索引路径」
+       快照存进 Map<token, {pid, targetPid, paths}>
+       ↓
+模型输出 actions（press/set_value/focus 用 id；click 用 rx/ry）
+       ↓
+执行：藏起自己的窗口 → 切目标应用到前台并校验 → 逐步执行
+       ↓
+每步之后等「无障碍树指纹」稳定（连续 0.8s 不变），再下一步
+```
+
+**为什么用路径而不是直接持有 AXUIElement**：`osascript` 每次都是新进程，元素引用跨不过去。路径在界面没变时稳定；界面变了就返回「元素找不到」，不乱点。
+
+**输入合成**：
+
+| 操作 | 实现 | 需要的权限 |
+| --- | --- | --- |
+| 鼠标点击/双击/右键 | CGEvent 合成（移动 + 按下 + 抬起） | 辅助功能 |
+| 键盘快捷键 | CGEvent 键盘事件 + flags | 辅助功能 |
+| 输入文字 | 剪贴板 + ⌘V + 还原剪贴板 | 辅助功能 |
+| 滚动 | CGEvent 滚轮（像素单位） | 辅助功能 |
+| 打开网址 / 切换应用 | `open location` / `tell app to activate` | 可能需要自动化 |
+
+早期用 `System Events click at`，但它不是鼠标事件而是「对坐标上的 AX 元素按一下」，网页/Canvas 上直接无效，且需要自动化权限。已弃用。
+
+**危险动作拦截**：`sudo`、`rm -rf /`、`mkfs`、`dd if=`、`git push --force`、fork bomb 等在自动模式直接拒绝。
+
+---
+
+## 六、语音
+
+```
+录音：getUserMedia → ScriptProcessor 采样 → 16k 单声道 WAV（前端拼头）
+识别：POST /v1/tools/asr（multipart，返回全文）
+朗读：/usr/bin/say（系统语音）或 DeepSeek TTS（wav → 临时文件 → afplay）
+打断：朗读时麦克风保持「监听模式」，能量持续超阈值 → 掐掉朗读
+     → 用 ASR 确认「确实在说话」→ 成立才转回收音，否则继续朗读
+```
+
+录音模块有 `listen` 和 `monitor` 两种模式：前者静音 1.3 秒自动停并发送；后者只负责检测开口。
+
+---
+
+## 七、存储
+
+| 文件 | 内容 |
+| --- | --- |
+| `settings.json` | 全部设置 |
+| `secret.bin` | DeepSeek Key，AES-256-GCM，key 在 `device.key`（0600） |
+| `jev.bin` | Jev Key，同上 |
+| `sessions.json` | 对话历史，最多 50 段 / 每段 200 条 |
+| `stats.json` | 每日 token 与花费 |
+| `screen-diag.log` | 抓屏失败时追加一行，排查用 |
+
+不用系统钥匙串：ad-hoc / 自签名应用每次重打包都会触发「想要访问钥匙串」的系统弹窗，很烦。
+
+---
+
+## 八、签名
+
+`scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。
+
+自签名的好处：**身份跨构建不变**，macOS 的权限授权不会因为重新打包而失效。`.signing/` 已在 gitignore 里，绝不能提交。
+
+---
+
+## 九、Jev 判断层（可选）
+
+TypeSafe 的 System One 决策模型，只输出带概率的判断：
+
+- `noul`：目标完成了吗（≥0.85 判定完成，直接停）
+- `choice`：加载中 / 待输入 / 已完成 / 出错（加载中就等，不重复点）
+
+端点默认 `https://api.typesafe.ai/v1/systemone`，设置里可改。**官方只接收文本**，所以喂给它的是「无障碍树文本 + 已执行动作」，不是截图。
+
+---
+
+## 十、已知技术债
+
+1. 多显示器只处理光标所在那块
+2. 历史不存截图原图，恢复后看不到图
+3. 执行后没有撤销，只有「执行前确认 + 执行后复核」
+4. 气泡尺寸固定，长答案要滚动
+5. overlay 与 settings 的 UI 复用同一套 CSS，改动时注意别互相影响
