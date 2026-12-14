@@ -347,6 +347,38 @@ export function SettingsApp() {
           <h2>外观与行为</h2>
           <div className="row">
             <div className="row-main">
+              <div className="row-label">自动执行：每步间隔</div>
+              <div className="row-desc">点一下、输完字之后等多久再做下一步。太快会重复做同一件事</div>
+            </div>
+            <select
+              className="select"
+              value={settings.stepDelay}
+              onChange={(e) => void patch({ stepDelay: Number(e.target.value) })}
+            >
+              <option value={500}>0.5 秒（快，容易重复）</option>
+              <option value={900}>0.9 秒（默认）</option>
+              <option value={1500}>1.5 秒（稳）</option>
+              <option value={2500}>2.5 秒（很稳）</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">自动执行：每轮间隔</div>
+              <div className="row-desc">一轮动作做完、重新截图之前的等待</div>
+            </div>
+            <select
+              className="select"
+              value={settings.roundDelay}
+              onChange={(e) => void patch({ roundDelay: Number(e.target.value) })}
+            >
+              <option value={1000}>1 秒</option>
+              <option value={1500}>1.5 秒（默认）</option>
+              <option value={2500}>2.5 秒</option>
+              <option value={4000}>4 秒（加载慢的网页）</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
               <div className="row-label">置顶强度</div>
               <div className="row-desc">「强置顶」能浮在全屏应用之上</div>
             </div>

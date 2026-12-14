@@ -62,6 +62,10 @@ export interface Settings {
   openAtLogin: boolean
   showTray: boolean
   orbSize: number
+  /** 自动执行时每步之间的等待（毫秒） */
+  stepDelay: number
+  /** 自动执行时每轮之间（重新抓屏前）的等待（毫秒） */
+  roundDelay: number
   /** 折叠时小球位置 */
   position: { x: number; y: number } | null
 }

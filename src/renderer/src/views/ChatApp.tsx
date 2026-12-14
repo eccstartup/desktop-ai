@@ -726,6 +726,8 @@ export function ChatApp() {
       setAutoRunning(true)
       let stepCount = 0
       const log: string[] = []
+      let lastSignature = ''
+      let repeatTimes = 0
       try {
         for (let round = 0; round < 10; round++) {
           if (autoStopRef.current) break
@@ -795,16 +797,33 @@ export function ChatApp() {
           const remaining = 50 - stepCount
           if (remaining <= 0) break
           const toRun = parsed.steps.slice(0, remaining)
+
+          // 原地打转保护：和上一轮动作一模一样就直接停
+          const signature = JSON.stringify(toRun)
+          if (signature === lastSignature) {
+            repeatTimes += 1
+            if (repeatTimes >= 2) {
+              log.push(`${round + 1}. 检测到重复执行同一组动作，已停止（界面可能没反应过来）`)
+              break
+            }
+          } else {
+            repeatTimes = 0
+            lastSignature = signature
+          }
+
           const runRes = await window.zhiliao.agentRun(shot.token, toRun, map)
           stepCount += runRes.done
           setTurns((list) => list.map((m) => (m.id === id ? { ...m, results: runRes.results } : m)))
+          const doneList = toRun
+            .slice(0, Math.max(1, runRes.done))
+            .map((st) => describeStep(st, nodeTitles))
+            .join('；')
           log.push(
-            `${round + 1}. 执行 ${toRun.length} 步，${
-              runRes.ok ? '成功' : `停在第 ${runRes.done + 1} 步：${runRes.error ?? ''}`
-            }`
+            `${round + 1}. 已做：${doneList}${runRes.ok ? '' : `（止于：${runRes.error ?? ''}）`}`
           )
           if (!runRes.ok || stepCount >= 50) break
-          await new Promise((r) => setTimeout(r, 400))
+          // 等界面稳定再抓下一张
+          await new Promise((r) => setTimeout(r, settingsRef.current?.roundDelay ?? 1500))
         }
       } finally {
         setAutoRunning(false)

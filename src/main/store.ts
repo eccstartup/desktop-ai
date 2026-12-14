@@ -20,6 +20,8 @@ const DEFAULTS: Settings = {
   openAtLogin: false,
   showTray: true,
   orbSize: 132,
+  stepDelay: 900,
+  roundDelay: 1500,
   position: null
 }
 

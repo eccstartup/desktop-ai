@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { promisify } from 'node:util'
 import { grabDisplay } from './screenshot'
 import { getChat, getPet, isChatVisible } from './windows'
+import { getSettings } from './store'
 import { axAct, snapshotAx } from './ax'
 import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import type {
@@ -392,7 +393,8 @@ export async function runAgentSteps(
       if (!r.ok) {
         return { ok: false, done: i, error: r.error ?? '执行失败', results }
       }
-      await new Promise((r2) => setTimeout(r2, 380))
+      // 给界面留出反应时间：网页跳转、输入法上屏、下拉展开都需要
+      await new Promise((r2) => setTimeout(r2, getSettings().stepDelay))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       results.push({ index: i, ok: false, note: stepLabel(step) })
