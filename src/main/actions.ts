@@ -133,6 +133,13 @@ export async function askFromScreen(): Promise<void> {
   }
 }
 
+/** ⌥A：看当前屏幕，给建议或操作计划 */
+export function triggerLookAtScreen(): void {
+  if (!requireKey()) return
+  showChat('bubble')
+  emitChat({ type: 'screen:look' })
+}
+
 /** 右耳 / ⌥V：语音通话 */
 export function toggleVoice(): void {
   if (!requireKey()) return

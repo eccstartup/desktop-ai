@@ -1,6 +1,6 @@
 import { app, Menu, Tray, nativeImage } from 'electron'
 import { getStats } from './store'
-import { askFromScreen, askFromSelection, toggleVoice } from './actions'
+import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { openSettings, showChat, togglePanel } from './windows'
 
 let tray: Tray | null = null
@@ -41,6 +41,7 @@ function buildMenu(): Menu {
     { type: 'separator' },
     { label: '划词提问', accelerator: 'Alt+Space', click: () => void askFromSelection() },
     { label: '框选提问', accelerator: 'Alt+Shift+Space', click: () => void askFromScreen() },
+    { label: '看屏幕（给建议/操作）', accelerator: 'Alt+A', click: () => triggerLookAtScreen() },
     { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },

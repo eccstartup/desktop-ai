@@ -5,6 +5,7 @@ export type AppEvent =
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
   | { type: 'ui:hidden' }
   | { type: 'call:toggle' }
+  | { type: 'screen:look' }
   | { type: 'call:state'; active: boolean; phase: string }
   | { type: 'ask'; payload: { text: string; mode: Settings['mode']; appName?: string; source: 'selection'; via: string } }
   | { type: 'shot'; payload: ShotResult }

@@ -535,6 +535,9 @@ export function ChatApp() {
         case 'shot':
           attachShotRef.current(evt.payload)
           break
+        case 'screen:look':
+          void lookAtScreenRef.current()
+          break
         case 'call:toggle':
           if (callRef.current) endCallRef.current()
           else void startCallRef.current()
@@ -718,6 +721,9 @@ export function ChatApp() {
     })
   }, [answerMode, showToast, startChat])
 
+  const lookAtScreenRef = useRef(lookAtScreen)
+  lookAtScreenRef.current = lookAtScreen
+
   const runPlan = useCallback(
     async (msg: Msg) => {
       if (!msg.plan || !msg.map) {
@@ -882,6 +888,9 @@ export function ChatApp() {
         </div>
         <div className="bubble-status">{statusText}</div>
         <div className="bubble-tools">
+          <button className="icon-btn" title="看我的屏幕（⌥A）" onClick={() => void lookAtScreen()}>
+            <EyeIcon />
+          </button>
           <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
             <NewChatIcon />
           </button>

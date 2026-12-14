@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { askFromScreen, askFromSelection, toggleVoice } from './actions'
+import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { registerIpc } from './ipc'
 import { registerShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
@@ -30,7 +30,8 @@ if (!locked) {
       ask: () => void askFromSelection(),
       vision: () => void askFromScreen(),
       voice: () => toggleVoice(),
-      panel: () => togglePanel()
+      panel: () => togglePanel(),
+      screen: () => triggerLookAtScreen()
     })
     const failed = Object.entries(registered).filter(([, ok]) => !ok)
     if (failed.length) console.warn('[知了] 这些快捷键被别的应用占用了：', failed.map(([k]) => k).join(', '))
