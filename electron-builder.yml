@@ -1,0 +1,38 @@
+appId: com.eccstartup.zhiliao
+productName: 知了
+copyright: Copyright © 2026 eccstartup
+electronDownload:
+  cache: .cache/electron
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**/*
+  - package.json
+asar: true
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  icon: build/icon.icns
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    LSUIElement: true
+    NSMicrophoneUsageDescription: 知了需要使用麦克风，把你的语音问题转成文字。
+    NSSpeechRecognitionUsageDescription: 知了需要使用语音识别，把你的话转成文字。
+    NSScreenCaptureUsageDescription: 知了需要读取屏幕画面，让你框选区域来提问。
+    NSAudioCaptureUsageDescription: 知了需要采集麦克风音频来做语音提问。
+dmg:
+  title: 知了
+  contents:
+    - x: 140
+      y: 200
+      type: file
+    - x: 380
+      y: 200
+      type: link
+      path: /Applications

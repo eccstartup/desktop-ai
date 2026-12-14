@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState } from 'react'
+import type { AppEvent } from '../../../shared/api'
+import { Mascot } from '../components/Mascot'
+
+/**
+ * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
+ * 拖拽是自己实现的（不走 -webkit-app-region），因为透明窗口上系统拖拽区不可靠；
+ * 这样按在头上也能拖，只是没移动时才算「点击」。
+ */
+export function PetApp() {
+  const [call, setCall] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const drag = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
+  const suppress = useRef(false)
+
+  useEffect(() => {
+    return window.zhiliao.onEvent((evt: AppEvent) => {
+      if (evt.type === 'call:state') setCall(evt.active)
+    })
+  }, [])
+
+  const onPointerDown = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    drag.current = { startX: e.screenX, startY: e.screenY, moved: false }
+  }
+
+  const onPointerMove = (e: React.PointerEvent): void => {
+    const d = drag.current
+    if (!d) return
+    const dx = e.screenX - d.startX
+    const dy = e.screenY - d.startY
+    if (!d.moved) {
+      if (Math.hypot(dx, dy) < 3) return
+      d.moved = true
+      suppress.current = true
+      setDragging(true)
+      try {
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+      } catch {
+        /* ignore */
+      }
+      window.zhiliao.petDragStart(d.startX, d.startY)
+    }
+    window.zhiliao.petDragMove(e.screenX, e.screenY)
+  }
+
+  const finishDrag = (): void => {
+    const d = drag.current
+    drag.current = null
+    if (!d?.moved) return
+    window.zhiliao.petDragEnd()
+    setDragging(false)
+    window.setTimeout(() => {
+      suppress.current = false
+    }, 80)
+  }
+
+  const act = (fn: () => void) => () => {
+    if (suppress.current) return
+    fn()
+  }
+
+  return (
+    <div
+      className={`pet ${call ? 'pet--call' : ''} ${dragging ? 'pet--dragging' : ''}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+    >
+      <div className="pet-drag" />
+      <Mascot className="pet-art" />
+
+      <button
+        className="hotspot hit-head"
+        onClick={act(() => void window.zhiliao.togglePanel())}
+        aria-label="展开窗口"
+        title=""
+      />
+      <button
+        className="hotspot hit-ear-l"
+        onClick={act(() => void window.zhiliao.capture())}
+        aria-label="截图提问"
+        title=""
+      />
+      <button
+        className="hotspot hit-ear-r"
+        onClick={act(() => void window.zhiliao.voiceToggle())}
+        aria-label="语音通话"
+        title=""
+      />
+
+      <div className="pet-tip tip--drag">按住拖动</div>
+      <div className="pet-tip tip--head">展开窗口</div>
+      <div className="pet-tip tip--l">截图提问</div>
+      <div className="pet-tip tip--r">打电话</div>
+
+      <div className="pet-live" data-on={call} />
+    </div>
+  )
+}

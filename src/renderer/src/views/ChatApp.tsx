@@ -1,0 +1,1303 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AppEvent } from '../../../shared/api'
+import type { AgentStep, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
+import { Mascot } from '../components/Mascot'
+import { Markdown } from '../components/Markdown'
+import {
+  CloseIcon,
+  ExpandIcon,
+  CopyIcon,
+  FrameIcon,
+  GearIcon,
+  EyeIcon,
+  HistoryIcon,
+  MicIcon,
+  NewChatIcon,
+  TrashIcon,
+  RefreshIcon,
+  SendIcon,
+  SpeakerIcon,
+  StopIcon
+} from '../components/Icons'
+import { useRecorder } from '../hooks/useRecorder'
+
+const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
+  { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
+  { key: 'explain', label: '展开', hint: '按结构讲一遍' },
+  { key: 'expand', label: '往外挖', hint: '把周边的概念一起串起来' }
+]
+
+type CallPhase = 'off' | 'listening' | 'thinking' | 'speaking'
+
+/** 按标点把回答切成一句一句，方便边念边听、误判时只损失一句 */
+function splitSentences(text: string): string[] {
+  const clean = text.replace(/```[\s\S]*?```/g, '（这里有一段代码，跳过）')
+  const parts = clean
+    .split(/(?<=[。！？!?；;\n])/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  const out: string[] = []
+  for (const part of parts) {
+    if (part.length > 120) {
+      for (let i = 0; i < part.length; i += 80) out.push(part.slice(i, i + 80))
+    } else {
+      out.push(part)
+    }
+  }
+  return out.length ? out : [clean]
+}
+
+function extractActions(text: string): { text: string; steps: AgentStep[] } | null {
+  const m = text.match(/```actions\s*([\s\S]*?)```/)
+  if (!m) return null
+  try {
+    const arr = JSON.parse(m[1].trim()) as unknown[]
+    if (!Array.isArray(arr)) return null
+    const steps = arr
+      .filter((s): s is AgentStep => {
+        if (!s || typeof s !== 'object') return false
+        const a = (s as { action?: string }).action
+        return a === 'click' || a === 'type' || a === 'key'
+      })
+      .slice(0, 20)
+    if (!steps.length) return null
+    const cleaned = (text.slice(0, m.index) + text.slice(m.index! + m[0].length)).trim()
+    return { text: cleaned, steps }
+  } catch {
+    return null
+  }
+}
+
+function describeStep(step: AgentStep): string {
+  if (step.action === 'click') {
+    return step.note ? `点击：${step.note}` : `点击坐标 (${Math.round(step.x)}, ${Math.round(step.y)})`
+  }
+  if (step.action === 'type') {
+    return step.note ? `输入：${step.note}` : `输入「${step.text.slice(0, 28)}」`
+  }
+  return step.note ? `按键：${step.note}` : `按键 ${step.key}`
+}
+
+function formatWhen(ts: number): string {
+  const d = new Date(ts)
+  const now = new Date()
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (d.toDateString() === now.toDateString()) return `今天 ${hm}`
+  const yest = new Date(now.getTime() - 86400000).toDateString()
+  if (d.toDateString() === yest) return `昨天 ${hm}`
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+/** 识别结果和刚念的句子高度重合 → 说明是喇叭漏音，不是人在说话 */
+function similarity(a: string, b: string): number {
+  const left = new Set(Array.from(a.replace(/\s/g, '')))
+  const right = new Set(Array.from(b.replace(/\s/g, '')))
+  if (!left.size || !right.size) return 0
+  let hit = 0
+  for (const ch of left) if (right.has(ch)) hit++
+  return hit / left.size
+}
+
+const PHASE_LABEL: Record<CallPhase, string> = {
+  off: '',
+  listening: '在听你说…',
+  thinking: '正在想…',
+  speaking: '正在回答你…'
+}
+
+interface Msg {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  image?: string
+  note?: string
+  fromVoice?: boolean
+  error?: string
+  pending?: boolean
+  usage?: { costUsd: number; promptTokens: number; completionTokens: number }
+  /** 模型给的操作计划（需要用户点确认） */
+  plan?: AgentStep[]
+  map?: ScreenMap
+}
+
+const INTENT_LABEL: Record<string, string> = {
+  ocr: '提取图中的文字',
+  translate: '翻译图中的文字',
+  table: '提取图中的表格'
+}
+
+interface ChatArgs {
+  id: string
+  text: string
+  mode: AnswerMode
+  source: 'selection' | 'typed' | 'image' | 'voice'
+  intent?: ShotIntent
+  imageDataUrl?: string
+  appName?: string
+  history: Array<{ role: 'user' | 'assistant'; text: string }>
+}
+
+export function ChatApp() {
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [mode, setMode] = useState<'bubble' | 'panel'>('bubble')
+  const [turns, setTurns] = useState<Msg[]>([])
+  const [answerMode, setAnswerMode] = useState<AnswerMode>('explain')
+  const [input, setInput] = useState('')
+  const [image, setImage] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ text: string; kind: string; timeout?: number } | null>(null)
+  const [speaking, setSpeaking] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID())
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [sessions, setSessions] = useState<SessionMeta[]>([])
+  const createdAtRef = useRef(Date.now())
+  const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
+  const [planRunning, setPlanRunning] = useState<string | null>(null)
+  const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
+  const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
+
+  const turnsRef = useRef<Msg[]>([])
+  turnsRef.current = turns
+  const settingsRef = useRef<Settings | null>(null)
+  settingsRef.current = settings
+  const modeRef = useRef<AnswerMode>('explain')
+  modeRef.current = answerMode
+  const streamRef = useRef<Map<string, string>>(new Map())
+  const imageRef = useRef<string | null>(null)
+  imageRef.current = image
+  const callRef = useRef(false)
+  const phaseRef = useRef<CallPhase>('off')
+  const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
+
+  const threadRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  const showToast = useCallback(
+    (text: string, kind = 'info', timeout?: number) => setToast({ text, kind, timeout }),
+    []
+  )
+
+  const setPhase = useCallback((p: CallPhase) => {
+    phaseRef.current = p
+    setCallPhase(p)
+    void window.zhiliao.callState(p !== 'off', p)
+  }, [])
+
+  useEffect(() => {
+    void window.zhiliao.getSettings().then((s) => {
+      setSettings(s)
+      setAnswerMode(s.mode)
+    })
+  }, [])
+
+  useEffect(() => {
+    const el = threadRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [turns])
+
+  // 每轮对话结束后自动存一份
+  useEffect(() => {
+    const usable = turns.filter((m) => !m.pending && (m.text.trim() || m.image))
+    if (!usable.length) return
+    const timer = window.setTimeout(() => {
+      const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
+      void window.zhiliao.sessionSave({
+        id: sessionId,
+        title,
+        createdAt: createdAtRef.current,
+        updatedAt: Date.now(),
+        turns: usable.map((m) => ({
+          id: m.id,
+          role: m.role,
+          text: m.text,
+          error: m.error,
+          fromVoice: m.fromVoice,
+          hasImage: Boolean(m.image),
+          usage: m.usage
+        }))
+      })
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [turns, sessionId])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(null), toast.timeout ?? 4600)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
+  const historyOf = (list: Msg[]): ChatArgs['history'] =>
+    list
+      .filter((m) => m.text.trim() && !m.pending)
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }))
+
+  const startChat = useCallback((args: ChatArgs) => {
+    streamRef.current.set(args.id, '')
+    setBusyId(args.id)
+    void window.zhiliao.chat({
+      id: args.id,
+      text: args.text,
+      mode: args.mode,
+      source: args.source,
+      intent: args.intent,
+      imageDataUrl: args.imageDataUrl,
+      context: args.appName ? { appName: args.appName } : undefined,
+      history: args.history
+    })
+  }, [])
+
+  const askSelection = useCallback(
+    (payload: { text: string; mode: AnswerMode; appName?: string }) => {
+      const id = crypto.randomUUID()
+      setAnswerMode(payload.mode)
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `${id}-q`,
+          role: 'user',
+          text: payload.text,
+          note: payload.appName ? `来自 ${payload.appName}` : undefined
+        },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text: payload.text,
+        mode: payload.mode,
+        source: 'selection',
+        appName: payload.appName,
+        history: historyOf(turnsRef.current)
+      })
+    },
+    [startChat]
+  )
+
+  /** 带图提问：显示一句短话，实际带上 intent 让主进程换提示词 */
+  const sendImageQuestion = useCallback(
+    (img: string, display: string, intent?: ShotIntent, fresh = false) => {
+      const id = crypto.randomUUID()
+      setTurns((prev) => [
+        ...prev,
+        { id: `${id}-q`, role: 'user', text: display, image: img },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text: display,
+        mode: answerMode,
+        source: 'image',
+        intent,
+        imageDataUrl: img,
+        history: fresh ? [] : historyOf(turnsRef.current)
+      })
+      setInput('')
+      setImage(null)
+    },
+    [answerMode, startChat]
+  )
+
+  /** 框选完成后：提取文字/翻译直接做，普通提问就挂到输入框等你写 */
+  const attachShot = useCallback(
+    (shot: ShotResult) => {
+      // 每次截图都当作一个新 session：先清空上文，避免上一轮的内容干扰识图
+      newSessionRef.current()
+
+      const intent = shot.intent
+      if (intent === 'ocr' || intent === 'translate' || intent === 'table') {
+        sendImageQuestion(shot.dataUrl, INTENT_LABEL[intent], intent, true)
+        return
+      }
+      setImage(shot.dataUrl)
+      window.setTimeout(() => inputRef.current?.focus(), 120)
+    },
+    [sendImageQuestion]
+  )
+
+  const listenAgain = useCallback(async () => {
+    if (!callRef.current) return
+    setPhase('listening')
+    const rec = recorderRef.current
+    if (!rec) return
+    try {
+      if (rec.recording) {
+        // 麦克风一直开着（朗读期间在 monitor），这里只需要切回「收音」并丢掉旧的
+        rec.reset()
+        rec.setMode('listen')
+      } else {
+        await rec.start('listen')
+      }
+    } catch {
+      /* useRecorder 自己会报错 */
+    }
+  }, [setPhase])
+
+  /** 朗读期间把麦克风开成「只听不送」，用来抓打断 */
+  const startMonitor = useCallback(async () => {
+    const rec = recorderRef.current
+    if (!rec) return
+    try {
+      if (rec.recording) {
+        rec.reset()
+        rec.setMode('monitor')
+      } else {
+        await rec.start('monitor')
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  /** 确认打断：停朗读、转回收音 */
+  const stopSpeakAndListen = useCallback(() => {
+    speakSession.current += 1
+    pendingVerify.current = null
+    void window.zhiliao.stopSpeak()
+    setPhase('listening')
+    const rec = recorderRef.current
+    if (rec?.recording) {
+      rec.reset()
+      rec.setMode('listen')
+    }
+  }, [setPhase])
+
+  /**
+   * 朗读时听到动静：先掐掉这一句，再把最近 2.4 秒送去 ASR 验证。
+   * 真的说出了字才算打断；只是噪音/漏音就接着念下一句。
+   */
+  const onSuspectSpeech = useCallback(() => {
+    if (!callRef.current || phaseRef.current !== 'speaking') return
+    const rec = recorderRef.current
+    const wav = rec?.snapshot(2.4) ?? null
+    const spoken = currentSentenceRef.current
+    void window.zhiliao.stopSpeak()
+    pendingVerify.current = (async () => {
+      if (!wav) return false
+      try {
+        const res = await window.zhiliao.submitAudio(wav)
+        const text = (res.text ?? '').trim()
+        if (text.length < 2) return false
+        return similarity(text, spoken) < 0.5
+      } catch {
+        return false
+      }
+    })()
+  }, [])
+
+  const onSuspectRef = useRef(onSuspectSpeech)
+  onSuspectRef.current = onSuspectSpeech
+
+  const newSessionRef = useRef<() => void>(() => {})
+  const speakSession = useRef(0)
+  const pendingVerify = useRef<Promise<boolean> | null>(null)
+  const currentSentenceRef = useRef('')
+
+  /** 一句一句念；被打断就让 ASR 判定，误报则继续下一句 */
+  const speakAnswer = useCallback(
+    async (text: string) => {
+      if (!callRef.current) return
+      const session = ++speakSession.current
+      const sentences = splitSentences(text)
+      setPhase('speaking')
+      void startMonitor()
+      for (const sentence of sentences) {
+        if (speakSession.current !== session || !callRef.current) return
+        currentSentenceRef.current = sentence
+        await window.zhiliao.speak(sentence)
+        if (speakSession.current !== session || !callRef.current) return
+        const verify = pendingVerify.current
+        if (!verify) continue
+        pendingVerify.current = null
+        const confirmed = await verify
+        if (speakSession.current !== session) return
+        if (confirmed) {
+          setPhase('listening')
+          const rec = recorderRef.current
+          if (rec?.recording) {
+            rec.reset()
+            rec.setMode('listen')
+          }
+          return
+        }
+        // 误报：接着念下一句
+      }
+      if (speakSession.current === session && callRef.current) void listenAgain()
+    },
+    [listenAgain, setPhase, startMonitor]
+  )
+
+  const handleAudio = useCallback(
+    async (wav: ArrayBuffer) => {
+      const inCall = callRef.current
+      if (inCall) setPhase('thinking')
+      else setTranscribing(true)
+      try {
+        const res = await window.zhiliao.submitAudio(wav)
+        if (!res.ok) {
+          showToast(res.error ?? '语音识别失败', 'error')
+          if (callRef.current) await listenAgain()
+          return
+        }
+        const text = (res.text ?? '').trim()
+        if (!text) {
+          if (callRef.current) await listenAgain()
+          else showToast('没听清，再说一次？', 'warn')
+          return
+        }
+        setCallHint(text)
+        const id = crypto.randomUUID()
+        const img = imageRef.current
+        setTurns((prev) => [
+          ...prev,
+          { id: `${id}-q`, role: 'user', text, image: img ?? undefined, fromVoice: inCall },
+          { id, role: 'assistant', text: '', pending: true }
+        ])
+        startChat({
+          id,
+          text,
+          mode: modeRef.current,
+          source: img ? 'image' : 'voice',
+          imageDataUrl: img ?? undefined,
+          history: historyOf(turnsRef.current)
+        })
+        if (img) setImage(null)
+      } finally {
+        if (!inCall) setTranscribing(false)
+      }
+    },
+    [listenAgain, setPhase, showToast, startChat]
+  )
+
+  const recorder = useRecorder({
+    onDone: (wav) => void handleAudio(wav),
+    onError: (msg) => {
+      showToast(msg, 'warn')
+      if (callRef.current) {
+        callRef.current = false
+        setPhase('off')
+      }
+    },
+    // 朗读过程中听到人声 → 立刻打断
+    onSpeechStart: () => onSuspectRef.current()
+  })
+  recorderRef.current = recorder
+
+  const startCall = useCallback(async () => {
+    if (callRef.current) return
+    const s = settingsRef.current
+    if (s && !s.asrEnabled) {
+      showToast('语音识别已经在设置里关掉了', 'warn')
+      return
+    }
+    callRef.current = true
+    setCallHint('')
+    setPhase('listening')
+    await window.zhiliao.requestMic()
+    await recorder.start('listen')
+  }, [recorder, setPhase, showToast])
+
+  const endCall = useCallback(() => {
+    if (!callRef.current) return
+    callRef.current = false
+    speakSession.current += 1
+    pendingVerify.current = null
+    recorder.cancel()
+    void window.zhiliao.stopSpeak()
+    setPhase('off')
+  }, [recorder, setPhase])
+
+  const askSelectionRef = useRef(askSelection)
+  askSelectionRef.current = askSelection
+  const attachShotRef = useRef(attachShot)
+  attachShotRef.current = attachShot
+  const startCallRef = useRef(startCall)
+  startCallRef.current = startCall
+  const endCallRef = useRef(endCall)
+  endCallRef.current = endCall
+  const showToastRef = useRef(showToast)
+  showToastRef.current = showToast
+  const listenAgainRef = useRef(listenAgain)
+  listenAgainRef.current = listenAgain
+
+  useEffect(() => {
+    const off = window.zhiliao.onEvent((evt: AppEvent) => {
+      switch (evt.type) {
+        case 'ui:mode':
+          setMode(evt.mode)
+          break
+        case 'ui:hidden':
+          if (callRef.current) endCallRef.current()
+          break
+        case 'ask':
+          askSelectionRef.current(evt.payload)
+          break
+        case 'shot':
+          attachShotRef.current(evt.payload)
+          break
+        case 'call:toggle':
+          if (callRef.current) endCallRef.current()
+          else void startCallRef.current()
+          break
+        case 'chat:delta': {
+          streamRef.current.set(evt.id, (streamRef.current.get(evt.id) ?? '') + evt.text)
+          setTurns((list) =>
+            list.map((m) => (m.id === evt.id ? { ...m, text: m.text + evt.text } : m))
+          )
+          break
+        }
+        case 'chat:done': {
+          setBusyId((cur) => (cur === evt.id ? null : cur))
+          const full = streamRef.current.get(evt.id) ?? ''
+          const target = turnsRef.current.find((m) => m.id === evt.id)
+          const parsed = evt.error ? null : extractActions(full)
+          const map = pendingMapRef.current.get(evt.id)
+          pendingMapRef.current.delete(evt.id)
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.id
+                ? {
+                    ...m,
+                    pending: false,
+                    error: evt.error,
+                    text: parsed ? parsed.text : m.text || full,
+                    plan: parsed?.steps,
+                    map,
+                    usage: evt.usage as Msg['usage']
+                  }
+                : m
+            )
+          )
+          const s = settingsRef.current
+          if (!evt.error && full) {
+            if (callRef.current) {
+              void speakAnswer(full)
+            } else if (target?.fromVoice && s?.autoRead && s?.ttsEnabled) {
+              void window.zhiliao.speak(full)
+            }
+          } else if (callRef.current) {
+            void listenAgainRef.current()
+          }
+          break
+        }
+        case 'speak:state':
+          setSpeaking(evt.speaking)
+          break
+        case 'toast':
+          showToastRef.current(evt.text, evt.kind ?? 'info', evt.timeout)
+          break
+        case 'settings:changed':
+          if (evt.settings) setSettings(evt.settings)
+          break
+        default:
+          break
+      }
+    })
+    return off
+  }, [setPhase])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        newSessionRef.current()
+        return
+      }
+      if (e.key !== 'Escape') return
+      if (callRef.current) {
+        endCallRef.current()
+        return
+      }
+      void window.zhiliao.hideChat()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const sendTyped = useCallback(() => {
+    const text = input.trim()
+    const img = image
+    if (img) {
+      sendWithImage()
+      return
+    }
+    if (!text) return
+    const id = crypto.randomUUID()
+    const question = text || '这块区域里有什么我需要弄明白的？'
+    setTurns((prev) => [
+      ...prev,
+      { id: `${id}-q`, role: 'user', text: question, image: img ?? undefined },
+      { id, role: 'assistant', text: '', pending: true }
+    ])
+    startChat({
+      id,
+      text: question,
+      mode: answerMode,
+      source: img ? 'image' : 'typed',
+      imageDataUrl: img ?? undefined,
+      history: historyOf(turnsRef.current)
+    })
+    setInput('')
+    setImage(null)
+  }, [answerMode, image, input, startChat])
+
+  const sendWithImage = useCallback(
+    (preset?: string) => {
+      const img = imageRef.current
+      const text = (preset ?? input).trim() || '这块区域里有什么我需要弄明白的？'
+      if (!img) return
+      const id = crypto.randomUUID()
+      setTurns((prev) => [
+        ...prev,
+        { id: `${id}-q`, role: 'user', text, image: img },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text,
+        mode: answerMode,
+        source: 'image',
+        imageDataUrl: img,
+        history: historyOf(turnsRef.current)
+      })
+      setInput('')
+      setImage(null)
+    },
+    [answerMode, input, startChat]
+  )
+
+  /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
+  const newSession = useCallback(() => {
+    if (busyId) void window.zhiliao.cancelChat(busyId)
+    if (callRef.current) endCallRef.current()
+    streamRef.current.clear()
+    pendingVerify.current = null
+    setSessionId(crypto.randomUUID())
+    createdAtRef.current = Date.now()
+    setHistoryOpen(false)
+    setTurns([])
+    setInput('')
+    setImage(null)
+    setToast(null)
+    window.setTimeout(() => inputRef.current?.focus(), 80)
+  }, [busyId])
+
+  newSessionRef.current = newSession
+
+  /** 看当前屏幕：整屏截图 + 前台应用信息，交给模型给建议/给操作计划 */
+  const lookAtScreen = useCallback(async () => {
+    const shot = await window.zhiliao.agentCapture()
+    if (!shot) {
+      showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+      return
+    }
+    const id = crypto.randomUUID()
+    const appLine = shot.app
+      ? `（${shot.app}${shot.title ? ` · ${shot.title}` : ''}）`
+      : ''
+    const question = `看我的屏幕${appLine}。截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点。`
+    pendingMapRef.current.set(id, {
+      pixelWidth: shot.pixelWidth,
+      pixelHeight: shot.pixelHeight,
+      screenWidth: shot.screenWidth,
+      screenHeight: shot.screenHeight
+    })
+    setTurns((prev) => [
+      ...prev,
+      { id: `${id}-q`, role: 'user', text: '看了一眼我的屏幕', image: shot.dataUrl },
+      { id, role: 'assistant', text: '', pending: true }
+    ])
+    startChat({
+      id,
+      text: question,
+      mode: answerMode,
+      source: 'image',
+      intent: 'screen',
+      imageDataUrl: shot.dataUrl,
+      history: historyOf(turnsRef.current)
+    })
+  }, [answerMode, showToast, startChat])
+
+  const runPlan = useCallback(
+    async (msg: Msg) => {
+      if (!msg.plan || !msg.map) {
+        showToast('这次没有拿到坐标信息，重新看一眼屏幕再试', 'warn')
+        return
+      }
+      setPlanRunning(msg.id)
+      try {
+        const res = await window.zhiliao.agentRun(msg.plan, msg.map)
+        if (res.ok) {
+          showToast(`做完了（${res.done} 步），你看看对不对`, 'info', 6000)
+        } else {
+          showToast(`第 ${res.done + 1} 步没成功：${res.error ?? '未知错误'}`, 'error', 8000)
+        }
+      } finally {
+        setPlanRunning(null)
+      }
+    },
+    [showToast]
+  )
+
+  const dropPlan = useCallback((id: string) => {
+    setTurns((list) => list.map((m) => (m.id === id ? { ...m, plan: undefined } : m)))
+  }, [])
+
+  const openHistory = useCallback(async () => {
+    setSessions(await window.zhiliao.sessions())
+    setHistoryOpen(true)
+  }, [])
+
+  const loadSession = useCallback(async (id: string) => {
+    const s = await window.zhiliao.sessionGet(id)
+    if (!s) return
+    setSessionId(s.id)
+    createdAtRef.current = s.createdAt
+    setTurns(
+      s.turns.map((t) => ({
+        id: t.id,
+        role: t.role,
+        text: t.text,
+        error: t.error,
+        fromVoice: t.fromVoice,
+        usage: t.usage
+      }))
+    )
+    setHistoryOpen(false)
+    window.setTimeout(() => inputRef.current?.focus(), 100)
+  }, [])
+
+  const removeSession = useCallback(
+    async (id: string) => {
+      await window.zhiliao.sessionDelete(id)
+      setSessions(await window.zhiliao.sessions())
+      if (id === sessionId) newSessionRef.current()
+    },
+    [sessionId]
+  )
+
+  const clearAllSessions = useCallback(async () => {
+    await window.zhiliao.sessionClear()
+    setSessions([])
+    newSessionRef.current()
+  }, [])
+
+  const stopCurrent = useCallback(() => {
+    if (busyId) void window.zhiliao.cancelChat(busyId)
+  }, [busyId])
+
+  const retry = useCallback(
+    (botId: string) => {
+      const idx = turns.findIndex((t) => t.id === botId)
+      if (idx < 0) return
+      const userMsg = [...turns.slice(0, idx)].reverse().find((t) => t.role === 'user')
+      if (!userMsg) return
+      const id = crypto.randomUUID()
+      setTurns((list) =>
+        list.map((m) => (m.id === botId ? { id, role: 'assistant', text: '', pending: true } : m))
+      )
+      startChat({
+        id,
+        text: userMsg.text,
+        mode: answerMode,
+        source: userMsg.image ? 'image' : 'typed',
+        imageDataUrl: userMsg.image,
+        history: historyOf(turns.slice(0, idx - 1))
+      })
+    },
+    [answerMode, startChat, turns]
+  )
+
+  const speakOrStop = useCallback(
+    (text?: string) => {
+      if (speaking) {
+        void window.zhiliao.stopSpeak()
+        setSpeaking(false)
+      } else if (text) {
+        void window.zhiliao.speak(text)
+      }
+    },
+    [speaking]
+  )
+
+  /* ---------------- 派生 ---------------- */
+
+  const lastBotIndex = (() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].role === 'assistant') return i
+    }
+    return -1
+  })()
+  const bot = lastBotIndex >= 0 ? turns[lastBotIndex] : undefined
+  const question =
+    lastBotIndex > 0
+      ? [...turns.slice(0, lastBotIndex)].reverse().find((t) => t.role === 'user')
+      : undefined
+  const statusText = busyId ? '正在想…' : transcribing ? '正在转成文字…' : '回答好了'
+  const isCall = callPhase !== 'off'
+  const canSend = Boolean(input.trim() || image)
+
+  const toggleRecording = useCallback(async () => {
+    if (recorder.recording) {
+      recorder.stop()
+      return
+    }
+    await window.zhiliao.requestMic()
+    await recorder.start()
+  }, [recorder])
+
+  const planCard = (m: Msg) => (
+    <div className="plan-card">
+      <div className="plan-head">
+        <span>操作计划 · {m.plan?.length} 步</span>
+        <span className="plan-warn">执行前请自己确认一遍</span>
+      </div>
+      <ol className="plan-steps">
+        {(m.plan ?? []).map((step, i) => (
+          <li key={i}>{describeStep(step)}</li>
+        ))}
+      </ol>
+      <div className="plan-actions">
+        <button
+          className="btn btn--primary btn--sm"
+          disabled={planRunning === m.id}
+          onClick={() => void runPlan(m)}
+        >
+          {planRunning === m.id ? '执行中…' : '执行'}
+        </button>
+        <button className="btn btn--ghost btn--sm" onClick={() => dropPlan(m.id)}>
+          忽略
+        </button>
+      </div>
+    </div>
+  )
+
+  /* ---------------- 气泡 ---------------- */
+
+  const renderBubble = () => (
+    <div className="bubble">
+      <div className="bubble-head">
+        <div className="bubble-avatar">
+          <Mascot size={26} />
+        </div>
+        <div className="bubble-status">{statusText}</div>
+        <div className="bubble-tools">
+          <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
+            <NewChatIcon />
+          </button>
+          <button
+            className="icon-btn"
+            title={speaking ? '停止朗读' : '朗读'}
+            onClick={() => speakOrStop(bot?.text)}
+          >
+            {speaking ? <StopIcon /> : <SpeakerIcon />}
+          </button>
+          <button
+            className="icon-btn"
+            title="展开完整面板"
+            onClick={() => void window.zhiliao.showPanel()}
+          >
+            <ExpandIcon />
+          </button>
+          <button className="icon-btn" title="关闭（Esc）" aria-label="关闭" onClick={() => void window.zhiliao.hideChat()}>
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+
+      <div className="bubble-scroll">
+        {question && (
+          <div className="bubble-q">
+            {question.image && <img className="bubble-thumb" src={question.image} alt="" />}
+            <span>{question.text}</span>
+          </div>
+        )}
+        {bot ? (
+          bot.text ? (
+            <Markdown text={bot.text} />
+          ) : bot.pending ? (
+            <div className="dots">
+              <span />
+              <span />
+              <span />
+            </div>
+          ) : null
+        ) : (
+          <div className="bubble-empty">选中一段文字按 ⌥Space，或者点左耳截图</div>
+        )}
+        {bot?.error && (
+          <div className="err">
+            {bot.error === 'NO_KEY' ? '还没填 API Key' : bot.error}
+            <button className="link" onClick={() => void window.zhiliao.openSettings()}>
+              去设置
+            </button>
+          </div>
+        )}
+      </div>
+
+      {image && (
+        <div className="shot-compose">
+          <div className="shot-preview">
+            <img src={image} alt="框选区域" />
+            <button className="shot-x" onClick={() => setImage(null)} aria-label="移除">
+              ×
+            </button>
+          </div>
+          <div className="shot-row">
+            <textarea
+              ref={inputRef}
+              className="shot-input"
+              rows={1}
+              placeholder="想问这张图的什么？（Enter 发送）"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  sendWithImage()
+                }
+              }}
+            />
+            <button
+              className={`icon-btn ${recorder.recording ? 'icon-btn--rec' : ''}`}
+              title="语音提问"
+              onClick={() => void toggleRecording()}
+            >
+              <MicIcon />
+            </button>
+            <button className="send" onClick={() => sendWithImage()} title="发送">
+              <SendIcon size={16} />
+            </button>
+          </div>
+          <div className="shot-chips">
+            {(['ocr', 'translate'] as ShotIntent[]).map((k) => (
+              <button
+                key={k}
+                className="chip"
+                onClick={() => {
+                  const img = imageRef.current
+                  if (img) sendImageQuestion(img, INTENT_LABEL[k], k)
+                }}
+              >
+                {INTENT_LABEL[k]}
+              </button>
+            ))}
+            <button className="chip" onClick={() => sendWithImage('这是什么？')}>
+              这是什么
+            </button>
+          </div>
+          {recorder.recording && <div className="shot-listening">正在听你说…（再点一下麦克风结束）</div>}
+        </div>
+      )}
+
+      <div className="bubble-foot">
+        <button className="act" onClick={() => bot?.text && void window.zhiliao.copy(bot.text)}>
+          <CopyIcon />
+          复制
+        </button>
+        {bot?.plan && planCard(bot)}
+        {bot && !bot.pending && (
+          <button className="act" onClick={() => retry(bot.id)}>
+            <RefreshIcon />
+            重答
+          </button>
+        )}
+        <button className="btn btn--primary btn--sm" onClick={() => void window.zhiliao.showPanel()}>
+          继续追问
+        </button>
+      </div>
+    </div>
+  )
+
+  /* ---------------- 完整面板 ---------------- */
+
+  const renderPanel = () => (
+    <div className="panel">
+      <header className="panel-head">
+        <div className="brand">
+          <div className="brand-orb">
+            <Mascot size={22} />
+          </div>
+          <span className="brand-name">知了</span>
+        </div>
+
+        <div className="modes">
+          {MODES.map((m) => (
+            <button
+              key={m.key}
+              className={`mode ${answerMode === m.key ? 'mode--on' : ''}`}
+              title={m.hint}
+              onClick={() => {
+                setAnswerMode(m.key)
+                void window.zhiliao.setSettings({ mode: m.key })
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="head-actions">
+          <button className="icon-btn" title="看我的屏幕" onClick={() => void lookAtScreen()}>
+            <EyeIcon />
+          </button>
+          <button className="icon-btn" title="历史对话" onClick={() => void openHistory()}>
+            <HistoryIcon />
+          </button>
+          <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
+            <NewChatIcon />
+          </button>
+          <button className="icon-btn" title="设置" onClick={() => void window.zhiliao.openSettings()}>
+            <GearIcon size={17} />
+          </button>
+          <button
+            className="icon-btn"
+            title="关闭（Esc）"
+            aria-label="关闭"
+            onClick={() => void window.zhiliao.hideChat()}
+          >
+            <CloseIcon size={17} />
+          </button>
+        </div>
+      </header>
+
+      <main className="thread" ref={threadRef}>
+        {turns.length === 0 && (
+          <div className="empty">
+            <div className="empty-title">想弄明白什么？</div>
+            <ul className="hints">
+              <li>
+                <kbd>⌥ Space</kbd> 选中文字，直接问
+              </li>
+              <li>
+                <kbd>⌥ ⇧ Space</kbd> 框住屏幕上的内容
+              </li>
+              <li>
+                <kbd>⌥ V</kbd> 打电话，边聊边听
+              </li>
+            </ul>
+            <div className="chips">
+              {[
+                '用生活里的例子解释「边际成本」',
+                '帮我读懂这段话在说什么',
+                '这个词为什么突然火了？'
+              ].map((t) => (
+                <button key={t} className="chip" onClick={() => setInput(t)}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {turns.map((m) =>
+          m.role === 'user' ? (
+            <div className="msg msg--user" key={m.id}>
+              {m.image && <img className="msg-image" src={m.image} alt="框选区域" />}
+              <div className="bubble-text">{m.text}</div>
+              {(m.note || m.fromVoice) && (
+                <div className="msg-note">{m.fromVoice ? '语音提问' : m.note}</div>
+              )}
+            </div>
+          ) : (
+            <div className="msg msg--bot" key={m.id}>
+              <div className="bot-body">
+                {m.text ? (
+                  <Markdown text={m.text} />
+                ) : m.pending ? (
+                  <div className="dots">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                ) : null}
+                {m.error && (
+                  <div className="err">
+                    {m.error === 'NO_KEY' ? '还没填 API Key' : m.error}
+                    <button className="link" onClick={() => void window.zhiliao.openSettings()}>
+                      去设置
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {m.plan && planCard(m)}
+
+              {!m.pending && (m.text || m.error) && (
+                <div className="msg-actions">
+                  {m.text && (
+                    <>
+                      <button className="act" onClick={() => speakOrStop(m.text)}>
+                        {speaking ? <StopIcon /> : <SpeakerIcon />}
+                        朗读
+                      </button>
+                      <button className="act" onClick={() => void window.zhiliao.copy(m.text)}>
+                        <CopyIcon />
+                        复制
+                      </button>
+                      <button className="act" onClick={() => retry(m.id)}>
+                        <RefreshIcon />
+                        重答
+                      </button>
+                    </>
+                  )}
+                  {m.usage && (
+                    <span className="usage">
+                      约 ¥{(m.usage.costUsd * 7.2).toFixed(4)} ·{' '}
+                      {Math.round(m.usage.promptTokens + m.usage.completionTokens)} tokens
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </main>
+
+      <footer className="composer">
+        {recorder.recording && !isCall && (
+          <div className="listen">
+            <span className="rec-dot" />
+            <span>正在听…</span>
+            <div className="meter">
+              <i style={{ width: `${Math.round(recorder.level * 100)}%` }} />
+            </div>
+            <button className="link" onClick={() => recorder.stop()}>
+              结束
+            </button>
+          </div>
+        )}
+        {transcribing && <div className="listen listen--dim">正在转成文字…</div>}
+
+        {image && (
+          <div className="attach">
+            <img src={image} alt="附件" />
+            <button className="attach-x" onClick={() => setImage(null)} title="移除">
+              ×
+            </button>
+          </div>
+        )}
+
+        <textarea
+          ref={inputRef}
+          className="input"
+          rows={1}
+          placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              sendTyped()
+            }
+          }}
+        />
+
+        <div className="composer-row">
+          <div className="left">
+            <button
+              className={`icon-btn ${recorder.recording ? 'icon-btn--rec' : ''}`}
+              title="语音提问 ⌥V"
+              onClick={() => void toggleRecording()}
+            >
+              <MicIcon />
+            </button>
+            <button className="icon-btn" title="框选屏幕 ⌥⇧Space" onClick={() => void window.zhiliao.capture()}>
+              <FrameIcon />
+            </button>
+            <span className="composer-hint">{MODES.find((m) => m.key === answerMode)?.hint}</span>
+          </div>
+          {busyId ? (
+            <button className="send send--stop" onClick={stopCurrent} title="停止">
+              <StopIcon size={18} />
+            </button>
+          ) : (
+            <button className="send" disabled={!canSend} onClick={sendTyped} title="发送">
+              <SendIcon size={18} />
+            </button>
+          )}
+        </div>
+      </footer>
+    </div>
+  )
+
+  /* ---------------- 历史对话 ---------------- */
+
+  const renderHistory = () => (
+    <div className="history-layer">
+      <div className="history-head">
+        <span className="history-title-bar">历史对话</span>
+        <div className="history-head-actions">
+          <button className="icon-btn" title="清空全部" onClick={() => void clearAllSessions()}>
+            <TrashIcon />
+          </button>
+          <button className="icon-btn" title="关闭" onClick={() => setHistoryOpen(false)}>
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+      <div className="history-list">
+        {sessions.map((item) => (
+          <div
+            className={`history-row ${item.id === sessionId ? 'history-row--on' : ''}`}
+            key={item.id}
+          >
+            <button className="history-main" onClick={() => void loadSession(item.id)}>
+              <span className="history-name">{item.title || '未命名'}</span>
+              <span className="history-meta">
+                {formatWhen(item.updatedAt)} · {item.count} 条
+              </span>
+            </button>
+            <button
+              className="history-del"
+              title="删除"
+              onClick={() => void removeSession(item.id)}
+            >
+              <TrashIcon size={14} />
+            </button>
+          </div>
+        ))}
+        {!sessions.length && <div className="history-empty">还没有历史对话</div>}
+      </div>
+    </div>
+  )
+
+  /* ---------------- 通话层 ---------------- */
+
+  const renderCall = () => (
+    <div className="call-layer">
+      <div className={`call-halo call-halo--${callPhase}`} />
+      <div className="call-art">
+        <Mascot size={84} />
+      </div>
+      <div className="call-phase">{PHASE_LABEL[callPhase]}</div>
+      <div className="call-transcript">
+        {callHint || '说点什么，比如「解释一下边际成本」'}
+      </div>
+      <div className="call-actions">
+        {callPhase === 'speaking' && (
+          <button className="btn btn--ghost" onClick={stopSpeakAndListen}>
+            打断
+          </button>
+        )}
+        <button className="btn btn--danger" onClick={endCall}>
+          挂断
+        </button>
+      </div>
+      <div className="call-hint">它说话时你直接开口，就能打断</div>
+    </div>
+  )
+
+  return (
+    <div className={`chat chat--${mode}`}>
+      {mode === 'panel' ? renderPanel() : renderBubble()}
+      {isCall && renderCall()}
+      {historyOpen && renderHistory()}
+      {toast && (
+        <div className="toast" data-kind={toast.kind}>
+          {toast.text}
+        </div>
+      )}
+    </div>
+  )
+}

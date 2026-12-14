@@ -1,0 +1,33 @@
+{
+  "name": "zhiliao",
+  "productName": "知了",
+  "version": "0.4.0",
+  "description": "常驻桌面的 AI 助手：划词、识图、语音，一次问清楚",
+  "main": "./out/main/index.js",
+  "author": "eccstartup",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "pack": "electron-vite build && electron-builder --mac --dir && bash scripts/adhoc-sign.sh",
+    "dist": "electron-vite build && electron-builder --mac && bash scripts/adhoc-sign.sh",
+    "icon": "env -u ELECTRON_RUN_AS_NODE electron scripts/icon-main.cjs --no-sandbox"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "markdown-it": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}

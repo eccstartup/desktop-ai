@@ -1,0 +1,258 @@
+import { app } from 'electron'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, Usage } from '../shared/types'
+
+const DEFAULTS: Settings = {
+  mode: 'explain',
+  model: 'deepseek-flash',
+  baseUrl: 'https://api.deepseek.com',
+  voice: 'Tingting',
+  rate: 180,
+  ttsEnabled: true,
+  ttsEngine: 'say',
+  dsVoice: 'stella',
+  autoRead: true,
+  asrEnabled: true,
+  collapseOnBlur: false,
+  topLevel: 'floating',
+  openAtLogin: false,
+  showTray: true,
+  orbSize: 132,
+  position: null
+}
+
+const dir = (): string => app.getPath('userData')
+const file = (name: string): string => path.join(dir(), name)
+
+function readJSON<T>(name: string, fallback: T): T {
+  try {
+    return JSON.parse(fs.readFileSync(file(name), 'utf8')) as T
+  } catch {
+    return fallback
+  }
+}
+
+function writeJSON(name: string, data: unknown): void {
+  try {
+    fs.mkdirSync(dir(), { recursive: true })
+    fs.writeFileSync(file(name), JSON.stringify(data, null, 2), 'utf8')
+  } catch {
+    /* 磁盘问题不该让应用崩掉 */
+  }
+}
+
+let cached: Settings | null = null
+
+export function getSettings(): Settings {
+  if (!cached) {
+    const stored = readJSON<Partial<Settings>>('settings.json', {})
+    cached = { ...DEFAULTS, ...stored }
+  }
+  return cached
+}
+
+export function setSettings(patch: Partial<Settings>): Settings {
+  const next = { ...getSettings(), ...patch }
+  cached = next
+  writeJSON('settings.json', next)
+  return next
+}
+
+/* ---------------- API Key（Keychain） ---------------- */
+
+const SECRET = 'secret.bin'
+const DEVICE_KEY = 'device.key'
+
+/**
+ * API Key 存在应用私有目录里，用 AES-256-GCM 加密，密钥文件权限 600。
+ * 不用系统钥匙串：ad-hoc 签名的应用每次重新打包都会触发那个又丑又吓人的
+ * 「想要访问钥匙串」系统弹窗。
+ */
+function deviceKey(): Buffer {
+  try {
+    const buf = fs.readFileSync(file(DEVICE_KEY))
+    if (buf.length === 32) return buf
+  } catch {
+    /* 还没有，下面生成 */
+  }
+  const key = crypto.randomBytes(32)
+  try {
+    fs.mkdirSync(dir(), { recursive: true })
+    fs.writeFileSync(file(DEVICE_KEY), key, { mode: 0o600 })
+  } catch {
+    /* ignore */
+  }
+  return key
+}
+
+export function getApiKey(): string {
+  try {
+    const buf = fs.readFileSync(file(SECRET))
+    if (buf.length < 29) throw new Error('bad secret')
+    const iv = buf.subarray(0, 12)
+    const tag = buf.subarray(12, 28)
+    const data = buf.subarray(28)
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deviceKey(), iv)
+    decipher.setAuthTag(tag)
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
+  } catch {
+    return process.env['DEEPSEEK_API_KEY'] ?? ''
+  }
+}
+
+export function hasApiKey(): boolean {
+  return getApiKey().trim().length > 0
+}
+
+export function setApiKey(key: string): void {
+  const k = key.trim()
+  try {
+    fs.mkdirSync(dir(), { recursive: true })
+    if (!k) {
+      fs.rmSync(file(SECRET), { force: true })
+      return
+    }
+    const iv = crypto.randomBytes(12)
+    const cipher = crypto.createCipheriv('aes-256-gcm', deviceKey(), iv)
+    const encrypted = Buffer.concat([cipher.update(k, 'utf8'), cipher.final()])
+    const tag = cipher.getAuthTag()
+    fs.writeFileSync(file(SECRET), Buffer.concat([iv, tag, encrypted]), { mode: 0o600 })
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ---------------- 历史 ---------------- */
+
+export function addHistory(item: HistoryItem): void {
+  try {
+    fs.mkdirSync(dir(), { recursive: true })
+    fs.appendFileSync(file('history.jsonl'), JSON.stringify(item) + '\n', 'utf8')
+  } catch {
+    /* ignore */
+  }
+}
+
+export function listHistory(limit = 100): HistoryItem[] {
+  try {
+    const raw = fs.readFileSync(file('history.jsonl'), 'utf8')
+    return raw
+      .split('\n')
+      .filter(Boolean)
+      .slice(-limit)
+      .map((l) => JSON.parse(l) as HistoryItem)
+      .reverse()
+  } catch {
+    return []
+  }
+}
+
+export function clearHistory(): void {
+  try {
+    fs.rmSync(file('history.jsonl'), { force: true })
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ---------------- 对话历史 ---------------- */
+
+const SESSIONS = 'sessions.json'
+const MAX_SESSIONS = 50
+
+export function listSessions(): SessionMeta[] {
+  const all = readJSON<ChatSession[]>(SESSIONS, [])
+  return all
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, count: s.turns.length }))
+}
+
+export function getSession(id: string): ChatSession | null {
+  const all = readJSON<ChatSession[]>(SESSIONS, [])
+  return all.find((s) => s.id === id) ?? null
+}
+
+export function saveSession(session: ChatSession): void {
+  if (!session?.id) return
+  const all = readJSON<ChatSession[]>(SESSIONS, []).filter((s) => s.id !== session.id)
+  all.push({
+    ...session,
+    title: (session.title || '新对话').slice(0, 60),
+    updatedAt: Date.now(),
+    turns: session.turns.slice(-200)
+  })
+  all.sort((a, b) => b.updatedAt - a.updatedAt)
+  writeJSON(SESSIONS, all.slice(0, MAX_SESSIONS))
+}
+
+export function deleteSession(id: string): void {
+  const all = readJSON<ChatSession[]>(SESSIONS, []).filter((s) => s.id !== id)
+  writeJSON(SESSIONS, all)
+}
+
+export function clearSessions(): void {
+  writeJSON(SESSIONS, [])
+}
+
+/* ---------------- 用量与花费 ---------------- */
+
+interface DayUsage {
+  count: number
+  promptTokens: number
+  completionTokens: number
+  costUsd: number
+}
+
+type UsageMap = Record<string, DayUsage>
+
+function localDate(d = new Date()): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function recordUsage(u: Usage): void {
+  const map = readJSON<UsageMap>('stats.json', {})
+  const key = localDate()
+  const row = map[key] ?? { count: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 }
+  row.count += 1
+  row.promptTokens += u.promptTokens
+  row.completionTokens += u.completionTokens
+  row.costUsd += u.costUsd
+  map[key] = row
+  writeJSON('stats.json', map)
+}
+
+const emptyRow = (date: string): StatsRow => ({
+  date,
+  count: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  costUsd: 0
+})
+
+export function getStats(): Stats {
+  const map = readJSON<UsageMap>('stats.json', {})
+  const todayKey = localDate()
+  const monthPrefix = todayKey.slice(0, 7)
+  const today = emptyRow(todayKey)
+  const month = emptyRow(monthPrefix)
+  const total = emptyRow('all')
+
+  for (const [date, row] of Object.entries(map)) {
+    const merge = (target: StatsRow): void => {
+      target.count += row.count
+      target.promptTokens += row.promptTokens
+      target.completionTokens += row.completionTokens
+      target.costUsd += row.costUsd
+    }
+    merge(total)
+    if (date === todayKey) merge(today)
+    if (date.startsWith(monthPrefix)) merge(month)
+  }
+  return { today, month, total }
+}
