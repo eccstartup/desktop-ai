@@ -96,11 +96,14 @@ function describeStep(step: AgentStep, nodes?: Record<number, string>): string {
     case 'focus':
       return step.note || `聚焦 ${label(step.id)}`
     case 'click':
-      return step.note || `点击 (${Math.round(step.x)}, ${Math.round(step.y)})`
+      return (
+        step.note ||
+        `点击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
+      )
     case 'double_click':
-      return step.note || `双击 (${Math.round(step.x)}, ${Math.round(step.y)})`
+      return step.note || `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'right_click':
-      return step.note || `右键 (${Math.round(step.x)}, ${Math.round(step.y)})`
+      return step.note || `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'type':
       return step.note ? `输入：${step.note}` : `输入「${step.text.slice(0, 28)}」`
     case 'key':

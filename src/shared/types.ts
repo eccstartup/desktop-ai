@@ -165,9 +165,9 @@ export type AgentStep =
   | { action: 'press'; id: number; note?: string }
   | { action: 'set_value'; id: number; text: string; note?: string }
   | { action: 'focus'; id: number; note?: string }
-  | { action: 'click'; x: number; y: number; note?: string }
-  | { action: 'double_click'; x: number; y: number; note?: string }
-  | { action: 'right_click'; x: number; y: number; note?: string }
+  | { action: 'click'; rx: number; ry: number; x?: number; y?: number; note?: string }
+  | { action: 'double_click'; rx: number; ry: number; x?: number; y?: number; note?: string }
+  | { action: 'right_click'; rx: number; ry: number; x?: number; y?: number; note?: string }
   | { action: 'type'; text: string; note?: string }
   | { action: 'key'; key: string; note?: string }
   | { action: 'scroll'; dy: number; note?: string }

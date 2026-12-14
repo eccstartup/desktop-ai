@@ -71,8 +71,8 @@ const INTENT: Partial<Record<ShotIntent, string>> = {
   {"action":"click","x":840,"y":420,"note":"点搜索框"},
   {"action":"type","text":"上海天气","note":"输入关键词"},
   {"action":"key","key":"enter"},
-  {"action":"double_click","x":300,"y":500,"note":"双击选中"},
-  {"action":"right_click","x":300,"y":500,"note":"右键菜单"},
+  {"action":"double_click","rx":0.2,"ry":0.5,"note":"双击选中"},
+  {"action":"right_click","rx":0.2,"ry":0.5,"note":"右键菜单"},
   {"action":"scroll","dy":600,"note":"往下翻"},
   {"action":"key","key":"cmd+a"},
   {"action":"open","target":"https://example.com","note":"打开网页"},
@@ -84,7 +84,8 @@ const INTENT: Partial<Record<ShotIntent, string>> = {
 \`\`\`
 规则：
 - 有 id 就用 id；界面元素列表里没有的，才用 x/y 坐标
-- x/y 用截图的像素坐标（截图尺寸在用户消息里给出），只点你确实看得清的位置
+- 坐标一律用**相对坐标** rx/ry：整张图左上角是 (0,0)，右下角是 (1,1)，保留两位小数（如 0.42）。不要用像素值——图片在传输中会被缩放，像素坐标会错位
+- 只点你确实看得清的位置
 - 只能做用户明确要求的事；删文件、发消息、付款、提交订单这类不可逆操作一律不做，只给建议
 - 用户说「你来执行 / 你来跑」时，直接给 actions，不要教他怎么操作
 - 不确定就少给步骤，宁可只给一条

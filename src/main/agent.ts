@@ -210,10 +210,24 @@ function osa(script: string, timeout = 8000): Promise<string> {
   return execFileAsync('/usr/bin/osascript', ['-e', script], { timeout }).then((r) => r.stdout)
 }
 
-function toPoints(step: { x: number; y: number }, map: ScreenMap): [number, number] {
+function toPoints(
+  step: { rx?: number; ry?: number; x?: number; y?: number },
+  map: ScreenMap
+): [number, number] {
+  // 优先用相对坐标（0~1）：模型看到的是缩放后的图，绝对像素换算会错位
+  if (typeof step.rx === 'number' && typeof step.ry === 'number') {
+    const rx = Math.min(1, Math.max(0, step.rx))
+    const ry = Math.min(1, Math.max(0, step.ry))
+    return [
+      Math.round(map.originX + rx * map.screenWidth),
+      Math.round(map.originY + ry * map.screenHeight)
+    ]
+  }
+  const x = step.x ?? 0
+  const y = step.y ?? 0
   return [
-    Math.round(map.originX + (step.x * map.screenWidth) / Math.max(1, map.pixelWidth)),
-    Math.round(map.originY + (step.y * map.screenHeight) / Math.max(1, map.pixelHeight))
+    Math.round(map.originX + (x * map.screenWidth) / Math.max(1, map.pixelWidth)),
+    Math.round(map.originY + (y * map.screenHeight) / Math.max(1, map.pixelHeight))
   ]
 }
 
@@ -226,11 +240,11 @@ function stepLabel(step: AgentStep): string {
     case 'focus':
       return `聚焦控件 #${step.id}`
     case 'click':
-      return `点击坐标 (${Math.round(step.x)}, ${Math.round(step.y)})`
+      return `点击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'double_click':
-      return '双击'
+      return `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'right_click':
-      return '右键'
+      return `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'type':
       return `输入「${step.text.slice(0, 24)}」`
     case 'key':
@@ -284,7 +298,7 @@ async function execStep(
     const button = step.action === 'right_click' ? 'right' : 'left'
     const clickCount = step.action === 'double_click' ? 2 : 1
     await mouseClick(x, y, { button, clickCount })
-    return { ok: true, verified: false }
+    return { ok: true, verified: false, output: `实际点击屏幕坐标 (${x}, ${y})` }
   }
 
   if (step.action === 'key') {
