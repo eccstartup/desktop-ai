@@ -251,7 +251,9 @@ export function registerIpc(): void {
     triggerLookAtScreen()
     return { ok: true }
   })
-  ipcMain.handle('agent:run', (_e, steps: AgentStep[], map: ScreenMap) => runAgentSteps(steps, map))
+  ipcMain.handle('agent:run', (_e, token: string, steps: AgentStep[], map: ScreenMap) =>
+    runAgentSteps(token, steps, map)
+  )
   ipcMain.handle('perms:requestMic', () => requestMicrophone())
   ipcMain.handle('perms:requestAccessibility', () => {
     try {

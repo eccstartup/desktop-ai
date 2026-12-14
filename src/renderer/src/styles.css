@@ -1777,6 +1777,24 @@ kbd {
   color: var(--accent);
 }
 
+.plan-steps li.plan-ok::marker {
+  color: #6ee7a8;
+}
+
+.plan-steps li.plan-fail {
+  color: #ff9a9a;
+}
+
+.plan-steps li.plan-fail::marker {
+  color: #ff7a7a;
+}
+
+.plan-tag {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
 .plan-actions {
   display: flex;
   gap: 8px;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
-import type { AgentStep, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
+import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import {
@@ -59,6 +59,9 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
         if (!s || typeof s !== 'object') return false
         const a = (s as { action?: string }).action
         return (
+          a === 'press' ||
+          a === 'set_value' ||
+          a === 'focus' ||
           a === 'click' ||
           a === 'double_click' ||
           a === 'right_click' ||
@@ -79,8 +82,18 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
   }
 }
 
-function describeStep(step: AgentStep): string {
+function describeStep(step: AgentStep, nodes?: Record<number, string>): string {
+  const label = (id: number): string => {
+    const t = nodes?.[id]
+    return t ? `「${t.slice(0, 20)}」` : `#${id}`
+  }
   switch (step.action) {
+    case 'press':
+      return step.note || `点击 ${label(step.id)}`
+    case 'set_value':
+      return step.note || `填写 ${label(step.id)}：${step.text.slice(0, 20)}`
+    case 'focus':
+      return step.note || `聚焦 ${label(step.id)}`
     case 'click':
       return step.note || `点击 (${Math.round(step.x)}, ${Math.round(step.y)})`
     case 'double_click':
@@ -144,6 +157,14 @@ interface Msg {
   /** 模型给的操作计划（需要用户点确认） */
   plan?: AgentStep[]
   map?: ScreenMap
+  /** 这次截图对应的无障碍快照 token */
+  token?: string
+  /** 界面元素 id → 标题，用来把「#12」翻译成人话 */
+  nodeTitles?: Record<number, string>
+  /** 用户当时的原话，复核用 */
+  goal?: string
+  /** 执行结果 */
+  results?: AgentStepResult[]
 }
 
 const INTENT_LABEL: Record<string, string> = {
@@ -179,6 +200,9 @@ export function ChatApp() {
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
+  const pendingExtraRef = useRef<
+    Map<string, { token: string; goal: string; nodeTitles: Record<number, string> }>
+  >(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
   const [agentMode, setAgentMode] = useState(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
@@ -582,7 +606,9 @@ export function ChatApp() {
           const target = turnsRef.current.find((m) => m.id === evt.id)
           const parsed = evt.error ? null : extractActions(full)
           const map = pendingMapRef.current.get(evt.id)
+          const extra = pendingExtraRef.current.get(evt.id)
           pendingMapRef.current.delete(evt.id)
+          pendingExtraRef.current.delete(evt.id)
           setTurns((list) =>
             list.map((m) =>
               m.id === evt.id
@@ -593,6 +619,9 @@ export function ChatApp() {
                     text: parsed ? parsed.text : m.text || full,
                     plan: parsed?.steps,
                     map,
+                    token: extra?.token,
+                    goal: extra?.goal,
+                    nodeTitles: extra?.nodeTitles,
                     usage: evt.usage as Msg['usage']
                   }
                 : m
@@ -655,33 +684,8 @@ export function ChatApp() {
 
     // 动手模式：先把当前屏幕带进去，模型才能给可执行的步骤
     if (agentMode) {
-      const shot = await window.zhiliao.agentCapture()
-      if (!shot) {
-        showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
-        return
-      }
-      const id = crypto.randomUUID()
-      pendingMapRef.current.set(id, {
-        pixelWidth: shot.pixelWidth,
-        pixelHeight: shot.pixelHeight,
-        screenWidth: shot.screenWidth,
-        screenHeight: shot.screenHeight
-      })
-      setTurns((prev) => [
-        ...prev,
-        { id: `${id}-q`, role: 'user', text, image: shot.dataUrl },
-        { id, role: 'assistant', text: '', pending: true }
-      ])
-      startChat({
-        id,
-        text: `${text}\n\n（当前屏幕截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点）`,
-        mode: answerMode,
-        source: 'image',
-        intent: 'screen',
-        imageDataUrl: shot.dataUrl,
-        history: historyOf(turnsRef.current)
-      })
       setInput('')
+      await askScreen(text, text)
       return
     }
     const id = crypto.randomUUID()
@@ -746,39 +750,57 @@ export function ChatApp() {
 
   newSessionRef.current = newSession
 
-  /** 看当前屏幕：整屏截图 + 前台应用信息，交给模型给建议/给操作计划 */
+  /** 抓屏 + 生成快照，把截图、坐标映射、无障碍元素列表一起挂到这次提问上 */
+  const askScreen = useCallback(
+    async (displayText: string, goal: string) => {
+      const shot = await window.zhiliao.agentCapture()
+      if (!shot) {
+        showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+        return
+      }
+      const id = crypto.randomUUID()
+      const nodeTitles: Record<number, string> = {}
+      for (const n of shot.nodes) nodeTitles[n.id] = n.title || n.role.replace(/^AX/, '')
+
+      pendingMapRef.current.set(id, {
+        pixelWidth: shot.pixelWidth,
+        pixelHeight: shot.pixelHeight,
+        screenWidth: shot.screenWidth,
+        screenHeight: shot.screenHeight
+      })
+      pendingExtraRef.current.set(id, { token: shot.token, goal, nodeTitles })
+
+      const appLine = shot.app ? `（${shot.app}${shot.title ? ` · ${shot.title}` : ''}）` : ''
+      const prompt = [
+        goal,
+        '',
+        `（当前屏幕截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点）${appLine}`,
+        shot.treeText
+          ? `界面元素（能对上就用 id 操作，对不上再用坐标）：\n${shot.treeText}`
+          : '（没有读到界面元素，只能用坐标）'
+      ].join('\n')
+
+      setTurns((prev) => [
+        ...prev,
+        { id: `${id}-q`, role: 'user', text: displayText, image: shot.dataUrl },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text: prompt,
+        mode: answerMode,
+        source: 'image',
+        intent: 'screen',
+        imageDataUrl: shot.dataUrl,
+        history: historyOf(turnsRef.current)
+      })
+    },
+    [answerMode, showToast, startChat]
+  )
+
   const lookAtScreen = useCallback(async () => {
-    const shot = await window.zhiliao.agentCapture()
-    if (!shot) {
-      showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
-      return
-    }
-    const id = crypto.randomUUID()
-    const appLine = shot.app
-      ? `（${shot.app}${shot.title ? ` · ${shot.title}` : ''}）`
-      : ''
-    const question = `看我的屏幕${appLine}。截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点。`
-    pendingMapRef.current.set(id, {
-      pixelWidth: shot.pixelWidth,
-      pixelHeight: shot.pixelHeight,
-      screenWidth: shot.screenWidth,
-      screenHeight: shot.screenHeight
-    })
-    setTurns((prev) => [
-      ...prev,
-      { id: `${id}-q`, role: 'user', text: '看了一眼我的屏幕', image: shot.dataUrl },
-      { id, role: 'assistant', text: '', pending: true }
-    ])
-    startChat({
-      id,
-      text: question,
-      mode: answerMode,
-      source: 'image',
-      intent: 'screen',
-      imageDataUrl: shot.dataUrl,
-      history: historyOf(turnsRef.current)
-    })
-  }, [answerMode, showToast, startChat])
+    await askScreen('看了一眼我的屏幕', '看我的屏幕，告诉我这是什么界面、哪里该改或该填。')
+  }, [askScreen])
 
   const lookAtScreenRef = useRef(lookAtScreen)
   lookAtScreenRef.current = lookAtScreen
@@ -786,22 +808,64 @@ export function ChatApp() {
   const runPlan = useCallback(
     async (msg: Msg) => {
       if (!msg.plan || !msg.map) {
-        showToast('这次没有拿到坐标信息，重新看一眼屏幕再试', 'warn')
+        showToast('这次没有界面快照，重新看一次屏幕再试', 'warn')
         return
       }
       setPlanRunning(msg.id)
       try {
-        const res = await window.zhiliao.agentRun(msg.plan, msg.map)
+        const res = await window.zhiliao.agentRun(msg.token ?? '', msg.plan, msg.map)
+        setTurns((list) =>
+          list.map((m) => (m.id === msg.id ? { ...m, results: res.results } : m))
+        )
         if (res.ok) {
-          showToast(`做完了（${res.done} 步），你看看对不对`, 'info', 6000)
+          showToast(`做完了（${res.done} 步），我再截屏复核一下`, 'info', 5000)
         } else {
           showToast(`第 ${res.done + 1} 步没成功：${res.error ?? '未知错误'}`, 'error', 8000)
         }
+        if (res.done > 0) void verifyAfterRun(msg, res)
       } finally {
         setPlanRunning(null)
       }
     },
     [showToast]
+  )
+
+  /** 执行完再截一张图，让模型自己判断目标达成没有 */
+  const verifyAfterRun = useCallback(
+    async (msg: Msg, res: { ok: boolean; results: AgentStepResult[] }) => {
+      const shot = await window.zhiliao.agentCapture()
+      if (!shot) return
+      const summary = res.results
+        .map(
+          (r, i) =>
+            `${i + 1}. ${r.note}${r.verified ? '（读回校验通过）' : ''}${r.ok ? '' : '（失败）'}`
+        )
+        .join('\n')
+      const prompt = [
+        `刚才按计划执行了：\n${summary}`,
+        '',
+        `目标：${msg.goal ?? '（没记录）'}`,
+        '',
+        `这是执行之后的屏幕（${shot.pixelWidth}×${shot.pixelHeight} 像素）。请判断目标达成没有：达成了一句话确认；没达成说清还差什么。不要给新的 actions。`
+      ].join('\n')
+
+      const id = crypto.randomUUID()
+      setTurns((prev) => [
+        ...prev,
+        { id: `${id}-q`, role: 'user', text: '执行完了，帮我复核一下' },
+        { id, role: 'assistant', text: '', pending: true }
+      ])
+      startChat({
+        id,
+        text: prompt,
+        mode: answerMode,
+        source: 'image',
+        intent: 'screen',
+        imageDataUrl: shot.dataUrl,
+        history: historyOf(turnsRef.current)
+      })
+    },
+    [answerMode, startChat]
   )
 
   const dropPlan = useCallback((id: string) => {
@@ -918,9 +982,19 @@ export function ChatApp() {
         <span className="plan-warn">执行前请自己确认一遍</span>
       </div>
       <ol className="plan-steps">
-        {(m.plan ?? []).map((step, i) => (
-          <li key={i}>{describeStep(step)}</li>
-        ))}
+        {(m.plan ?? []).map((step, i) => {
+          const r = m.results?.find((x) => x.index === i)
+          return (
+            <li key={i} className={r ? (r.ok ? 'plan-ok' : 'plan-fail') : ''}>
+              {describeStep(step, m.nodeTitles)}
+              {r && (
+                <span className="plan-tag">
+                  {r.ok ? (r.verified ? '✓ 已校验' : '✓ 已执行') : '✗ 失败'}
+                </span>
+              )}
+            </li>
+          )
+        })}
       </ol>
       <div className="plan-actions">
         <button

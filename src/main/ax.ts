@@ -1,0 +1,265 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+/**
+ * 用无障碍树（AXUIElement）读界面、操作控件。
+ * 通过 JXA 调 ObjC 桥，不依赖任何原生模块。
+ *
+ * 关键点：osascript 每次都是新进程，AXUIElement 引用没法跨进程保存，
+ * 所以节点用「从窗口根节点开始的子节点索引路径」来定位，操作时重新走一遍。
+ */
+
+import type { AxNode } from '../shared/types'
+
+export interface AxSnapshot {
+  ok: boolean
+  pid?: number
+  app?: string
+  title?: string
+  nodes: AxNode[]
+  error?: string
+}
+
+const PRELUDE = `
+ObjC.import('Cocoa')
+ObjC.import('ApplicationServices')
+
+function unwrap(v) {
+  try {
+    const x = ObjC.unwrap(v)
+    if (typeof x === 'string') return x
+    if (x == null) return ''
+    return String(x)
+  } catch (e) {
+    return ''
+  }
+}
+
+function attr(el, name) {
+  const out = Ref()
+  if ($.AXUIElementCopyAttributeValue(el, $(name), out) !== 0) return null
+  return out[0]
+}
+
+function actionNames(el) {
+  const out = Ref()
+  if ($.AXUIElementCopyActionNames(el, out) !== 0 || !out[0]) return []
+  const arr = out[0]
+  const n = Number(arr.count)
+  const res = []
+  for (let i = 0; i < n; i++) res.push(unwrap(arr.objectAtIndex(i)))
+  return res
+}
+
+function children(el) {
+  const kids = attr(el, 'AXChildren')
+  if (!kids) return null
+  const n = Number(kids.count)
+  const res = []
+  for (let i = 0; i < n; i++) res.push(kids.objectAtIndex(i))
+  return res
+}
+
+function frontApp() {
+  const ws = $.NSWorkspace.sharedWorkspace
+  const front = ws.frontmostApplication
+  if (!front) return null
+  return { pid: Number(front.processIdentifier), name: unwrap(front.localizedName) }
+}
+`
+
+const SNAPSHOT_SCRIPT = `${PRELUDE}
+function run() {
+  if (!$.AXIsProcessTrusted()) {
+    return JSON.stringify({ ok: false, error: 'no-accessibility' })
+  }
+  const front = frontApp()
+  if (!front) return JSON.stringify({ ok: false, error: '拿不到前台应用' })
+  const appEl = $.AXUIElementCreateApplication(front.pid)
+  const win = attr(appEl, 'AXFocusedWindow')
+  if (!win) {
+    return JSON.stringify({ ok: true, pid: front.pid, app: front.name, title: '', nodes: [] })
+  }
+  const title = unwrap(attr(win, 'AXTitle'))
+  const nodes = []
+  const MAX = 240
+  const MAX_DEPTH = 6
+  let nextId = 0
+
+  function keep(role, acts, t, v) {
+    if (acts.indexOf('AXPress') >= 0 || acts.indexOf('AXSetValue') >= 0) return true
+    if (/Button|TextField|TextArea|Link|CheckBox|RadioButton|PopUpButton|ComboBox|SearchField|MenuItem|Cell|Tab|StaticText/.test(role)) {
+      return Boolean(t || v)
+    }
+    return false
+  }
+
+  function walk(el, path, depth) {
+    if (!el || nodes.length >= MAX) return
+    const role = unwrap(attr(el, 'AXRole'))
+    const acts = actionNames(el)
+    const t = unwrap(attr(el, 'AXTitle')) || unwrap(attr(el, 'AXDescription'))
+    const v = unwrap(attr(el, 'AXValue'))
+    if (keep(role, acts, t, v)) {
+      nodes.push({ id: nextId++, r: role, t: t, v: v, a: acts, p: path })
+    }
+    if (depth >= MAX_DEPTH) return
+    const kids = children(el)
+    if (!kids) return
+    for (let i = 0; i < kids.length && nodes.length < MAX; i++) {
+      walk(kids[i], path.concat(i), depth + 1)
+    }
+  }
+
+  walk(win, [], 0)
+  return JSON.stringify({ ok: true, pid: front.pid, app: front.name, title: title, nodes: nodes })
+}
+run()
+`
+
+const ACT_SCRIPT = `${PRELUDE}
+function run(argv) {
+  try {
+    if (!$.AXIsProcessTrusted()) {
+      return JSON.stringify({ ok: false, error: 'no-accessibility' })
+    }
+    const pid = Number(argv[0])
+    const path = JSON.parse(argv[1])
+    const op = argv[2]
+    const text = argv.length > 3 ? argv[3] : ''
+    if (!pid) return JSON.stringify({ ok: false, error: '没有 pid' })
+
+    const appEl = $.AXUIElementCreateApplication(pid)
+    const win = attr(appEl, 'AXFocusedWindow')
+    if (!win) return JSON.stringify({ ok: false, error: '窗口没了' })
+
+    let el = win
+    for (let i = 0; i < path.length; i++) {
+      const kids = children(el)
+      if (!kids || path[i] >= kids.length) {
+        return JSON.stringify({ ok: false, error: '元素找不到（界面可能变了）' })
+      }
+      el = kids[path[i]]
+    }
+
+    if (op === 'read') {
+      return JSON.stringify({
+        ok: true,
+        value: unwrap(attr(el, 'AXValue')),
+        title: unwrap(attr(el, 'AXTitle')),
+        role: unwrap(attr(el, 'AXRole'))
+      })
+    }
+    if (op === 'press') {
+      const code = $.AXUIElementPerformAction(el, $('AXPress'))
+      return JSON.stringify({ ok: code === 0, error: code === 0 ? '' : 'AXPress 失败 ' + code })
+    }
+    if (op === 'set_value') {
+      const code = $.AXUIElementSetAttributeValue(el, $('AXValue'), $(text))
+      if (code !== 0) {
+        return JSON.stringify({ ok: false, error: 'AXSetValue 失败 ' + code })
+      }
+      return JSON.stringify({ ok: true })
+    }
+    if (op === 'focus') {
+      const code = $.AXUIElementSetAttributeValue(el, $('AXFocused'), $true)
+      return JSON.stringify({ ok: code === 0, error: code === 0 ? '' : '聚焦失败 ' + code })
+    }
+    return JSON.stringify({ ok: false, error: '不认识的操作：' + op })
+  } catch (e) {
+    return JSON.stringify({ ok: false, error: String(e) })
+  }
+}
+run(ARGV)
+`
+
+interface RawNode {
+  id: number
+  r: string
+  t: string
+  v: string
+  a: string[]
+  p: number[]
+}
+
+export interface AxSnapshotResult extends AxSnapshot {
+  /** id → 从窗口根节点开始的子节点索引路径 */
+  paths: Map<number, number[]>
+}
+
+async function runJs(script: string, timeout = 6000): Promise<string> {
+  const out = await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout })
+  return out.stdout
+}
+
+/** osascript 的 -e 模式没有 ARGV，把参数直接拼进脚本里 */
+function withArgs(script: string, args: Array<string | number>): string {
+  return script.replace('run(ARGV)', `run(${JSON.stringify(args)})`)
+}
+
+export async function snapshotAx(): Promise<AxSnapshotResult> {
+  const paths = new Map<number, number[]>()
+  try {
+    const raw = await runJs(SNAPSHOT_SCRIPT)
+    const parsed = JSON.parse(raw.trim() || '{}') as {
+      ok?: boolean
+      pid?: number
+      app?: string
+      title?: string
+      nodes?: RawNode[]
+      error?: string
+    }
+    const nodes: AxNode[] = []
+    for (const n of parsed.nodes ?? []) {
+      paths.set(n.id, n.p)
+      nodes.push({ id: n.id, role: n.r, title: n.t, value: n.v, actions: n.a })
+    }
+    return {
+      ok: Boolean(parsed.ok),
+      pid: parsed.pid,
+      app: parsed.app,
+      title: parsed.title,
+      nodes,
+      error: parsed.error,
+      paths
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      nodes: [],
+      paths,
+      error: /25211|not authorized|assistive/i.test(msg)
+        ? '没有辅助功能权限，读不到界面元素'
+        : msg.split('\n')[0].slice(0, 160)
+    }
+  }
+}
+
+export interface AxActionResult {
+  ok: boolean
+  error?: string
+  value?: string
+  title?: string
+  role?: string
+}
+
+export async function axAct(
+  pid: number,
+  path: number[],
+  op: 'press' | 'set_value' | 'focus' | 'read',
+  text = ''
+): Promise<AxActionResult> {
+  try {
+    const raw = await runJs(withArgs(ACT_SCRIPT, [pid, JSON.stringify(path), op, text]))
+    return JSON.parse(raw.trim() || '{}') as AxActionResult
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      error: /25211|not authorized|assistive/i.test(msg) ? '没有辅助功能权限' : msg.split('\n')[0].slice(0, 160)
+    }
+  }
+}

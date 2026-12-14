@@ -18,7 +18,7 @@ const ANSWER = `**一句话**：每多做一件东西，新增加的那一点成
 **容易搞错的地方**：它和「平均成本」不是一回事。平均成本会被固定成本摊薄，边际成本不会。
 
 \`\`\`actions
-[{"action":"click","x":840,"y":420,"note":"点搜索框"},{"action":"type","text":"上海天气"},{"action":"key","key":"enter"}]
+[{"action":"press","id":12,"note":"点登录按钮"},{"action":"set_value","id":7,"text":"13800138000","note":"填手机号"},{"action":"key","key":"enter"}]
 \`\`\``
 
 function chunks(text, size) {

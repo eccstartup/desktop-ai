@@ -1,4 +1,4 @@
-import type { AgentCapture, AgentStep, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
+import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
 
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
@@ -75,7 +75,11 @@ export interface ZhiliaoApi {
   agentCapture(): Promise<AgentCapture | null>
   agentAutomation(): Promise<{ ok: boolean; error?: string }>
   lookAtScreen(): Promise<{ ok: boolean }>
-  agentRun(steps: AgentStep[], map: ScreenMap): Promise<{ ok: boolean; done: number; error?: string }>
+  agentRun(
+    token: string,
+    steps: AgentStep[],
+    map: ScreenMap
+  ): Promise<{ ok: boolean; done: number; error?: string; results: AgentStepResult[] }>
   overlay: {
     ready(): Promise<OverlaySource | null>
     confirm(result: ShotResult): Promise<{ ok: boolean }>

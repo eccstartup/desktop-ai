@@ -144,7 +144,18 @@ export interface SessionMeta {
 
 /* ---------------- 动手能力 ---------------- */
 
+export interface AxNode {
+  id: number
+  role: string
+  title: string
+  value: string
+  actions: string[]
+}
+
 export type AgentStep =
+  | { action: 'press'; id: number; note?: string }
+  | { action: 'set_value'; id: number; text: string; note?: string }
+  | { action: 'focus'; id: number; note?: string }
   | { action: 'click'; x: number; y: number; note?: string }
   | { action: 'double_click'; x: number; y: number; note?: string }
   | { action: 'right_click'; x: number; y: number; note?: string }
@@ -163,7 +174,18 @@ export interface ScreenMap {
 }
 
 export interface AgentCapture extends ScreenMap {
+  token: string
   dataUrl: string
   app?: string
   title?: string
+  nodes: AxNode[]
+  /** 元素列表的文本形式，直接拼进提示词 */
+  treeText: string
+}
+
+export interface AgentStepResult {
+  index: number
+  ok: boolean
+  note: string
+  verified?: boolean
 }
