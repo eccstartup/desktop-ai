@@ -263,3 +263,80 @@ export async function axAct(
     }
   }
 }
+
+
+const FINGERPRINT_SCRIPT = `${PRELUDE}
+function run() {
+  if (!$.AXIsProcessTrusted()) return JSON.stringify({ ok: false })
+  const front = frontApp()
+  if (!front) return JSON.stringify({ ok: false })
+  const appEl = $.AXUIElementCreateApplication(front.pid)
+  const win = attr(appEl, 'AXFocusedWindow')
+  if (!win) return JSON.stringify({ ok: true, fp: 'no-window', title: '', count: 0, busy: false })
+  const title = unwrap(attr(win, 'AXTitle'))
+  let acc = 0
+  let count = 0
+  function walk(el, depth) {
+    if (depth > 4 || count > 220) return
+    const role = unwrap(attr(el, 'AXRole'))
+    const text = unwrap(attr(el, 'AXTitle')) + unwrap(attr(el, 'AXValue'))
+    const v = role.length * 7 + text.length * 3 + (text.charCodeAt(0) || 0)
+    acc = (acc * 31 + v) % 1000003
+    count++
+    const kids = children(el)
+    if (!kids) return
+    for (let i = 0; i < kids.length; i++) walk(kids[i], depth + 1)
+  }
+  walk(win, 0)
+  return JSON.stringify({ ok: true, fp: String(acc) + ':' + count, title: title, count: count })
+}
+run()
+`
+
+export interface UiFingerprint {
+  fp: string
+  title: string
+  count: number
+}
+
+/** 界面指纹：标题 + 树形状，用来判断「它是不是还在变」 */
+export async function uiFingerprint(): Promise<UiFingerprint | null> {
+  try {
+    const raw = await runJs(FINGERPRINT_SCRIPT, 4000)
+    const parsed = JSON.parse(raw.trim() || '{}') as { ok?: boolean } & UiFingerprint
+    if (!parsed.ok) return null
+    return { fp: parsed.fp, title: parsed.title, count: parsed.count }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 等界面稳定：连续 quiet 毫秒指纹不变才算「做完了」。
+ * 没有辅助功能权限时返回 false，调用方退回固定等待。
+ */
+export async function waitForUiIdle(
+  opts: { timeout?: number; quiet?: number } = {}
+): Promise<boolean> {
+  const timeout = opts.timeout ?? 10000
+  const quiet = opts.quiet ?? 800
+  const start = Date.now()
+  let last = ''
+  let stableAt = 0
+
+  await new Promise((r) => setTimeout(r, 220))
+  while (Date.now() - start < timeout) {
+    const f = await uiFingerprint()
+    if (!f) return false
+    const sig = `${f.title}|${f.fp}`
+    if (sig === last) {
+      if (!stableAt) stableAt = Date.now()
+      if (Date.now() - stableAt >= quiet) return true
+    } else {
+      last = sig
+      stableAt = 0
+    }
+    await new Promise((r) => setTimeout(r, 280))
+  }
+  return true
+}
