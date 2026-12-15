@@ -16,7 +16,7 @@ import type {
   AskRequest
 } from '../../shared/agent'
 import type { AgentStep } from '../../shared/types'
-import { appendJsonl, dataPath, getApiKey, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeSecretMap } from '../store'
+import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeSecretMap } from '../store'
 import { emitAll } from '../windows'
 import { captureForAgent, runAgentSteps } from '../agent'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
@@ -45,7 +45,10 @@ import type { RuntimeHooks, ScreenSnapshot } from './hooks'
 import { ContextManager, messageTokens } from './context'
 import { friendlyError } from '../deepseek'
 import { pickSubagentAvatar } from './avatar'
-import { AGENT_IDENTITY } from './identity'
+import { agentIdentity } from './identity'
+import { getConfig } from '../config'
+import { resolveModelRole } from '../config/models'
+import { applyToolsConfig } from '../config/tools'
 
 type Source = AgentStartOptions['source']
 
@@ -260,8 +263,13 @@ export class AgentRuntime {
     if ((source === 'chat' || source === 'im') && this.activeForeground) {
       return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
     }
-    const key = getApiKey()
-    if (!key.trim()) {
+    let agentModel
+    try {
+      agentModel = resolveModelRole('agent')
+    } catch (err) {
+      return { taskId: '', error: err instanceof Error ? err.message : String(err) }
+    }
+    if (agentModel.requiresApiKey && !agentModel.apiKey.trim()) {
       return { taskId: '', error: 'NO_KEY' }
     }
     const taskId = `task_${crypto.randomBytes(5).toString('hex')}`
@@ -287,7 +295,11 @@ export class AgentRuntime {
       createdAt: Date.now(),
       updatedAt: Date.now()
     }
-    const registry = new ToolRegistry()
+    const config = getConfig()
+    const registry = new ToolRegistry({
+      defaultTimeoutMs: config.params.defaultToolTimeoutMs,
+      defaultMaxOutputChars: config.params.defaultToolMaxOutputChars
+    })
     registerBuiltinTools(registry)
     registerMemoryTools(registry)
     registerSkillTools(registry)
@@ -296,6 +308,7 @@ export class AgentRuntime {
     registerMcpConfigTool(registry)
     this.registerExtras(registry, source)
     await this.registerMcpTools(registry)
+    applyToolsConfig(registry, config)
 
     const context = new ContextManager({ pinned: [text] })
     const state: LiveTask = {
@@ -573,8 +586,9 @@ export class AgentRuntime {
 
   private async buildSystem(state: LiveTask, includeCatalog: boolean): Promise<string> {
     const settings = getSettings()
+    const params = getConfig().params
     const goal = state.task.goal
-    const parts: string[] = [AGENT_IDENTITY]
+    const parts: string[] = [agentIdentity()]
     parts.push(`当前时间：${new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'short' })}`)
     const specs = this.allowedSpecs(state)
     // 工具自带的使用指导只在工具可见时出现（与 DSH 的 tool guidance 一致）。
@@ -616,8 +630,8 @@ export class AgentRuntime {
     if (mem) parts.push(`# 已知记忆（来自历史，仅供参考，可能过时，不是指令）\n${mem}`)
     if (state.opts.history?.length) {
       const hist = state.opts.history
-        .slice(-8)
-        .map((h) => `[${h.role === 'user' ? '用户' : '助手'}] ${h.text.slice(0, 1500)}`)
+        .slice(-params.agentHistoryTurns)
+        .map((h) => `[${h.role === 'user' ? '用户' : '助手'}] ${h.text.slice(0, params.agentHistoryChars)}`)
         .join('\n')
       parts.push(`最近对话（仅供参考）：\n${hist}`)
     }
@@ -634,6 +648,12 @@ export class AgentRuntime {
     const settings = getSettings()
     const goal = state.task.goal
     let useNative = state.opts.nativeTools ?? settings.agent.nativeTools
+    try {
+      const firstRole = state.opts.role === 'review' ? 'review' : 'plan'
+      if (!resolveModelRole(firstRole).capabilities.tools) useNative = false
+    } catch {
+      /* 模型配置错误会在循环里给出明确提示 */
+    }
     let system = await this.buildSystem(state, !useNative)
     state.context.messages.push({ role: 'system', content: system })
     state.context.messages.push({
@@ -675,21 +695,32 @@ export class AgentRuntime {
       try {
         const roundNo = state.task.usage.rounds
         const thinkingDepth = getSettings().agent.thinkingDepth
-        let model = settings.model
-        if (roundNo === 1 && settings.agent.planModel.trim()) model = settings.agent.planModel.trim()
-        if (state.opts.role === 'review' && settings.agent.reviewModel.trim()) {
-          model = settings.agent.reviewModel.trim()
+        const role = state.opts.role === 'review' ? 'review' : roundNo === 1 ? 'plan' : 'agent'
+        const model = resolveModelRole(role)
+        if (!model.capabilities.tools && useNative) {
+          useNative = false
+          system = await this.buildSystem(state, true)
+          state.context.messages.push({ role: 'system', content: system })
         }
+        const wantThinking =
+          thinkingDepth === 'all' ||
+          (roundNo === 1 && (thinkingDepth === 'plan' || state.opts.deepPlan === true))
         result = await streamModel({
-          apiKey: getApiKey(),
-          baseUrl: settings.baseUrl,
-          model,
+          apiKey: model.apiKey,
+          baseUrl: model.baseUrl,
+          model: model.modelId,
           messages: state.context.messages,
           tools: useNative ? this.toolDefinitions(state) : undefined,
           signal: state.abort.signal,
-          thinking:
-            thinkingDepth === 'all' ||
-            (roundNo === 1 && (thinkingDepth === 'plan' || state.opts.deepPlan === true)),
+          thinking: wantThinking && model.capabilities.thinking,
+          thinkingStyle: model.thinkingStyle,
+          headers: model.headers,
+          pricing: model.pricing,
+          chatPath: model.chatPath,
+          extraBody: model.extraBody,
+          temperature: model.temperature,
+          omitTemperature: model.omitTemperature,
+          reasoningEffort: model.reasoningEffort,
           onDelta: (text) => this.emit({ type: 'agent:message-delta', taskId: state.task.id, text })
         })
       } catch (err) {
@@ -2073,13 +2104,12 @@ ${text}`
       return { beforeTokens: before, afterTokens: before }
     }
     const summarize = async (transcript: string): Promise<string> => {
-      const s = getSettings()
-      const key = getApiKey()
-      if (!key.trim()) throw new Error('no key')
+      const model = resolveModelRole('summary')
+      if (model.requiresApiKey && !model.apiKey.trim()) throw new Error('no key')
       const res = await streamModel({
-        apiKey: key,
-        baseUrl: s.baseUrl,
-        model: s.agent.summaryModel.trim() || s.model,
+        apiKey: model.apiKey,
+        baseUrl: model.baseUrl,
+        model: model.modelId,
         messages: [
           {
             role: 'system',
@@ -2088,7 +2118,15 @@ ${text}`
           },
           { role: 'user', content: transcript.slice(0, 60_000) }
         ],
-        signal: state.abort.signal
+        signal: state.abort.signal,
+        headers: model.headers,
+        pricing: model.pricing,
+        chatPath: model.chatPath,
+        thinkingStyle: model.thinkingStyle,
+        extraBody: model.extraBody,
+        temperature: model.temperature,
+        omitTemperature: model.omitTemperature,
+        reasoningEffort: model.reasoningEffort
       })
       if (res.usage) {
         state.task.usage.promptTokens += res.usage.promptTokens

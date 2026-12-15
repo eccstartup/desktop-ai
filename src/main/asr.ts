@@ -3,8 +3,12 @@ import { ApiError } from './deepseek'
 /** DeepSeek ASR：整段音频一次上传，最长 120 秒，格式 WAV(16bit PCM) / Ogg Opus */
 export async function transcribe(
   wav: Uint8Array,
-  apiKey: string,
-  baseUrl: string
+  opts: {
+    apiKey: string
+    baseUrl: string
+    path?: string
+    headers?: Record<string, string>
+  }
 ): Promise<string> {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'speech.wav')
@@ -12,9 +16,9 @@ export async function transcribe(
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 90_000)
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/v1/tools/asr`, {
+    const res = await fetch(`${opts.baseUrl.replace(/\/+$/, '')}${opts.path ?? '/v1/tools/asr'}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: opts.headers ?? { Authorization: `Bearer ${opts.apiKey}` },
       body: form,
       signal: ctrl.signal
     })

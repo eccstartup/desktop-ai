@@ -1,4 +1,5 @@
-import { getJevKey, getSettings } from './store'
+import { getSettings } from './store'
+import { resolveModelRole } from './config/models'
 
 /**
  * Jev 是「System One」决策模型：不生成文字，只对有类型的问题返回概率/选项/框。
@@ -7,11 +8,6 @@ import { getJevKey, getSettings } from './store'
  *   - 界面现在是什么状态（choice：加载中 / 待输入 / 完成 / 出错）
  *   - 目标达成了吗（noul）
  */
-
-function endpoint(): string {
-  const base = (getSettings().jevBaseUrl || 'https://api.typesafe.ai').replace(/\/+$/, '')
-  return `${base}/v1/systemone`
-}
 
 export interface JevAnswer {
   type: string
@@ -34,24 +30,31 @@ export async function jevDecide(
   state: string,
   questions: Record<string, unknown>
 ): Promise<JevResult> {
-  const key = getJevKey().trim()
-  if (!key) return { ok: false, error: '没填 Jev API Key' }
+  let model
+  try {
+    model = resolveModelRole('judge')
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (model.requiresApiKey && !model.apiKey.trim()) return { ok: false, error: '没填判断模型 API Key' }
+  const endpoint = `${model.baseUrl}${model.chatPath}`
 
   const body: Record<string, unknown> = {
-    model: getSettings().jevModel || 'jev-latest',
+    model: model.modelId,
     state,
-    questions
+    questions,
+    ...(model.extraBody ?? {})
   }
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30000)
   try {
-    const res = await fetch(endpoint(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`
-      },
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...model.headers
+        },
       body: JSON.stringify(body),
       signal: ctrl.signal
     })
@@ -71,7 +74,7 @@ export async function jevDecide(
     return { ok: true, answers: json.answers ?? {}, tokens: json.usage?.input_tokens ?? 0 }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { ok: false, error: `连不上 ${endpoint()}：${msg.slice(0, 120)}` }
+    return { ok: false, error: `连不上 ${endpoint}：${msg.slice(0, 120)}` }
   } finally {
     clearTimeout(timer)
   }
@@ -129,5 +132,11 @@ export async function judgeRound(goal: string, context: string): Promise<RoundJu
 }
 
 export function isJevReady(): boolean {
-  return getSettings().jevEnabled && getJevKey().trim().length > 0
+  if (!getSettings().jevEnabled) return false
+  try {
+    const model = resolveModelRole('judge')
+    return !model.requiresApiKey || model.apiKey.trim().length > 0
+  } catch {
+    return false
+  }
 }

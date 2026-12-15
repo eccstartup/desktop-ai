@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AnswerMode, Permissions, Settings, Stats, VoiceInfo } from '../../../shared/types'
 import { Mascot } from '../components/Mascot'
 import { CapabilitySettings } from '../components/CapabilitySettings'
+import { ConfigSettings } from '../components/ConfigSettings'
 
 const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
   { key: 'quick', label: '秒懂', desc: '120 字以内，带一个类比' },
@@ -17,6 +18,7 @@ export type SettingsPage =
   | 'integration'
   | 'automation'
   | 'system'
+  | 'config'
 
 const SETTINGS_PAGES: Array<{ key: SettingsPage; label: string }> = [
   { key: 'general', label: '基础' },
@@ -25,6 +27,7 @@ const SETTINGS_PAGES: Array<{ key: SettingsPage; label: string }> = [
   { key: 'knowledge', label: '记忆与技能' },
   { key: 'integration', label: '集成' },
   { key: 'automation', label: '自动化' },
+  { key: 'config', label: '模型与配置' },
   { key: 'system', label: '权限与数据' }
 ]
 
@@ -252,7 +255,7 @@ export function SettingsApp() {
           </div>
           <div>
             <h1>知了</h1>
-            <p>常驻屏幕顶端的 AI 助手 · deepseek-flash</p>
+            <p>常驻屏幕顶端的 AI 助手</p>
           </div>
         </div>
       </header>
@@ -306,8 +309,10 @@ export function SettingsApp() {
           </div>
           <div className="row row--flat">
             <div className="row-main">
-              <div className="row-label">模型</div>
-              <div className="row-desc">deepseek-flash · 1M 上下文 · 能看图 · 默认关闭深度思考（更快）</div>
+              <div className="row-label">默认模型</div>
+              <div className="row-desc">
+                deepseek-flash · 1M 上下文 · 能看图 · 默认关闭深度思考（更快）。可在「模型与配置」里按角色替换
+              </div>
             </div>
             <code className="code">deepseek-flash</code>
           </div>
@@ -660,7 +665,7 @@ export function SettingsApp() {
           <div className="row row--flat">
             <div className="row-main">
               <div className="row-desc">
-                按 deepseek-flash 官方价估算，高峰时段（UTC 01–04、06–10 工作日）价格翻倍。
+                按模型配置里的价格估算；默认 deepseek-flash 高峰时段（UTC 01–04、06–10 工作日）价格翻倍。
               </div>
             </div>
             <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.openExternal('https://platform.deepseek.com/')}>
@@ -691,6 +696,8 @@ export function SettingsApp() {
         </section>
 
         <CapabilitySettings settings={settings} patch={patch} />
+
+        <ConfigSettings onNote={setNote} />
 
         <section className="sec sec--danger" data-page="system">
           <h2>数据</h2>
@@ -723,7 +730,7 @@ export function SettingsApp() {
 
         <footer className="set-foot">
           <span>知了 v0.9.0</span>
-          <span>模型 deepseek-flash · 语音 DeepSeek ASR + macOS say</span>
+          <span>模型 / 身份 / 工具可在「模型与配置」里替换</span>
         </footer>
       </div>
 

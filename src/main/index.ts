@@ -13,6 +13,7 @@ import { watchManager } from './proactive/watches'
 import { channelManager } from './channels/manager'
 import { stageHandleEvent } from './stage'
 import { isAppUrl } from './util'
+import { ensureConfigFile } from './config'
 
 app.setName('知了')
 
@@ -42,6 +43,11 @@ if (!locked) {
   void app.whenReady().then(() => {
     app.setActivationPolicy('accessory')
     hardenPermissions()
+    try {
+      ensureConfigFile()
+    } catch (err) {
+      console.warn('[知了] 初始化 config.json 失败：', err)
+    }
 
     createPet()
     createChat()

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { AgentStep, AskPayload, ChatSession, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
+import type { ConfigInfo, ConfigSaveResult, ProbeModelsInput, ProbeModelsResult } from '../shared/config'
 import {
   addHistory,
   clearHistory,
@@ -12,7 +13,6 @@ import {
   getSession,
   listSessions,
   saveSession,
-  getApiKey,
   hasJevKey,
   setJevKey,
   dataPath,
@@ -58,6 +58,9 @@ import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
 import { webCache } from './web/cache'
+import { configPath, ensureConfigFile, getConfig, resetConfig, saveConfig, setProviderKey } from './config'
+import { modelOptions, providerKeyStatuses, resolveModelRole, resolveServiceRole } from './config/models'
+import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
 import { notificationManager } from './proactive/notify'
 import { watchManager } from './proactive/watches'
@@ -81,15 +84,22 @@ export function registerIpc(): void {
     if (!id) return { ok: false, error: 'bad request' }
 
     const settings = getSettings()
-    const key = getApiKey()
-    if (!key.trim()) {
+    let model
+    try {
+      model = resolveModelRole('chat')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      event.sender.send('app:event', { type: 'chat:done', id, error: message })
+      return { ok: false, error: message }
+    }
+    if (model.requiresApiKey && !model.apiKey.trim()) {
       event.sender.send('app:event', { type: 'chat:done', id, error: 'NO_KEY' })
       return { ok: false, error: 'NO_KEY' }
     }
 
     const ctrl = new AbortController()
     inflight.set(id, ctrl)
-    const timer = setTimeout(() => ctrl.abort(), 180_000)
+    const timer = setTimeout(() => ctrl.abort(), getConfig().params.chatTimeoutMs)
 
     const messages = buildMessages({
       text: payload.text ?? '',
@@ -103,11 +113,19 @@ export function registerIpc(): void {
 
     try {
       const { text, usage } = await streamChat({
-        apiKey: key,
-        baseUrl: settings.baseUrl,
-        model: settings.model,
+        apiKey: model.apiKey,
+        baseUrl: model.baseUrl,
+        model: model.modelId,
         messages,
         signal: ctrl.signal,
+        headers: model.headers,
+        pricing: model.pricing,
+        chatPath: model.chatPath,
+        thinkingStyle: model.thinkingStyle,
+        extraBody: model.extraBody,
+        temperature: model.temperature,
+        omitTemperature: model.omitTemperature,
+        reasoningEffort: model.reasoningEffort,
         onDelta: (t) => event.sender.send('app:event', { type: 'chat:delta', id, text: t })
       })
       if (usage) {
@@ -149,6 +167,25 @@ export function registerIpc(): void {
     if (!text) return { ok: false }
     stopSpeaking()
     emitChat({ type: 'speak:state', speaking: true })
+    let tts: {
+      baseUrl: string
+      apiKey: string
+      path: string
+      headers: Record<string, string>
+      requiresApiKey: boolean
+    } | null = null
+    try {
+      const svc = resolveServiceRole('tts')
+      tts = {
+        baseUrl: svc.baseUrl,
+        apiKey: svc.apiKey,
+        path: svc.path,
+        headers: svc.headers,
+        requiresApiKey: svc.requiresApiKey
+      }
+    } catch {
+      /* 配置有误时退回系统语音 */
+    }
     let result: 'ok' | 'fallback' = 'ok'
     try {
       result = await speak(text, {
@@ -156,8 +193,11 @@ export function registerIpc(): void {
         sayVoice: s.voice,
         dsVoice: s.dsVoice,
         rate: s.rate,
-        apiKey: getApiKey(),
-        baseUrl: s.baseUrl
+        apiKey: tts?.apiKey ?? '',
+        baseUrl: tts?.baseUrl ?? '',
+        ttsPath: tts?.path,
+        headers: tts?.headers,
+        requiresApiKey: tts?.requiresApiKey
       })
     } finally {
       emitChat({ type: 'speak:state', speaking: false })
@@ -166,7 +206,7 @@ export function registerIpc(): void {
       lastTtsNotice = Date.now()
       emitChat({
         type: 'toast',
-        text: 'DeepSeek 语音没合成出来，这一句先用系统语音读了',
+        text: '语音合成没出来，这一句先用系统语音读了',
         kind: 'warn'
       })
     }
@@ -180,11 +220,21 @@ export function registerIpc(): void {
   })
 
   handle('voice:submit', async (_e, raw: ArrayBuffer | Uint8Array) => {
-    const key = getApiKey()
-    if (!key.trim()) return { ok: false, error: 'NO_KEY' }
+    let asr
+    try {
+      asr = resolveServiceRole('asr')
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    if (asr.requiresApiKey && !asr.apiKey.trim()) return { ok: false, error: 'NO_KEY' }
     const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw)
     try {
-      const text = await transcribe(bytes, key, getSettings().baseUrl)
+      const text = await transcribe(bytes, {
+        apiKey: asr.apiKey,
+        baseUrl: asr.baseUrl,
+        path: asr.path,
+        headers: asr.headers
+      })
       return { ok: true, text }
     } catch (err) {
       return { ok: false, error: friendlyError(err) }
@@ -251,19 +301,25 @@ export function registerIpc(): void {
   handle('settings:hasKey', () => hasApiKey())
 
   handle('settings:testKey', async () => {
-    const key = getApiKey()
-    if (!key.trim()) return { ok: false, error: '还没填 Key' }
-    const s = getSettings()
+    let model
     try {
-      const res = await fetch(`${s.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      model = resolveModelRole('chat')
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    if (model.requiresApiKey && !model.apiKey.trim()) return { ok: false, error: '还没填 Key' }
+    try {
+      const body: Record<string, unknown> = {
+        model: model.modelId,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+        ...(model.thinkingStyle === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
+        ...(model.extraBody ?? {})
+      }
+      const res = await fetch(`${model.baseUrl}${model.chatPath}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model: s.model,
-          messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: 1,
-          thinking: { type: 'disabled' }
-        })
+        headers: { 'Content-Type': 'application/json', ...model.headers },
+        body: JSON.stringify(body)
       })
       if (!res.ok) {
         const body = await res.text()
@@ -273,6 +329,34 @@ export function registerIpc(): void {
     } catch (err) {
       return { ok: false, error: friendlyError(err) }
     }
+  })
+
+  /* ---------------- 全局配置 ---------------- */
+
+  const configInfo = (): ConfigInfo => ({
+    path: configPath(),
+    config: getConfig(),
+    options: modelOptions(),
+    providerKeys: providerKeyStatuses()
+  })
+  handle('config:info', () => configInfo())
+  handle('config:set', (_e, patch: unknown): ConfigSaveResult => saveConfig(patch))
+  handle('config:open', async () => {
+    const file = ensureConfigFile()
+    const error = await shell.openPath(file)
+    return { ok: !error, path: file, error: error || undefined }
+  })
+  handle('config:reset', (): ConfigInfo => {
+    resetConfig()
+    return configInfo()
+  })
+  handle('config:setProviderKey', (_e, providerId: string, key: string) => {
+    const res = setProviderKey(providerId, key)
+    return { ...res, providerKeys: providerKeyStatuses() }
+  })
+  handle('config:probeModels', (_e, input: ProbeModelsInput): Promise<ProbeModelsResult> => {
+    const safe = input && typeof input === 'object' ? input : {}
+    return probeProviderModels(safe)
   })
 
   /* ---------------- Agent Runtime ---------------- */

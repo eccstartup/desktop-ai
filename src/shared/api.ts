@@ -1,5 +1,6 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
 import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from './agent'
+import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
@@ -74,6 +75,12 @@ export interface ZhiliaoApi {
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
   getSettings(): Promise<Settings>
   setSettings(patch: Partial<Settings>): Promise<Settings>
+  configInfo(): Promise<ConfigInfo>
+  saveConfig(patch: unknown): Promise<ConfigSaveResult>
+  resetConfig(): Promise<ConfigInfo>
+  openConfigFile(): Promise<{ ok: boolean; path?: string; error?: string }>
+  setProviderKey(providerId: string, key: string): Promise<{ ok: boolean; hasKey: boolean; error?: string; providerKeys?: ProviderKeyStatus[] }>
+  probeModels(input: ProbeModelsInput): Promise<ProbeModelsResult>
   setApiKey(key: string): Promise<{ ok: boolean; hasKey: boolean }>
   hasApiKey(): Promise<boolean>
   testKey(): Promise<{ ok: boolean; error?: string }>

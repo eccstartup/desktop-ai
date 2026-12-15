@@ -50,7 +50,8 @@ async function request(
   apiKey: string,
   path: string,
   body: unknown,
-  retry = 2
+  retry = 2,
+  headers?: Record<string, string>
 ): Promise<unknown> {
   const url = `${baseUrl.replace(/\/+$/, '')}${path}`
   let last: unknown
@@ -58,7 +59,10 @@ async function request(
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(headers ?? { Authorization: `Bearer ${apiKey}` })
+        },
         body: JSON.stringify(body)
       })
       if (!res.ok) {
@@ -84,18 +88,29 @@ async function request(
 }
 
 export class DeepSeekWebProvider implements WebProvider {
-  constructor(private config: () => { baseUrl: string; apiKey: string }) {}
+  constructor(
+    private config: () => {
+      baseUrl: string
+      apiKey: string
+      searchPath?: string
+      fetchPath?: string
+      headers?: Record<string, string>
+      requiresApiKey?: boolean
+    }
+  ) {}
 
   async search(req: WebSearchRequest): Promise<WebSearchResult[]> {
-    const { baseUrl, apiKey } = this.config()
-    if (!apiKey.trim()) throw new WebError(401, '没有 DeepSeek API Key')
+    const { baseUrl, apiKey, headers, requiresApiKey } = this.config()
+    if (requiresApiKey !== false && !apiKey.trim()) throw new WebError(401, '没有模型服务 API Key')
     const payload: Record<string, unknown> = {
       query: req.query,
       count: req.count ?? 5
     }
     if (req.oriQuestion) payload['ori_question'] = req.oriQuestion
     if (req.includeContent) payload['need_content'] = true
-    const json = asRecord(await request(baseUrl, apiKey, '/v1/tools/search', payload))
+    const json = asRecord(
+      await request(baseUrl, apiKey, this.config().searchPath ?? '/v1/tools/search', payload, 2, headers)
+    )
     const data = asRecord(json['data'])
     const list = (pick(json['results'], data['results'], json['data'], json['items']) as unknown[]) ?? []
     if (!Array.isArray(list)) return []
@@ -103,9 +118,11 @@ export class DeepSeekWebProvider implements WebProvider {
   }
 
   async fetch(url: string): Promise<{ title: string; content: string }> {
-    const { baseUrl, apiKey } = this.config()
-    if (!apiKey.trim()) throw new WebError(401, '没有 DeepSeek API Key')
-    const json = asRecord(await request(baseUrl, apiKey, '/v1/tools/fetch', { url }))
+    const { baseUrl, apiKey, headers, requiresApiKey } = this.config()
+    if (requiresApiKey !== false && !apiKey.trim()) throw new WebError(401, '没有模型服务 API Key')
+    const json = asRecord(
+      await request(baseUrl, apiKey, this.config().fetchPath ?? '/v1/tools/fetch', { url }, 2, headers)
+    )
     const data = asRecord(json['data'])
     return {
       title: String(pick(json['title'], data['title']) ?? ''),

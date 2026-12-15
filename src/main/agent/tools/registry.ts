@@ -47,14 +47,21 @@ function schemaError(schema: Record<string, unknown>, args: Record<string, unkno
   return null
 }
 
-function clampOutput(spec: ToolSpec, text: string): string {
-  const max = spec.maxOutputChars ?? 4000
+function clampOutput(spec: ToolSpec, text: string, defaultMax: number): string {
+  const max = spec.maxOutputChars ?? defaultMax
   if (text.length <= max) return text
   return `${text.slice(0, max)}\n…（结果过长，已截断 ${text.length - max} 字）`
 }
 
 export class ToolRegistry {
   private tools = new Map<string, Registered>()
+  private readonly defaultTimeoutMs: number
+  private readonly defaultMaxOutputChars: number
+
+  constructor(opts: { defaultTimeoutMs?: number; defaultMaxOutputChars?: number } = {}) {
+    this.defaultTimeoutMs = opts.defaultTimeoutMs ?? 60_000
+    this.defaultMaxOutputChars = opts.defaultMaxOutputChars ?? 4000
+  }
 
   register(spec: ToolSpec, handler: ToolHandler): void {
     this.tools.set(spec.name, { spec, handler })
@@ -74,6 +81,13 @@ export class ToolRegistry {
 
   getSpec(name: string): ToolSpec | undefined {
     return this.tools.get(name)?.spec
+  }
+
+  /** 合并工具元数据覆盖（工具不存在时忽略） */
+  updateSpec(name: string, patch: Partial<ToolSpec>): void {
+    const reg = this.tools.get(name)
+    if (!reg) return
+    reg.spec = { ...reg.spec, ...patch }
   }
 
   list(): ToolSpec[] {
@@ -97,7 +111,7 @@ export class ToolRegistry {
     if (bad) {
       return { callId, ok: false, content: '', error: `参数不对：${bad}` }
     }
-    const timeout = reg.spec.timeoutMs ?? 60_000
+    const timeout = reg.spec.timeoutMs ?? this.defaultTimeoutMs
     let timer: NodeJS.Timeout | undefined
     try {
       const raced = await Promise.race([
@@ -113,7 +127,7 @@ export class ToolRegistry {
       const result: ToolResult = {
         callId,
         ok: out.ok,
-        content: clampOutput(reg.spec, out.content ?? ''),
+        content: clampOutput(reg.spec, out.content ?? '', this.defaultMaxOutputChars),
         output: out.output,
         image: out.image,
         verified: out.verified,

@@ -37,7 +37,7 @@ export async function executeFetch(
     const cached = cache.get<WebFetchResult>(`fetch:${url}:${maxChars}`)
     if (cached) return { ...cached, cached: true }
   }
-  const provider = opts.provider ?? getWebProvider()
+  const provider = opts.provider ?? getWebProvider('fetch')
   const res = await provider.fetch(url)
   const content = res.content ?? ''
   const truncated = content.length > maxChars

@@ -1,6 +1,6 @@
 /** 主进程 Agent Runtime 与渲染层共享的类型。 */
 
-export type ToolSource = 'builtin' | 'skill' | 'mcp' | 'memory'
+export type ToolSource = 'builtin' | 'skill' | 'mcp' | 'memory' | 'custom'
 export type ToolRisk = 'safe' | 'ui' | 'write' | 'exec' | 'network'
 
 export interface ToolSpec {

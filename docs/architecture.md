@@ -51,7 +51,8 @@ Electron 主进程
 
 ## 四、模型调用
 
-- 主模型 `deepseek-flash`：OpenAI 兼容 `/chat/completions`，SSE 流式，`thinking: disabled`（要快）
+- 默认主模型 `deepseek-flash`：OpenAI 兼容 `/chat/completions`，SSE 流式，`thinking: disabled`（要快）
+- 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`
 - 提示词按「口径」和「意图」分层：
   - 口径：秒懂 / 展开 / 往外挖（生成结构）
   - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）

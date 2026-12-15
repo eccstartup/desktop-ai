@@ -1,4 +1,5 @@
-import { getApiKey, getSettings } from '../store'
+import { getSettings } from '../store'
+import { resolveServiceRole } from '../config/models'
 import { webCache } from './cache'
 import { DeepSeekWebProvider } from './deepseek'
 import type { WebProvider, WebSearchRequest, WebSearchResponse } from './provider'
@@ -20,17 +21,22 @@ export function validateCount(count: unknown): string | null {
   return null
 }
 
-let providerFactory: (() => WebProvider) | null = null
+let providerFactory: ((role: 'search' | 'fetch') => WebProvider) | null = null
 
-export function setWebProviderFactory(factory: () => WebProvider): void {
+export function setWebProviderFactory(factory: (role: 'search' | 'fetch') => WebProvider): void {
   providerFactory = factory
 }
 
-export function getWebProvider(): WebProvider {
-  if (providerFactory) return providerFactory()
+export function getWebProvider(role: 'search' | 'fetch' = 'search'): WebProvider {
+  if (providerFactory) return providerFactory(role)
+  const svc = resolveServiceRole(role)
   return new DeepSeekWebProvider(() => ({
-    baseUrl: getSettings().baseUrl,
-    apiKey: getApiKey()
+    baseUrl: svc.baseUrl,
+    apiKey: svc.apiKey,
+    headers: svc.headers,
+    requiresApiKey: svc.requiresApiKey,
+    searchPath: role === 'search' ? svc.path : undefined,
+    fetchPath: role === 'fetch' ? svc.path : undefined
   }))
 }
 
@@ -49,7 +55,7 @@ export async function executeSearch(
     const cached = webCache.get<WebSearchResponse>(key)
     if (cached) return { ...cached, query, cached: true }
   }
-  const provider = opts.provider ?? getWebProvider()
+  const provider = opts.provider ?? getWebProvider('search')
   const results = await provider.search({
     query,
     count,

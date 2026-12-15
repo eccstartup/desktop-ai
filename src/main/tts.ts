@@ -13,6 +13,11 @@ export interface SpeakOptions {
   rate: number
   apiKey: string
   baseUrl: string
+  /** 相对 baseUrl 的语音合成路径，默认 /v1/tools/tts */
+  ttsPath?: string
+  headers?: Record<string, string>
+  /** 该供应商是否要求 API Key；false 表示本地/免认证服务 */
+  requiresApiKey?: boolean
 }
 
 let current: ChildProcess | null = null
@@ -61,12 +66,12 @@ function playSay(text: string, voice: string, rate: number): Promise<void> {
 /** 用 DeepSeek TTS 合成，再交给 afplay 播（这样也能被 kill 打断） */
 async function playDeepseek(text: string, opts: SpeakOptions): Promise<void> {
   abortCtrl = new AbortController()
-  const url = `${opts.baseUrl.replace(/\/+$/, '')}/v1/tools/tts`
+  const url = `${opts.baseUrl.replace(/\/+$/, '')}${opts.ttsPath ?? '/v1/tools/tts'}`
   const res = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${opts.apiKey}`
+      ...(opts.headers ?? { Authorization: `Bearer ${opts.apiKey}` })
     },
     body: JSON.stringify({
       text,
@@ -116,7 +121,7 @@ export async function speak(text: string, opts: SpeakOptions): Promise<'ok' | 'f
   stopSpeaking()
   cancelled = false
 
-  if (opts.engine === 'deepseek' && opts.apiKey.trim()) {
+  if (opts.engine === 'deepseek' && (opts.apiKey.trim() || opts.requiresApiKey === false)) {
     try {
       await playDeepseek(clean, opts)
       return 'ok'

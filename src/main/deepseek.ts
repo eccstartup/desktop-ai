@@ -1,5 +1,6 @@
 import type { ChatMessage } from './prompts'
 import type { Usage } from '../shared/types'
+import type { ModelPricing } from '../shared/config'
 
 export interface StreamOpts {
   apiKey: string
@@ -10,6 +11,14 @@ export interface StreamOpts {
   onDelta: (text: string) => void
   onReasoning?: (text: string) => void
   thinking?: boolean
+  thinkingStyle?: 'deepseek' | 'openai' | 'none'
+  headers?: Record<string, string>
+  pricing?: ModelPricing
+  chatPath?: string
+  extraBody?: Record<string, unknown>
+  temperature?: number
+  omitTemperature?: boolean
+  reasoningEffort?: string
 }
 
 export class ApiError extends Error {
@@ -35,10 +44,19 @@ export function prices(peak: boolean): { hit: number; miss: number; out: number 
     : { hit: 0.003, miss: 0.15, out: 0.6 }
 }
 
-export function computeUsage(raw: Record<string, number> | undefined): Usage | undefined {
+export function computeUsage(
+  raw: Record<string, number> | undefined,
+  pricing?: ModelPricing
+): Usage | undefined {
   if (!raw) return undefined
   const peak = isPeak()
-  const p = prices(peak)
+  const p = pricing
+    ? {
+        hit: peak ? (pricing.peakCacheHitPerMillion ?? pricing.cacheHitPerMillion) : pricing.cacheHitPerMillion,
+        miss: peak ? (pricing.peakCacheMissPerMillion ?? pricing.cacheMissPerMillion) : pricing.cacheMissPerMillion,
+        out: peak ? (pricing.peakOutputPerMillion ?? pricing.outputPerMillion) : pricing.outputPerMillion
+      }
+    : prices(peak)
   const promptTokens = Number(raw['prompt_tokens'] ?? 0)
   const completionTokens = Number(raw['completion_tokens'] ?? 0)
   const hit = Number(raw['prompt_cache_hit_tokens'] ?? 0)
@@ -60,7 +78,7 @@ export function friendlyError(err: unknown): string {
       case 401:
         return 'API Key 无效或已过期，去「设置」里换一个'
       case 402:
-        return '账户余额不足，请到 platform.deepseek.com 充值'
+        return '账户余额不足，请到服务商控制台充值'
       case 403:
         return '这个 Key 没有权限访问该模型'
       case 429:
@@ -76,7 +94,7 @@ export function friendlyError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   if (/abort/i.test(msg)) return '已停止'
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|timeout/i.test(msg)) {
-    return '连不上 api.deepseek.com，检查一下网络'
+    return '连不上模型服务，检查一下网络和模型配置'
   }
   return msg
 }
@@ -84,26 +102,36 @@ export function friendlyError(err: unknown): string {
 export async function streamChat(
   opts: StreamOpts
 ): Promise<{ text: string; usage?: Usage }> {
-  const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const url = `${opts.baseUrl.replace(/\/+$/, '')}${opts.chatPath ?? '/chat/completions'}`
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(opts.headers ?? { Authorization: `Bearer ${opts.apiKey}` })
+  }
   const body: Record<string, unknown> = {
     model: opts.model,
     messages: opts.messages,
     stream: true,
     stream_options: { include_usage: true }
   }
-  if (opts.thinking) {
-    body['thinking'] = { type: 'enabled' }
-  } else {
-    body['thinking'] = { type: 'disabled' }
-    body['temperature'] = 0.6
+  const thinkingStyle = opts.thinkingStyle ?? 'deepseek'
+  const temperature = opts.temperature ?? 0.6
+  if (thinkingStyle === 'deepseek') {
+    body['thinking'] = { type: opts.thinking ? 'enabled' : 'disabled' }
+  } else if (thinkingStyle === 'openai' && opts.thinking) {
+    body['reasoning_effort'] = opts.reasoningEffort || 'medium'
   }
+  if (opts.thinking) {
+    delete body['temperature']
+  } else if (opts.omitTemperature) {
+    delete body['temperature']
+  } else {
+    body['temperature'] = temperature
+  }
+  if (opts.extraBody) Object.assign(body, opts.extraBody)
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${opts.apiKey}`
-    },
+    headers,
     body: JSON.stringify(body),
     signal: opts.signal
   })
@@ -147,7 +175,7 @@ export async function streamChat(
         } catch {
           continue
         }
-        if (json.usage) usage = computeUsage(json.usage) ?? usage
+        if (json.usage) usage = computeUsage(json.usage, opts.pricing) ?? usage
         const delta = json.choices?.[0]?.delta
         if (!delta) continue
         if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {

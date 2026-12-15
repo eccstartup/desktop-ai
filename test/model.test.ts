@@ -80,4 +80,32 @@ describe('model adapter', () => {
     expect(res.nativeFallback).toBe(true)
     expect(res.text).toContain('actions')
   })
+
+  it('supports openai reasoning effort and omitting temperature', async () => {
+    let body: Record<string, unknown> = {}
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      return sseResponse([{ choices: [{ delta: { content: 'ok' } }] }])
+    }) as typeof fetch
+
+    const base = {
+      apiKey: 'sk-test',
+      baseUrl: 'http://mock',
+      model: 'reasoner',
+      messages: [{ role: 'user' as const, content: 'hi' }],
+      signal: new AbortController().signal,
+      thinkingStyle: 'openai' as const,
+      omitTemperature: true,
+      reasoningEffort: 'high',
+      fetchImpl
+    }
+    const res = await streamModel({ ...base, thinking: true })
+    expect(res.text).toBe('ok')
+    expect(body['reasoning_effort']).toBe('high')
+    expect(body['temperature']).toBeUndefined()
+
+    await streamModel({ ...base, thinking: false })
+    expect(body['reasoning_effort']).toBeUndefined()
+    expect(body['temperature']).toBeUndefined()
+  })
 })

@@ -1,4 +1,5 @@
 import type { Usage } from '../../shared/types'
+import type { ModelPricing } from '../../shared/config'
 import type { ContentPart } from '../prompts'
 import { computeUsage, ApiError } from '../deepseek'
 
@@ -33,6 +34,20 @@ export interface ModelOptions {
   signal: AbortSignal
   onDelta?: (text: string) => void
   thinking?: boolean
+  /** 思考参数写法，默认 deepseek */
+  thinkingStyle?: 'deepseek' | 'openai' | 'none'
+  /** 调用方解析后的请求头（含 Authorization） */
+  headers?: Record<string, string>
+  /** 模型定价，用来计算本次花费 */
+  pricing?: ModelPricing
+  /** 相对 baseUrl 的接口路径，默认 /chat/completions */
+  chatPath?: string
+  extraBody?: Record<string, unknown>
+  temperature?: number
+  omitTemperature?: boolean
+  reasoningEffort?: string
+  /** 服务端不支持原生 tools 时允许回退文本协议；默认允许 */
+  allowNativeFallback?: boolean
   /** 测试/自定义 endpoint 用 */
   fetchImpl?: typeof fetch
 }
@@ -64,7 +79,12 @@ function toApiMessage(m: ModelMessage): Record<string, unknown> {
   return { role: m.role, content: m.content }
 }
 
-async function consumeStream(res: Response, onDelta?: (t: string) => void): Promise<StreamOut> {
+async function consumeStream(
+  res: Response,
+  onDelta: ((t: string) => void) | undefined,
+  pricing: ModelPricing | undefined,
+  onReasoning?: (t: string) => void
+): Promise<StreamOut> {
   if (!res.ok) {
     let detail = ''
     try {
@@ -104,12 +124,13 @@ async function consumeStream(res: Response, onDelta?: (t: string) => void): Prom
         } catch {
           continue
         }
-        if (json['usage']) usage = computeUsage(json['usage'] as Record<string, number>) ?? usage
+        if (json['usage']) usage = computeUsage(json['usage'] as Record<string, number>, pricing) ?? usage
         const choices = json['choices'] as Array<Record<string, unknown>> | undefined
         const delta = choices?.[0]?.['delta'] as Record<string, unknown> | undefined
         if (!delta) continue
         if (typeof delta['reasoning_content'] === 'string') {
-          // 思考内容不进入正文
+          // 思考内容不进入正文，但可以透传给调用方
+          if (delta['reasoning_content']) onReasoning?.(delta['reasoning_content'])
         }
         if (typeof delta['content'] === 'string' && delta['content']) {
           text += delta['content']
@@ -149,19 +170,44 @@ async function consumeStream(res: Response, onDelta?: (t: string) => void): Prom
   return { text, toolCalls, usage, status: 200, ok: true, errorDetail: '' }
 }
 
+function applyThinking(
+  body: Record<string, unknown>,
+  enabled: boolean,
+  style: 'deepseek' | 'openai' | 'none',
+  temperature: number,
+  omitTemperature: boolean,
+  reasoningEffort: string
+): void {
+  delete body['thinking']
+  delete body['reasoning_effort']
+  if (enabled) delete body['temperature']
+  else if (omitTemperature) delete body['temperature']
+  else body['temperature'] = temperature
+  if (style === 'deepseek') {
+    body['thinking'] = { type: enabled ? 'enabled' : 'disabled' }
+  } else if (style === 'openai' && enabled) {
+    body['reasoning_effort'] = reasoningEffort
+  }
+}
+
 export async function streamModel(opts: ModelOptions): Promise<ModelResult> {
-  const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const url = `${opts.baseUrl.replace(/\/+$/, '')}${opts.chatPath ?? '/chat/completions'}`
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(opts.headers ?? { Authorization: `Bearer ${opts.apiKey}` })
+  }
   const body: Record<string, unknown> = {
     model: opts.model,
     messages: opts.messages.map(toApiMessage),
     stream: true,
     stream_options: { include_usage: true }
   }
-  if (opts.thinking) body['thinking'] = { type: 'enabled' }
-  else {
-    body['thinking'] = { type: 'disabled' }
-    body['temperature'] = 0.6
-  }
+  const thinkingStyle = opts.thinkingStyle ?? 'deepseek'
+  const temperature = opts.temperature ?? 0.6
+  const omitTemperature = opts.omitTemperature === true
+  const reasoningEffort = opts.reasoningEffort || 'medium'
+  applyThinking(body, opts.thinking === true, thinkingStyle, temperature, omitTemperature, reasoningEffort)
+  if (opts.extraBody) Object.assign(body, opts.extraBody)
   const tools = opts.tools?.length
     ? opts.tools.map((t) => ({
         type: 'function',
@@ -175,27 +221,25 @@ export async function streamModel(opts: ModelOptions): Promise<ModelResult> {
   const doFetch = opts.fetchImpl ?? fetch
   let res = await doFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}` },
+    headers,
     body: JSON.stringify(body),
     signal: opts.signal
   })
-  let out = await consumeStream(res, opts.onDelta)
+  let out = await consumeStream(res, opts.onDelta, opts.pricing)
   // 原生 tools / thinking 不被该模型或端点支持时，退回 actions JSON 文本协议（thinking 关闭）
-  if (!out.ok && out.status === 400 && (tools || opts.thinking)) {
+  if (!out.ok && out.status === 400 && opts.allowNativeFallback !== false && (tools || opts.thinking)) {
     const hadTools = Boolean(tools)
     delete body['tools']
     delete body['tool_choice']
-    if (opts.thinking) {
-      body['thinking'] = { type: 'disabled' }
-      body['temperature'] = 0.6
-    }
+    if (opts.thinking) applyThinking(body, false, thinkingStyle, temperature, omitTemperature, reasoningEffort)
+    if (opts.extraBody) Object.assign(body, opts.extraBody)
     res = await doFetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}` },
+      headers,
       body: JSON.stringify(body),
       signal: opts.signal
     })
-    out = await consumeStream(res, opts.onDelta)
+    out = await consumeStream(res, opts.onDelta, opts.pricing)
     if (out.ok) {
       return {
         text: out.text,

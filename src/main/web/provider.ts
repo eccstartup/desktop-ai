@@ -55,11 +55,11 @@ export function webErrorMessage(err: unknown): string {
       case 400:
         return `搜索/抓取参数有问题：${err.message}`
       case 401:
-        return 'DeepSeek API Key 无效，无法使用联网搜索'
+        return '模型服务 API Key 无效，无法使用联网搜索'
       case 402:
-        return 'DeepSeek 账户余额不足，联网搜索/抓取不可用'
+        return '模型服务账户余额不足，联网搜索/抓取不可用'
       case 403:
-        return '这个页面被 DeepSeek Fetch 的安全策略拒绝访问'
+        return '这个页面被联网抓取服务的安全策略拒绝访问'
       case 404:
         return 'Get 不到可用内容（页面不存在或无法抓取）'
       case 408:

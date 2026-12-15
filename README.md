@@ -136,6 +136,20 @@
 | `Esc` | 关闭 / 挂断 / 取消框选 |
 | `Enter` | 发送 |
 
+## 模型与配置（本地 config.json）
+
+供应商、模型、API Key、提示词、工具和运行参数统一放在本地的一个配置文件里：`~/Library/Application Support/知了/config.json`。应用首次启动会自动生成完整文件，也可以从「设置 → 模型与配置」打开编辑。**默认配置就是当前版本的行为，什么都不改也能照常用；已有 API Key 不需要重新填写。**
+
+常见用法：
+
+- 引导式添加：设置 → 模型与配置 → 添加供应商 / 模型，内置 OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、SiliconFlow、Groq、xAI、Mistral、Ollama、LM Studio 等预设，自动填 Base URL 和常用模型，也可以直接从接口拉取模型列表
+- 换成任意 OpenAI 兼容模型：在 `config.json` 的 `models.providers` 里加供应商，把 `models.roles` 指过去；`apiKey` 可直接写在文件里，也可用设置页保存加密 Key 或环境变量
+- 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / Jev / 语音 / 联网各自独立
+- 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
+- 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
+
+完整字段和示例见 [docs/configuration.md](docs/configuration.md)。
+
 ## 费用
 
 | 项 | 单价 | 日常估算 |
