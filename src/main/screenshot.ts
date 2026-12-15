@@ -6,6 +6,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import type { ShotResult } from '../shared/types'
 import { preloadPath, rendererUrl } from './util'
+import { hardenWebContents } from './security'
 
 const execFileAsync = promisify(execFile)
 const SCREENCAPTURE = '/usr/sbin/screencapture'
@@ -54,18 +55,15 @@ export async function grabDisplay(display: Electron.Display): Promise<Grabbed | 
     /* 换 screencapture */
   }
 
+  let tmpDir: string | null = null
   try {
     const displays = screen.getAllDisplays()
     const index = displays.findIndex((d) => d.id === display.id)
     const n = index >= 0 ? index + 1 : 1
-    const tmp = path.join(os.tmpdir(), `zhiliao-shot-${Date.now()}.png`)
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-shot-'))
+    const tmp = path.join(tmpDir, 'shot.png')
     await execFileAsync(SCREENCAPTURE, ['-x', '-D', String(n), tmp], { timeout: 8000 })
     const img = nativeImage.createFromPath(tmp)
-    try {
-      fs.rmSync(tmp, { force: true })
-    } catch {
-      /* ignore */
-    }
     if (!img.isEmpty()) {
       const px = img.getSize()
       if (px.width > 1 && px.height > 1) {
@@ -79,6 +77,14 @@ export async function grabDisplay(display: Electron.Display): Promise<Grabbed | 
     }
   } catch {
     /* 两条路都不行 */
+  } finally {
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   return null
@@ -134,7 +140,7 @@ export async function captureRegion(): Promise<ShotResult | null> {
     show: false,
     webPreferences: {
       preload: preloadPath(),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -146,6 +152,7 @@ export async function captureRegion(): Promise<ShotResult | null> {
     if (input.type === 'keyDown' && input.key === 'Escape') cancelOverlay()
   })
   void win.loadURL(rendererUrl('/overlay'))
+  hardenWebContents(win.webContents)
 
   return new Promise<ShotResult | null>((resolve) => {
     const timer = setTimeout(() => cancelOverlay(), 120_000)

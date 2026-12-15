@@ -48,6 +48,9 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
   const timerRef = useRef<number | null>(null)
   const levelRef = useRef(0)
   const activeRef = useRef(false)
+  const startingRef = useRef(false)
+  /** 取消/卸载时递增，让仍在 await 的 start() 放弃继续 */
+  const generationRef = useRef(0)
   const modeRef = useRef<RecorderMode>('listen')
   const bargeMsRef = useRef(0)
   const bargeFiredRef = useRef(false)
@@ -58,6 +61,7 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
   speechStartCb.current = onSpeechStart
 
   const teardown = useCallback(() => {
+    generationRef.current += 1
     activeRef.current = false
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current)
@@ -151,6 +155,25 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
         reset()
         return
       }
+      if (startingRef.current) return
+      startingRef.current = true
+      const generation = ++generationRef.current
+      let localStream: MediaStream | null = null
+      let localCtx: AudioContext | null = null
+      const releaseLocal = (): void => {
+        try {
+          localStream?.getTracks().forEach((t) => t.stop())
+        } catch {
+          /* ignore */
+        }
+        try {
+          if (localCtx && localCtx.state !== 'closed') void localCtx.close().catch(() => undefined)
+        } catch {
+          /* ignore */
+        }
+        localStream = null
+        localCtx = null
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -160,8 +183,23 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
             autoGainControl: true
           }
         })
+        localStream = stream
+        if (generation !== generationRef.current) {
+          releaseLocal()
+          return
+        }
         const ctx = new AudioContext()
+        localCtx = ctx
         await ctx.resume()
+        if (generation !== generationRef.current) {
+          releaseLocal()
+          return
+        }
+        // 从这里开始所有 await 都结束了，再把资源交给 refs / teardown 管理
+        ctxRef.current = ctx
+        streamRef.current = stream
+        localStream = null
+        localCtx = null
         const source = ctx.createMediaStreamSource(stream)
         const proc = ctx.createScriptProcessor(4096, 1, 1)
         const mute = ctx.createGain()
@@ -193,8 +231,6 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
           }
         }
 
-        ctxRef.current = ctx
-        streamRef.current = stream
         sourceRef.current = source
         procRef.current = proc
         muteRef.current = mute
@@ -240,20 +276,40 @@ export function useRecorder({ onDone, onError, onSpeechStart }: Options): Record
           }
         }, 120)
       } catch (err) {
+        releaseLocal()
+        if (generation !== generationRef.current) return
         teardown()
+        startingRef.current = false
         const message = err instanceof Error ? err.message : String(err)
         onError(
           /NotAllowed|Permission/i.test(message)
             ? '麦克风没被允许，去 系统设置 → 隐私与安全性 → 麦克风 打开「知了」'
-            : `打不开麦克风：${message}`
+          : `打不开麦克风：${message}`
         )
+      } finally {
+        if (generation === generationRef.current) startingRef.current = false
       }
     },
     [finish, onError, reset, teardown]
   )
 
-  const stop = useCallback(() => finish(false), [finish])
-  const cancel = useCallback(() => finish(true), [finish])
+  const stop = useCallback(() => {
+    if (!activeRef.current) {
+      // 还在等 getUserMedia 时被取消：让待完成的那次 start 作废
+      startingRef.current = false
+      generationRef.current += 1
+      return
+    }
+    finish(false)
+  }, [finish])
+  const cancel = useCallback(() => {
+    if (!activeRef.current) {
+      startingRef.current = false
+      generationRef.current += 1
+      return
+    }
+    finish(true)
+  }, [finish])
   const setMode = useCallback((m: RecorderMode) => {
     modeRef.current = m
     bargeMsRef.current = 0

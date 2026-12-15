@@ -95,6 +95,17 @@ const QUESTIONS = {
   }
 }
 
+export function buildJudgeQuestions(goal: string): Record<string, unknown> {
+  const goalText = goal.slice(0, 300)
+  return {
+    completed: {
+      type: QUESTIONS.completed.type,
+      instructions: QUESTIONS.completed.instructions.replace('{GOAL}', () => goalText)
+    },
+    state: QUESTIONS.state
+  }
+}
+
 export interface RoundJudgement {
   ok: boolean
   completed: number
@@ -105,7 +116,7 @@ export interface RoundJudgement {
 
 /** 一轮动作做完后：目标完成了吗 / 界面什么状态（文本输入，官方不支持图片） */
 export async function judgeRound(goal: string, context: string): Promise<RoundJudgement> {
-  const qs = JSON.parse(JSON.stringify(QUESTIONS).replace('{GOAL}', goal.slice(0, 300)))
+  const qs = buildJudgeQuestions(goal)
   const contextText = `目标：${goal.slice(0, 400)}\n\n界面状态与动作记录：\n${context.slice(0, 6000)}`
   const res = await jevDecide(contextText, qs)
   if (!res.ok || !res.answers) {

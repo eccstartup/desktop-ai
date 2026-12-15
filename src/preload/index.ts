@@ -60,7 +60,8 @@ const api: ZhiliaoApi = {
   agentStart: (goal, opts) => ipcRenderer.invoke('agent:start', goal, opts),
   agentStop: (taskId) => ipcRenderer.invoke('agent:stop', taskId),
   agentAnswer: (questionId, text) => ipcRenderer.invoke('agent:answer', questionId, text),
-  agentConfirm: (callId, allow, remember) => ipcRenderer.invoke('agent:confirm', callId, allow, remember),
+  agentConfirm: (callId, allow, remember, taskId) =>
+    ipcRenderer.invoke('agent:confirm', callId, allow, remember, taskId),
   agentBudgetDecision: (taskId, decision, extension) =>
     ipcRenderer.invoke('agent:budget-decision', taskId, decision, extension),
   agentCompact: (taskId) => ipcRenderer.invoke('agent:compact', taskId),

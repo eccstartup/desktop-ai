@@ -105,7 +105,16 @@ export class MemoryManager {
     this.loaded = true
     for (const kind of Object.keys(FILES) as MemoryKind[]) {
       for (const r of readJsonl<MemoryRecord>(FILES[kind])) {
-        if (r?.id) this.records.set(r.id, { ...r, kind })
+        if (r?.id) {
+          this.records.set(r.id, {
+            ...r,
+            kind,
+            tags: Array.isArray(r.tags) ? r.tags : [],
+            importance: Number.isFinite(r.importance) ? r.importance : 0.5,
+            confidence: Number.isFinite(r.confidence) ? r.confidence : 0.8,
+            useCount: Number.isFinite(r.useCount) ? r.useCount : 0
+          })
+        }
       }
     }
     this.rebuild()
@@ -139,8 +148,11 @@ export class MemoryManager {
 
   search(query: string, opts: MemorySearchOpts = {}): MemoryRecord[] {
     this.load()
-    const kinds = opts.kinds?.length ? opts.kinds : (['profile', 'episodic'] as MemoryKind[])
-    const topK = opts.topK ?? 8
+    const requested = opts.kinds?.filter(
+      (k): k is MemoryKind => k === 'profile' || k === 'episodic'
+    )
+    const kinds = requested?.length ? requested : (['profile', 'episodic'] as MemoryKind[])
+    const topK = Math.min(50, Math.max(1, Math.floor(opts.topK ?? 8) || 8))
     const now = Date.now()
     const candidates: Array<{ r: MemoryRecord; score: number }> = []
     for (const kind of kinds) {
@@ -203,7 +215,13 @@ export class MemoryManager {
 
     const newSet = new Set(tokenize(`${content} ${tags.join(' ')}`))
     for (const r of this.records.values()) {
-      if (r.kind !== kind || r.scope !== (input.scope ?? 'global')) continue
+      if (
+        r.kind !== kind ||
+        r.scope !== (input.scope ?? 'global') ||
+        (r.scopeKey ?? '') !== (input.scopeKey ?? '')
+      ) {
+        continue
+      }
       const oldSet = new Set(tokenize(`${r.content} ${r.tags.join(' ')}`))
       if (jaccard(newSet, oldSet) >= 0.85) {
         r.content = content

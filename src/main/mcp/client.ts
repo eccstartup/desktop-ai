@@ -85,6 +85,17 @@ export class McpClient {
   }
 
   async connect(): Promise<void> {
+    this.closed = false
+    try {
+      await this.connectInner()
+    } catch (err) {
+      // 握手失败/超时时清理可能已经拉起的子进程，避免重试时泄漏
+      await this.close()
+      throw err
+    }
+  }
+
+  private async connectInner(): Promise<void> {
     if (this.isHttp()) {
       await this.request('initialize', {
         protocolVersion: '2024-11-05',
@@ -253,5 +264,7 @@ export class McpClient {
     this.pending.clear()
     if (this.child && !this.child.killed) this.child.kill()
     this.child = null
+    this.buffer = ''
+    this.sessionId = undefined
   }
 }

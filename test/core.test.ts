@@ -10,8 +10,9 @@ import { WebError } from '../src/main/web/provider'
 import { mapToolName, inferRisk } from '../src/main/mcp/manager'
 import { isDangerousCommand, riskNeedsConfirm } from '../src/main/agent/policy'
 import { inQuietHours } from '../src/main/proactive/notify'
-import { getSettings } from '../src/main/store'
+import { getSettings, setSettings } from '../src/main/store'
 import { redactArgs, redactText } from '../src/main/agent/audit'
+import { buildJudgeQuestions } from '../src/main/judge'
 
 describe('memory', () => {
   beforeEach(() => memoryManager.clear())
@@ -41,6 +42,10 @@ describe('memory', () => {
     const removed = memoryManager.forget({ id: a.record!.id })
     expect(removed.removed).toBe(1)
     expect(memoryManager.search('先看摘要').length).toBe(0)
+  })
+
+  it('ignores unknown memory kinds in search options', () => {
+    expect(() => memoryManager.search('任意词', { kinds: ['toString'] as never })).not.toThrow()
   })
 
   it('bm25 ranks matching docs', () => {
@@ -104,6 +109,8 @@ describe('context compression', () => {
     expect(hasImg).toBe(true)
     // 首条系统消息与目标仍在
     expect(res.messages[0].role).toBe('system')
+    expect(res.messages[1].role).toBe('user')
+    expect(String(res.messages[1].content)).toContain('必须保留这个目标')
   })
 })
 
@@ -111,6 +118,8 @@ describe('cron', () => {
   it('matches fields and computes next time', () => {
     expect(validateCron('0 9 * * *')).toBe(true)
     expect(validateCron('bad')).toBe(false)
+    expect(validateCron('99 99 99 99 99')).toBe(false)
+    expect(validateCron('*/15 9-17 * * 1-5')).toBe(true)
     const d = new Date(2026, 11, 15, 9, 0, 0)
     expect(cronMatches('0 9 * * *', d)).toBe(true)
     expect(cronMatches('0 10 * * *', d)).toBe(false)
@@ -118,6 +127,11 @@ describe('cron', () => {
     const next = nextCronTime('0 9 * * *', d.getTime())
     expect(next).not.toBeNull()
     expect(new Date(next!).getHours()).toBe(9)
+    // 日期和星期都受限时，满足任意一个即可（标准 cron 语义）
+    const monday = new Date(2026, 11, 21, 9, 0, 0)
+    expect(monday.getDay()).toBe(1)
+    expect(monday.getDate()).not.toBe(1)
+    expect(cronMatches('0 9 1 * 1', monday)).toBe(true)
   })
 })
 
@@ -190,11 +204,15 @@ describe('mcp naming and policy', () => {
     expect(inferRisk({ name: 'read_file', annotations: { readOnlyHint: true } })).toBe('safe')
     expect(inferRisk({ name: 'write_file' })).toBe('write')
     expect(inferRisk({ name: 'run_command' })).toBe('exec')
+    expect(inferRisk({ name: 'mystery_tool' })).toBe('write')
   })
 
   it('blocks dangerous shell commands', () => {
     expect(isDangerousCommand('rm -rf /')).toBe(true)
     expect(isDangerousCommand('sudo rm foo')).toBe(true)
+    expect(isDangerousCommand('/usr/bin/sudo rm foo')).toBe(true)
+    expect(isDangerousCommand('rm -r -f /')).toBe(true)
+    expect(isDangerousCommand('find / -delete')).toBe(true)
     expect(isDangerousCommand('git push --force')).toBe(true)
     expect(isDangerousCommand('git status')).toBe(false)
     expect(isDangerousCommand('rm -rf ./tmp')).toBe(false)
@@ -274,5 +292,32 @@ describe('notification manager', () => {
     expect(queued.queued).toBe(true)
     expect(notificationManager.list().some((n) => n.title === '合同到期')).toBe(true)
     notificationManager.clear()
+  })
+})
+
+describe('settings merge', () => {
+  it('deep-merges nested settings and drops unknown keys', () => {
+    const before = getSettings()
+    const agentBefore = { ...before.agent }
+    const next = setSettings({
+      agent: { confirmMode: true },
+      unknownKey: 'nope'
+    } as never)
+    expect(next.agent.confirmMode).toBe(true)
+    expect(next.agent.maxRounds).toBe(before.agent.maxRounds)
+    expect(next.agent.stepRounds).toBe(before.agent.stepRounds)
+    expect((next as unknown as Record<string, unknown>)['unknownKey']).toBeUndefined()
+    setSettings({ agent: agentBefore })
+  })
+})
+
+describe('Jev question building', () => {
+  it('keeps goals with quotes and dollar signs intact', () => {
+    const goal = '打开 "设置" 并输入 $& 和 \\n'
+    const qs = buildJudgeQuestions(goal) as {
+      completed: { instructions: string }
+    }
+    expect(qs.completed.instructions).toContain(goal)
+    expect(() => JSON.stringify(qs)).not.toThrow()
   })
 })

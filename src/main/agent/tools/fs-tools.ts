@@ -45,21 +45,41 @@ export function assertWritablePath(p: string): string | null {
 export function backupPath(taskId: string, original: string, op: string): void {
   const abs = path.resolve(original)
   const m = loadManifest(taskId)
-  let existed = false
+  // 同一路径在任务里被多次修改时，只保留第一次动手前的备份，
+  // 这样整条任务回滚才能回到最初状态。
+  const prior = m.entries.find((e) => e.path === abs)
+  if (prior) {
+    m.entries.push({
+      path: abs,
+      backup: prior.backup,
+      existed: prior.existed,
+      ts: Date.now(),
+      op
+    })
+    saveManifest(taskId, m)
+    return
+  }
+
+  let stat: fs.Stats | null = null
   let backup: string | undefined
   try {
-    const stat = fs.statSync(abs)
-    existed = true
+    stat = fs.statSync(abs)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  if (stat) {
     const hash = crypto.createHash('sha1').update(abs).digest('hex').slice(0, 12)
     const dir = path.join(dataDir(), 'backups', taskId, 'files')
     fs.mkdirSync(dir, { recursive: true })
     backup = path.join(dir, `${hash}_${path.basename(abs)}`)
-    if (stat.isDirectory()) fs.cpSync(abs, backup, { recursive: true })
-    else fs.copyFileSync(abs, backup)
-  } catch {
-    existed = false
+    if (stat.isDirectory()) {
+      fs.rmSync(backup, { recursive: true, force: true })
+      fs.cpSync(abs, backup, { recursive: true })
+    } else {
+      fs.copyFileSync(abs, backup)
+    }
   }
-  m.entries.push({ path: abs, backup, existed, ts: Date.now(), op })
+  m.entries.push({ path: abs, backup, existed: Boolean(stat), ts: Date.now(), op })
   saveManifest(taskId, m)
 }
 
@@ -110,9 +130,10 @@ function resolveDir(p: string): string {
 }
 
 function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.Stats) => boolean | void): void {
-  let depth = 0
+  let visited = 0
+  const MAX_ENTRIES = 50_000
   const stack: Array<{ d: string; depth: number }> = [{ d: dir, depth: 0 }]
-  while (stack.length && depth < 100) {
+  while (stack.length) {
     const cur = stack.pop()!
     if (cur.depth > maxDepth) continue
     let entries: fs.Dirent[]
@@ -122,6 +143,7 @@ function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.St
       continue
     }
     for (const e of entries) {
+      if (++visited > MAX_ENTRIES) return
       const full = path.join(cur.d, e.name)
       let stat: fs.Stats
       try {
@@ -133,9 +155,12 @@ function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.St
       if (e.isDirectory() && !e.name.startsWith('.') && cur.depth < maxDepth) {
         stack.push({ d: full, depth: cur.depth + 1 })
       }
-      depth++
     }
   }
+}
+
+function spotlightEscape(text: string): string {
+  return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
 export function registerFsTools(registry: ToolRegistry): void {
@@ -247,13 +272,15 @@ export function registerFsTools(registry: ToolRegistry): void {
       const root = args['root'] ? resolveDir(String(args['root'])) : ''
       const results: string[] = []
       try {
+        const wantContent = args['content'] === true || args['content'] === 'true'
         if (!root) {
-          const expr = String(args['content']) === 'true' || args['content'] === true ? query : `kMDItemFSName == "*${query}*"cd`
+          const expr = wantContent
+            ? `kMDItemTextContent == "*${spotlightEscape(query)}*"cd`
+            : `kMDItemFSName == "*${spotlightEscape(query)}*"cd`
           const { stdout } = await execFileAsync('/usr/bin/mdfind', [expr], { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
           for (const line of stdout.split('\n').filter(Boolean).slice(0, limit)) results.push(line)
         } else {
           const needle = query.toLowerCase()
-          const wantContent = args['content'] === true
           walk(root, 4, (full, stat) => {
             if (results.length >= limit) return false
             if (!stat.isFile()) return
@@ -300,7 +327,16 @@ export function registerFsTools(registry: ToolRegistry): void {
         fs.mkdirSync(path.dirname(file), { recursive: true })
         const tmp = `${file}.zhiliao-${crypto.randomBytes(4).toString('hex')}.tmp`
         fs.writeFileSync(tmp, String(args['content'] ?? ''), 'utf8')
-        fs.renameSync(tmp, file)
+        try {
+          fs.renameSync(tmp, file)
+        } catch (err) {
+          try {
+            fs.rmSync(tmp, { force: true })
+          } catch {
+            /* ignore */
+          }
+          throw err
+        }
         return { ok: true, content: `已写入 ${file}（写前已备份，可在任务卡撤销）`, meta: { path: file } }
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }

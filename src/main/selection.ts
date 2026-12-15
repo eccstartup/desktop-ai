@@ -145,14 +145,15 @@ async function sendCopyKeystroke(): Promise<'cgevent' | 'applescript' | 'none'> 
   }
 }
 
-async function waitForClipboardChange(before: string, ms: number): Promise<string> {
+async function waitForClipboardChange(before: string, ms: number): Promise<string | null> {
   const start = Date.now()
   while (Date.now() - start < ms) {
     const now = await readTextSafe()
     if (now && now !== before) return now
     await new Promise((r) => setTimeout(r, 40))
   }
-  return readTextSafe()
+  // 没变化就返回 null：不能把旧剪贴板内容当成刚复制的选区
+  return null
 }
 
 export type SelectionVia = 'ax' | 'cgevent' | 'applescript' | 'clipboard' | 'none'
@@ -174,8 +175,12 @@ export async function readSelection(): Promise<{
     const via = await sendCopyKeystroke()
     if (via !== 'none') {
       const text = await waitForClipboardChange(snap.text, 900)
-      await restoreClipboard(snap)
-      if (text.trim()) return { text: text.trim(), via, appName: ax.app }
+      if (text !== null) {
+        // 只有剪贴板里还是我们复制的内容时才还原，避免覆盖用户期间新复制的东西
+        const current = await readTextSafe()
+        if (current === text) await restoreClipboard(snap)
+      }
+      if (text?.trim()) return { text: text.trim(), via, appName: ax.app }
     }
   }
 

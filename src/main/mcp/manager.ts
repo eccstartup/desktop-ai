@@ -55,7 +55,8 @@ export function inferRisk(info: McpToolInfo): ToolRisk {
   if (/(shell|execute|exec|run_command|run\b)/i.test(info.name)) return 'exec'
   if (RISKY_WORDS.test(text)) return 'write'
   if (/(fetch|http|url|web|search|request)/i.test(text)) return 'network'
-  return 'safe'
+  // 无法判断时按写操作对待，避免未知工具绕过确认与只读任务限制
+  return 'write'
 }
 
 function interpolate(value: string, secrets: Record<string, string>): string {

@@ -463,7 +463,14 @@ export class AgentRuntime {
 
   private async registerMcpTools(registry: ToolRegistry): Promise<void> {
     try {
-      const tools = await mcpManager.availableTools()
+      const tools = await Promise.race([
+        mcpManager.availableTools(),
+        new Promise<null>((resolve) => {
+          const timer = setTimeout(() => resolve(null), 2500)
+          timer.unref?.()
+        })
+      ])
+      if (!tools?.length) return
       for (const t of tools) {
         registry.register(t.spec, async (args) => {
           const r = await mcpManager.callTool(t.spec.name, args)
@@ -1238,8 +1245,8 @@ export class AgentRuntime {
       observe: mode === 'worker',
       silentDone: true,
       nativeTools: parent.opts.nativeTools,
-      history: [],
-      budget: (args['budget'] as Partial<AgentBudget> | undefined) ?? {}
+      history: []
+      // 子任务不能自行指定预算上限（模型参数不可信）
     })
     if (child.error || !child.taskId) {
       this.emit({ type: 'agent:subagent-spawned', subagentId, parentId, role: mode, avatar, title, taskLabel, mode })
@@ -1349,7 +1356,8 @@ export class AgentRuntime {
       target = [...this.live.values()].find((s) => s.opts.subagentId === to)
     }
     if (!target) return { ok: false, content: '', error: `找不到消息接收方：${to}` }
-    if (target.opts.parentTaskId !== state.opts.parentTaskId) {
+    const isParent = to === 'parent' && target.task.id === state.opts.parentTaskId
+    if (!isParent && target.opts.parentTaskId !== state.opts.parentTaskId) {
       return { ok: false, content: '', error: '只能给父代理或同一任务组的兄弟子代理发消息' }
     }
     state.messagesSent += 1
@@ -1680,8 +1688,11 @@ ${text}`
     return { ok: false }
   }
 
-  async confirm(callId: string, allow: boolean): Promise<{ ok: boolean }> {
-    for (const state of this.live.values()) {
+  async confirm(callId: string, allow: boolean, taskId?: string): Promise<{ ok: boolean }> {
+    const candidates = taskId
+      ? [this.live.get(taskId)].filter((s): s is LiveTask => Boolean(s))
+      : [...this.live.values()]
+    for (const state of candidates) {
       const p = state.pendingConfirms.get(callId)
       if (p) {
         state.pendingConfirms.delete(callId)
@@ -1990,6 +2001,12 @@ ${text}`
         ],
         signal: state.abort.signal
       })
+      if (res.usage) {
+        state.task.usage.promptTokens += res.usage.promptTokens
+        state.task.usage.completionTokens += res.usage.completionTokens
+        state.task.usage.costUsd += res.usage.costUsd
+        recordUsage(res.usage)
+      }
       if (!res.text.trim()) throw new Error('empty summary')
       return res.text.trim()
     }

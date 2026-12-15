@@ -240,6 +240,7 @@ export function ChatApp() {
     Map<string, { token: string; goal: string; nodeTitles: Record<number, string> }>
   >(new Map())
   const [planRunning, setPlanRunning] = useState<string | null>(null)
+  const planRunningRef = useRef(false)
   const [capturing, setCapturing] = useState(false)
   const [autoMode, setAutoMode] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
@@ -354,7 +355,8 @@ export function ChatApp() {
     const done = new Promise<{ text: string; error?: string }>((resolve) => {
       chatWaiters.current.set(args.id, resolve)
     })
-    void window.zhiliao.chat({
+    void window.zhiliao
+      .chat({
       id: args.id,
       text: args.text,
       mode: args.mode,
@@ -363,8 +365,23 @@ export function ChatApp() {
       imageDataUrl: args.imageDataUrl,
       context: args.appName ? { appName: args.appName } : undefined,
       history: args.history
-    })
+      })
+      .catch((err: unknown) => {
+        const error = err instanceof Error ? err.message : String(err)
+        const waiter = chatWaiters.current.get(args.id)
+        chatWaiters.current.delete(args.id)
+        streamRef.current.delete(args.id)
+        setBusyId((cur) => (cur === args.id ? null : cur))
+        setTurns((list) =>
+          list.map((m) => (m.id === args.id ? { ...m, pending: false, error } : m))
+        )
+        waiter?.({ text: '', error })
+      })
     return done
+  }, [])
+
+  const cancelInflightChats = useCallback(() => {
+    for (const id of chatWaiters.current.keys()) void window.zhiliao.cancelChat(id)
   }, [])
 
   const askSelection = useCallback(
@@ -548,6 +565,12 @@ export function ChatApp() {
 
   const handleAudio = useCallback(
     async (wav: ArrayBuffer) => {
+      const s = settingsRef.current
+      if (s && !s.asrEnabled) {
+        showToast('语音识别已经在设置里关掉了', 'warn')
+        if (callRef.current) await listenAgain()
+        return
+      }
       const inCall = callRef.current
       if (inCall) setPhase('thinking')
       else setTranscribing(true)
@@ -689,6 +712,7 @@ export function ChatApp() {
         case 'chat:done': {
           setBusyId((cur) => (cur === evt.id ? null : cur))
           const full = streamRef.current.get(evt.id) ?? ''
+          streamRef.current.delete(evt.id)
           const target = turnsRef.current.find((m) => m.id === evt.id)
           const parsed = evt.error ? null : extractActions(full)
           const map = pendingMapRef.current.get(evt.id)
@@ -1022,7 +1046,7 @@ export function ChatApp() {
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
   const newSession = useCallback(() => {
     if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
-    if (busyId) void window.zhiliao.cancelChat(busyId)
+    cancelInflightChats()
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
     pendingVerify.current = null
@@ -1032,9 +1056,10 @@ export function ChatApp() {
     setTurns([])
     setInput('')
     setImage(null)
+    screenCtxRef.current = null
     setToast(null)
     window.setTimeout(() => inputRef.current?.focus(), 80)
-  }, [busyId])
+  }, [cancelInflightChats])
 
   newSessionRef.current = newSession
 
@@ -1171,6 +1196,11 @@ export function ChatApp() {
         })
         return
       }
+      if (planRunningRef.current) {
+        showToast('上一个操作计划还在执行，等它结束再试', 'warn')
+        return
+      }
+      planRunningRef.current = true
       setPlanRunning(msg.id)
       try {
         const res = await window.zhiliao.agentRun(msg.token ?? '', msg.plan, msg.map)
@@ -1184,6 +1214,7 @@ export function ChatApp() {
         }
         if (res.done > 0) void verifyAfterRun(msg, res)
       } finally {
+        planRunningRef.current = false
         setPlanRunning(null)
       }
     },
@@ -1273,8 +1304,9 @@ export function ChatApp() {
   }, [])
 
   const stopCurrent = useCallback(() => {
+    cancelInflightChats()
     if (busyId) void window.zhiliao.cancelChat(busyId)
-  }, [busyId])
+  }, [busyId, cancelInflightChats])
 
   const retry = useCallback(
     (botId: string) => {
@@ -1338,9 +1370,14 @@ export function ChatApp() {
       recorder.stop()
       return
     }
+    const s = settingsRef.current
+    if (s && !s.asrEnabled) {
+      showToast('语音识别已经在设置里关掉了', 'warn')
+      return
+    }
     await window.zhiliao.requestMic()
     await recorder.start()
-  }, [recorder])
+  }, [recorder, showToast])
 
   const planCard = (m: Msg) => (
     <div className="plan-card">
@@ -1545,7 +1582,12 @@ export function ChatApp() {
             <button
               className="btn btn--primary btn--sm"
               onClick={() => {
-                void window.zhiliao.agentConfirm(agentConfirm.request.callId, true)
+                void window.zhiliao.agentConfirm(
+                  agentConfirm.request.callId,
+                  true,
+                  false,
+                  agentConfirm.taskId
+                )
                 setAgentConfirm(null)
               }}
             >
@@ -1554,7 +1596,12 @@ export function ChatApp() {
             <button
               className="btn btn--danger btn--sm"
               onClick={() => {
-                void window.zhiliao.agentConfirm(agentConfirm.request.callId, false)
+                void window.zhiliao.agentConfirm(
+                  agentConfirm.request.callId,
+                  false,
+                  false,
+                  agentConfirm.taskId
+                )
                 setAgentConfirm(null)
               }}
             >
@@ -1931,7 +1978,14 @@ export function ChatApp() {
         {image && (
           <div className="attach">
             <img src={image} alt="附件" />
-            <button className="attach-x" onClick={() => setImage(null)} title="移除">
+            <button
+              className="attach-x"
+              onClick={() => {
+                setImage(null)
+                screenCtxRef.current = null
+              }}
+              title="移除"
+            >
               ×
             </button>
           </div>

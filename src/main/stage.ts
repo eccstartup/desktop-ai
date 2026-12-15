@@ -3,6 +3,7 @@ import type { StageSubagent } from '../shared/agent'
 import { getSettings } from './store'
 import { getPet } from './windows'
 import { clamp, preloadPath, rendererUrl } from './util'
+import { hardenWebContents } from './security'
 
 interface StageMessage {
   from: string
@@ -17,11 +18,12 @@ let subagents = new Map<string, StageSubagent & { taskId?: string }>()
 let messages: StageMessage[] = []
 let petPosition = { x: 0, y: 0 }
 let visible = false
+let followPet: (() => void) | null = null
 
 function prefs(): Electron.WebPreferences {
   return {
     preload: preloadPath(),
-    sandbox: false,
+    sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
     spellcheck: false,
@@ -99,7 +101,14 @@ function ensureStage(): BrowserWindow | null {
     /* ignore */
   }
   void stage.loadURL(rendererUrl('/stage'))
+  hardenWebContents(stage.webContents)
   stage.on('closed', () => {
+    const pet = getPet()
+    if (pet && followPet) {
+      pet.removeListener('move', followPet)
+      pet.removeListener('moved', followPet)
+    }
+    followPet = null
     stage = null
     visible = false
   })
@@ -111,6 +120,7 @@ function ensureStage(): BrowserWindow | null {
       if (b) stage.setBounds(b)
       updatePetPosition()
     }
+    followPet = follow
     pet.on('move', follow)
     pet.on('moved', follow)
   }

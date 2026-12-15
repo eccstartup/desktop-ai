@@ -19,7 +19,17 @@ interface ChannelState {
   offsets?: Record<string, number>
   processed?: Record<string, string[]>
   pairCodes?: Record<string, { code: string; expiresAt: number }>
-  prompts?: Record<string, PendingPrompt & { chatIds?: string[]; channelId?: string; taskId?: string; questionId?: string; callId?: string }>
+  prompts?: Record<
+    string,
+    PendingPrompt & {
+      chatIds?: string[]
+      channelId?: string
+      chatId?: string
+      taskId?: string
+      questionId?: string
+      callId?: string
+    }
+  >
   sessions?: Record<string, string>
   chatTasks?: Record<string, string>
   taskChat?: Record<string, { channelId: string; chatId: string }>
@@ -168,7 +178,8 @@ export class ChannelManager {
     const conf = this.configs().find((c) => c.id === id)
     if (!conf) return { ok: false, error: '渠道不存在' }
     if (!this.hasCredential(id)) return { ok: false, error: '还没有填写该渠道的凭据' }
-    const code = String(crypto.randomInt(100000, 999999))
+    // 8 位数字，降低配对码被穷举的风险
+    const code = String(crypto.randomInt(10_000_000, 100_000_000))
     const expiresAt = Date.now() + 5 * 60_000
     const state = this.state()
     state.pairCodes = state.pairCodes ?? {}
@@ -301,6 +312,32 @@ export class ChannelManager {
     return `${channelId}:${chatId}`
   }
 
+  private isRemoteReadOnly(channelId: string): boolean {
+    const config = this.configs().find((c) => c.id === channelId)
+    return getSettings().im.remoteReadOnly || config?.readOnlyRemote === true
+  }
+
+  /** 任务来自某个聊天时，提问/确认只发给这个聊天；本地任务仍按渠道设置广播 */
+  private promptOwner(taskId: string): { channelId: string; chatId: string } | undefined {
+    return this.state().taskChat?.[taskId]
+  }
+
+  private promptOwnedByChat(
+    prompt: { channelId?: string; chatId?: string },
+    msg: InboundMessage
+  ): boolean {
+    return !prompt.channelId || (prompt.channelId === msg.channelId && prompt.chatId === msg.chatId)
+  }
+
+  private sendPrompt(
+    owner: { channelId: string; chatId: string } | undefined,
+    kind: 'watch' | 'task' | 'budget' | 'ask',
+    message: OutboundMessage
+  ): void {
+    if (owner) void this.sendToChannel(owner.channelId, owner.chatId, message)
+    else this.broadcast(kind, message)
+  }
+
   private deliverEnabled(config: ChannelConfig, kind: 'watch' | 'task' | 'budget' | 'ask'): boolean {
     return config.deliver[kind] !== false
   }
@@ -372,12 +409,15 @@ export class ChannelManager {
       if (!request) return
       const taskId = String(evt['taskId'] ?? request.taskId)
       const promptId = `p${++this.promptSeq}`
+      const owner = this.promptOwner(taskId)
       const state = this.state()
       state.prompts = state.prompts ?? {}
       state.prompts[promptId] = {
         id: promptId,
         kind: 'ask',
         taskId,
+        channelId: owner?.channelId,
+        chatId: owner?.chatId,
         text: request.question,
         options: request.options?.map((o, i) => ({ id: String(i), label: o })),
         createdAt: Date.now(),
@@ -388,7 +428,7 @@ export class ChannelManager {
         id: `prompt:${promptId}:opt:${i}`,
         label: o.slice(0, 30)
       }))
-      this.broadcast('ask', {
+      this.sendPrompt(owner, 'ask', {
         text: `知了想问你：${request.question}${
           request.options?.length ? `\n选项：\n${request.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}` : ''
         }\n也可以回复：/answer ${promptId} 你的回答`,
@@ -403,12 +443,15 @@ export class ChannelManager {
       const limit = Number(evt['limit'] ?? 0)
       if (!taskId) return
       const promptId = `p${++this.promptSeq}`
+      const owner = this.promptOwner(taskId)
       const state = this.state()
       state.prompts = state.prompts ?? {}
       state.prompts[promptId] = {
         id: promptId,
         kind: 'budget',
         taskId,
+        channelId: owner?.channelId,
+        chatId: owner?.chatId,
         text: `预算达到上限（${kind}）：已用 ${used} / 上限 ${limit}`,
         createdAt: Date.now(),
         options: [
@@ -417,7 +460,7 @@ export class ChannelManager {
         ]
       }
       this.saveState(state)
-      this.broadcast('budget', {
+      this.sendPrompt(owner, 'budget', {
         text: `任务遇到预算上限（${kind}）：已用 ${used} / 上限 ${limit}。\n回复 /continue ${promptId} 继续，或 /stop ${taskId} 停止；也可直接点按钮。`,
         actions: [
           { id: `prompt:${promptId}:budget:continue`, label: '继续' },
@@ -437,12 +480,15 @@ export class ChannelManager {
       }
       if (!request) return
       const promptId = `p${++this.promptSeq}`
+      const owner = this.promptOwner(request.taskId)
       const state = this.state()
       state.prompts = state.prompts ?? {}
       state.prompts[promptId] = {
         id: promptId,
         kind: 'confirm',
         taskId: request.taskId,
+        channelId: owner?.channelId,
+        chatId: owner?.chatId,
         text: `请求确认：${request.title ?? request.tool}`,
         createdAt: Date.now(),
         callId: request.callId,
@@ -452,7 +498,7 @@ export class ChannelManager {
         ]
       }
       this.saveState(state)
-      this.broadcast('ask', {
+      this.sendPrompt(owner, 'ask', {
         text: `需要你确认：${request.title ?? request.tool}（${request.risk ?? ''}）\n参数：${JSON.stringify(request.args ?? {}).slice(0, 500)}\n回复 /allow ${request.callId} 或 /deny ${request.callId}`,
         actions: [
           { id: `prompt:${promptId}:confirm:allow`, label: '允许' },
@@ -468,6 +514,9 @@ export class ChannelManager {
       const chat = state.taskChat?.[taskId]
       if (!chat) return
       delete state.taskChat?.[taskId]
+      for (const [pid, prompt] of Object.entries(state.prompts ?? {})) {
+        if (prompt.taskId === taskId) delete state.prompts?.[pid]
+      }
       const key = this.key(chat.channelId, chat.chatId)
       if (state.chatTasks?.[key] === taskId) delete state.chatTasks[key]
       this.saveState(state)
@@ -514,7 +563,7 @@ export class ChannelManager {
     const paired = config.pairedChats.includes(msg.chatId)
     if (text.startsWith('/start')) {
       const rest = text.slice(6).trim()
-      const m = /^(?:pair_)?(\d{6})$/.exec(rest)
+      const m = /^(?:pair_)?(\d{6,8})$/.exec(rest)
       if (m) text = `/pair ${m[1]}`
     }
 
@@ -594,6 +643,13 @@ export class ChannelManager {
     const state = this.state()
     const prompt = state.prompts?.[promptId]
     if (!prompt) return
+    if (!this.promptOwnedByChat(prompt, msg)) return
+    if ((kind === 'confirm' || kind === 'budget') && this.isRemoteReadOnly(msg.channelId)) {
+      void this.sendToChannel(msg.channelId, msg.chatId, {
+        text: '这个渠道当前是只读模式，不能确认动作或调整预算。请在本机操作。'
+      })
+      return
+    }
     if (kind === 'opt' && prompt.kind === 'ask') {
       const opt = prompt.options?.[Number(choice)]
       if (opt && prompt.questionId) {
@@ -610,7 +666,7 @@ export class ChannelManager {
       return
     }
     if (kind === 'confirm' && prompt.kind === 'confirm' && prompt.callId) {
-      await agentRuntime.confirm(prompt.callId, choice === 'allow')
+      await agentRuntime.confirm(prompt.callId, choice === 'allow', prompt.taskId)
       delete state.prompts?.[promptId]
       this.saveState(state)
     }
@@ -674,7 +730,16 @@ export class ChannelManager {
         reply('已恢复关注任务。')
         return
       case '/continue': {
-        const prompt = arg ? state.prompts?.[arg] : this.latestPrompt(state, msg.channelId, 'budget')
+        const prompt = arg
+          ? state.prompts?.[arg]
+          : this.latestPrompt(state, msg.channelId, msg.chatId, 'budget')
+        if (
+          prompt &&
+          (!this.promptOwnedByChat(prompt, msg) || this.isRemoteReadOnly(msg.channelId))
+        ) {
+          reply('这个渠道当前不能继续任务（只读模式或任务属于其他聊天）。')
+          return
+        }
         if (prompt?.taskId) {
           await agentRuntime.budgetDecision(prompt.taskId, 'continue')
           if (state.prompts) delete state.prompts[prompt.id]
@@ -685,7 +750,17 @@ export class ChannelManager {
       }
       case '/adjust': {
         const [limitStr, pid] = rest
-        const prompt = (pid && state.prompts?.[pid]) || (limitStr && state.prompts?.[limitStr]) || this.latestPrompt(state, msg.channelId, 'budget')
+        const prompt =
+          (pid && state.prompts?.[pid]) ||
+          (limitStr && state.prompts?.[limitStr]) ||
+          this.latestPrompt(state, msg.channelId, msg.chatId, 'budget')
+        if (
+          prompt &&
+          (!this.promptOwnedByChat(prompt, msg) || this.isRemoteReadOnly(msg.channelId))
+        ) {
+          reply('这个渠道当前不能调整预算（只读模式或任务属于其他聊天）。')
+          return
+        }
         const newLimit = Number(limitStr)
         if (prompt?.taskId && Number.isFinite(newLimit) && newLimit > 0) {
           await agentRuntime.budgetDecision(prompt.taskId, 'extend', newLimit)
@@ -698,7 +773,7 @@ export class ChannelManager {
       case '/answer': {
         const [pid, ...answer] = rest
         const prompt = state.prompts?.[pid]
-        if (prompt?.kind === 'ask' && prompt.questionId) {
+        if (prompt?.kind === 'ask' && prompt.questionId && this.promptOwnedByChat(prompt, msg)) {
           await agentRuntime.answer(prompt.questionId, answer.join(' '))
           if (state.prompts) delete state.prompts[pid]
           this.saveState(state)
@@ -709,13 +784,23 @@ export class ChannelManager {
       case '/allow':
       case '/deny': {
         const callId = arg
-        if (callId) {
-          await agentRuntime.confirm(callId, cmd === '/allow')
-          const p = Object.values(state.prompts ?? {}).find((x) => x.callId === callId)
-          if (p && state.prompts) delete state.prompts[p.id]
-          this.saveState(state)
-          reply(cmd === '/allow' ? '已允许。' : '已拒绝。')
-        } else reply('用法：/allow <callId>')
+        if (!callId) {
+          reply('用法：/allow <callId>')
+          return
+        }
+        const p = Object.values(state.prompts ?? {}).find((x) => x.callId === callId)
+        if (!p || !this.promptOwnedByChat(p, msg)) {
+          reply('没有找到这个确认请求（可能已过期）。')
+          return
+        }
+        if (cmd === '/allow' && this.isRemoteReadOnly(msg.channelId)) {
+          reply('这个渠道当前是只读模式，不能批准动作。请在本机操作。')
+          return
+        }
+        await agentRuntime.confirm(callId, cmd === '/allow', p.taskId)
+        if (state.prompts) delete state.prompts[p.id]
+        this.saveState(state)
+        reply(cmd === '/allow' ? '已允许。' : '已拒绝。')
         return
       }
       default:
@@ -723,13 +808,20 @@ export class ChannelManager {
     }
   }
 
-  private latestPrompt(state: ChannelState, channelId: string, kind: PendingPrompt['kind']): (PendingPrompt & { taskId?: string }) | null {
-    const rows = Object.values(state.prompts ?? {}).filter((p) => p.kind === kind)
+  private latestPrompt(
+    state: ChannelState,
+    channelId: string,
+    chatId: string,
+    kind: PendingPrompt['kind']
+  ): (PendingPrompt & { taskId?: string; channelId?: string; chatId?: string }) | null {
+    const rows = Object.values(state.prompts ?? {}).filter(
+      (p) =>
+        p.kind === kind &&
+        (!p.channelId || (p.channelId === channelId && p.chatId === chatId))
+    )
     if (!rows.length) return null
     rows.sort((a, b) => b.createdAt - a.createdAt)
-    const chatIds = this.configs().find((c) => c.id === channelId)?.pairedChats ?? []
-    const hit = rows.find((p) => (p.chatIds ?? []).some((c) => chatIds.includes(c))) ?? rows[0]
-    return (hit as PendingPrompt & { taskId?: string }) ?? null
+    return (rows[0] as PendingPrompt & { taskId?: string; channelId?: string; chatId?: string }) ?? null
   }
 }
 

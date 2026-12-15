@@ -55,6 +55,10 @@ describe('agent MCP configuration tool', () => {
           output: evt['output'] ? String(evt['output']) : undefined
         })
       }
+      if (evt['type'] === 'agent:confirm-request') {
+        const request = evt['request'] as { callId: string }
+        void agentRuntime.confirm(request.callId, true)
+      }
     })
     try {
       const start = await agentRuntime.startTask('帮我接入 MCP', {

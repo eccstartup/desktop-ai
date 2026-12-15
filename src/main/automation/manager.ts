@@ -6,6 +6,7 @@ import { onForegroundChange } from '../agent'
 import { notificationManager } from '../proactive/notify'
 import { readDataJson, writeDataJson } from '../store'
 import { nextCronTime, validateCron } from './cron'
+import { MAX_TIMER_MS } from './cron'
 
 export interface AutomationSaveInput extends Partial<Automation> {
   name: string
@@ -114,8 +115,14 @@ export class AutomationManager {
         delay = Math.max(1000, next - Date.now())
       }
       if (delay === null) continue
+      const dueAt = Date.now() + delay
       const timer = setTimeout(() => {
         this.timers.delete(a.id)
+        // 长周期定时器分段等待：还没到点就重新排一次，不能提前把任务跑了
+        if (Date.now() < dueAt - 500) {
+          this.reschedule()
+          return
+        }
         void this.runNow(a.id).finally(() => {
           if (a.trigger.type === 'interval') {
             const latest = this.list().find((x) => x.id === a.id)
@@ -124,7 +131,7 @@ export class AutomationManager {
             this.reschedule()
           }
         })
-      }, delay)
+      }, Math.min(delay, MAX_TIMER_MS))
       timer.unref?.()
       this.timers.set(a.id, timer)
     }
@@ -168,7 +175,7 @@ export class AutomationManager {
       const goal = a.skill ? `${a.goal}\n\n（优先参考 Skill：${a.skill}，用 load_skill 加载）` : a.goal
       const res = await agentRuntime.startTask(goal, {
         source: 'automation',
-        allowTools: a.allowTools,
+        allowTools: a.allowTools.length ? a.allowTools : undefined,
         budget: a.budget,
         background: true,
         observe: false,
@@ -210,6 +217,8 @@ export class AutomationManager {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
       this.running.delete(a.id)
+      // 手动运行和定时器撞车时也要把定时器补回来，否则这个自动化就永远不再跑了
+      this.reschedule()
     }
   }
 }

@@ -27,9 +27,38 @@ function matchField(field: string, value: number, min: number, max: number): boo
   return false
 }
 
+function validField(field: string, min: number, max: number): boolean {
+  if (!field) return false
+  for (const part of field.split(',')) {
+    const p = part.trim()
+    if (!p) return false
+    const [range, stepStr, extra] = p.split('/')
+    if (extra !== undefined) return false
+    if (stepStr !== undefined) {
+      const step = Number(stepStr)
+      if (!Number.isInteger(step) || step < 1) return false
+    }
+    if (range === '*') continue
+    const [a, b, more] = range.split('-')
+    if (more !== undefined) return false
+    const start = Number(a)
+    const end = b === undefined ? start : Number(b)
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return false
+    if (start < min || end > max || start > end) return false
+  }
+  return true
+}
+
 export function validateCron(expr: string): boolean {
   const parts = (expr ?? '').trim().split(/\s+/)
-  return parts.length === 5
+  if (parts.length !== 5) return false
+  return (
+    validField(parts[0], 0, 59) &&
+    validField(parts[1], 0, 23) &&
+    validField(parts[2], 1, 31) &&
+    validField(parts[3], 1, 12) &&
+    validField(parts[4], 0, 7)
+  )
 }
 
 export function cronMatches(expr: string, d: Date): boolean {
@@ -38,13 +67,22 @@ export function cronMatches(expr: string, d: Date): boolean {
   const [min, hour, dom, month, dow] = parts
   if (!matchField(min, d.getMinutes(), 0, 59)) return false
   if (!matchField(hour, d.getHours(), 0, 23)) return false
-  if (!matchField(dom, d.getDate(), 1, 31)) return false
   if (!matchField(month, d.getMonth() + 1, 1, 12)) return false
   // cron 里 0 和 7 都是周日
   const weekday = d.getDay()
-  if (!(matchField(dow, weekday, 0, 7) || (weekday === 0 && matchField(dow, 7, 0, 7)))) return false
+  const domMatch = matchField(dom, d.getDate(), 1, 31)
+  const dowMatch = matchField(dow, weekday, 0, 7) || (weekday === 0 && matchField(dow, 7, 0, 7))
+  // 标准 cron：日期和星期都受限时满足任意一个即可
+  if (dom !== '*' && dow !== '*') {
+    if (!domMatch && !dowMatch) return false
+  } else if (!domMatch || !dowMatch) {
+    return false
+  }
   return true
 }
+
+/** Node 的 setTimeout 超过 2^31-1ms 会变成 1ms，长周期需要分段等待 */
+export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 /** 从 from 之后第一分钟开始找下一次匹配（最多找 366 天） */
 export function nextCronTime(expr: string, from = Date.now()): number | null {

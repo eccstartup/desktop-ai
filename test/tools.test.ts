@@ -86,6 +86,9 @@ describe('built-in fs backup / rollback', () => {
     const taskId = `task_rollback_${Date.now()}`
     backupPath(taskId, file, 'write')
     fs.writeFileSync(file, 'changed')
+    // 同一文件在一个任务里改两次，回滚仍应回到最初内容
+    backupPath(taskId, file, 'write')
+    fs.writeFileSync(file, 'changed-again')
     const res = rollbackTask(taskId)
     expect(res.ok).toBe(true)
     expect(fs.readFileSync(file, 'utf8')).toBe('original')

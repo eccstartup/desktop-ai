@@ -8,6 +8,7 @@ import { getSettings } from './store'
 import { hideStage, isStageVisible, showStage } from './stage'
 import { axAct, snapshotAx, waitForUiIdle } from './ax'
 import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
+import { isDangerousCommand } from './agent/policy'
 import type {
   AgentCapture,
   AgentStep,
@@ -345,8 +346,7 @@ async function execStep(
   }
 
   if (step.action === 'shell') {
-    const risky = /(^|\s)(sudo|mkfs|shutdown|reboot|halt)\b|rm\s+-rf\s+\/|dd\s+if=|git\s+push\s+--force|:\(\)\s*\{/
-    if (risky.test(step.command)) {
+    if (isDangerousCommand(step.command)) {
       return { ok: false, error: `命令风险太高，自动模式不执行：${step.command.slice(0, 60)}` }
     }
     const res = await execFileAsync('/bin/zsh', ['-lc', step.command], {

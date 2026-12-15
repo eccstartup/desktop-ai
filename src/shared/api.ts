@@ -126,7 +126,12 @@ export interface ZhiliaoApi {
   agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
   agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentAnswer(questionId: string, text: string): Promise<{ ok: boolean }>
-  agentConfirm(callId: string, allow: boolean, remember?: boolean): Promise<{ ok: boolean }>
+  agentConfirm(
+    callId: string,
+    allow: boolean,
+    remember?: boolean,
+    taskId?: string
+  ): Promise<{ ok: boolean }>
   agentBudgetDecision(taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number): Promise<{ ok: boolean }>
   agentCompact(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentTasks(): Promise<AgentTask[]>

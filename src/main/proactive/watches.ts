@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { Watch } from '../../shared/agent'
 import { agentRuntime } from '../agent/runtime'
 import { nextCronTime, validateCron } from '../automation/cron'
+import { MAX_TIMER_MS } from '../automation/cron'
 import { notificationManager } from './notify'
 import { getSettings, readDataJson, writeDataJson } from '../store'
 
@@ -21,6 +22,7 @@ interface ProactiveStore {
 export class WatchManager {
   private timers = new Map<string, NodeJS.Timeout>()
   private digestTimer: NodeJS.Timeout | null = null
+  private running = new Set<string>()
 
   list(): Watch[] {
     return readDataJson<{ watches?: Watch[] }>('proactive.json', { watches: [] }).watches ?? []
@@ -102,7 +104,7 @@ export class WatchManager {
     for (const id of [...this.timers.keys()]) this.clearTimer(id)
     if (this.pausedAll()) return
     for (const w of this.list()) {
-      if (!w.enabled || w.trigger.type === 'manual') continue
+      if (!w.enabled || w.trigger.type === 'manual' || this.running.has(w.id)) continue
       let delay: number | null = null
       if (w.trigger.type === 'interval') delay = Math.max(60_000, Number(w.trigger.everyMs) || 3600_000)
       if (w.trigger.type === 'schedule') {
@@ -111,10 +113,15 @@ export class WatchManager {
         delay = Math.max(1000, next - Date.now())
       }
       if (delay === null) continue
+      const dueAt = Date.now() + delay
       const timer = setTimeout(() => {
         this.timers.delete(w.id)
+        if (Date.now() < dueAt - 500) {
+          this.reschedule()
+          return
+        }
         void this.runNow(w.id).finally(() => this.reschedule())
-      }, delay)
+      }, Math.min(delay, MAX_TIMER_MS))
       timer.unref?.()
       this.timers.set(w.id, timer)
     }
@@ -162,6 +169,20 @@ export class WatchManager {
   }
 
   async runNow(
+    id: string,
+    opts: { preview?: boolean } = {}
+  ): Promise<{ ok: boolean; taskId?: string; summary?: string; error?: string }> {
+    if (this.running.has(id)) return { ok: false, error: '这个关注任务还在运行' }
+    this.running.add(id)
+    try {
+      return await this.executeWatch(id, opts)
+    } finally {
+      this.running.delete(id)
+      this.reschedule()
+    }
+  }
+
+  private async executeWatch(
     id: string,
     opts: { preview?: boolean } = {}
   ): Promise<{ ok: boolean; taskId?: string; summary?: string; error?: string }> {

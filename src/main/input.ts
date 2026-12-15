@@ -196,6 +196,13 @@ export async function pasteText(text: string): Promise<void> {
     await keyPress('cmd+v')
     await new Promise((r) => setTimeout(r, 180))
   } finally {
-    await restoreClipboard(snap)
+    // 如果用户在这期间又复制了别的内容，就不要把旧剪贴板盖回去
+    let current = ''
+    try {
+      current = (await clipboard.readText()) ?? ''
+    } catch {
+      /* ignore */
+    }
+    if (current === text) await restoreClipboard(snap)
   }
 }

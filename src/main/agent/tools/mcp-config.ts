@@ -27,6 +27,8 @@ export function registerMcpConfigTool(registry: ToolRegistry): void {
       },
       source: 'builtin',
       risk: 'write',
+      // 添加服务器会启动任意本地命令 / 访问带凭据的远端，必须由用户确认
+      confirm: 'ask',
       timeoutMs: 90_000
     },
     async (args, ctx) => {

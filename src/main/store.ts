@@ -123,7 +123,10 @@ function readJSON<T>(name: string, fallback: T): T {
 function writeJSON(name: string, data: unknown): void {
   try {
     fs.mkdirSync(dir(), { recursive: true })
-    fs.writeFileSync(file(name), JSON.stringify(data, null, 2), 'utf8')
+    const target = file(name)
+    const tmp = `${target}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+    fs.renameSync(tmp, target)
   } catch {
     /* 磁盘问题不该让应用崩掉 */
   }
@@ -155,7 +158,10 @@ export function readDataJson<T>(name: string, fallback: T): T {
 export function writeDataJson(name: string, data: unknown, mode = 0o600): void {
   try {
     fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
-    fs.writeFileSync(dataPath(name), JSON.stringify(data, null, 2), { encoding: 'utf8', mode })
+    const target = dataPath(name)
+    const tmp = `${target}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode })
+    fs.renameSync(tmp, target)
   } catch {
     /* ignore */
   }
@@ -181,7 +187,13 @@ export function readJsonl<T>(name: string): T[] {
       .readFileSync(dataPath(name), 'utf8')
       .split('\n')
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as T)
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l) as T]
+        } catch {
+          return []
+        }
+      })
   } catch {
     return []
   }
@@ -190,11 +202,14 @@ export function readJsonl<T>(name: string): T[] {
 export function writeJsonl(name: string, rows: unknown[]): void {
   try {
     fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+    const target = dataPath(name)
+    const tmp = `${target}.${process.pid}.tmp`
     fs.writeFileSync(
-      dataPath(name),
+      tmp,
       rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''),
       { encoding: 'utf8', mode: 0o600 }
     )
+    fs.renameSync(tmp, target)
   } catch {
     /* ignore */
   }
@@ -232,7 +247,10 @@ export function readSecretMap(name: string): Record<string, string> {
 export function writeSecretMap(name: string, map: Record<string, string>): void {
   try {
     fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
-    fs.writeFileSync(dataPath(name), encryptSecret(JSON.stringify(map)), { mode: 0o600 })
+    const target = dataPath(name)
+    const tmp = `${target}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, encryptSecret(JSON.stringify(map)), { mode: 0o600 })
+    fs.renameSync(tmp, target)
   } catch {
     /* ignore */
   }
@@ -240,16 +258,55 @@ export function writeSecretMap(name: string, map: Record<string, string>): void 
 
 let cached: Settings | null = null
 
+const SETTING_KEYS = Object.keys(DEFAULTS) as Array<keyof Settings>
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+}
+
+function mergePlain(base: unknown, patch: unknown): unknown {
+  if (!isPlainObject(base) || !isPlainObject(patch)) return patch
+  const out: Record<string, unknown> = { ...base }
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+    out[k] = isPlainObject(v) && isPlainObject(base[k]) ? mergePlain(base[k], v) : v
+  }
+  return out
+}
+
+/** 只接受已知顶层字段；嵌套配置做深合并，避免新加的默认字段被部分更新抹掉 */
+function mergeSettings(base: Settings, patch: Partial<Settings> | Record<string, unknown>): Settings {
+  const out = { ...base } as Record<string, unknown>
+  for (const key of SETTING_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(patch, key)) continue
+    const value = (patch as Record<string, unknown>)[key]
+    if (value === undefined) continue
+    const def = DEFAULTS[key]
+    if (isPlainObject(def)) {
+      if (!isPlainObject(value)) continue
+      out[key] = mergePlain(base[key], value)
+    } else if (def === null) {
+      if (value !== null && !isPlainObject(value)) continue
+      out[key] = value
+    } else if (typeof value !== typeof def) {
+      continue
+    } else {
+      out[key] = value
+    }
+  }
+  return out as unknown as Settings
+}
+
 export function getSettings(): Settings {
   if (!cached) {
     const stored = readJSON<Partial<Settings>>('settings.json', {})
-    cached = { ...DEFAULTS, ...stored }
+    cached = mergeSettings(DEFAULTS, stored)
   }
   return cached
 }
 
 export function setSettings(patch: Partial<Settings>): Settings {
-  const next = { ...getSettings(), ...patch }
+  const next = mergeSettings(getSettings(), patch)
   cached = next
   writeJSON('settings.json', next)
   return next

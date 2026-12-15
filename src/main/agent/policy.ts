@@ -3,7 +3,7 @@ import type { Settings } from '../../shared/types'
 
 /** 危险命令黑名单（沿用并扩展现有 shell 正则） */
 const DANGEROUS =
-  /(^|[\s;&|])(sudo|mkfs|shutdown|reboot|halt|poweroff)\b|rm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\s+(\/(\s|$)|~(\/(\s|$))?)|dd\s+if=|git\s+push\s+--force|git\s+push\s+-f\b|:\(\)\s*\{|>\s*\/dev\/(disk|sda)/i
+  /(^|[\s;&|/])(sudo|doas|mkfs|shutdown|reboot|halt|poweroff)\b|rm\s+(?:-[^\s]+\s+)+(\/(\s|$)|~(\/(\s|$))?)|rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(\/(\s|$)|~(\/(\s|$))?)|--no-preserve-root|dd\s+if=|git\s+push\s+--force|git\s+push\s+-f\b|:\(\)\s*\{|find\s+\/(?:\s|$)[^;&|]*-delete\b|>\s*\/dev\/(disk|sda)/i
 
 export function isDangerousCommand(command: string): boolean {
   return DANGEROUS.test(command)

@@ -63,7 +63,7 @@ export async function askFromSelection(): Promise<void> {
     }
   })
 
-  if (!trusted) {
+  if (selection.via === 'clipboard' || !trusted) {
     emitChat({
       type: 'toast',
       text: '这次读的是剪贴板。想「选中即问」，去 系统设置 → 隐私与安全性 → 辅助功能 勾上知了',

@@ -67,6 +67,13 @@ export function SettingsApp() {
     }
     return 'general'
   })
+  useEffect(() => {
+    try {
+      localStorage.setItem(PAGE_STORAGE_KEY, page)
+    } catch {
+      /* ignore */
+    }
+  }, [page])
   const rootRef = useRef<HTMLDivElement>(null)
   const [keyInput, setKeyInput] = useState('')
   const [hasKey, setHasKey] = useState(false)

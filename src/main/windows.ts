@@ -1,7 +1,8 @@
-import { BrowserWindow, app, screen, shell } from 'electron'
+import { BrowserWindow, app, screen } from 'electron'
 import { getSettings, setSettings } from './store'
 import { clamp, preloadPath, rendererUrl } from './util'
 import { devShot } from './devshot'
+import { hardenWebContents } from './security'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -72,7 +73,7 @@ function petPosition(size: number): { x: number; y: number } {
 function baseWebPreferences(): Electron.WebPreferences {
   return {
     preload: preloadPath(),
-    sandbox: false,
+    sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
     spellcheck: false,
@@ -110,6 +111,7 @@ export function createPet(): BrowserWindow {
   pet.setAlwaysOnTop(true, s.topLevel)
   pet.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   void pet.loadURL(rendererUrl('/pet'))
+  hardenWebContents(pet.webContents)
 
   pet.once('ready-to-show', () => {
     pet?.showInactive()
@@ -140,11 +142,6 @@ export function createPet(): BrowserWindow {
     pet = null
   })
 
-  pet.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-
   return pet
 }
 
@@ -173,6 +170,7 @@ export function createChat(): BrowserWindow {
   chat.setAlwaysOnTop(true, s.topLevel)
   chat.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   void chat.loadURL(rendererUrl('/chat'))
+  hardenWebContents(chat.webContents)
 
   chat.on('close', (e) => {
     if (!quitting) {
@@ -186,11 +184,6 @@ export function createChat(): BrowserWindow {
   chat.on('closed', () => {
     chat = null
     chatShown = false
-  })
-
-  chat.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
-    return { action: 'deny' }
   })
 
   return chat
@@ -296,6 +289,7 @@ export function openSettings(): void {
     webPreferences: baseWebPreferences()
   })
   void win.loadURL(rendererUrl('/settings'))
+  hardenWebContents(win.webContents)
   settingsWin = win
   win.once('ready-to-show', () => {
     app.focus({ steal: true })
@@ -306,12 +300,8 @@ export function openSettings(): void {
   win.on('closed', () => {
     settingsWin = null
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
-    return { action: 'deny' }
-  })
 }
 
 export function notifySettings(): void {
-  emitChat({ type: 'settings:changed' })
+  emitChat({ type: 'settings:changed', settings: getSettings() })
 }

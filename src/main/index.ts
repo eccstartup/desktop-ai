@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, session } from 'electron'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { startForegroundTracker } from './agent'
 import { registerIpc } from './ipc'
@@ -12,8 +12,24 @@ import { automationManager } from './automation/manager'
 import { watchManager } from './proactive/watches'
 import { channelManager } from './channels/manager'
 import { stageHandleEvent } from './stage'
+import { isAppUrl } from './util'
 
 app.setName('知了')
+
+function hardenPermissions(): void {
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (!isAppUrl(wc.getURL())) return callback(false)
+    if (permission !== 'media') return callback(false)
+    const types = (details as { mediaTypes?: string[] }).mediaTypes
+    // 只允许麦克风，不允许摄像头
+    return callback(!types?.length || types.every((t: string) => t === 'audio'))
+  })
+  ses.setPermissionCheckHandler((wc, permission) => {
+    if (!wc || !isAppUrl(wc.getURL())) return false
+    return permission === 'media'
+  })
+}
 
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
@@ -25,6 +41,7 @@ if (!locked) {
 
   void app.whenReady().then(() => {
     app.setActivationPolicy('accessory')
+    hardenPermissions()
 
     createPet()
     createChat()

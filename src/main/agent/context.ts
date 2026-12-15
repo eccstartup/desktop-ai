@@ -132,7 +132,8 @@ export async function compactContext(
   }
   // 不能把第一个 system 或首条用户目标压掉
   const firstSystemCount = messages.findIndex((m) => m.role !== 'system')
-  const headEnd = firstSystemCount < 0 ? messages.length : firstSystemCount
+  let headEnd = firstSystemCount < 0 ? messages.length : firstSystemCount
+  if (headEnd < messages.length && messages[headEnd].role === 'user') headEnd += 1
   const head = messages.slice(0, headEnd)
   const tail = messages.slice(Math.max(boundary, head.length))
   const old = messages.slice(head.length, Math.max(boundary, head.length))

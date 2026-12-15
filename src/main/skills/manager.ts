@@ -93,6 +93,18 @@ function listScripts(dir: string): string[] {
   return out
 }
 
+function hasSymlink(dir: string): boolean {
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) return true
+      if (entry.isDirectory() && hasSymlink(path.join(dir, entry.name))) return true
+    }
+  } catch {
+    /* 读取失败的目录在导入时会自然失败 */
+  }
+  return false
+}
+
 export class SkillManager {
   private disabledFile = 'skills-disabled.json'
   private disabled(): string[] {
@@ -224,6 +236,10 @@ export class SkillManager {
   importFolder(srcDir: string): { ok: boolean; name?: string; error?: string } {
     try {
       const md = path.join(srcDir, 'SKILL.md')
+      const mdStat = fs.lstatSync(md)
+      if (mdStat.isSymbolicLink()) return { ok: false, error: 'SKILL.md 不能是符号链接' }
+      if (mdStat.size > MAX_SKILL_BYTES) return { ok: false, error: 'SKILL.md 超过 64KB' }
+      if (hasSymlink(srcDir)) return { ok: false, error: 'Skill 目录里不能包含符号链接' }
       const raw = fs.readFileSync(md, 'utf8')
       const parsed = parseSkill(raw, false)
       if (!parsed) return { ok: false, error: 'SKILL.md 无效（名称、描述或大小不符合要求）' }
@@ -266,7 +282,12 @@ export class SkillManager {
     const root = path.resolve(skill.dir, 'references')
     if (!target.startsWith(root + path.sep)) return { ok: false, error: '路径越界' }
     try {
-      return { ok: true, content: fs.readFileSync(target, 'utf8').slice(0, 16_000) }
+      const realSkill = fs.realpathSync(skill.dir)
+      const realRoot = fs.realpathSync(root)
+      if (realRoot !== path.join(realSkill, 'references')) return { ok: false, error: '路径越界' }
+      const realTarget = fs.realpathSync(target)
+      if (!realTarget.startsWith(realRoot + path.sep)) return { ok: false, error: '路径越界' }
+      return { ok: true, content: fs.readFileSync(realTarget, 'utf8').slice(0, 16_000) }
     } catch {
       return { ok: false, error: '读取失败' }
     }
@@ -285,17 +306,31 @@ export class SkillManager {
     if (!resolved.startsWith(scriptRoot + path.sep)) {
       return { ok: false, output: '', error: '脚本路径越界（只允许 scripts/ 下的文件）' }
     }
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    let realScript: string
+    try {
+      const realSkill = fs.realpathSync(skill.dir)
+      const realRoot = fs.realpathSync(scriptRoot)
+      if (realRoot !== path.join(realSkill, 'scripts')) {
+        return { ok: false, output: '', error: '脚本路径越界（只允许 scripts/ 下的文件）' }
+      }
+      realScript = fs.realpathSync(resolved)
+      if (!realScript.startsWith(realRoot + path.sep)) {
+        return { ok: false, output: '', error: '脚本路径越界（只允许 scripts/ 下的文件）' }
+      }
+    } catch {
+      return { ok: false, output: '', error: '脚本不存在' }
+    }
+    if (!fs.statSync(realScript).isFile()) {
       return { ok: false, output: '', error: '脚本不存在' }
     }
     // 环境变量白名单：不传 API Key 等凭据
     const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: process.env['HOME'], LANG: process.env['LANG'], TMPDIR: process.env['TMPDIR'] }
     try {
-      const stat = fs.statSync(resolved)
+      const stat = fs.statSync(realScript)
       const executable = Boolean(stat.mode & 0o111)
       const res = executable
-        ? await execFileAsync(resolved, args, { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
-        : await execFileAsync('/bin/zsh', [resolved, ...args], { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
+        ? await execFileAsync(realScript, args, { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
+        : await execFileAsync('/bin/zsh', [realScript, ...args], { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
       return { ok: true, output: `${res.stdout ?? ''}${res.stderr ?? ''}`.trim().slice(0, 8000) }
     } catch (err) {
       const e = err as { stdout?: string; stderr?: string; message?: string; killed?: boolean }
