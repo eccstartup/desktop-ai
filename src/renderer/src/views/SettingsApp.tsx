@@ -709,6 +709,7 @@ export function SettingsApp() {
             <button
               className="btn btn--ghost btn--sm"
               onClick={async () => {
+                if (!window.confirm('确定清空追问历史？此操作无法恢复。')) return
                 await window.zhiliao.clearHistory()
                 setNote('历史已清空')
                 refresh()

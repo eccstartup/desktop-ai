@@ -1293,6 +1293,7 @@ export function ChatApp() {
 
   const removeSession = useCallback(
     async (id: string) => {
+      if (!window.confirm('确定删除这段聊天记录？删除后无法恢复。')) return
       await window.zhiliao.sessionDelete(id)
       setSessions(await window.zhiliao.sessions())
       if (id === sessionId) newSessionRef.current()
@@ -1301,6 +1302,7 @@ export function ChatApp() {
   )
 
   const clearAllSessions = useCallback(async () => {
+    if (!window.confirm('确定清空全部聊天记录？此操作无法恢复。')) return
     await window.zhiliao.sessionClear()
     setSessions([])
     newSessionRef.current()
