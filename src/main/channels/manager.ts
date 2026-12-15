@@ -345,11 +345,14 @@ export class ChannelManager {
   private async send(adapter: ChannelAdapter, chatId: string, message: OutboundMessage): Promise<void> {
     const chunks = splitText(message.text, adapter.id.startsWith('feishu') ? 3800 : 3900)
     for (let i = 0; i < chunks.length; i++) {
-      await adapter.send(chatId, {
+      const part: OutboundMessage = {
         ...message,
         text: chunks[i],
+        images: i === 0 ? message.images : undefined,
         actions: i === chunks.length - 1 ? message.actions : undefined
-      })
+      }
+      if (!part.text && !part.images?.length) continue
+      await adapter.send(chatId, part)
     }
   }
 
@@ -534,8 +537,12 @@ export class ChannelManager {
       const srcText = sources.length
         ? `\n\n来源：\n${sources.map((s) => `[${s.id}] ${s.title} ${s.url}`).join('\n')}`
         : ''
+      const images = (Array.isArray(evt['images']) ? (evt['images'] as unknown[]) : [])
+        .filter((img): img is string => typeof img === 'string' && img.startsWith('data:image/'))
+        .slice(0, 4)
       void this.sendToChannel(chat.channelId, chat.chatId, {
-        text: `${body || '任务结束'}${srcText}`
+        text: `${body || '任务结束'}${srcText}`,
+        images: images.length ? images : undefined
       })
     }
   }
@@ -605,7 +612,7 @@ export class ChannelManager {
       return
     }
 
-    if (!text) return
+    if (!text && !msg.image) return
     // 远程消息 → Agent Runtime
     const key = this.key(msg.channelId, msg.chatId)
     const s = this.state()
@@ -613,12 +620,14 @@ export class ChannelManager {
     const sessionId = s.sessions[key] ?? crypto.randomUUID()
     s.sessions[key] = sessionId
     const readOnly = getSettings().im.remoteReadOnly || config.readOnlyRemote === true
-    const res = await agentRuntime.startTask(text, {
+    const goal = text || '请查看我发来的这张图片，并告诉我你看到了什么。'
+    const res = await agentRuntime.startTask(goal, {
       source: 'im',
       sessionId,
       readOnly,
       observe: !readOnly,
       silentDone: true,
+      imageDataUrl: msg.image,
       noMemory: !getSettings().im.writeMemory
     })
     if (res.error || !res.taskId) {

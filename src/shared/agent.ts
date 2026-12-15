@@ -141,6 +141,8 @@ export interface AgentStartOptions {
   avatar?: string
   /** 最近对话历史（仅文本） */
   history?: Array<{ role: 'user' | 'assistant'; text: string }>
+  /** 随首条用户消息一起交给模型的图片（data URL） */
+  imageDataUrl?: string
   /** 关注任务 / 自动化附加的安静时段 */
   quietHours?: { from: string; to: string }
   /** 运行结束后不自动发完成通知 */
@@ -369,6 +371,8 @@ export interface InboundMessage {
   userId: string
   messageId: string
   text: string
+  /** 渠道发来的图片（data URL） */
+  image?: string
   ts: number
   actionId?: string
   chatType?: 'private' | 'group'
@@ -376,6 +380,8 @@ export interface InboundMessage {
 
 export interface OutboundMessage {
   text: string
+  /** 随回复发送的图片（data URL）；由支持图片的渠道决定如何发送 */
+  images?: string[]
   actions?: Array<{ id: string; label: string }>
   replyTo?: string
 }

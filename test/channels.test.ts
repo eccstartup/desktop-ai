@@ -121,3 +121,58 @@ describe('IM pairing deep link', () => {
     channelManager.delete('telegram')
   })
 })
+
+describe('IM inbound images', () => {
+  it('forwards a Telegram photo to the agent model', async () => {
+    channelManager.setSecrets('telegram', { token: 'test-token' })
+    channelManager.upsert({ id: 'telegram', enabled: true, pairedChats: ['chat-img'] })
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const originalFetch = globalThis.fetch
+    let modelBody = ''
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      modelBody = String(init?.body ?? '')
+      return sse([
+        {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  { index: 0, id: 'call_finish', function: { name: 'finish', arguments: '{"summary":"图片已查看"}' } }
+                ]
+              }
+            }
+          ]
+        }
+      ])
+    }) as typeof fetch
+    try {
+      const image = 'data:image/png;base64,iVBORw0KGgo='
+      const done = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('im task timeout')), 5000)
+        const off = agentRuntime.onEvent((evt) => {
+          if (evt['type'] === 'agent:done' && String(evt['summary']).includes('图片已查看')) {
+            clearTimeout(timer)
+            off()
+            resolve()
+          }
+        })
+      })
+      await channelManager.dispatchInbound({
+        channelId: 'telegram',
+        chatId: 'chat-img',
+        userId: 'u1',
+        messageId: 'img-1',
+        text: '看看这张图',
+        image,
+        ts: Date.now(),
+        chatType: 'private'
+      })
+      await done
+      expect(modelBody).toContain('image_url')
+      expect(modelBody).toContain(image)
+    } finally {
+      globalThis.fetch = originalFetch
+      channelManager.delete('telegram')
+    }
+  }, 15000)
+})

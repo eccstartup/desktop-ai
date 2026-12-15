@@ -17,6 +17,9 @@ interface TelegramUpdate {
     from?: { id: number; is_bot?: boolean }
     chat: { id: number | string; type: string }
     text?: string
+    caption?: string
+    photo?: Array<{ file_id: string; file_size?: number; width?: number; height?: number }>
+    document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number }
     date?: number
   }
   callback_query?: {
@@ -27,7 +30,23 @@ interface TelegramUpdate {
   }
 }
 
-
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+const PHOTO_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png'])
+const MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+}
+const EXT_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif'
+}
 
 export class TelegramAdapter implements ChannelAdapter {
   id: string
@@ -38,12 +57,15 @@ export class TelegramAdapter implements ChannelAdapter {
   private offset: number
   private saveOffset: (offset: number) => void
   private base: string
+  private fileBase: string
 
   constructor(opts: TelegramOptions) {
     this.id = opts.channelId
     this.saveOffset = opts.saveOffset
     this.offset = opts.loadOffset()
-    this.base = `${(opts.baseUrl ?? 'https://api.telegram.org').replace(/\/+$/, '')}/bot${opts.token}`
+    const root = (opts.baseUrl ?? 'https://api.telegram.org').replace(/\/+$/, '')
+    this.base = `${root}/bot${opts.token}`
+    this.fileBase = `${root}/file/bot${opts.token}`
   }
 
   onMessage(cb: (msg: InboundMessage) => void): void {
@@ -58,29 +80,53 @@ export class TelegramAdapter implements ChannelAdapter {
     this.statusCb?.({ state, error })
   }
 
+  private async parse(res: Response): Promise<unknown> {
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      result?: unknown
+      description?: string
+      parameters?: { retry_after?: number }
+    }
+    if (!res.ok || !json.ok) {
+      const retry = json.parameters?.retry_after
+      const err = new Error(json.description ?? `Telegram API ${res.status}`) as Error & {
+        retryAfter?: number
+      }
+      err.retryAfter = retry
+      throw err
+    }
+    return json.result
+  }
+
   private api(method: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     return fetch(`${this.base}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
       signal: signal ?? this.abort.signal
-    }).then(async (res) => {
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean
-        result?: unknown
-        description?: string
-        parameters?: { retry_after?: number }
+    }).then((res) => this.parse(res))
+  }
+
+  private apiForm(method: string, form: FormData): Promise<unknown> {
+    return fetch(`${this.base}/${method}`, {
+      method: 'POST',
+      body: form,
+      signal: this.abort.signal
+    }).then((res) => this.parse(res))
+  }
+
+  private async retry<T>(fn: () => Promise<T>): Promise<T> {
+    let attempt = 0
+    while (true) {
+      try {
+        return await fn()
+      } catch (err) {
+        attempt++
+        if (attempt > 3) throw err
+        const e = err as Error & { retryAfter?: number }
+        await new Promise((r) => setTimeout(r, Math.min(10_000, (e.retryAfter ?? 1) * 1000 * attempt)))
       }
-      if (!res.ok || !json.ok) {
-        const retry = json.parameters?.retry_after
-        const err = new Error(json.description ?? `Telegram API ${res.status}`) as Error & {
-          retryAfter?: number
-        }
-        err.retryAfter = retry
-        throw err
-      }
-      return json.result
-    })
+    }
   }
 
   async test(): Promise<{ ok: boolean; detail?: string; username?: string; error?: string }> {
@@ -98,10 +144,9 @@ export class TelegramAdapter implements ChannelAdapter {
     this.abort = new AbortController()
     this.emitStatus('connecting')
     try {
-      const me = (await this.api('getMe')) as { username?: string }
+      await this.api('getMe')
       this.emitStatus('connected')
       void this.pollLoop()
-      void me
     } catch (err) {
       this.running = false
       const msg = err instanceof Error ? err.message : String(err)
@@ -123,7 +168,7 @@ export class TelegramAdapter implements ChannelAdapter {
         for (const up of updates ?? []) {
           this.offset = Math.max(this.offset, up.update_id + 1)
           this.saveOffset(this.offset)
-          const msg = this.toInbound(up)
+          const msg = await this.toInbound(up)
           if (msg) this.msgCb?.(msg)
         }
       } catch (err) {
@@ -138,17 +183,64 @@ export class TelegramAdapter implements ChannelAdapter {
     }
   }
 
-  private toInbound(up: TelegramUpdate): InboundMessage | null {
+  private mimeFromPath(filePath: string): string | undefined {
+    const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
+    return EXT_MIME[ext]
+  }
+
+  /** 下载 Telegram 上的图片并转成 data URL（供模型查看） */
+  private async downloadFile(fileId: string): Promise<string> {
+    const info = (await this.api('getFile', { file_id: fileId })) as {
+      file_path?: string
+      file_size?: number
+    }
+    if (!info.file_path) throw new Error('Telegram 没有返回文件路径')
+    if ((info.file_size ?? 0) > MAX_DOWNLOAD_BYTES) throw new Error('图片超过 20MB')
+    const res = await fetch(`${this.fileBase}/${info.file_path}`, { signal: this.abort.signal })
+    if (!res.ok) throw new Error(`下载图片失败（HTTP ${res.status}）`)
+    const buffer = Buffer.from(await res.arrayBuffer())
+    if (buffer.length > MAX_DOWNLOAD_BYTES) throw new Error('图片超过 20MB')
+    const mime =
+      (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase() ||
+      this.mimeFromPath(info.file_path) ||
+      'image/jpeg'
+    return `data:${mime};base64,${buffer.toString('base64')}`
+  }
+
+  private async toInbound(up: TelegramUpdate): Promise<InboundMessage | null> {
     if (up.message) {
       const m = up.message
       if (m.from?.is_bot) return null
-      if (m.chat.type !== 'private' || !m.text) return null
+      if (m.chat.type !== 'private') return null
+      let image: string | undefined
+      const photos = [...(m.photo ?? [])].sort(
+        (a, b) =>
+          (b.file_size ?? 0) - (a.file_size ?? 0) ||
+          (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0)
+      )
+      const fileId =
+        photos[0]?.file_id ??
+        (m.document?.mime_type?.startsWith('image/') ? m.document.file_id : undefined)
+      let imageError = ''
+      if (fileId) {
+        try {
+          image = await this.downloadFile(fileId)
+        } catch (err) {
+          imageError = err instanceof Error ? err.message : String(err)
+        }
+      }
+      const baseText = m.text ?? m.caption ?? ''
+      const text = imageError
+        ? `${baseText}${baseText ? '\n' : ''}（图片下载失败：${imageError}）`
+        : baseText
+      if (!text && !image) return null
       return {
         channelId: this.id,
         chatId: String(m.chat.id),
         userId: String(m.from?.id ?? m.chat.id),
         messageId: String(m.message_id),
-        text: m.text,
+        text,
+        image,
         ts: (m.date ?? Math.floor(Date.now() / 1000)) * 1000,
         chatType: 'private'
       }
@@ -171,30 +263,42 @@ export class TelegramAdapter implements ChannelAdapter {
     return null
   }
 
+  private async sendImage(chatId: string, dataUrl: string): Promise<void> {
+    const m = /^data:([^;,]+);base64,(.+)$/.exec(dataUrl)
+    if (!m) throw new Error('图片需要是 base64 data URL')
+    const mime = m[1].toLowerCase()
+    const buffer = Buffer.from(m[2], 'base64')
+    if (!buffer.length) throw new Error('图片内容为空')
+    const asDocument = buffer.length > MAX_PHOTO_BYTES || !PHOTO_MIMES.has(mime)
+    const form = new FormData()
+    form.append('chat_id', chatId)
+    form.append(
+      asDocument ? 'document' : 'photo',
+      new Blob([new Uint8Array(buffer)], { type: mime }),
+      `image.${MIME_EXT[mime] ?? 'bin'}`
+    )
+    await this.apiForm(asDocument ? 'sendDocument' : 'sendPhoto', form)
+  }
+
   async send(chatId: string, message: OutboundMessage): Promise<void> {
-    const body: Record<string, unknown> = {
-      chat_id: chatId,
-      text: message.text.slice(0, 4096),
-      disable_web_page_preview: true
-    }
-    if (message.actions?.length) {
-      body['reply_markup'] = {
-        inline_keyboard: message.actions.map((a) => [
-          { text: a.label, callback_data: a.id.slice(0, 64) }
-        ])
+    if (message.text) {
+      const body: Record<string, unknown> = {
+        chat_id: chatId,
+        text: message.text.slice(0, 4096),
+        disable_web_page_preview: true
       }
-    }
-    let attempt = 0
-    while (true) {
-      try {
-        await this.api('sendMessage', body)
-        return
-      } catch (err) {
-        attempt++
-        const e = err as Error & { retryAfter?: number }
-        if (attempt > 3) throw err
-        await new Promise((r) => setTimeout(r, Math.min(10_000, (e.retryAfter ?? 1) * 1000 * attempt)))
+      if (message.actions?.length) {
+        body['reply_markup'] = {
+          inline_keyboard: message.actions.map((a) => [
+            { text: a.label, callback_data: a.id.slice(0, 64) }
+          ])
+        }
       }
+      await this.retry(() => this.api('sendMessage', body))
+    }
+    for (const image of message.images ?? []) {
+      if (!image) continue
+      await this.retry(() => this.sendImage(chatId, image))
     }
   }
 

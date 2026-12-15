@@ -211,6 +211,8 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   async send(chatId: string, message: OutboundMessage): Promise<void> {
+    // 飞书暂不支持图片出站；空消息直接忽略，避免发送空文本
+    if (!message.text && !message.actions?.length) return
     let attempt = 0
     while (true) {
       try {

@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentRuntime } from '../src/main/agent/runtime'
 
@@ -71,6 +74,79 @@ describe('agent runtime', () => {
       expect(stored?.status).toBe('done')
     } finally {
       globalThis.fetch = originalFetch
+    }
+  })
+
+  it('attaches send_image output to the done event', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const originalFetch = globalThis.fetch
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+    const imgPath = path.join(os.tmpdir(), `zhiliao-test-${Date.now()}.png`)
+    fs.writeFileSync(imgPath, png)
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls++
+      if (calls === 1) {
+        return sse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_image',
+                      function: { name: 'send_image', arguments: JSON.stringify({ path: imgPath }) }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ])
+      }
+      return sse([
+        {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_finish',
+                    function: { name: 'finish', arguments: '{"summary":"截图已发送"}' }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ])
+    }) as typeof fetch
+    try {
+      const start = await agentRuntime.startTask('截屏给我', {
+        source: 'im',
+        allowTools: ['send_image', 'finish'],
+        silentDone: true,
+        observe: false,
+        noMemory: true
+      })
+      expect(start.error).toBeUndefined()
+      const done = await new Promise<{ status: string; images?: string[] }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('runtime timeout')), 5000)
+        const off = agentRuntime.onEvent((evt) => {
+          if (evt['type'] === 'agent:done' && evt['taskId'] === start.taskId) {
+            clearTimeout(timer)
+            off()
+            resolve({ status: String(evt['status']), images: evt['images'] as string[] | undefined })
+          }
+        })
+      })
+      expect(done.status).toBe('done')
+      expect(done.images).toEqual([`data:image/png;base64,${png.toString('base64')}`])
+    } finally {
+      globalThis.fetch = originalFetch
+      fs.rmSync(imgPath, { force: true })
     }
   })
 })

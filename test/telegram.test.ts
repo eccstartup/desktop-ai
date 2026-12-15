@@ -9,6 +9,7 @@ describe('Telegram adapter (mock Bot API)', () => {
   let baseUrl = ''
   const sent: Array<Record<string, unknown>> = []
   let delivered = false
+  const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
@@ -37,15 +38,45 @@ describe('Telegram adapter (mock Bot API)', () => {
                     text: '你好',
                     date: 1700000000
                   }
+                },
+                {
+                  update_id: 11,
+                  message: {
+                    message_id: 2,
+                    from: { id: 42, is_bot: false },
+                    chat: { id: 42, type: 'private' },
+                    caption: '看看这张图',
+                    photo: [
+                      { file_id: 'small', file_size: 100, width: 90, height: 90 },
+                      { file_id: 'big', file_size: 1000, width: 600, height: 600 }
+                    ],
+                    date: 1700000001
+                  }
                 }
               ]
             })
           }
           return reply({ ok: true, result: [] })
         }
+        if (url.endsWith('/getFile')) {
+          const reqBody = json() as { file_id?: string }
+          return reply({
+            ok: true,
+            result: { file_id: reqBody.file_id, file_path: 'photos/big.jpg', file_size: photoBytes.length }
+          })
+        }
+        if (url.includes('/photos/big.jpg')) {
+          res.writeHead(200, { 'Content-Type': 'image/jpeg' })
+          res.end(photoBytes)
+          return
+        }
         if (url.endsWith('/sendMessage')) {
           sent.push(json() as Record<string, unknown>)
           return reply({ ok: true, result: { message_id: 2 } })
+        }
+        if (url.endsWith('/sendPhoto') || url.endsWith('/sendDocument')) {
+          sent.push({ __method: url.split('/').pop(), body })
+          return reply({ ok: true, result: { message_id: 3 } })
         }
         res.writeHead(404)
         res.end('not found')
@@ -60,7 +91,7 @@ describe('Telegram adapter (mock Bot API)', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   })
 
-  it('polls, dedupes offset, receives private messages and sends buttons', async () => {
+  it('polls, receives text and photos, and sends text with images and buttons', async () => {
     const adapter = new TelegramAdapter({
       token: 'test-token',
       channelId: 'telegram',
@@ -68,18 +99,30 @@ describe('Telegram adapter (mock Bot API)', () => {
       loadOffset: () => 0,
       saveOffset: () => undefined
     })
-    const got = new Promise<{ text: string; chatId: string; chatType?: string }>((resolve) => {
-      adapter.onMessage((msg) => resolve({ text: msg.text, chatId: msg.chatId, chatType: msg.chatType }))
+    const received: Array<{ text: string; chatId: string; chatType?: string; image?: string }> = []
+    const got = new Promise<void>((resolve) => {
+      adapter.onMessage((msg) => {
+        received.push({ text: msg.text, chatId: msg.chatId, chatType: msg.chatType, image: msg.image })
+        if (received.length === 2) resolve()
+      })
     })
     await adapter.connect()
-    const msg = await got
-    expect(msg).toEqual({ text: '你好', chatId: '42', chatType: 'private' })
+    await got
+    expect(received[0]).toEqual({ text: '你好', chatId: '42', chatType: 'private', image: undefined })
+    expect(received[1]?.text).toBe('看看这张图')
+    expect(received[1]?.image).toBe(`data:image/jpeg;base64,${photoBytes.toString('base64')}`)
     await adapter.send('42', {
       text: '结果',
-      actions: [{ id: 'prompt:p1:budget:continue', label: '继续' }]
+      actions: [{ id: 'prompt:p1:budget:continue', label: '继续' }],
+      images: [received[1]!.image!]
     })
-    expect(sent[0]?.['chat_id']).toBe('42')
-    expect(JSON.stringify(sent[0]?.['reply_markup'])).toContain('继续')
+    const textMsg = sent.find((m) => m['text'] === '结果')
+    expect(textMsg?.['chat_id']).toBe('42')
+    expect(JSON.stringify(textMsg?.['reply_markup'])).toContain('继续')
+    const photoMsg = sent.find((m) => m['__method'] === 'sendPhoto')
+    expect(photoMsg).toBeTruthy()
+    expect(String(photoMsg?.['body'])).toContain('name="photo"')
+    expect(String(photoMsg?.['body'])).toContain('name="chat_id"')
     await adapter.disconnect()
   }, 10000)
 })

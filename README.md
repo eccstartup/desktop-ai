@@ -113,7 +113,7 @@
 - **失败复盘**：失败任务生成教训候选，可在设置里采纳为记忆。
 - **文件 / 工作区**：内置 `fs_list/read/search/write/append/move/delete`、`clipboard_*`、`get_context`；写/删前备份，任务卡可回滚。
 - **主动智能体（关注任务）**：自然语言目标 + cron/间隔 + 通知策略，使用已连接的只读 MCP/文件/联网工具；`notify_user` 去重、安静时段、收件箱；不是专用邮件连接器。
-- **IM 接入**：Telegram（Bot API 长轮询）与飞书（官方 Node SDK 长连接）；设置里是带步骤引导的连接向导，保存 Token 会自动测试并显示 Bot 用户名，生成配对码后可一键打开机器人配对（也支持 `/start pair_<码>`）；支持 `/new`、`/stop`、`/status`、`/continue` 等命令与按钮。
+- **IM 接入**：Telegram（Bot API 长轮询）与飞书（官方 Node SDK 长连接）；设置里是带步骤引导的连接向导，保存 Token 会自动测试并显示 Bot 用户名，生成配对码后可一键打开机器人配对（也支持 `/start pair_<码>`）；支持 `/new`、`/stop`、`/status`、`/continue` 等命令与按钮。Telegram 支持收发图片（Agent 可用 `send_image` 把截图/本机图片发回聊天，也可以直接接收用户发来的图片）；飞书目前仅文本。
 - **子代理宠物网**：`spawn_subagent` 派生的子代理显示为桌面透明舞台里的小宠物（15 套 SVG 形象），头顶实时状态，悬停显示 `taskLabel` 短任务说明，完成后立即撤下；父子/兄弟通信有动态连线；关闭不影响子代理执行。
 - **自动化**：定时 / 间隔 / 手动目标，按 `allowTools` 限制权限，结果进收件箱并可通知。
 - **任务轨迹**：`userData/runs/<taskId>.jsonl`（脱敏），设置里可关闭。

@@ -195,6 +195,8 @@ interface Msg {
   taskStatus?: string
   /** 任务产物文件 */
   artifacts?: string[]
+  /** Agent 回复附带的图片 */
+  images?: string[]
 }
 
 const INTENT_LABEL: Record<string, string> = {
@@ -881,7 +883,8 @@ export function ChatApp() {
                     taskStatus: evt.status,
                     usage: evt.usage as Msg['usage'],
                     sources: evt.sources,
-                    artifacts: evt.artifacts
+                    artifacts: evt.artifacts,
+                    images: evt.images
                   }
                 : m
             )
@@ -1865,6 +1868,9 @@ export function ChatApp() {
                     <span />
                   </div>
                 ) : null}
+                {m.images?.map((img, i) => (
+                  <img key={i} className="msg-image" src={img} alt="回复图片" />
+                ))}
                 {m.error && (
                   <div className="err">
                     {m.error === 'NO_KEY' ? '还没填 API Key' : m.error}

@@ -32,6 +32,8 @@ export interface RuntimeHooks {
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
   notify(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   getLatestScreen(): ScreenSnapshot | null
+  /** 把本机图片或当前屏幕截图加入本次回复，由渠道发回给用户 */
+  sendImage?(input: { path?: string; screen?: boolean }): Promise<{ ok: boolean; content: string; error?: string }>
   spawnSubagent?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   sendMessage?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   searchMemory(query: string, opts?: Record<string, unknown>): Promise<{ ok: boolean; content: string }>
