@@ -1,5 +1,8 @@
-import { app, clipboard, ipcMain, screen, shell, systemPreferences } from 'electron'
+import { app, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { AgentStep, AskPayload, ChatSession, ScreenMap, ShotResult } from '../shared/types'
+import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
 import {
   addHistory,
   clearHistory,
@@ -11,6 +14,7 @@ import {
   getApiKey,
   hasJevKey,
   setJevKey,
+  dataPath,
   getSettings,
   getStats,
   hasApiKey,
@@ -43,6 +47,21 @@ import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from
 import { createTray, destroyTray, refreshTray } from './tray'
 import { getPet } from './windows'
 import { clamp } from './util'
+import { agentRuntime } from './agent/runtime'
+import { memoryManager } from './memory/manager'
+import { skillManager } from './skills/manager'
+import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
+import { acceptReviewCandidate, dismissReviewCandidate, listReviewCandidates } from './agent/review'
+import { mcpManager } from './mcp/manager'
+import type { McpServerConfig } from './mcp/client'
+import { executeSearch } from './web/search'
+import { webCache } from './web/cache'
+import { webErrorMessage } from './web/provider'
+import { notificationManager } from './proactive/notify'
+import { watchManager } from './proactive/watches'
+import { automationManager } from './automation/manager'
+import { channelManager } from './channels/manager'
+import { applyStageSettings, stageState, setStageMouseInteractive } from './stage'
 
 const inflight = new Map<string, AbortController>()
 
@@ -208,6 +227,7 @@ export function registerIpc(): void {
       if (next.showTray) createTray()
       else destroyTray()
     }
+    if (JSON.stringify(next.petNet) !== JSON.stringify(before.petNet)) applyStageSettings()
     notifySettings()
     return next
   })
@@ -239,6 +259,268 @@ export function registerIpc(): void {
       return { ok: true }
     } catch (err) {
       return { ok: false, error: friendlyError(err) }
+    }
+  })
+
+  /* ---------------- Agent Runtime ---------------- */
+  ipcMain.handle('agent:start', async (_e, goal: string, opts: AgentStartOptions = {}) => {
+    const res = await agentRuntime.startTask(goal, opts)
+    if (res.error === 'NO_KEY') {
+      emitChat({ type: 'need-key' })
+      openSettings()
+      return { taskId: '', error: '还没填 API Key' }
+    }
+    return res
+  })
+  ipcMain.handle('agent:stop', (_e, taskId: string) => agentRuntime.stopTask(taskId))
+  ipcMain.handle('agent:answer', (_e, questionId: string, text: string) =>
+    agentRuntime.answer(questionId, text)
+  )
+  ipcMain.handle('agent:confirm', (_e, callId: string, allow: boolean, _remember?: boolean) =>
+    agentRuntime.confirm(callId, allow)
+  )
+  ipcMain.handle(
+    'agent:budget-decision',
+    (_e, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) =>
+      agentRuntime.budgetDecision(taskId, decision, extension)
+  )
+  ipcMain.handle('agent:compact', (_e, taskId: string) => agentRuntime.compactTask(taskId))
+  ipcMain.handle('agent:tasks', () => agentRuntime.listTasks())
+  ipcMain.handle('agent:storedTasks', () => agentRuntime.listStoredTasks())
+  ipcMain.handle('agent:taskGet', (_e, id: string) => agentRuntime.getTask(id))
+  ipcMain.handle('agent:rollback', (_e, taskId: string) => agentRuntime.rollback(taskId))
+  ipcMain.handle('agent:resume', (_e, taskId: string) => agentRuntime.resumeTask(taskId))
+  ipcMain.handle('agent:exportTask', (_e, taskId: string) => agentRuntime.exportTask(taskId))
+  ipcMain.handle('agent:stopAll', async () => {
+    const stopped = agentRuntime.stopAll()
+    return { ok: true, stopped }
+  })
+
+  /* ---------------- Memory ---------------- */
+  ipcMain.handle('memory:list', () => memoryManager.list())
+  ipcMain.handle('memory:search', (_e, query: string, opts?: MemorySearchOpts) =>
+    memoryManager.search(query, opts)
+  )
+  ipcMain.handle(
+    'memory:write',
+    (
+      _e,
+      input: {
+        kind: MemoryKind
+        content: string
+        tags?: string[]
+        scope?: MemoryScope
+        scopeKey?: string
+        importance?: number
+        confidence?: number
+      }
+    ) => {
+      const r = memoryManager.write({ ...input, source: 'user' })
+      if (r.ok) emitChat({ type: 'memory:changed' })
+      return r
+    }
+  )
+  ipcMain.handle('memory:delete', (_e, id: string) => {
+    const ok = memoryManager.delete(id)
+    if (ok) emitChat({ type: 'memory:changed' })
+    return { ok }
+  })
+  ipcMain.handle('memory:forget', (_e, query: string) => {
+    const r = memoryManager.forget({ query })
+    emitChat({ type: 'memory:changed' })
+    return r
+  })
+  ipcMain.handle('memory:clear', () => {
+    memoryManager.clear()
+    emitChat({ type: 'memory:changed' })
+    return { ok: true }
+  })
+  ipcMain.handle('memory:pin', (_e, id: string, pinned: boolean) => {
+    const ok = Boolean(memoryManager.update(id, { pinned }))
+    if (ok) emitChat({ type: 'memory:changed' })
+    return { ok }
+  })
+
+  /* ---------------- Skills ---------------- */
+  ipcMain.handle('skills:list', () => skillManager.metas())
+  ipcMain.handle('skills:read', (_e, name: string) => {
+    const raw = skillManager.readRaw(name)
+    if (!raw) return null
+    return { name: raw.name, body: raw.content, builtin: raw.builtin, dir: raw.dir }
+  })
+  ipcMain.handle('skills:save', (_e, name: string, content: string) => {
+    const r = skillManager.save(name, content)
+    if (r.ok) emitChat({ type: 'skills:changed' })
+    return r
+  })
+  ipcMain.handle('skills:import', async () => {
+    const picked = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
+    const r = skillManager.importFolder(picked.filePaths[0])
+    if (r.ok) emitChat({ type: 'skills:changed' })
+    return r
+  })
+  ipcMain.handle('skills:delete', (_e, name: string) => {
+    const r = skillManager.delete(name)
+    emitChat({ type: 'skills:changed' })
+    return r
+  })
+  ipcMain.handle('skills:toggle', (_e, name: string, enabled: boolean) => {
+    skillManager.toggle(name, enabled)
+    emitChat({ type: 'skills:changed' })
+    return { ok: true }
+  })
+
+  /* ---------------- MCP ---------------- */
+  ipcMain.handle('skills:candidates', () => listCandidates())
+  ipcMain.handle('skills:acceptCandidate', (_e, id: string) => {
+    const r = acceptCandidate(id)
+    if (r.ok) emitChat({ type: 'skills:changed' })
+    return r
+  })
+  ipcMain.handle('skills:dismissCandidate', (_e, id: string) => dismissCandidate(id))
+
+  ipcMain.handle('review:candidates', () => listReviewCandidates())
+  ipcMain.handle('review:acceptCandidate', (_e, id: string) => {
+    const r = acceptReviewCandidate(id)
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  ipcMain.handle('review:dismissCandidate', (_e, id: string) => dismissReviewCandidate(id))
+
+  ipcMain.handle('mcp:list', () => mcpManager.list())
+  ipcMain.handle('mcp:test', (_e, name: string) => mcpManager.test(name))
+  ipcMain.handle('mcp:reload', () => {
+    mcpManager.reload()
+    return { ok: true }
+  })
+  ipcMain.handle('mcp:setEnabled', (_e, name: string, enabled: boolean) => {
+    mcpManager.setEnabled(name, enabled)
+    return { ok: true }
+  })
+  ipcMain.handle(
+    'mcp:setTools',
+    (_e, name: string, tools: { allow?: string[]; deny?: string[]; confirm?: string[] }) => {
+      mcpManager.setTools(name, tools)
+      return { ok: true }
+    }
+  )
+  ipcMain.handle('mcp:saveServers', (_e, servers: Record<string, unknown>) => {
+    try {
+      mcpManager.saveServers(servers as Record<string, McpServerConfig>)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('mcp:setSecrets', (_e, patch: Record<string, string>) => {
+    mcpManager.setSecrets(patch)
+    return { ok: true }
+  })
+
+  /* ---------------- Web ---------------- */
+  ipcMain.handle('web:test', async (_e, query: string) => {
+    try {
+      const res = await executeSearch({ query }, { bypassCache: true })
+      return {
+        ok: true,
+        results: res.results.map((r) => ({ title: r.title, url: r.url, snippet: r.snippet }))
+      }
+    } catch (err) {
+      return { ok: false, error: webErrorMessage(err) }
+    }
+  })
+  ipcMain.handle('web:clearCache', () => {
+    webCache.clear()
+    return { ok: true }
+  })
+
+  /* ---------------- Proactive / Notifications / Automations ---------------- */
+  ipcMain.handle('notifications:list', () => notificationManager.list())
+  ipcMain.handle('notifications:read', (_e, id: string) => {
+    notificationManager.markRead(id)
+    return { ok: true }
+  })
+  ipcMain.handle('notifications:delete', (_e, id: string) => {
+    notificationManager.delete(id)
+    return { ok: true }
+  })
+  ipcMain.handle('notifications:clear', () => {
+    notificationManager.clear()
+    return { ok: true }
+  })
+  ipcMain.handle('watches:list', () => watchManager.list())
+  ipcMain.handle('watches:save', (_e, watch: Partial<Watch> & { name: string; goal: string }) =>
+    watchManager.upsert(watch)
+  )
+  ipcMain.handle('watches:delete', (_e, id: string) => watchManager.delete(id))
+  ipcMain.handle('watches:toggle', (_e, id: string, enabled: boolean) =>
+    watchManager.setEnabled(id, enabled)
+  )
+  ipcMain.handle('watches:run', (_e, id: string) => watchManager.runNow(id))
+  ipcMain.handle('watches:preview', (_e, id: string) => watchManager.runNow(id, { preview: true }))
+  ipcMain.handle('watches:paused', () => watchManager.pausedAll())
+  ipcMain.handle('watches:pauseAll', (_e, paused: boolean) => {
+    watchManager.setPausedAll(paused)
+    return { ok: true }
+  })
+  ipcMain.handle('automations:list', () => automationManager.list())
+  ipcMain.handle(
+    'automations:save',
+    (_e, a: Partial<Automation> & { name: string; goal: string; trigger: Automation['trigger'] }) =>
+      automationManager.upsert(a)
+  )
+  ipcMain.handle('automations:delete', (_e, id: string) => automationManager.delete(id))
+  ipcMain.handle('automations:toggle', (_e, id: string, enabled: boolean) =>
+    automationManager.setEnabled(id, enabled)
+  )
+  ipcMain.handle('automations:run', (_e, id: string) => automationManager.runNow(id))
+  ipcMain.handle('automations:preview', (_e, id: string) => automationManager.runNow(id, { dryRun: true }))
+
+  /* ---------------- Channels ---------------- */
+  ipcMain.handle('channels:list', () => channelManager.list())
+  ipcMain.handle('channels:save', (_e, c: Partial<ChannelConfig> & { id: string }) =>
+    channelManager.upsert(c)
+  )
+  ipcMain.handle('channels:delete', (_e, id: string) => channelManager.delete(id))
+  ipcMain.handle('channels:toggle', (_e, id: string, enabled: boolean) =>
+    channelManager.setEnabled(id, enabled)
+  )
+  ipcMain.handle('channels:test', (_e, id: string) => channelManager.testChannel(id))
+  ipcMain.handle('channels:pairCode', (_e, id: string) => channelManager.generatePairCode(id))
+  ipcMain.handle('channels:setSecrets', (_e, id: string, patch: Record<string, string>) =>
+    channelManager.setSecrets(id, patch)
+  )
+
+  /* ---------------- 子代理宠物网舞台 ---------------- */
+  ipcMain.handle('stage:state', () => stageState())
+  ipcMain.on('stage:mouse', (_e, interactive: boolean) => setStageMouseInteractive(Boolean(interactive)))
+
+  ipcMain.handle('dialog:chooseFolder', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openDirectory', 'createDirectory'],
+      title: '选择文件夹'
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false }
+    return { ok: true, path: picked.filePaths[0] }
+  })
+
+  ipcMain.handle('mcp:raw', () => mcpManager.rawServers())
+  ipcMain.handle('mcp:remove', (_e, name: string) => {
+    const servers = mcpManager.rawServers()
+    delete servers[name]
+    mcpManager.saveServers(servers)
+    return { ok: true }
+  })
+  ipcMain.handle('mcp:openConfig', async () => {
+    const file = dataPath('mcp.json')
+    try {
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '{\n  "mcpServers": {}\n}\n', { mode: 0o600 })
+      const dir = path.dirname(file)
+      const err = await shell.openPath(dir)
+      return err ? { ok: false, error: err, path: dir } : { ok: true, path: dir }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), path: path.dirname(file) }
     }
   })
 

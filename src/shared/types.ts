@@ -39,6 +39,117 @@ export interface StreamDone {
   error?: string
 }
 
+export interface AgentSettings {
+  /** 总开关：关闭后回到普通问答，不启用主进程自动工具循环 */
+  enabled: boolean
+  /** 优先使用原生 function calling，不支持时自动回退 ```actions */
+  nativeTools: boolean
+  /** 0 表示不限制（默认不设预算） */
+  maxRounds: number
+  maxToolCalls: number
+  maxWallMs: number
+  maxConsecutiveFailures: number
+  maxCostUsd: number
+  /** 任意已设预算达到上限时暂停询问是否继续 */
+  pauseOnBudget: boolean
+  /** 用户确认模式；默认关闭（放宽策略） */
+  confirmMode: boolean
+  /** 预算继续时的步长 */
+  stepRounds: number
+  stepToolCalls: number
+  stepWallMs: number
+  stepCostUsd: number
+  stepWebSearches: number
+  /** 任务成功后自动沉淀记忆 */
+  autoMemory: boolean
+  /** 轨迹记录 */
+  trace: boolean
+  /** 保留最近轮数（上下文压缩用） */
+  keepRounds: number
+  /** 在截图上叠加可点控件编号（Set-of-mark） */
+  setOfMark: boolean
+  /** AX 完全不可用时用系统 OCR 兜底 */
+  ocrFallback: boolean
+  /** 规划阶段是否启用 thinking（需模型支持） */
+  planningThinking: boolean
+  /** 规划 / 摘要 / 复核角色模型；留空使用默认模型 */
+  planModel: string
+  summaryModel: string
+  reviewModel: string
+}
+
+export interface MemorySettings {
+  enabled: boolean
+  /** 自动写入低风险偏好，其余询问；all 表示全部询问，manual 表示只手动写 */
+  autoWrite: 'low-risk' | 'all' | 'manual'
+  injectBudgetTokens: number
+  topK: number
+}
+
+export interface SkillSettings {
+  enabled: boolean
+  /** 注入索引的最大数量与长度 */
+  maxIndex: number
+  confirmScripts: boolean
+}
+
+export interface WebSettings {
+  enabled: boolean
+  maxResults: number
+  includeContent: boolean
+  fetchMaxChars: number
+  cacheTtlMs: number
+  /** 每任务 web_search 上限（web_fetch 不计入） */
+  perTaskSearchLimit: number
+  confirmMode: 'auto' | 'ask'
+}
+
+export interface ContextSettings {
+  /** 模型上下文窗口 tokens */
+  windowTokens: number
+  /** 预留输出/工具调用的余量 */
+  reserveTokens: number
+  /** 压缩触发阈值，默认 200K；实际触发取 min(threshold, window-reserve) */
+  compactThreshold: number
+  /** 压缩目标比例（相对阈值） */
+  targetRatio: number
+  keepRounds: number
+}
+
+export interface ProactiveSettings {
+  enabled: boolean
+  quietHours: { from: string; to: string }
+  digestAt: string
+  notifySystem: boolean
+  notifyInbox: boolean
+}
+
+export interface PetNetSettings {
+  enabled: boolean
+  maxConcurrentReadonly: number
+  failureHintMs: number
+  showAnimations: boolean
+  nodeSize: number
+  allowPeerMessages: boolean
+  followPet: boolean
+  stageWidth: number
+  stageHeight: number
+}
+
+export interface ImSettings {
+  enabled: boolean
+  remoteReadOnly: boolean
+  writeMemory: boolean
+}
+
+export interface ProjectSettings {
+  enabled: boolean
+  /** 项目根目录（记忆作用域 scopeKey） */
+  root: string
+  /** 用户写的项目指令，只作为偏好，不覆盖安全策略 */
+  instructions: string
+}
+
 export interface Settings {
   mode: AnswerMode
   model: string
@@ -73,6 +184,15 @@ export interface Settings {
   jevBaseUrl: string
   /** 折叠时小球位置 */
   position: { x: number; y: number } | null
+  agent: AgentSettings
+  memory: MemorySettings
+  skills: SkillSettings
+  web: WebSettings
+  context: ContextSettings
+  proactive: ProactiveSettings
+  petNet: PetNetSettings
+  im: ImSettings
+  project: ProjectSettings
 }
 
 export interface Permissions {
@@ -133,6 +253,8 @@ export interface StoredTurn {
   fromVoice?: boolean
   hasImage?: boolean
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
+  /** 联网回答的来源（可点击） */
+  sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
 }
 
 export interface ChatSession {
@@ -141,6 +263,10 @@ export interface ChatSession {
   createdAt: number
   updatedAt: number
   turns: StoredTurn[]
+  /** 滚动摘要（会话记忆） */
+  summary?: string
+  topics?: string[]
+  openTasks?: string[]
 }
 
 export interface SessionMeta {
@@ -159,6 +285,8 @@ export interface AxNode {
   title: string
   value: string
   actions: string[]
+  /** 屏幕坐标（点） */
+  frame?: { x: number; y: number; width: number; height: number }
 }
 
 export type AgentStep =
@@ -194,6 +322,8 @@ export interface AgentCapture extends ScreenMap {
   nodes: AxNode[]
   /** 元素列表的文本形式，直接拼进提示词 */
   treeText: string
+  /** 元素在屏幕上的位置（Set-of-mark 等增强用） */
+  frames?: Record<number, { x: number; y: number; width: number; height: number }>
 }
 
 export interface AgentStepResult {

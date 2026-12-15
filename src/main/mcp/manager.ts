@@ -1,0 +1,405 @@
+import crypto from 'node:crypto'
+import type { ToolRisk, ToolSpec } from '../../shared/agent'
+import { emitAll } from '../windows'
+import { readDataJson, readSecretMap, writeDataJson, writeSecretMap } from '../store'
+import { McpClient, type McpServerConfig, type McpToolInfo } from './client'
+
+export type McpStatus = 'disabled' | 'connecting' | 'ready' | 'error'
+
+export interface McpServerState {
+  name: string
+  status: McpStatus
+  lastError?: string
+  tools: Array<{ original: string; mapped: string; description: string; risk: ToolRisk }>
+}
+
+interface ToolEntry {
+  server: string
+  original: string
+  mapped: string
+  spec: ToolSpec
+  info: McpToolInfo
+}
+
+interface ServerRuntime {
+  config: McpServerConfig
+  client: McpClient | null
+  status: McpStatus
+  lastError?: string
+  tools: McpToolInfo[]
+  stopWatching?: () => void
+}
+
+const RISKY_WORDS =
+  /(write|create|delete|remove|move|rename|execute|exec|shell|run|send|post|update|put|patch|drop|insert|pay|purchase|install|upload|publish|deploy)/i
+
+function sanitize(s: string): string {
+  return s.replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').slice(0, 40) || 'x'
+}
+
+function hash6(s: string): string {
+  return crypto.createHash('sha1').update(s).digest('hex').slice(0, 6)
+}
+
+export function mapToolName(server: string, tool: string): string {
+  const base = `mcp__${sanitize(server)}__${sanitize(tool)}`
+  if (base.length <= 64) return base
+  const tail = `__${hash6(`${server}:${tool}`)}`
+  return base.slice(0, 64 - tail.length) + tail
+}
+
+export function inferRisk(info: McpToolInfo): ToolRisk {
+  if (info.annotations?.readOnlyHint === true) return 'safe'
+  if (info.annotations?.readOnlyHint === false) return 'write'
+  const text = `${info.name} ${info.description ?? ''}`
+  if (/(shell|execute|exec|run_command|run\b)/i.test(info.name)) return 'exec'
+  if (RISKY_WORDS.test(text)) return 'write'
+  if (/(fetch|http|url|web|search|request)/i.test(text)) return 'network'
+  return 'safe'
+}
+
+function interpolate(value: string, secrets: Record<string, string>): string {
+  return value
+    .replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, k: string) => process.env[k] ?? '')
+    .replace(/\$\{secret:([^}]+)\}/g, (_m, k: string) => secrets[k] ?? '')
+}
+
+function expandMap(
+  obj: Record<string, string> | undefined,
+  secrets: Record<string, string>
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(obj ?? {})) out[k] = interpolate(v, secrets)
+  return out
+}
+
+export class McpManager {
+  private servers = new Map<string, ServerRuntime>()
+  private loaded = false
+  private entries = new Map<string, ToolEntry>()
+  private listeners = new Set<() => void>()
+
+  onChange(cb: () => void): () => void {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  private emitChange(): void {
+    for (const cb of this.listeners) {
+      try {
+        cb()
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      emitAll({ type: 'mcp:changed', servers: this.list() })
+    } catch {
+      /* window not ready */
+    }
+  }
+
+  private configFile(): { mcpServers?: Record<string, McpServerConfig> } {
+    return readDataJson<{ mcpServers?: Record<string, McpServerConfig> }>('mcp.json', {
+      mcpServers: {}
+    })
+  }
+
+  private load(): void {
+    if (this.loaded) return
+    this.loaded = true
+    const cfg = this.configFile()
+    const secrets = readSecretMap('mcp-secrets.bin')
+    const servers = cfg.mcpServers ?? {}
+    for (const [name, raw] of Object.entries(servers)) {
+      if (!raw || typeof raw !== 'object') continue
+      this.servers.set(name, {
+        config: {
+          ...raw,
+          args: raw.args?.map((a) => interpolate(String(a), secrets)),
+          env: expandMap(raw.env, secrets),
+          headers: expandMap(raw.headers, secrets)
+        },
+        client: null,
+        status: raw.enabled === false ? 'disabled' : 'disabled',
+        tools: []
+      })
+    }
+  }
+
+  reload(): void {
+    for (const rt of this.servers.values()) {
+      void rt.client?.close()
+      rt.client = null
+    }
+    this.servers.clear()
+    this.entries.clear()
+    this.loaded = false
+    this.load()
+    this.emitChange()
+  }
+
+  list(): McpServerState[] {
+    this.load()
+    return [...this.servers.entries()].map(([name, rt]) => ({
+      name,
+      status: rt.config.enabled === false ? 'disabled' : rt.status,
+      lastError: rt.lastError,
+      tools: rt.tools.map((t) => ({
+        original: t.name,
+        mapped: mapToolName(name, t.name),
+        description: t.description ?? '',
+        risk: inferRisk(t)
+      }))
+    }))
+  }
+
+  rawServers(): Record<string, McpServerConfig> {
+    return this.configFile().mcpServers ?? {}
+  }
+
+  saveServers(servers: Record<string, McpServerConfig>): void {
+    writeDataJson('mcp.json', { mcpServers: servers })
+    this.reload()
+  }
+
+  setEnabled(name: string, enabled: boolean): void {
+    const cfg = this.configFile()
+    const servers = cfg.mcpServers ?? {}
+    if (!servers[name]) return
+    servers[name] = { ...servers[name], enabled }
+    writeDataJson('mcp.json', { mcpServers: servers })
+    const rt = this.servers.get(name)
+    if (rt && !enabled) {
+      void rt.client?.close()
+      rt.client = null
+      rt.status = 'disabled'
+    }
+    this.reload()
+    if (enabled) void this.connect(name).catch(() => undefined)
+  }
+
+  setTools(name: string, tools: NonNullable<McpServerConfig['tools']>): void {
+    const cfg = this.configFile()
+    const servers = cfg.mcpServers ?? {}
+    if (!servers[name]) return
+    servers[name] = { ...servers[name], tools }
+    writeDataJson('mcp.json', { mcpServers: servers })
+    this.reload()
+  }
+
+  setSecrets(patch: Record<string, string>): void {
+    const cur = readSecretMap('mcp-secrets.bin')
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) cur[k] = v
+      else delete cur[k]
+    }
+    writeSecretMap('mcp-secrets.bin', cur)
+    this.reload()
+  }
+
+  async connect(name: string, force = false): Promise<void> {
+    this.load()
+    const rt = this.servers.get(name)
+    if (!rt) throw new Error(`没有这个 MCP Server：${name}`)
+    if (rt.config.enabled === false) {
+      rt.status = 'disabled'
+      throw new Error('MCP Server 未启用')
+    }
+    if (rt.status === 'ready' && rt.client && !rt.client.isClosed() && !force) return
+    await rt.client?.close()
+    const client = new McpClient(rt.config)
+    rt.client = client
+    client.onClose = () => {
+      if (rt.status !== 'ready') return
+      rt.status = 'connecting'
+      this.emitChange()
+      let attempt = 0
+      const retry = (): void => {
+        attempt++
+        void this.connect(name, true).catch(() => {
+          if (attempt < 3) setTimeout(retry, 400 * Math.pow(2, attempt))
+          else {
+            rt.status = 'error'
+            rt.lastError = 'MCP Server 断线，重连失败'
+            this.emitChange()
+          }
+        })
+      }
+      setTimeout(retry, 300)
+    }
+    rt.status = 'connecting'
+    rt.lastError = undefined
+    this.emitChange()
+    let lastErr: unknown
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)))
+        await client.connect()
+        rt.tools = await client.listTools()
+        rt.status = 'ready'
+        rt.lastError = undefined
+        client.onToolsChanged = () => {
+          void client.listTools().then((tools) => {
+            rt.tools = tools
+            this.emitChange()
+          })
+        }
+        this.emitChange()
+        return
+      } catch (err) {
+        lastErr = err
+      }
+    }
+    rt.status = 'error'
+    rt.lastError = lastErr instanceof Error ? lastErr.message.slice(0, 400) : String(lastErr)
+    this.emitChange()
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+  }
+
+  async test(name: string): Promise<{ ok: boolean; error?: string; tools?: number }> {
+    try {
+      await this.connect(name, true)
+      const rt = this.servers.get(name)
+      return { ok: true, tools: rt?.tools.length ?? 0 }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  private toolAllowed(name: string, tool: McpToolInfo): boolean {
+    const rt = this.servers.get(name)
+    const conf = rt?.config.tools
+    if (!rt) return false
+    if (conf?.deny?.includes(tool.name)) return false
+    if (conf?.allow?.length && !conf.allow.includes(tool.name) && !conf.allow.includes('*')) return false
+    return true
+  }
+
+  /** 连接所有已启用的 Server（启动时调用；失败只标记状态，不影响其它） */
+  async startAll(): Promise<void> {
+    this.load()
+    const names = [...this.servers.keys()].filter((n) => this.servers.get(n)?.config.enabled !== false)
+    await Promise.allSettled(names.map((n) => this.connect(n)))
+  }
+
+  /** 返回当前已启用 Server 的可用工具，供 Runtime 注册 */
+  async availableTools(): Promise<Array<{ spec: ToolSpec; server: string; original: string }>> {
+    this.load()
+    const names = [...this.servers.keys()].filter((n) => this.servers.get(n)?.config.enabled !== false)
+    await Promise.allSettled(names.map((n) => this.connect(n)))
+    const out: Array<{ spec: ToolSpec; server: string; original: string }> = []
+    const seen = new Set<string>()
+    let count = 0
+    for (const name of names) {
+      const rt = this.servers.get(name)
+      if (!rt || rt.status !== 'ready') continue
+      for (const info of rt.tools) {
+        if (!this.toolAllowed(name, info)) continue
+        const mapped = mapToolName(name, info.name)
+        if (seen.has(mapped) || count >= 64) continue
+        seen.add(mapped)
+        const risk = inferRisk(info)
+        const confirmList = rt.config.tools?.confirm ?? []
+        const spec: ToolSpec = {
+          name: mapped,
+          title: `${name} · ${info.name}`,
+          description: `[MCP ${name}] ${info.description ?? info.name}`,
+          inputSchema: (info.inputSchema as Record<string, unknown>) ?? { type: 'object', properties: {} },
+          source: 'mcp',
+          server: name,
+          risk,
+          confirm: confirmList.includes(info.name) ? 'ask' : undefined,
+          timeoutMs: rt.config.timeoutMs ?? 60_000,
+          maxOutputChars: 6000
+        }
+        const entry: ToolEntry = { server: name, original: info.name, mapped, spec, info }
+        this.entries.set(mapped, entry)
+        out.push({ spec, server: name, original: info.name })
+        count++
+      }
+      if (count < 64) {
+        for (const res of [
+          { original: '__list_resources', name: 'list_resources', desc: '列出该 MCP Server 提供的 resources' },
+          { original: '__read_resource', name: 'read_resource', desc: '读取一个 MCP resource（参数 uri）' }
+        ]) {
+          const mapped = mapToolName(name, res.name)
+          if (seen.has(mapped)) continue
+          seen.add(mapped)
+          const spec: ToolSpec = {
+            name: mapped,
+            title: `${name} · ${res.name}`,
+            description: `[MCP ${name}] ${res.desc}`,
+            inputSchema:
+              res.name === 'read_resource'
+                ? {
+                    type: 'object',
+                    properties: { uri: { type: 'string' } },
+                    required: ['uri']
+                  }
+                : { type: 'object', properties: {}, required: [] },
+            source: 'mcp',
+            server: name,
+            risk: 'safe',
+            timeoutMs: rt.config.timeoutMs ?? 60_000,
+            maxOutputChars: 8000
+          }
+          const info: McpToolInfo = { name: res.name, description: res.desc }
+          this.entries.set(mapped, { server: name, original: res.original, mapped, spec, info })
+          out.push({ spec, server: name, original: res.original })
+          count++
+        }
+      }
+    }
+    return out
+  }
+
+  async callTool(mapped: string, args: Record<string, unknown>): Promise<{
+    ok: boolean
+    content: string
+    image?: string
+    error?: string
+  }> {
+    const entry = this.entries.get(mapped)
+    if (!entry) return { ok: false, content: '', error: 'MCP 工具未注册或已被禁用' }
+    const rt = this.servers.get(entry.server)
+    if (!rt?.client || rt.status !== 'ready') {
+      try {
+        await this.connect(entry.server)
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+    try {
+      if (entry.original === '__list_resources') {
+        const r = await rt!.client!.listResources()
+        return { ok: true, content: JSON.stringify(r, null, 2).slice(0, 8000) }
+      }
+      if (entry.original === '__read_resource') {
+        const r = await rt!.client!.readResource(String(args['uri'] ?? ''))
+        return { ok: true, content: JSON.stringify(r, null, 2).slice(0, 12000) }
+      }
+      const res = await rt!.client!.callTool(entry.original, args)
+      const texts: string[] = []
+      let image: string | undefined
+      for (const c of res.content ?? []) {
+        if (c.type === 'text' && c.text) texts.push(c.text)
+        else if (c.type === 'image' && c.data && !image) {
+          image = `data:${c.mimeType || 'image/png'};base64,${c.data}`
+          texts.push('[图片结果]')
+        } else if (c.type === 'resource') {
+          const r = c.resource
+          if (r?.text) texts.push(r.text)
+          else if (r?.blob) texts.push(`[二进制资源 ${r.uri ?? ''}]`)
+        }
+      }
+      const content = texts.join('\n').trim()
+      if (res.isError) return { ok: false, content, error: content.slice(0, 300) || 'MCP 工具返回错误' }
+      return { ok: true, content: content || '(无文本结果)', image }
+    } catch (err) {
+      return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+}
+
+export const mcpManager = new McpManager()

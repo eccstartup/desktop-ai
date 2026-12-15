@@ -1,5 +1,32 @@
 # 更新日志
 
+## 0.9.0（Agent 能力升级）
+
+- 主进程 **Agent Runtime**：统一工具注册表、规划/工具循环、预算暂停询问、停止、确认、向用户提问
+- 原生 function calling 优先，不支持时自动回退 `actions` JSON
+- 上下文达到阈值（默认 200K）自动压缩，保留目标/约束/来源/最近观察；支持手动压缩
+- **多层 Memory**：BM25 + `Intl.Segmenter` 检索、JSONL 存储、敏感信息拒绝、去重、任务情景记忆、会话摘要
+- **Skills**：`SKILL.md` 渐进加载、4 个内置示例、导入用户 Skill、路径受限的脚本执行
+- **MCP**：stdio / Streamable HTTP 客户端、工具命名与风险分级、allow/deny/confirm、resources、自动重连
+- **联网搜索**：DeepSeek Search & Fetch（`web_search` / `web_fetch`），缓存、错误映射、每任务 20 次上限与暂停询问
+- **内置文件工具 / 工作区**：`fs_*`、剪贴板、上下文；写前备份与任务回滚；`fs_search` 按需搜索不监控目录
+- **后台自动化与关注任务**：cron / 间隔 / 手动、`allowTools` 限制、收件箱、系统通知、安静时段、去重、基线
+- **IM 接入**：Telegram 长轮询 + 飞书官方 SDK 长连接、配对码、白名单、PendingPrompt、命令与按钮、通知路由
+- **子代理宠物网**：15 套 SVG 形象、透明舞台、点击穿透、实时状态、`taskLabel` 悬停、消息连线、完成即撤下
+- 任务轨迹 `runs/`、检查点与断点恢复、审计脱敏、反馈按钮
+- 只读子代理并行启动，子代理用量计入父任务预算；后台任务排队，后台 UI 工具避让前台
+- 成功任务自动生成 Skill 候选（设置里保存/忽略）；自动化 dry-run；任务产物 artifacts；文件改动回滚界面
+- AX 元素坐标注入观察结果并提示界面是否变化；任务检查点恢复、全部停止、记忆置顶、MCP setTools
+- Set-of-mark 截图编号、observe 区域放大、系统 Vision OCR 兜底、项目指令与项目记忆作用域
+- 深度规划 thinking（自动回退）、失败复盘候选、任务轨迹 JSON 导出
+- 前台任务抢占：后台任务暂停并自动恢复；只读工具并行执行
+- 自动化 app / hotkey 触发器；规划/摘要/复核模型角色配置；Skills 在线编辑；MCP 工具策略快捷按钮
+- 设置分页（基础/外观与语音/Agent/记忆与技能/集成/自动化/权限与数据），记住上次页面
+- 交互式 MCP 配置：模板、表单、保存并测试、密钥字段、打开/编辑 mcp.json；聊天里可用 `mcp_config` 让知了自己配置
+- Telegram 配置向导与一键配对链接；飞书配置入口；文件夹选择弹窗
+- 修复稳定签名：使用 `codesign --keychain`，更新后不再重复授权系统权限
+- 新增 `npm test`（vitest）与 `scripts/dev/mock-mcp.cjs`；mock server 增加 Search / Fetch 端点
+
 ## 0.8.2
 
 - 点击坐标改为**相对坐标**（0~1），修复图片缩放导致的系统性点击偏移

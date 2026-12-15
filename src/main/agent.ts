@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { grabDisplay } from './screenshot'
 import { getChat, getPet, isChatVisible } from './windows'
 import { getSettings } from './store'
+import { hideStage, isStageVisible, showStage } from './stage'
 import { axAct, snapshotAx, waitForUiIdle } from './ax'
 import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import type {
@@ -36,6 +37,13 @@ interface SnapshotCtx {
 
 let lastForeground: { pid: number; name: string } | null = null
 let trackTimer: NodeJS.Timeout | null = null
+const foregroundListeners = new Set<(app: { pid: number; name: string }) => void>()
+
+/** 监听用户前台应用变化（自动化 app 触发器使用） */
+export function onForegroundChange(cb: (app: { pid: number; name: string }) => void): () => void {
+  foregroundListeners.add(cb)
+  return () => foregroundListeners.delete(cb)
+}
 
 async function frontmost(): Promise<{ pid: number; name: string } | null> {
   try {
@@ -72,7 +80,19 @@ export function startForegroundTracker(): void {
   if (trackTimer) return
   const tick = async (): Promise<void> => {
     const f = await frontmost()
-    if (f && f.pid !== process.pid) lastForeground = f
+    if (f && f.pid !== process.pid) {
+      const changed = !lastForeground || lastForeground.pid !== f.pid || lastForeground.name !== f.name
+      lastForeground = f
+      if (changed) {
+        for (const cb of foregroundListeners) {
+          try {
+            cb(f)
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
   }
   void tick()
   trackTimer = setInterval(() => void tick(), 2000)
@@ -130,7 +150,9 @@ export async function captureForAgent(): Promise<AgentCapture | null> {
   const chat = getChat()
   const petVisible = pet?.isVisible() ?? false
   const chatVisible = isChatVisible()
+  const stageVisible = isStageVisible()
   const target = lastForeground
+  if (stageVisible) hideStage()
   pet?.hide()
   if (chatVisible) chat?.hide()
 
@@ -143,6 +165,7 @@ export async function captureForAgent(): Promise<AgentCapture | null> {
     if (shot && target && !shot.app) shot.app = target.name
     return shot
   } finally {
+    if (stageVisible) showStage()
     if (petVisible) pet?.showInactive()
     if (chatVisible) chat?.showInactive()
   }
@@ -370,6 +393,8 @@ export async function runAgentSteps(
   const chatWin = getChat()
   const petWasVisible = petWin?.isVisible() ?? false
   const chatWasVisible = isChatVisible()
+  const stageWasVisible = isStageVisible()
+  if (stageWasVisible) hideStage()
   petWin?.hide()
   if (chatWasVisible) chatWin?.hide()
 
@@ -425,6 +450,7 @@ export async function runAgentSteps(
   }
     return { ok: true, done: steps.length, results }
   } finally {
+    if (stageWasVisible) showStage()
     if (petWasVisible) petWin?.showInactive()
     if (chatWasVisible) chatWin?.showInactive()
   }

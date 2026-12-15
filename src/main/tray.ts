@@ -2,6 +2,7 @@ import { app, Menu, Tray, nativeImage } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { openSettings, showChat, togglePanel } from './windows'
+import { notificationManager } from './proactive/notify'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -35,6 +36,7 @@ function money(usd: number): string {
 
 function buildMenu(): Menu {
   const stats = getStats()
+  const unread = notificationManager.list(1000).filter((n) => !n.read).length
   return Menu.buildFromTemplate([
     { label: '打开面板', accelerator: 'Alt+Z', click: () => togglePanel() },
     { label: '对话气泡', click: () => showChat('bubble') },
@@ -45,6 +47,7 @@ function buildMenu(): Menu {
     { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
+    { label: `任务收件箱 · ${unread} 条未读`, click: () => openSettings() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
     { type: 'separator' },
     { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }

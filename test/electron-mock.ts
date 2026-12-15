@@ -1,0 +1,190 @@
+import os from 'node:os'
+import path from 'node:path'
+
+const dir = path.join(os.tmpdir(), `zhiliao-vitest-${process.pid}`)
+
+export const app = {
+  getPath: () => dir,
+  on: () => undefined,
+  once: () => undefined,
+  setName: () => undefined,
+  setLoginItemSettings: () => undefined,
+  relistener: () => undefined,
+  quit: () => undefined,
+  relaunch: () => undefined,
+  focus: () => undefined,
+  whenReady: () => Promise.resolve(),
+  requestSingleInstanceLock: () => true,
+  setActivationPolicy: () => undefined
+}
+
+export const clipboard = {
+  readText: async () => '',
+  writeText: async () => undefined
+}
+
+export const Notification = class {
+  static isSupported(): boolean {
+    return false
+  }
+  on(): void {
+    /* ignore */
+  }
+  show(): void {
+    /* ignore */
+  }
+  constructor(_opts?: unknown) {
+    /* ignore */
+  }
+}
+
+export const screen = {
+  getPrimaryDisplay: () => ({
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+    size: { width: 1440, height: 900 }
+  }),
+  getDisplayNearestPoint: () => ({
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+    size: { width: 1440, height: 900 }
+  }),
+  getDisplayMatching: () => ({
+    bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 0, width: 1440, height: 900 },
+    size: { width: 1440, height: 900 }
+  }),
+  getCursorScreenPoint: () => ({ x: 0, y: 0 })
+}
+
+export class BrowserWindow {
+  private bounds = { x: 0, y: 0, width: 400, height: 400 }
+  webContents = {
+    send: () => undefined,
+    on: () => undefined,
+    setWindowOpenHandler: () => undefined
+  }
+  constructor(_opts?: unknown) {
+    /* ignore */
+  }
+  static getFocusedWindow(): BrowserWindow | null {
+    return null
+  }
+  loadURL(): Promise<void> {
+    return Promise.resolve()
+  }
+  show(): void {
+    /* ignore */
+  }
+  hide(): void {
+    /* ignore */
+  }
+  showInactive(): void {
+    /* ignore */
+  }
+  focus(): void {
+    /* ignore */
+  }
+  close(): void {
+    /* ignore */
+  }
+  destroy(): void {
+    /* ignore */
+  }
+  isDestroyed(): boolean {
+    return false
+  }
+  isVisible(): boolean {
+    return false
+  }
+  on(): void {
+    /* ignore */
+  }
+  once(): void {
+    /* ignore */
+  }
+  getBounds(): { x: number; y: number; width: number; height: number } {
+    return this.bounds
+  }
+  setBounds(b: { x: number; y: number; width: number; height: number }): void {
+    this.bounds = b
+  }
+  setPosition(x: number, y: number): void {
+    this.bounds = { ...this.bounds, x, y }
+  }
+  setAlwaysOnTop(): void {
+    /* ignore */
+  }
+  setVisibleOnAllWorkspaces(): void {
+    /* ignore */
+  }
+  setIgnoreMouseEvents(): void {
+    /* ignore */
+  }
+  setFocusable(): void {
+    /* ignore */
+  }
+}
+
+export const globalShortcut = {
+  register: () => true,
+  unregister: () => undefined,
+  unregisterAll: () => undefined
+}
+
+export const shell = {
+  openExternal: async (_url: string) => undefined
+}
+
+export const ipcMain = {
+  handle: () => undefined,
+  on: () => undefined
+}
+
+export const dialog = {
+  showOpenDialog: async () => ({ canceled: true, filePaths: [] })
+}
+
+export const systemPreferences = {
+  isTrustedAccessibilityClient: () => true,
+  getMediaAccessStatus: () => 'granted'
+}
+
+export const Tray = class {
+  setToolTip(): void {
+    /* ignore */
+  }
+  setContextMenu(): void {
+    /* ignore */
+  }
+  on(): void {
+    /* ignore */
+  }
+  destroy(): void {
+    /* ignore */
+  }
+}
+
+export const Menu = {
+  buildFromTemplate: () => ({})
+}
+
+export const nativeImage = {
+  createFromDataURL: () => ({})
+}
+
+export default {
+  app,
+  clipboard,
+  Notification,
+  screen,
+  BrowserWindow,
+  shell,
+  globalShortcut,
+  ipcMain,
+  dialog,
+  systemPreferences,
+  Tray,
+  Menu,
+  nativeImage
+}

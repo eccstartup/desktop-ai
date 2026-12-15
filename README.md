@@ -8,9 +8,9 @@
 | --- | --- |
 | ![气泡](docs/screenshots/bubble.png) | ![面板](docs/screenshots/panel.png) |
 
-| 框选识图 | 语音通话 | 操作计划 |
-| --- | --- | --- |
-| ![框选](docs/screenshots/overlay.png) | ![通话](docs/screenshots/call.png) | ![计划](docs/screenshots/plan.png) |
+| 框选识图 |
+| --- |
+| ![框选](docs/screenshots/overlay.png) |
 
 ---
 
@@ -29,7 +29,7 @@
 
 ## 下载安装
 
-到 [Releases](https://github.com/eccstartup/desktop-ai/releases) 下载最新的 `知了-x.y.z-arm64.dmg`：
+到 [Releases](https://github.com/eccstartup/desktop-ai/releases) 下载最新的 `zhiliao-x.y.z-arm64.dmg`：
 
 1. 打开 DMG，把「知了」拖进「应用程序」
 2. 第一次打开被 Gatekeeper 拦下是正常的（本地自签名，没做 Apple 公证）：
@@ -83,7 +83,7 @@
 >
 > 把这张表单的姓名和手机号填好，提交前停下
 
-它会自己循环：抓屏 → 规划 → 执行 → 等界面稳定 → 再抓屏复核，最多 50 步；执行中发送键变成停止键。
+它会自己循环：抓屏 → 规划 → 调用工具 → 等界面稳定 → 再抓屏复核；循环在主进程 Agent Runtime 里运行，默认不限制轮数（可在设置里配置预算，达到上限会暂停询问）。执行中发送键变成停止键。
 
 动作集（参考 Selenium）：
 
@@ -98,6 +98,25 @@
 | `shell` | 在终端里跑命令，输出贴回卡片（默认拦截 `sudo`、`rm -rf /` 这类危险命令） |
 
 执行引擎：鼠标键盘走 **CGEvent 真实事件**，输入走**剪贴板 + ⌘V 并还原**，界面定位走**无障碍树（AXUIElement）**，每步之后等无障碍树指纹稳定再继续。
+
+### 5. 新能力：Memory / Skills / MCP / 联网 / 主动 / IM / 宠物网
+
+设置页里新增了「能力」区块（向下滚动找到 Agent 运行时、联网搜索、记忆、Skills、MCP、关注任务、IM、宠物网）：
+
+- **Memory**：用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密钥/密码等敏感内容拒绝写入；设置里可搜索、删除、清空。
+- **Skills**：`SKILL.md` + `scripts/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings`；设置里可导入文件夹、启停、删除。
+- **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，支持 allow/deny/确认与风险分级；设置里提供模板/表单/保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」让知了自己配置；也可以直接编辑 `mcp.json`。
+- **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
+- **上下文压缩**：默认达到 200K tokens 自动压缩，保留目标、约束、来源、最近观察；设置里可改阈值/目标比例。
+- **视觉增强**：`observe` 支持 Set-of-mark 控件编号、区域放大、AX 变化提示；AX 读不到时可用系统 OCR 兜底。
+- **项目上下文与深度规划**：项目根目录通过系统文件夹选择器选择 + 项目指令、项目记忆作用域；输入框「深度」按钮首轮启用 thinking（不支持自动回退）。
+- **失败复盘**：失败任务生成教训候选，可在设置里采纳为记忆。
+- **文件 / 工作区**：内置 `fs_list/read/search/write/append/move/delete`、`clipboard_*`、`get_context`；写/删前备份，任务卡可回滚。
+- **主动智能体（关注任务）**：自然语言目标 + cron/间隔 + 通知策略，使用已连接的只读 MCP/文件/联网工具；`notify_user` 去重、安静时段、收件箱；不是专用邮件连接器。
+- **IM 接入**：Telegram（Bot API 长轮询）与飞书（官方 Node SDK 长连接）；设置里是带步骤引导的连接向导，保存 Token 会自动测试并显示 Bot 用户名，生成配对码后可一键打开机器人配对（也支持 `/start pair_<码>`）；支持 `/new`、`/stop`、`/status`、`/continue` 等命令与按钮。
+- **子代理宠物网**：`spawn_subagent` 派生的子代理显示为桌面透明舞台里的小宠物（15 套 SVG 形象），头顶实时状态，悬停显示 `taskLabel` 短任务说明，完成后立即撤下；父子/兄弟通信有动态连线；关闭不影响子代理执行。
+- **自动化**：定时 / 间隔 / 手动目标，按 `allowTools` 限制权限，结果进收件箱并可通知。
+- **任务轨迹**：`userData/runs/<taskId>.jsonl`（脱敏），设置里可关闭。
 
 ### 5. 历史 & 花费
 
@@ -142,7 +161,7 @@
 菜单栏小圆点 →「退出知了」；或者设置页最下面。
 
 **权限老是掉？**
-因为重新打包会改变签名。用 `npm run pack` 自带的自签名身份可以避免，但跨版本升级后仍可能要重授权一次。
+用 `npm run pack` 自带的稳定签名身份（`.signing/zhiliao-sign.keychain`，密码只在本机签名脚本里使用）签名后，同一台机器上的更新不再需要重复授权；只有首次授权或替换应用身份时才需要。
 
 ## 开发
 
@@ -150,9 +169,10 @@
 npm install
 npm run dev      # 开发（Vite HMR）
 npm run build    # 产出 out/
-npm run pack     # 打包 .app 到 dist/mac-arm64
+npm run pack     # 打包 .app 到 dist/mac-arm64（使用 .signing 稳定身份，更新不丢权限）
 npm run dist     # 打 DMG
 npm run typecheck
+npm test         # vitest 纯逻辑单测
 ```
 
 不花钱跑通全链路：
@@ -175,6 +195,14 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 ```
 src/main/      主进程：窗口、选区、截图、DeepSeek、ASR/TTS、无障碍、输入合成、历史
+  agent/       Agent Runtime、模型适配、工具注册表、上下文压缩、策略/审计
+  memory/      Memory 存储 + BM25 检索
+  skills/      Skill 解析、内置示例、脚本执行
+  mcp/         MCP stdio / HTTP 客户端与管理器
+  web/         DeepSeek Search / Fetch 适配与缓存
+  automation/  定时/间隔自动化
+  proactive/   关注任务、通知收件箱
+  channels/    Telegram / 飞书渠道与配对
 src/preload/   contextBridge 暴露的最小 API
 src/renderer/  React 界面：宠物、气泡、面板、遮罩、设置
 src/shared/    共用类型
@@ -197,6 +225,11 @@ docs/          使用指南、架构、截图
 - [x] 对话历史、成本统计、固定签名
 - [x] 无障碍树定位 + CGEvent 真实输入 + 每步读回校验
 - [x] 自动模式（目标驱动、最多 50 步、可随时停）
-- [ ] 执行后自动回滚 / 撤销
+- [x] 执行后自动回滚 / 撤销（内置文件工具写前备份）
 - [ ] Office 结构化编辑（AppleScript 直接改 PPT / Word 文本框）
 - [ ] 多显示器框选
+- [x] Agent Runtime（主进程循环、工具注册表、预算暂停、上下文压缩、原生 tools + actions 回退）
+- [x] 多层 Memory、Skills、MCP、DeepSeek 联网搜索
+- [x] 后台自动化、关注任务、通知收件箱
+- [x] Telegram / 飞书 IM 接入与配对
+- [x] 子代理与桌面宠物网

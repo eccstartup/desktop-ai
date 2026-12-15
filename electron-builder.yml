@@ -6,6 +6,7 @@ electronDownload:
 directories:
   buildResources: build
   output: dist
+artifactName: zhiliao-${version}-${arch}.${ext}
 files:
   - out/**/*
   - package.json

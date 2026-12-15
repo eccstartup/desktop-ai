@@ -1,4 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
+import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from './agent'
 
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
@@ -16,6 +17,38 @@ export type AppEvent =
   | { type: 'toast'; text: string; kind?: 'info' | 'warn' | 'error'; timeout?: number }
   | { type: 'need-key' }
   | { type: 'settings:changed'; settings?: Settings }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
+  | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
+  | { type: 'agent:round'; taskId: string; round: number }
+  | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
+  | { type: 'agent:message-delta'; taskId: string; text: string }
+  | { type: 'agent:tool-start'; taskId: string; callId: string; name: string; title?: string; args?: unknown; risk?: string; source?: string }
+  | { type: 'agent:tool-end'; taskId: string; callId: string; name?: string; ok: boolean; output?: string; error?: string; verified?: boolean }
+  | { type: 'agent:confirm-request'; taskId: string; request: ConfirmRequest }
+  | { type: 'agent:ask'; taskId: string; request: AskRequest }
+  | { type: 'agent:memory-written'; taskId: string; records: MemoryRecord[] }
+  | { type: 'agent:skill-proposed'; taskId: string; skill: unknown }
+  | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
+  | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
+  | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[] }
+  | { type: 'agent:stopped'; taskId: string }
+  | { type: 'agent:paused'; taskId: string; reason?: string }
+  | { type: 'agent:resumed'; taskId: string }
+  | { type: 'agent:subagent-spawned'; subagentId: string; parentId: string; role: string; avatar: string; title: string; taskLabel: string; mode?: string; taskId?: string }
+  | { type: 'agent:subagent-status'; subagentId: string; state: string; label?: string; tool?: string; step?: number }
+  | { type: 'agent:subagent-message'; from: string; to: string; kind: string; preview: string; ts: number }
+  | { type: 'agent:subagent-done'; subagentId: string; ok: boolean; summary?: string }
+  | { type: 'agent:subagent-removed'; subagentId: string }
+  | { type: 'notification:new'; notification: unknown; queued?: boolean }
+  | { type: 'mcp:changed'; servers?: unknown }
+  | { type: 'channel:status'; channelId: string; state: string; error?: string }
+  | { type: 'memory:changed' }
+  | { type: 'skills:changed' }
+  | { type: 'skills:candidates'; candidates?: unknown[] }
+  | { type: 'stage:state'; subagents?: unknown[]; messages?: unknown[]; petPosition?: { x: number; y: number }; settings?: unknown }
+  | { type: 'stage:pet-position'; x: number; y: number }
+  | { type: 'stage:empty' }
 
 export interface OverlaySource {
   image: string
@@ -89,6 +122,93 @@ export interface ZhiliaoApi {
     steps: AgentStep[],
     map: ScreenMap
   ): Promise<{ ok: boolean; done: number; error?: string; results: AgentStepResult[] }>
+  /* ---------------- Agent Runtime ---------------- */
+  agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
+  agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
+  agentAnswer(questionId: string, text: string): Promise<{ ok: boolean }>
+  agentConfirm(callId: string, allow: boolean, remember?: boolean): Promise<{ ok: boolean }>
+  agentBudgetDecision(taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number): Promise<{ ok: boolean }>
+  agentCompact(taskId: string): Promise<{ ok: boolean; error?: string }>
+  agentTasks(): Promise<AgentTask[]>
+  agentStoredTasks(): Promise<AgentTask[]>
+  agentTaskGet(id: string): Promise<AgentTask | null>
+  agentRollback(taskId: string): Promise<{ ok: boolean; restored: number; error?: string }>
+  agentResume(taskId: string): Promise<{ taskId: string; error?: string }>
+  agentStopAll(): Promise<{ ok: boolean; stopped: string[] }>
+  agentExportTask(taskId: string): Promise<{ ok: boolean; json?: string; markdown?: string; error?: string }>
+  /* ---------------- Memory ---------------- */
+  memoryList(): Promise<MemoryRecord[]>
+  memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>
+  memoryWrite(input: {
+    kind: MemoryKind
+    content: string
+    tags?: string[]
+    scope?: MemoryScope
+    scopeKey?: string
+    importance?: number
+    confidence?: number
+  }): Promise<{ ok: boolean; record?: MemoryRecord; error?: string }>
+  memoryDelete(id: string): Promise<{ ok: boolean }>
+  memoryForget(query: string): Promise<{ removed: number }>
+  memoryClear(): Promise<{ ok: boolean }>
+  memoryPin(id: string, pinned: boolean): Promise<{ ok: boolean }>
+  /* ---------------- Skills ---------------- */
+  skillsList(): Promise<SkillMeta[]>
+  skillRead(name: string): Promise<{ name: string; body: string; builtin: boolean; dir?: string } | null>
+  skillSave(name: string, content: string): Promise<{ ok: boolean; error?: string }>
+  skillImport(): Promise<{ ok: boolean; name?: string; error?: string }>
+  skillDelete(name: string): Promise<{ ok: boolean; error?: string }>
+  skillToggle(name: string, enabled: boolean): Promise<{ ok: boolean }>
+  skillCandidates(): Promise<SkillCandidate[]>
+  skillAcceptCandidate(id: string): Promise<{ ok: boolean; name?: string; error?: string }>
+  skillDismissCandidate(id: string): Promise<{ ok: boolean }>
+  reviewCandidates(): Promise<ReviewCandidate[]>
+  reviewAcceptCandidate(id: string): Promise<{ ok: boolean; recordId?: string; error?: string }>
+  reviewDismissCandidate(id: string): Promise<{ ok: boolean }>
+  /* ---------------- MCP ---------------- */
+  mcpList(): Promise<unknown[]>
+  mcpRaw(): Promise<Record<string, unknown>>
+  mcpRemoveServer(name: string): Promise<{ ok: boolean }>
+  mcpOpenConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
+  mcpTest(name: string): Promise<{ ok: boolean; error?: string; tools?: number }>
+  mcpReload(): Promise<{ ok: boolean }>
+  mcpSetEnabled(name: string, enabled: boolean): Promise<{ ok: boolean }>
+  mcpSetTools(name: string, tools: { allow?: string[]; deny?: string[]; confirm?: string[] }): Promise<{ ok: boolean }>
+  mcpSaveServers(servers: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
+  mcpSetSecrets(patch: Record<string, string>): Promise<{ ok: boolean }>
+  /* ---------------- Web ---------------- */
+  webTest(query: string): Promise<{ ok: boolean; results?: Array<{ title: string; url: string; snippet: string }>; error?: string }>
+  webClearCache(): Promise<{ ok: boolean }>
+  /* ---------------- Proactive / Notifications / Automations ---------------- */
+  notificationsList(): Promise<unknown[]>
+  notificationRead(id: string): Promise<{ ok: boolean }>
+  notificationDelete(id: string): Promise<{ ok: boolean }>
+  notificationsClear(): Promise<{ ok: boolean }>
+  watchesList(): Promise<Watch[]>
+  watchSave(watch: Partial<Watch> & { name: string; goal: string }): Promise<{ ok: boolean; watch?: Watch; error?: string }>
+  watchDelete(id: string): Promise<{ ok: boolean }>
+  watchToggle(id: string, enabled: boolean): Promise<{ ok: boolean }>
+  watchRun(id: string): Promise<{ ok: boolean; taskId?: string; summary?: string; error?: string }>
+  watchPreview(id: string): Promise<{ ok: boolean; taskId?: string; summary?: string; error?: string }>
+  watchesPaused(): Promise<boolean>
+  watchesPauseAll(paused: boolean): Promise<{ ok: boolean }>
+  automationsList(): Promise<Automation[]>
+  automationSave(a: Partial<Automation> & { name: string; goal: string; trigger: Automation['trigger'] }): Promise<{ ok: boolean; automation?: Automation; error?: string }>
+  automationDelete(id: string): Promise<{ ok: boolean }>
+  automationToggle(id: string, enabled: boolean): Promise<{ ok: boolean }>
+  automationRun(id: string): Promise<{ ok: boolean; taskId?: string; error?: string }>
+  automationPreview(id: string): Promise<{ ok: boolean; taskId?: string; error?: string }>
+  /* ---------------- Channels ---------------- */
+  channelsList(): Promise<unknown[]>
+  channelSave(c: Partial<ChannelConfig> & { id: string }): Promise<{ ok: boolean; error?: string }>
+  channelDelete(id: string): Promise<{ ok: boolean }>
+  channelToggle(id: string, enabled: boolean): Promise<{ ok: boolean }>
+  channelTest(id: string): Promise<{ ok: boolean; detail?: string; username?: string; error?: string }>
+  channelPairCode(id: string): Promise<{ ok: boolean; code?: string; expiresAt?: number; link?: string; error?: string }>
+  channelSetSecrets(id: string, patch: Record<string, string>): Promise<{ ok: boolean }>
+  stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown }>
+  stageSetMouse(interactive: boolean): void
+  pickFolder(): Promise<{ ok: boolean; path?: string }>
   overlay: {
     ready(): Promise<OverlaySource | null>
     confirm(result: ShotResult): Promise<{ ok: boolean }>

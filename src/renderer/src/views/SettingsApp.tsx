@@ -1,12 +1,34 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AnswerMode, Permissions, Settings, Stats, VoiceInfo } from '../../../shared/types'
 import { Mascot } from '../components/Mascot'
+import { CapabilitySettings } from '../components/CapabilitySettings'
 
 const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
   { key: 'quick', label: '秒懂', desc: '120 字以内，带一个类比' },
   { key: 'explain', label: '展开', desc: '结论 → 是什么 → 比方 → 例子' },
   { key: 'expand', label: '往外挖', desc: '前置概念、相邻概念、延伸方向' }
 ]
+
+export type SettingsPage =
+  | 'general'
+  | 'appearance'
+  | 'agent'
+  | 'knowledge'
+  | 'integration'
+  | 'automation'
+  | 'system'
+
+const SETTINGS_PAGES: Array<{ key: SettingsPage; label: string }> = [
+  { key: 'general', label: '基础' },
+  { key: 'appearance', label: '外观与语音' },
+  { key: 'agent', label: 'Agent' },
+  { key: 'knowledge', label: '记忆与技能' },
+  { key: 'integration', label: '集成' },
+  { key: 'automation', label: '自动化' },
+  { key: 'system', label: '权限与数据' }
+]
+
+const PAGE_STORAGE_KEY = 'zhiliao.settings.page'
 
 function Toggle({
   value,
@@ -36,6 +58,16 @@ function money(usd: number): string {
 
 export function SettingsApp() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [page, setPage] = useState<SettingsPage>(() => {
+    try {
+      const saved = localStorage.getItem(PAGE_STORAGE_KEY)
+      if (saved && SETTINGS_PAGES.some((p) => p.key === saved)) return saved as SettingsPage
+    } catch {
+      /* ignore */
+    }
+    return 'general'
+  })
+  const rootRef = useRef<HTMLDivElement>(null)
   const [keyInput, setKeyInput] = useState('')
   const [hasKey, setHasKey] = useState(false)
   const [voices, setVoices] = useState<VoiceInfo[]>([])
@@ -205,7 +237,7 @@ export function SettingsApp() {
   )
 
   return (
-    <div className="settings">
+    <div className="settings" data-settings-page={page} ref={rootRef}>
       <header className="set-head">
         <div className="set-brand">
           <div className="set-orb">
@@ -218,8 +250,21 @@ export function SettingsApp() {
         </div>
       </header>
 
+      <nav className="set-tabs" aria-label="设置分类">
+        {SETTINGS_PAGES.map((item) => (
+          <button
+            key={item.key}
+            className={`set-tab ${page === item.key ? 'set-tab--on' : ''}`}
+            onClick={() => setPage(item.key)}
+            aria-current={page === item.key ? 'page' : undefined}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+
       <div className="set-body">
-        <section className="sec">
+        <section className="sec" data-page="general">
           <h2>模型与密钥</h2>
           <div className="row">
             <div className="row-main">
@@ -261,7 +306,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="general">
           <h2>默认回答口径</h2>
           <div className="mode-cards">
             {MODES.map((m) => (
@@ -277,7 +322,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="appearance">
           <h2>语音</h2>
           <div className="row">
             <div className="row-main">
@@ -370,7 +415,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="appearance">
           <h2>外观与行为</h2>
           <div className="row">
             <div className="row-main">
@@ -449,7 +494,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="system">
           <h2>权限</h2>
           {perms &&
             permRow(
@@ -539,7 +584,7 @@ export function SettingsApp() {
             )}
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="system">
           <h2>自动执行的判断（Jev）</h2>
           <div className="row">
             <div className="row-main">
@@ -586,7 +631,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="system">
           <h2>花费</h2>
           <div className="stat-grid">
             <div className="stat">
@@ -617,7 +662,7 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec">
+        <section className="sec" data-page="general">
           <h2>快捷键</h2>
           <div className="keys">
             {[
@@ -638,7 +683,9 @@ export function SettingsApp() {
           </div>
         </section>
 
-        <section className="sec sec--danger">
+        <CapabilitySettings settings={settings} patch={patch} />
+
+        <section className="sec sec--danger" data-page="system">
           <h2>数据</h2>
           <div className="row">
             <div className="row-main">
@@ -668,7 +715,7 @@ export function SettingsApp() {
         </section>
 
         <footer className="set-foot">
-          <span>知了 v0.1.0</span>
+          <span>知了 v0.9.0</span>
           <span>模型 deepseek-flash · 语音 DeepSeek ASR + macOS say</span>
         </footer>
       </div>

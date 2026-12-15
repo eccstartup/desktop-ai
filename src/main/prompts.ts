@@ -80,7 +80,6 @@ const INTENT: Partial<Record<ShotIntent, string>> = {
   {"action":"wait","ms":800,"note":"等页面加载"},
   {"action":"shell","command":"git status -sb","cwd":"/Users/you/code/project","note":"看看有没有推上去"}
 ]
-]
 \`\`\`
 规则：
 - 有 id 就用 id；界面元素列表里没有的，才用 x/y 坐标

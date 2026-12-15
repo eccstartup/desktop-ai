@@ -1,0 +1,455 @@
+import { clipboard } from 'electron'
+import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import type { ToolRegistry } from './registry'
+import { dataDir, readDataJson, writeDataJson } from '../../store'
+
+const execFileAsync = promisify(execFile)
+
+interface BackupEntry {
+  path: string
+  backup?: string
+  existed: boolean
+  ts: number
+  op: string
+}
+
+interface Manifest {
+  entries: BackupEntry[]
+}
+
+function loadManifest(taskId: string): Manifest {
+  return readDataJson<Manifest>(path.join('backups', taskId, 'manifest.json'), { entries: [] })
+}
+
+function saveManifest(taskId: string, m: Manifest): void {
+  writeDataJson(path.join('backups', taskId, 'manifest.json'), m)
+}
+
+const PROTECTED = ['/System', '/usr', '/bin', '/sbin', '/private/etc', '/Library/System', '/dev', '/proc']
+
+export function assertWritablePath(p: string): string | null {
+  const abs = path.resolve(p)
+  if (abs === '/' || abs === path.resolve(process.env.HOME ?? '/nonexistent')) {
+    return '不能直接修改根目录或 home 目录'
+  }
+  for (const prefix of PROTECTED) {
+    if (abs === prefix || abs.startsWith(prefix + '/')) return `受系统保护的路径不允许写入：${abs}`
+  }
+  return null
+}
+
+export function backupPath(taskId: string, original: string, op: string): void {
+  const abs = path.resolve(original)
+  const m = loadManifest(taskId)
+  let existed = false
+  let backup: string | undefined
+  try {
+    const stat = fs.statSync(abs)
+    existed = true
+    const hash = crypto.createHash('sha1').update(abs).digest('hex').slice(0, 12)
+    const dir = path.join(dataDir(), 'backups', taskId, 'files')
+    fs.mkdirSync(dir, { recursive: true })
+    backup = path.join(dir, `${hash}_${path.basename(abs)}`)
+    if (stat.isDirectory()) fs.cpSync(abs, backup, { recursive: true })
+    else fs.copyFileSync(abs, backup)
+  } catch {
+    existed = false
+  }
+  m.entries.push({ path: abs, backup, existed, ts: Date.now(), op })
+  saveManifest(taskId, m)
+}
+
+export function rollbackTask(taskId: string): { ok: boolean; restored: number; error?: string } {
+  const m = loadManifest(taskId)
+  let restored = 0
+  try {
+    for (const e of m.entries.slice().reverse()) {
+      if (e.existed && e.backup) {
+        const stat = fs.statSync(e.backup)
+        fs.mkdirSync(path.dirname(e.path), { recursive: true })
+        if (stat.isDirectory()) {
+          fs.rmSync(e.path, { recursive: true, force: true })
+          fs.cpSync(e.backup, e.path, { recursive: true })
+        } else {
+          fs.copyFileSync(e.backup, e.path)
+        }
+        restored++
+      } else if (!e.existed) {
+        fs.rmSync(e.path, { recursive: true, force: true })
+        restored++
+      }
+    }
+    return { ok: true, restored }
+  } catch (err) {
+    return { ok: false, restored, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+function fmtSize(n: number): string {
+  if (n < 1024) return `${n}B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`
+  return `${(n / 1024 / 1024).toFixed(1)}MB`
+}
+
+function isBinary(buf: Buffer): boolean {
+  const n = Math.min(buf.length, 4096)
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return true
+  return false
+}
+
+function resolveDir(p: string): string {
+  const raw = p?.trim()
+  if (!raw) return process.env.HOME ?? dataDir()
+  if (raw === '~') return process.env.HOME ?? dataDir()
+  if (raw.startsWith('~/')) return path.join(process.env.HOME ?? dataDir(), raw.slice(2))
+  return path.resolve(raw)
+}
+
+function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.Stats) => boolean | void): void {
+  let depth = 0
+  const stack: Array<{ d: string; depth: number }> = [{ d: dir, depth: 0 }]
+  while (stack.length && depth < 100) {
+    const cur = stack.pop()!
+    if (cur.depth > maxDepth) continue
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(cur.d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      const full = path.join(cur.d, e.name)
+      let stat: fs.Stats
+      try {
+        stat = fs.lstatSync(full)
+      } catch {
+        continue
+      }
+      if (onEntry(full, stat) === false) return
+      if (e.isDirectory() && !e.name.startsWith('.') && cur.depth < maxDepth) {
+        stack.push({ d: full, depth: cur.depth + 1 })
+      }
+      depth++
+    }
+  }
+}
+
+export function registerFsTools(registry: ToolRegistry): void {
+  registry.register(
+    {
+      name: 'fs_list',
+      title: '列出目录',
+      description: '列出目录内容（名称/类型/大小/修改时间）。',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: []
+      },
+      source: 'builtin',
+      risk: 'safe'
+    },
+    async (args) => {
+      const dir = resolveDir(String(args['path'] ?? ''))
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+        const lines = entries.slice(0, 200).map((e) => {
+          let stat: fs.Stats | null = null
+          try {
+            stat = fs.lstatSync(path.join(dir, e.name))
+          } catch {
+            /* ignore */
+          }
+          const type = e.isDirectory() ? 'dir' : 'file'
+          const size = stat ? fmtSize(stat.size) : ''
+          const time = stat ? new Date(stat.mtimeMs).toISOString().slice(0, 16).replace('T', ' ') : ''
+          return `${type}\t${size}\t${time}\t${e.name}`
+        })
+        return { ok: true, content: `${dir}\n${lines.join('\n')}` }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_read',
+      title: '读取文件',
+      description: '读取文本文件（最大 200KB，二进制会提示）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          offset: { type: 'number' },
+          limit: { type: 'number' }
+        },
+        required: ['path']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      maxOutputChars: 12_000
+    },
+    async (args) => {
+      const file = resolveDir(String(args['path'] ?? ''))
+      try {
+        const stat = fs.statSync(file)
+        if (stat.isDirectory()) return { ok: false, content: '', error: '这是一个目录，请用 fs_list' }
+        const maxBytes = 200 * 1024
+        if (stat.size > maxBytes) return { ok: false, content: '', error: `文件太大（${fmtSize(stat.size)}），最多读取 200KB` }
+        const buf = fs.readFileSync(file)
+        if (isBinary(buf)) return { ok: false, content: '', error: '这是二进制文件，不能按文本读取' }
+        const text = buf.toString('utf8')
+        const offset = Math.max(0, Number(args['offset'] ?? 0) || 0)
+        const limit = Math.max(1, Math.min(2000, Number(args['limit'] ?? 400) || 400))
+        const lines = text.split('\n')
+        const slice = lines.slice(offset, offset + limit)
+        const truncated = offset + limit < lines.length
+        return {
+          ok: true,
+          content: `${file}（${lines.length} 行${truncated ? `，显示 ${offset + 1}-${offset + slice.length}` : ''}）\n${slice.join('\n')}`,
+          meta: { lines: lines.length, truncated }
+        }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_search',
+      title: '搜索文件',
+      description: '按文件名/内容搜索文件（使用 Spotlight，必要时目录遍历）。只在用户请求时按需调用，不做后台监控。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          root: { type: 'string' },
+          content: { type: 'boolean' },
+          modifiedAfter: { type: 'string' },
+          limit: { type: 'number' }
+        },
+        required: ['query']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      timeoutMs: 30_000,
+      maxOutputChars: 6000
+    },
+    async (args) => {
+      const query = String(args['query'] ?? '').trim()
+      if (!query) return { ok: false, content: '', error: 'query 不能为空' }
+      const limit = Math.max(1, Math.min(50, Number(args['limit'] ?? 20) || 20))
+      const root = args['root'] ? resolveDir(String(args['root'])) : ''
+      const results: string[] = []
+      try {
+        if (!root) {
+          const expr = String(args['content']) === 'true' || args['content'] === true ? query : `kMDItemFSName == "*${query}*"cd`
+          const { stdout } = await execFileAsync('/usr/bin/mdfind', [expr], { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
+          for (const line of stdout.split('\n').filter(Boolean).slice(0, limit)) results.push(line)
+        } else {
+          const needle = query.toLowerCase()
+          const wantContent = args['content'] === true
+          walk(root, 4, (full, stat) => {
+            if (results.length >= limit) return false
+            if (!stat.isFile()) return
+            const nameHit = full.toLowerCase().includes(needle)
+            let hit = nameHit
+            if (!hit && wantContent && stat.size < 512 * 1024) {
+              try {
+                if (!isBinary(fs.readFileSync(full).subarray(0, 4096))) {
+                  hit = fs.readFileSync(full, 'utf8').toLowerCase().includes(needle)
+                }
+              } catch {
+                /* ignore */
+              }
+            }
+            if (hit) results.push(full)
+          })
+        }
+        return { ok: true, content: results.length ? results.join('\n') : '没有找到匹配的文件' }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_write',
+      title: '写入文件',
+      description: '写入文本文件（原子写 + 写前备份，可撤销）。',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content']
+      },
+      source: 'builtin',
+      risk: 'write'
+    },
+    async (args, ctx) => {
+      const file = resolveDir(String(args['path'] ?? ''))
+      const bad = assertWritablePath(file)
+      if (bad) return { ok: false, content: '', error: bad }
+      try {
+        backupPath(ctx.taskId, file, 'write')
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        const tmp = `${file}.zhiliao-${crypto.randomBytes(4).toString('hex')}.tmp`
+        fs.writeFileSync(tmp, String(args['content'] ?? ''), 'utf8')
+        fs.renameSync(tmp, file)
+        return { ok: true, content: `已写入 ${file}（写前已备份，可在任务卡撤销）`, meta: { path: file } }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_append',
+      title: '追加文件',
+      description: '向文本文件追加内容（写前备份）。',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content']
+      },
+      source: 'builtin',
+      risk: 'write'
+    },
+    async (args, ctx) => {
+      const file = resolveDir(String(args['path'] ?? ''))
+      const bad = assertWritablePath(file)
+      if (bad) return { ok: false, content: '', error: bad }
+      try {
+        backupPath(ctx.taskId, file, 'append')
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.appendFileSync(file, String(args['content'] ?? ''), 'utf8')
+        return { ok: true, content: `已追加到 ${file}` }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_move',
+      title: '移动/重命名',
+      description: '移动或重命名文件/目录（写前备份）。',
+      inputSchema: {
+        type: 'object',
+        properties: { from: { type: 'string' }, to: { type: 'string' } },
+        required: ['from', 'to']
+      },
+      source: 'builtin',
+      risk: 'write'
+    },
+    async (args, ctx) => {
+      const from = resolveDir(String(args['from'] ?? ''))
+      const to = resolveDir(String(args['to'] ?? ''))
+      const bad = assertWritablePath(from) ?? assertWritablePath(to)
+      if (bad) return { ok: false, content: '', error: bad }
+      if (!fs.existsSync(from)) return { ok: false, content: '', error: `源路径不存在：${from}` }
+      try {
+        backupPath(ctx.taskId, from, 'move-from')
+        backupPath(ctx.taskId, to, 'move-to')
+        fs.mkdirSync(path.dirname(to), { recursive: true })
+        fs.renameSync(from, to)
+        return { ok: true, content: `已移动 ${from} → ${to}` }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'fs_delete',
+      title: '删除文件',
+      description: '删除文件/目录（先备份到应用备份目录，可撤销）。',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path']
+      },
+      source: 'builtin',
+      risk: 'write'
+    },
+    async (args, ctx) => {
+      const target = resolveDir(String(args['path'] ?? ''))
+      const bad = assertWritablePath(target)
+      if (bad) return { ok: false, content: '', error: bad }
+      if (!fs.existsSync(target)) return { ok: false, content: '', error: `路径不存在：${target}` }
+      try {
+        backupPath(ctx.taskId, target, 'delete')
+        fs.rmSync(target, { recursive: true, force: true })
+        return { ok: true, content: `已删除 ${target}（已备份，可在任务卡撤销）` }
+      } catch (err) {
+        return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'clipboard_read',
+      title: '读取剪贴板',
+      description: '读取当前剪贴板文本。',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      source: 'builtin',
+      risk: 'safe'
+    },
+    async () => {
+      const text = await clipboard.readText()
+      return { ok: true, content: text ? text.slice(0, 8000) : '(剪贴板为空)' }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'clipboard_write',
+      title: '写入剪贴板',
+      description: '把文本写入剪贴板。',
+      inputSchema: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: ['text']
+      },
+      source: 'builtin',
+      risk: 'write'
+    },
+    async (args) => {
+      await clipboard.writeText(String(args['text'] ?? ''))
+      return { ok: true, content: '已写入剪贴板' }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'get_context',
+      title: '获取当前上下文',
+      description: '当前前台应用、窗口标题、屏幕信息。',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      source: 'builtin',
+      risk: 'safe'
+    },
+    async () => {
+      try {
+        const script = `ObjC.import('Cocoa')
+const front = $.NSWorkspace.sharedWorkspace.frontmostApplication
+if (!front) { JSON.stringify({}) }
+else { JSON.stringify({ app: ObjC.unwrap(front.localizedName) || '' }) }`
+        const { stdout } = await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 3000 })
+        const info = JSON.parse(stdout.trim() || '{}') as { app?: string }
+        return { ok: true, content: `前台应用：${info.app || '未知'}` }
+      } catch {
+        return { ok: true, content: '前台应用：未知' }
+      }
+    }
+  )
+}

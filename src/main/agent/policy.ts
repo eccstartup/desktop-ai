@@ -1,0 +1,53 @@
+import type { ToolRisk, ToolSpec } from '../../shared/agent'
+import type { Settings } from '../../shared/types'
+
+/** 危险命令黑名单（沿用并扩展现有 shell 正则） */
+const DANGEROUS =
+  /(^|[\s;&|])(sudo|mkfs|shutdown|reboot|halt|poweroff)\b|rm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\s+(\/(\s|$)|~(\/(\s|$))?)|dd\s+if=|git\s+push\s+--force|git\s+push\s+-f\b|:\(\)\s*\{|>\s*\/dev\/(disk|sda)/i
+
+export function isDangerousCommand(command: string): boolean {
+  return DANGEROUS.test(command)
+}
+
+export function riskNeedsConfirm(
+  spec: Pick<ToolSpec, 'risk' | 'confirm' | 'name'>,
+  settings: Settings,
+  args?: Record<string, unknown>
+): boolean {
+  if (spec.confirm === 'never') return false
+  if (spec.confirm === 'always') return true
+  if (spec.confirm === 'ask') return true
+  if (!settings.agent.confirmMode) {
+    // 联网单独有「每次搜索确认」开关
+    if (
+      (spec.name === 'web_search' || spec.name === 'web_fetch') &&
+      settings.web.confirmMode === 'ask'
+    ) {
+      return true
+    }
+    if (spec.name === 'run_skill_script' && settings.skills.confirmScripts) return true
+    if ((spec.risk === 'write' || spec.risk === 'exec') && spec.confirm === 'ask') return false
+    return false
+  }
+  if (settings.agent.confirmMode) {
+    if (spec.risk === 'exec' || spec.risk === 'write' || spec.risk === 'network') return true
+    if (spec.name === 'run_skill_script' || spec.name === 'memory_forget') return true
+    if (spec.name === 'shell' && args && typeof args['command'] === 'string') return true
+  }
+  return spec.confirm === 'ask'
+}
+
+export function riskLabel(risk: ToolRisk): string {
+  switch (risk) {
+    case 'safe':
+      return '只读'
+    case 'ui':
+      return '界面操作'
+    case 'write':
+      return '写入'
+    case 'exec':
+      return '执行'
+    case 'network':
+      return '联网'
+  }
+}

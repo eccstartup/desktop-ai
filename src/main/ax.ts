@@ -68,10 +68,33 @@ function frontApp() {
   if (!front) return null
   return { pid: Number(front.processIdentifier), name: unwrap(front.localizedName) }
 }
+
+function frameOf(el) {
+  try {
+    const pv = attr(el, 'AXPosition')
+    const sv = attr(el, 'AXSize')
+    if (!pv || !sv) return null
+    const p = Ref()
+    const sz = Ref()
+    if (!$.AXValueGetValue(pv, $.kAXValueCGPointType, p)) return null
+    if (!$.AXValueGetValue(sv, $.kAXValueCGSizeType, sz)) return null
+    const pt = p[0]
+    const size = sz[0]
+    const x = Number(pt.x)
+    const y = Number(pt.y)
+    const w = Number(size.width)
+    const h = Number(size.height)
+    if (![x, y, w, h].every(function (n) { return isFinite(n) })) return null
+    return [x, y, w, h]
+  } catch (e) {
+    return null
+  }
+}
+
 `
 
 const SNAPSHOT_SCRIPT = `${PRELUDE}
-function run() {
+function main() {
   if (!$.AXIsProcessTrusted()) {
     return JSON.stringify({ ok: false, error: 'no-accessibility' })
   }
@@ -103,7 +126,7 @@ function run() {
     const t = unwrap(attr(el, 'AXTitle')) || unwrap(attr(el, 'AXDescription'))
     const v = unwrap(attr(el, 'AXValue'))
     if (keep(role, acts, t, v)) {
-      nodes.push({ id: nextId++, r: role, t: t, v: v, a: acts, p: path })
+      nodes.push({ id: nextId++, r: role, t: t, v: v, a: acts, p: path, f: frameOf(el) })
     }
     if (depth >= MAX_DEPTH) return
     const kids = children(el)
@@ -116,11 +139,11 @@ function run() {
   walk(win, [], 0)
   return JSON.stringify({ ok: true, pid: front.pid, app: front.name, title: title, nodes: nodes })
 }
-run()
+main()
 `
 
 const ACT_SCRIPT = `${PRELUDE}
-function run(argv) {
+function main(argv) {
   try {
     if (!$.AXIsProcessTrusted()) {
       return JSON.stringify({ ok: false, error: 'no-accessibility' })
@@ -172,7 +195,7 @@ function run(argv) {
     return JSON.stringify({ ok: false, error: String(e) })
   }
 }
-run(ARGV)
+main(ARGV)
 `
 
 interface RawNode {
@@ -182,6 +205,7 @@ interface RawNode {
   v: string
   a: string[]
   p: number[]
+  f?: [number, number, number, number] | null
 }
 
 export interface AxSnapshotResult extends AxSnapshot {
@@ -196,7 +220,7 @@ async function runJs(script: string, timeout = 6000): Promise<string> {
 
 /** osascript 的 -e 模式没有 ARGV，把参数直接拼进脚本里 */
 function withArgs(script: string, args: Array<string | number>): string {
-  return script.replace('run(ARGV)', `run(${JSON.stringify(args)})`)
+  return script.replace('main(ARGV)', `main(${JSON.stringify(args)})`)
 }
 
 export async function snapshotAx(): Promise<AxSnapshotResult> {
@@ -214,7 +238,14 @@ export async function snapshotAx(): Promise<AxSnapshotResult> {
     const nodes: AxNode[] = []
     for (const n of parsed.nodes ?? []) {
       paths.set(n.id, n.p)
-      nodes.push({ id: n.id, role: n.r, title: n.t, value: n.v, actions: n.a })
+      nodes.push({
+        id: n.id,
+        role: n.r,
+        title: n.t,
+        value: n.v,
+        actions: n.a,
+        frame: n.f ? { x: n.f[0], y: n.f[1], width: n.f[2], height: n.f[3] } : undefined
+      })
     }
     return {
       ok: Boolean(parsed.ok),

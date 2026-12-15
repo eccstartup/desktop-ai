@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
+import type { AgentTask, AskRequest, ConfirmRequest, PlanStep } from '../../../shared/agent'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import {
@@ -171,6 +172,29 @@ interface Msg {
   goal?: string
   /** 执行结果 */
   results?: AgentStepResult[]
+  /** 主进程 Runtime 的计划步骤 */
+  agentPlan?: PlanStep[]
+  /** 工具时间线 */
+  tools?: Array<{
+    callId: string
+    name: string
+    title?: string
+    source?: string
+    risk?: string
+    args?: unknown
+    ok?: boolean
+    output?: string
+    error?: string
+    pending: boolean
+  }>
+  /** 上下文压缩提示 */
+  compaction?: string
+  /** 联网来源 */
+  sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
+  /** 任务状态 */
+  taskStatus?: string
+  /** 任务产物文件 */
+  artifacts?: string[]
 }
 
 const INTENT_LABEL: Record<string, string> = {
@@ -219,6 +243,23 @@ export function ChatApp() {
   const [capturing, setCapturing] = useState(false)
   const [autoMode, setAutoMode] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
+  const [tempChat, setTempChat] = useState(false)
+  const [agentDeep, setAgentDeep] = useState(false)
+  const agentTaskRef = useRef<string | null>(null)
+  const [agentAsk, setAgentAsk] = useState<{ taskId: string; request: AskRequest } | null>(null)
+  const [agentAnswerText, setAgentAnswerText] = useState('')
+  const [agentBudget, setAgentBudget] = useState<{
+    taskId: string
+    kind: string
+    used: number
+    limit: number
+    message?: string
+  } | null>(null)
+  const [agentBudgetLimit, setAgentBudgetLimit] = useState('')
+  const [agentConfirm, setAgentConfirm] = useState<{
+    taskId: string
+    request: ConfirmRequest
+  } | null>(null)
   const [jevReady, setJevReady] = useState(false)
   const autoStopRef = useRef(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
@@ -285,7 +326,8 @@ export function ChatApp() {
           error: m.error,
           fromVoice: m.fromVoice,
           hasImage: Boolean(m.image),
-          usage: m.usage
+          usage: m.usage,
+          sources: m.sources
         }))
       })
     }, 800)
@@ -696,6 +738,144 @@ export function ChatApp() {
         case 'settings:changed':
           if (evt.settings) setSettings(evt.settings)
           break
+        case 'agent:start': {
+          if (evt.source && evt.source !== 'chat') break
+          const taskId = evt.taskId
+          agentTaskRef.current = taskId
+          setAutoRunning(true)
+          setTurns((prev) =>
+            prev.some((m) => m.id === taskId)
+              ? prev
+              : [
+                  ...prev,
+                  { id: `${taskId}-q`, role: 'user', text: evt.goal },
+                  { id: taskId, role: 'assistant', text: '', pending: true }
+                ]
+          )
+          break
+        }
+        case 'agent:round':
+          break
+        case 'agent:message-delta':
+          setTurns((list) =>
+            list.map((m) => (m.id === evt.taskId ? { ...m, text: m.text + evt.text } : m))
+          )
+          break
+        case 'agent:plan':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId ? { ...m, agentPlan: evt.plan as PlanStep[] } : m
+            )
+          )
+          break
+        case 'agent:tool-start':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? {
+                    ...m,
+                    tools: [
+                      ...(m.tools ?? []),
+                      {
+                        callId: evt.callId,
+                        name: evt.name,
+                        title: evt.title,
+                        source: evt.source,
+                        risk: evt.risk,
+                        args: evt.args,
+                        pending: true
+                      }
+                    ]
+                  }
+                : m
+            )
+          )
+          break
+        case 'agent:tool-end':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? {
+                    ...m,
+                    tools: (m.tools ?? []).map((t) =>
+                      t.callId === evt.callId
+                        ? { ...t, pending: false, ok: evt.ok, output: evt.output, error: evt.error }
+                        : t
+                    )
+                  }
+                : m
+            )
+          )
+          break
+        case 'agent:ask':
+          setAgentAsk({ taskId: evt.taskId, request: evt.request })
+          break
+        case 'agent:budget-exceeded':
+          setAgentBudget({
+            taskId: evt.taskId,
+            kind: evt.kind,
+            used: evt.used,
+            limit: evt.limit,
+            message: evt.message
+          })
+          setAgentBudgetLimit(String(evt.limit + (evt.kind === 'webSearch' ? 20 : 10)))
+          break
+        case 'agent:confirm-request':
+          setAgentConfirm({ taskId: evt.taskId, request: evt.request as ConfirmRequest })
+          break
+        case 'agent:context-compacted':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? { ...m, compaction: `上下文已压缩：${evt.beforeTokens} → ${evt.afterTokens} tokens` }
+                : m
+            )
+          )
+          break
+        case 'agent:memory-written': {
+          const records = evt.records ?? []
+          if (records.length) {
+            showToastRef.current(`已记住：${records[0].content.slice(0, 40)}`, 'info', 2600)
+          }
+          break
+        }
+        case 'agent:skill-proposed':
+          showToastRef.current('任务成功，已生成可复用的 Skill 候选（设置 → Skills 可保存）', 'info', 3600)
+          break
+        case 'agent:review-proposed':
+          showToastRef.current('任务失败，已生成一条复盘教训候选（设置 → 任务检查点可采纳）', 'info', 3600)
+          break
+        case 'agent:done':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? {
+                    ...m,
+                    pending: false,
+                    text: evt.summary || m.text,
+                    error: evt.status === 'failed' ? evt.error || evt.summary : undefined,
+                    taskStatus: evt.status,
+                    usage: evt.usage as Msg['usage'],
+                    sources: evt.sources,
+                    artifacts: evt.artifacts
+                  }
+                : m
+            )
+          )
+          setAgentAsk((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          setAgentBudget((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          setAgentConfirm((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          if (agentTaskRef.current === evt.taskId) {
+            agentTaskRef.current = null
+            setAutoRunning(false)
+          }
+          break
+        case 'agent:stopped':
+          if (agentTaskRef.current === evt.taskId) {
+            agentTaskRef.current = null
+            setAutoRunning(false)
+          }
+          break
         default:
           break
       }
@@ -726,141 +906,33 @@ export function ChatApp() {
       /(帮我|替我|你来|执行|操作|填上|填写|改成|点击|点一下|双击|打开|切到|切换|运行|提交|跑一下|命令|粘贴|输入)/,
     []
   )
+  const CAPABILITY_HINT = useMemo(
+    () =>
+      /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书)/i,
+    []
+  )
 
   /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，最多 50 步 / 10 轮 */
+  /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
   const runAuto = useCallback(
     async (goal: string) => {
       autoStopRef.current = false
       setAutoRunning(true)
-      let stepCount = 0
-      const log: string[] = []
-      let lastSignature = ''
-      let repeatTimes = 0
-      try {
-        for (let round = 0; round < 10; round++) {
-          if (autoStopRef.current) break
-          const shot = await window.zhiliao.agentCapture()
-          if (!shot) {
-            await window.zhiliao.ensureChat()
-            showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
-            break
-          }
-          await window.zhiliao.ensureChat()
-
-          // Jev 判断：已经做过动作时，先看目标完成没有、页面是不是还在加载
-          if (log.length && jevReady) {
-            const contextText = [
-              shot.app ? `前台应用：${shot.app}` : '',
-              shot.title ? `窗口：${shot.title}` : '',
-              shot.treeText ? `界面元素：\n${shot.treeText.slice(0, 3000)}` : '',
-              `已做过的动作：\n${log.join('\n')}`
-            ]
-              .filter(Boolean)
-              .join('\n\n')
-            const verdict = await window.zhiliao.jevJudge(goal, contextText)
-            if (verdict.ok) {
-              if (verdict.completed >= 0.85) {
-                showToast('Jev 判断：目标已完成 ✓', 'info', 5000)
-                break
-              }
-              if (verdict.state === 'loading') {
-                await new Promise((r) => setTimeout(r, 1200))
-                continue
-              }
-            }
-          }
-
-          const id = crypto.randomUUID()
-          const nodeTitles: Record<number, string> = {}
-          for (const n of shot.nodes) nodeTitles[n.id] = n.title || n.role.replace(/^AX/, '')
-          const map: ScreenMap = {
-            pixelWidth: shot.pixelWidth,
-            pixelHeight: shot.pixelHeight,
-            screenWidth: shot.screenWidth,
-            screenHeight: shot.screenHeight,
-            originX: shot.originX,
-            originY: shot.originY
-          }
-          pendingMapRef.current.set(id, map)
-          pendingExtraRef.current.set(id, { token: shot.token, goal, nodeTitles })
-
-          const prompt = [
-            '你处于自动模式：用户已经给出目标，你要按这个目标一步步把活干完。',
-            '每一轮只做「下一步该做的事」；只做目标明确需要的事，不要顺手做别的；完成后不要再给 actions。',
-            '',
-            `目标：${goal}`,
-            `（当前屏幕截图 ${shot.pixelWidth}×${shot.pixelHeight} 像素，对应屏幕 ${shot.screenWidth}×${shot.screenHeight} 点）`,
-            shot.treeText
-              ? `界面元素（能对上就用 id 操作）：\n${shot.treeText}`
-              : '（没有读到界面元素，只能用坐标）',
-            log.length
-              ? `已经做过：\n${log.join('\n')}\n如果目标已经完成，直接说清楚结果，不要再给 actions。`
-              : ''
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-
-          setTurns((prev) => [
-            ...prev,
-            {
-              id: `${id}-q`,
-              role: 'user',
-              text: round === 0 ? goal : `继续（第 ${round + 1} 轮）`,
-              image: shot.dataUrl
-            },
-            { id, role: 'assistant', text: '', pending: true }
-          ])
-
-          const reply = await startChat({
-            id,
-            text: prompt,
-            mode: answerMode,
-            source: 'image',
-            intent: 'screen',
-            imageDataUrl: shot.dataUrl,
-            history: []
-          })
-          if (autoStopRef.current) break
-
-          const parsed = reply.error ? null : extractActions(reply.text)
-          if (!parsed?.steps.length) break
-
-          const remaining = 50 - stepCount
-          if (remaining <= 0) break
-          const toRun = parsed.steps.slice(0, remaining)
-
-          // 原地打转保护：和上一轮动作一模一样就直接停
-          const signature = JSON.stringify(toRun)
-          if (signature === lastSignature) {
-            repeatTimes += 1
-            if (repeatTimes >= 2) {
-              log.push(`${round + 1}. 检测到重复执行同一组动作，已停止（界面可能没反应过来）`)
-              break
-            }
-          } else {
-            repeatTimes = 0
-            lastSignature = signature
-          }
-
-          const runRes = await window.zhiliao.agentRun(shot.token, toRun, map)
-          stepCount += runRes.done
-          setTurns((list) => list.map((m) => (m.id === id ? { ...m, results: runRes.results } : m)))
-          const doneList = toRun
-            .slice(0, Math.max(1, runRes.done))
-            .map((st) => describeStep(st, nodeTitles))
-            .join('；')
-          log.push(
-            `${round + 1}. 已做：${doneList}${runRes.ok ? '' : `（止于：${runRes.error ?? ''}）`}`
-          )
-          if (!runRes.ok || stepCount >= 50) break
-          // 等界面稳定再抓下一张
-          await new Promise((r) => setTimeout(r, settingsRef.current?.roundDelay ?? 1500))
-        }
-      } finally {
+      const res = await window.zhiliao.agentStart(goal, {
+        source: 'chat',
+        sessionId,
+        noMemory: tempChat,
+        deepPlan: agentDeep,
+        history: historyOf(turnsRef.current)
+      })
+      if (res.error) {
         setAutoRunning(false)
+        if (res.error !== 'NO_KEY') showToast(res.error, 'warn')
+        return
       }
+      agentTaskRef.current = res.taskId
     },
-    [answerMode, showToast, startChat]
+    [sessionId, showToast, tempChat, agentDeep]
   )
 
   const sendTyped = useCallback(async () => {
@@ -872,18 +944,13 @@ export function ChatApp() {
     }
     if (!text) return
 
-    // 自动模式：交给它自己判断和连续执行
-    if (autoMode) {
-      setInput('')
-      await runAuto(text)
-      return
-    }
-
-    // 说的是「动手」的话：自动抓一次屏幕，带着界面上下文去答/去执行
-    if (ACTION_HINT.test(text)) {
-      setInput('')
-      await askScreen(text, text)
-      return
+    // 自动模式或明确的动手 / 能力配置意图：交给主进程 Agent Runtime
+    if (autoMode || settingsRef.current?.agent.enabled !== false) {
+      if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) {
+        setInput('')
+        await runAuto(text)
+        return
+      }
     }
 
     const id = crypto.randomUUID()
@@ -954,6 +1021,7 @@ export function ChatApp() {
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
   const newSession = useCallback(() => {
+    if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
     if (busyId) void window.zhiliao.cancelChat(busyId)
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
@@ -1181,7 +1249,8 @@ export function ChatApp() {
         text: t.text,
         error: t.error,
         fromVoice: t.fromVoice,
-        usage: t.usage
+        usage: t.usage,
+        sources: t.sources
       }))
     )
     setHistoryOpen(false)
@@ -1310,6 +1379,193 @@ export function ChatApp() {
     </div>
   )
 
+  const agentPlanCard = (m: Msg) =>
+    m.agentPlan?.length ? (
+      <div className="plan-card">
+        <div className="plan-head">
+          <span>计划 · {m.agentPlan.length} 步</span>
+        </div>
+        <ol className="plan-steps">
+          {m.agentPlan.map((step) => (
+            <li
+              key={step.id}
+              className={
+                step.status === 'done'
+                  ? 'plan-ok'
+                  : step.status === 'failed'
+                    ? 'plan-fail'
+                    : ''
+              }
+            >
+              {step.title}
+              <span className="plan-tag">
+                {step.status === 'done'
+                  ? '✓ 完成'
+                  : step.status === 'running'
+                    ? '进行中'
+                    : step.status === 'failed'
+                      ? '✗ 失败'
+                      : '待办'}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    ) : null
+
+  const agentToolTimeline = (m: Msg) =>
+    m.tools?.length ? (
+      <div className="plan-card">
+        <div className="plan-head">
+          <span>工具时间线 · {m.tools.length}</span>
+        </div>
+        <ol className="plan-steps">
+          {m.tools.map((t) => (
+            <li key={t.callId} className={t.pending ? '' : t.ok ? 'plan-ok' : 'plan-fail'}>
+              <span>
+                {t.title || t.name}
+                {t.source ? `（${t.source}）` : ''}
+              </span>
+              <span className="plan-tag">
+                {t.pending ? '…' : t.ok ? '✓' : '✗'}
+              </span>
+              {t.error && <pre className="plan-output">{t.error}</pre>}
+              {t.ok && t.output && <pre className="plan-output">{t.output.slice(0, 400)}</pre>}
+            </li>
+          ))}
+        </ol>
+      </div>
+    ) : null
+
+  const agentCards = () => (
+    <div className="agent-card-stack">
+      {agentAsk && (
+        <div className="agent-card">
+          <div className="agent-card-title">知了在等你回答</div>
+          <div className="agent-card-body">{agentAsk.request.question}</div>
+          {agentAsk.request.options?.length ? (
+            <div className="agent-card-actions">
+              {agentAsk.request.options.map((opt) => (
+                <button
+                  key={opt}
+                  className="btn btn--primary btn--sm"
+                  onClick={() => {
+                    void window.zhiliao.agentAnswer(agentAsk.request.questionId, opt)
+                    setAgentAsk(null)
+                  }}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {agentAsk.request.allowFreeText !== false && (
+            <div className="agent-card-actions">
+              <input
+                className="input"
+                placeholder="输入回答…"
+                value={agentAnswerText}
+                onChange={(e) => setAgentAnswerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    void window.zhiliao.agentAnswer(agentAsk.request.questionId, agentAnswerText)
+                    setAgentAsk(null)
+                    setAgentAnswerText('')
+                  }
+                }}
+              />
+              <button
+                className="btn btn--primary btn--sm"
+                onClick={() => {
+                  void window.zhiliao.agentAnswer(agentAsk.request.questionId, agentAnswerText)
+                  setAgentAsk(null)
+                  setAgentAnswerText('')
+                }}
+              >
+                回答
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {agentBudget && (
+        <div className="agent-card">
+          <div className="agent-card-title">预算达到上限</div>
+          <div className="agent-card-body">
+            {agentBudget.message ?? `${agentBudget.kind}：已用 ${agentBudget.used} / 上限 ${agentBudget.limit}`}
+          </div>
+          <div className="agent-card-actions">
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentBudgetDecision(agentBudget.taskId, 'continue')
+                setAgentBudget(null)
+              }}
+            >
+              继续
+            </button>
+            <input
+              className="input input--mini"
+              value={agentBudgetLimit}
+              onChange={(e) => setAgentBudgetLimit(e.target.value)}
+            />
+            <button
+              className="btn btn--sm"
+              onClick={() => {
+                const n = Number(agentBudgetLimit)
+                if (Number.isFinite(n) && n > 0) {
+                  void window.zhiliao.agentBudgetDecision(agentBudget.taskId, 'extend', n)
+                  setAgentBudget(null)
+                }
+              }}
+            >
+              调整上限
+            </button>
+            <button
+              className="btn btn--danger btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentBudgetDecision(agentBudget.taskId, 'stop')
+                setAgentBudget(null)
+              }}
+            >
+              停止
+            </button>
+          </div>
+        </div>
+      )}
+      {agentConfirm && (
+        <div className="agent-card">
+          <div className="agent-card-title">需要你确认：{agentConfirm.request.title}</div>
+          <div className="agent-card-body">
+            {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
+            <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+          </div>
+          <div className="agent-card-actions">
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentConfirm(agentConfirm.request.callId, true)
+                setAgentConfirm(null)
+              }}
+            >
+              允许
+            </button>
+            <button
+              className="btn btn--danger btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentConfirm(agentConfirm.request.callId, false)
+                setAgentConfirm(null)
+              }}
+            >
+              拒绝
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
   /* ---------------- 气泡 ---------------- */
 
   const renderBubble = () => (
@@ -1374,6 +1630,9 @@ export function ChatApp() {
             </button>
           </div>
         )}
+        {bot && agentPlanCard(bot)}
+        {bot && agentToolTimeline(bot)}
+        {bot?.compaction && <div className="msg-note">{bot.compaction}</div>}
       </div>
 
       {image && (
@@ -1570,6 +1829,28 @@ export function ChatApp() {
               </div>
 
               {m.plan && planCard(m)}
+              {agentPlanCard(m)}
+              {agentToolTimeline(m)}
+              {m.compaction && <div className="msg-note">{m.compaction}</div>}
+              {m.sources?.length ? (
+                <div className="msg-note">
+                  来源：{m.sources.map((src) => (
+                    <a
+                      key={src.id}
+                      href="#"
+                      onClick={(e) => {
+                        e.preventDefault()
+                        void window.zhiliao.openExternal(src.url)
+                      }}
+                    >
+                      [{src.id}] {src.title || src.url}
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+              {m.artifacts?.length ? (
+                <div className="msg-note">产物：{m.artifacts.join(' · ')}</div>
+              ) : null}
 
               {!m.pending && (m.text || m.error) && (
                 <div className="msg-actions">
@@ -1586,6 +1867,36 @@ export function ChatApp() {
                       <button className="act" onClick={() => retry(m.id)}>
                         <RefreshIcon />
                         重答
+                      </button>
+                      <button
+                        className="act"
+                        title="回答满意，记住偏好"
+                        onClick={() => {
+                          void window.zhiliao
+                            .memoryWrite({
+                              kind: 'profile',
+                              content: '用户对这次回答表示满意（反馈）',
+                              tags: ['feedback']
+                            })
+                            .then(() => showToast('已记录反馈', 'info', 1800))
+                        }}
+                      >
+                        👍
+                      </button>
+                      <button
+                        className="act"
+                        title="回答不满意，记住教训"
+                        onClick={() => {
+                          void window.zhiliao
+                            .memoryWrite({
+                              kind: 'profile',
+                              content: '用户对这次回答不满意，后续避免类似回答（反馈）',
+                              tags: ['feedback']
+                            })
+                            .then(() => showToast('已记录反馈', 'info', 1800))
+                        }}
+                      >
+                        👎
                       </button>
                     </>
                   )}
@@ -1664,6 +1975,20 @@ export function ChatApp() {
             >
               <BoltIcon />
             </button>
+            <button
+              className={`icon-btn ${tempChat ? 'icon-btn--on' : ''}`}
+              title={tempChat ? '临时对话：不写记忆（点击关闭）' : '临时对话：不写记忆'}
+              onClick={() => setTempChat((v) => !v)}
+            >
+              临时
+            </button>
+            <button
+              className={`icon-btn ${agentDeep ? 'icon-btn--on' : ''}`}
+              title={agentDeep ? '深度规划已开：首轮启用 thinking（模型支持时）' : '深度规划：首轮启用 thinking'}
+              onClick={() => setAgentDeep((v) => !v)}
+            >
+              深度
+            </button>
             <span className="composer-hint">
               {autoRunning
                 ? '自动执行中…（点右边停止）'
@@ -1683,6 +2008,8 @@ export function ChatApp() {
               onClick={() => {
                 if (autoRunning) {
                   autoStopRef.current = true
+                  if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
+                  else setAutoRunning(false)
                   return
                 }
                 if (image) sendWithImage()
@@ -1768,6 +2095,7 @@ export function ChatApp() {
   return (
     <div className={`chat chat--${mode}`}>
       {mode === 'panel' ? renderPanel() : renderBubble()}
+      {agentCards()}
       {isCall && renderCall()}
       {historyOpen && renderHistory()}
       {toast && (

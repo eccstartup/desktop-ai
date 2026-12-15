@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用固定的自签名身份签名，保证 app 的「身份」跨版本不变，macOS 权限不会每次更新都掉。
-# 没有 .signing 时退回 ad-hoc。
+# 没有稳定身份时退回 ad-hoc。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,17 +14,14 @@ KC="$PWD/.signing/zhiliao-sign.keychain"
 IDENTITY="Zhiliao Local Signing"
 
 if [ -f "$KC" ]; then
-  ORIG="$(security list-keychains -d user | tr -d '"')"
+  # 钥匙串密码只用于本机签名，不进入 app、日志或模型上下文
   security unlock-keychain -p zhiliao "$KC" >/dev/null 2>&1 || true
-  security list-keychains -d user -s "$KC" $ORIG
-  if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
-    codesign --force --deep --sign "$IDENTITY" "$APP"
-    security list-keychains -d user -s $ORIG
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k zhiliao "$KC" >/dev/null 2>&1 || true
+  if codesign --force --deep --sign "$IDENTITY" --keychain "$KC" "$APP"; then
     echo "已用稳定身份签名：${APP}"
     exit 0
   fi
-  security list-keychains -d user -s $ORIG
 fi
 
 codesign --force --deep --sign - "$APP"
-echo "已用 ad-hoc 签名（没找到稳定身份）：${APP}"
+echo "已用 ad-hoc 签名（稳定身份不可用）：${APP}"

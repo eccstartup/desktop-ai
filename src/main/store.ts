@@ -25,7 +25,88 @@ const DEFAULTS: Settings = {
   jevEnabled: false,
   jevModel: 'jev-latest',
   jevBaseUrl: 'https://api.typesafe.ai',
-  position: null
+  position: null,
+  agent: {
+    enabled: true,
+    nativeTools: true,
+    // 0 = 不限制（按计划默认不设预算）
+    maxRounds: 0,
+    maxToolCalls: 0,
+    maxWallMs: 0,
+    maxConsecutiveFailures: 0,
+    maxCostUsd: 0,
+    pauseOnBudget: true,
+    confirmMode: false,
+    stepRounds: 10,
+    stepToolCalls: 20,
+    stepWallMs: 5 * 60_000,
+    stepCostUsd: 1,
+    stepWebSearches: 20,
+    autoMemory: true,
+    trace: true,
+    keepRounds: 6,
+    setOfMark: false,
+    ocrFallback: false,
+    planningThinking: false,
+    planModel: '',
+    summaryModel: '',
+    reviewModel: ''
+  },
+  memory: {
+    enabled: true,
+    autoWrite: 'low-risk',
+    injectBudgetTokens: 800,
+    topK: 8
+  },
+  skills: {
+    enabled: true,
+    maxIndex: 30,
+    confirmScripts: false
+  },
+  web: {
+    enabled: true,
+    maxResults: 5,
+    includeContent: false,
+    fetchMaxChars: 12000,
+    cacheTtlMs: 10 * 60_000,
+    perTaskSearchLimit: 20,
+    confirmMode: 'auto'
+  },
+  context: {
+    windowTokens: 200_000,
+    reserveTokens: 16_000,
+    compactThreshold: 200_000,
+    targetRatio: 0.6,
+    keepRounds: 6
+  },
+  proactive: {
+    enabled: true,
+    quietHours: { from: '22:00', to: '08:00' },
+    digestAt: '09:00',
+    notifySystem: true,
+    notifyInbox: true
+  },
+  petNet: {
+    enabled: true,
+    maxConcurrentReadonly: 3,
+    failureHintMs: 1500,
+    showAnimations: true,
+    nodeSize: 56,
+    allowPeerMessages: true,
+    followPet: true,
+    stageWidth: 900,
+    stageHeight: 620
+  },
+  im: {
+    enabled: true,
+    remoteReadOnly: false,
+    writeMemory: true
+  },
+  project: {
+    enabled: false,
+    root: '',
+    instructions: ''
+  }
 }
 
 const dir = (): string => app.getPath('userData')
@@ -45,6 +126,115 @@ function writeJSON(name: string, data: unknown): void {
     fs.writeFileSync(file(name), JSON.stringify(data, null, 2), 'utf8')
   } catch {
     /* 磁盘问题不该让应用崩掉 */
+  }
+}
+
+/** 其它能力模块共用的数据目录与 JSON 读写（均带 0600 权限） */
+export function dataDir(): string {
+  const d = dir()
+  try {
+    fs.mkdirSync(d, { recursive: true })
+  } catch {
+    /* ignore */
+  }
+  return d
+}
+
+export function dataPath(...parts: string[]): string {
+  return path.join(dataDir(), ...parts)
+}
+
+export function readDataJson<T>(name: string, fallback: T): T {
+  try {
+    return JSON.parse(fs.readFileSync(dataPath(name), 'utf8')) as T
+  } catch {
+    return fallback
+  }
+}
+
+export function writeDataJson(name: string, data: unknown, mode = 0o600): void {
+  try {
+    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+    fs.writeFileSync(dataPath(name), JSON.stringify(data, null, 2), { encoding: 'utf8', mode })
+  } catch {
+    /* ignore */
+  }
+}
+
+export function appendJsonl(name: string, rows: unknown[]): void {
+  try {
+    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+    if (!rows.length) return
+    fs.appendFileSync(
+      dataPath(name),
+      rows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+      { encoding: 'utf8', mode: 0o600 }
+    )
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readJsonl<T>(name: string): T[] {
+  try {
+    return fs
+      .readFileSync(dataPath(name), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as T)
+  } catch {
+    return []
+  }
+}
+
+export function writeJsonl(name: string, rows: unknown[]): void {
+  try {
+    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+    fs.writeFileSync(
+      dataPath(name),
+      rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''),
+      { encoding: 'utf8', mode: 0o600 }
+    )
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 用设备密钥做 AES-256-GCM 加解密（MCP / IM 凭据复用） */
+export function encryptSecret(plain: string): Buffer {
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv('aes-256-gcm', deviceKey(), iv)
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return Buffer.concat([iv, tag, encrypted])
+}
+
+export function decryptSecret(buf: Buffer): string {
+  if (buf.length < 29) throw new Error('bad secret')
+  const iv = buf.subarray(0, 12)
+  const tag = buf.subarray(12, 28)
+  const data = buf.subarray(28)
+  const decipher = crypto.createDecipheriv('aes-256-gcm', deviceKey(), iv)
+  decipher.setAuthTag(tag)
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
+}
+
+export function readSecretMap(name: string): Record<string, string> {
+  try {
+    const buf = fs.readFileSync(dataPath(name))
+    if (!buf.length) return {}
+    return JSON.parse(decryptSecret(buf)) as Record<string, string>
+  } catch {
+    return {}
+  }
+}
+
+export function writeSecretMap(name: string, map: Record<string, string>): void {
+  try {
+    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+    fs.writeFileSync(dataPath(name), encryptSecret(JSON.stringify(map)), { mode: 0o600 })
+  } catch {
+    /* ignore */
   }
 }
 
@@ -221,12 +411,25 @@ export function getSession(id: string): ChatSession | null {
 
 export function saveSession(session: ChatSession): void {
   if (!session?.id) return
+  const turns = session.turns.slice(-200)
   const all = readJSON<ChatSession[]>(SESSIONS, []).filter((s) => s.id !== session.id)
+  const derivedSummary =
+    session.summary ||
+    turns
+      .slice(-6)
+      .map((t) => `${t.role === 'user' ? '用户' : '助手'}：${t.text.slice(0, 120)}`)
+      .join('\n')
+      .slice(0, 1200)
+  const topics =
+    session.topics ??
+    [...new Set(turns.filter((t) => t.role === 'user').flatMap((t) => t.text.split(/[\s，。,.!?]+/)).filter((w) => w.length >= 2 && w.length <= 12))].slice(0, 8)
   all.push({
     ...session,
     title: (session.title || '新对话').slice(0, 60),
     updatedAt: Date.now(),
-    turns: session.turns.slice(-200)
+    turns,
+    summary: derivedSummary,
+    topics
   })
   all.sort((a, b) => b.updatedAt - a.updatedAt)
   writeJSON(SESSIONS, all.slice(0, MAX_SESSIONS))

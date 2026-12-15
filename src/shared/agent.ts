@@ -1,0 +1,395 @@
+/** 主进程 Agent Runtime 与渲染层共享的类型。 */
+
+export type ToolSource = 'builtin' | 'skill' | 'mcp' | 'memory'
+export type ToolRisk = 'safe' | 'ui' | 'write' | 'exec' | 'network'
+
+export interface ToolSpec {
+  name: string
+  title?: string
+  description: string
+  inputSchema: Record<string, unknown>
+  source: ToolSource
+  server?: string
+  risk: ToolRisk
+  confirm?: 'never' | 'ask' | 'always'
+  timeoutMs?: number
+  maxOutputChars?: number
+}
+
+export interface ToolResult {
+  callId: string
+  ok: boolean
+  content: string
+  output?: string
+  image?: string
+  verified?: boolean
+  meta?: Record<string, unknown>
+  error?: string
+}
+
+export interface PlanStep {
+  id: string
+  title: string
+  status: 'pending' | 'running' | 'done' | 'failed'
+  note?: string
+}
+
+export interface AgentBudget {
+  /** 0 / 负数表示不限制 */
+  maxRounds: number
+  maxToolCalls: number
+  maxWallMs: number
+  maxConsecutiveFailures: number
+  maxCostUsd: number
+  /** web_search 次数上限（fetch 不计入） */
+  maxWebSearches: number
+}
+
+export type BudgetKind =
+  | 'rounds'
+  | 'toolCalls'
+  | 'wall'
+  | 'failures'
+  | 'cost'
+  | 'webSearch'
+
+export interface BudgetDecision {
+  decision: 'continue' | 'extend' | 'stop'
+  extension?: number
+  limit?: number
+}
+
+export interface Observation {
+  round: number
+  token?: string
+  app?: string
+  title?: string
+  treeText: string
+  note?: string
+  hasImage: boolean
+}
+
+export type AgentTaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'stopped'
+
+export interface AgentTask {
+  id: string
+  sessionId: string
+  goal: string
+  plan: PlanStep[]
+  status: AgentTaskStatus
+  budget: AgentBudget
+  usage: AgentUsage
+  observations: Observation[]
+  createdAt: number
+  updatedAt: number
+  /** 最终摘要 / 失败原因 */
+  summary?: string
+  /** 任务产生的文件（Artifacts） */
+  artifacts?: string[]
+}
+
+export interface AgentUsage {
+  rounds: number
+  toolCalls: number
+  promptTokens: number
+  completionTokens: number
+  costUsd: number
+  webSearches: number
+  webFetches: number
+}
+
+export interface ConfirmRequest {
+  callId: string
+  taskId: string
+  tool: string
+  title: string
+  source: ToolSource
+  risk: ToolRisk
+  args: unknown
+}
+
+export interface AskRequest {
+  questionId: string
+  taskId: string
+  question: string
+  options?: string[]
+  allowFreeText?: boolean
+}
+
+export interface AgentStartOptions {
+  sessionId?: string
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent'
+  allowTools?: string[]
+  denyTools?: string[]
+  budget?: Partial<AgentBudget>
+  readOnly?: boolean
+  background?: boolean
+  taskLabel?: string
+  /** 是否自动观察/附上截图 */
+  observe?: boolean
+  /** 关闭记忆写入（临时对话） */
+  noMemory?: boolean
+  /** 子代理模式下父任务 id */
+  parentTaskId?: string
+  /** 子代理自身 id（用于宠物网和消息路由） */
+  subagentId?: string
+  /** 子代理可发送消息上限 */
+  maxMessages?: number
+  /** 子代理角色名 */
+  role?: string
+  /** 子代理形象 */
+  avatar?: string
+  /** 最近对话历史（仅文本） */
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>
+  /** 关注任务 / 自动化附加的安静时段 */
+  quietHours?: { from: string; to: string }
+  /** 运行结束后不自动发完成通知 */
+  silentDone?: boolean
+  /** 模型协议覆盖（测试/探测用） */
+  nativeTools?: boolean
+  /** 任务允许的最大上下文，仅测试覆盖 */
+  contextWindow?: number
+  /** 不注册/不允许 notify_user（试运行、首次基线） */
+  suppressNotify?: boolean
+  /** 深度规划：首轮尝试启用 thinking（模型不支持时自动回退） */
+  deepPlan?: boolean
+  /** 附加给模型的上下文说明（如上次运行摘要、基线） */
+  contextNote?: string
+}
+
+export interface ToolCall {
+  id: string
+  name: string
+  args: Record<string, unknown>
+}
+
+/* ---------------------------- Memory ---------------------------- */
+
+export type MemoryKind = 'profile' | 'episodic'
+export type MemoryScope = 'global' | 'app' | 'project'
+
+export interface MemorySearchOpts {
+  kinds?: MemoryKind[]
+  topK?: number
+  scope?: { scope: MemoryScope; scopeKey?: string }
+  minConfidence?: number
+  includeExpired?: boolean
+  touch?: boolean
+}
+
+export interface MemoryRecord {
+  id: string
+  kind: MemoryKind
+  scope: MemoryScope
+  scopeKey?: string
+  content: string
+  tags: string[]
+  importance: number
+  confidence: number
+  source: 'user' | 'agent' | 'imported'
+  sourceTaskId?: string
+  createdAt: number
+  updatedAt: number
+  lastUsedAt?: number
+  useCount: number
+  expiresAt?: number
+  pinned?: boolean
+}
+
+/* ---------------------------- Skills ---------------------------- */
+
+export interface SkillMeta {
+  name: string
+  description: string
+  version: number
+  triggers: string[]
+  tools: string[]
+  risk: ToolRisk
+  builtin: boolean
+  updatedAt: number
+  dir?: string
+}
+
+export interface Skill extends SkillMeta {
+  body: string
+  scripts: string[]
+}
+
+export interface ReviewCandidate {
+  id: string
+  taskId: string
+  goal: string
+  lesson: string
+  evidence?: string
+  kind: 'failure' | 'critic'
+  createdAt: number
+}
+
+export interface SkillCandidate {
+  id: string
+  name: string
+  description: string
+  body: string
+  taskId: string
+  goal: string
+  createdAt: number
+}
+
+/* ---------------------------- Subagents ---------------------------- */
+
+export interface SubagentSpec {
+  title: string
+  taskLabel: string
+  instructions: string
+  mode: 'research' | 'review' | 'worker'
+  tools?: string[]
+  budget?: Partial<AgentBudget>
+  includeMemory?: boolean
+  avatar?: string
+  allowPeerMessages?: boolean
+}
+
+export interface SubagentResult {
+  ok: boolean
+  summary: string
+  findings: Array<{ claim: string; evidence?: string }>
+  files?: string[]
+  usage: {
+    rounds: number
+    toolCalls: number
+    promptTokens: number
+    completionTokens: number
+  }
+  error?: string
+}
+
+/* ---------------------------- Proactive ---------------------------- */
+
+export interface WatchTrigger {
+  type: 'schedule' | 'interval' | 'manual'
+  cron?: string
+  everyMs?: number
+}
+
+export interface Watch {
+  id: string
+  name: string
+  enabled: boolean
+  goal: string
+  trigger: WatchTrigger
+  allowTools: string[]
+  notify: 'important-only' | 'always' | 'digest'
+  quietHours?: { from: string; to: string }
+  digestAt?: string
+  firstRun: 'silent-baseline' | 'notify'
+  lastRun?: { ts: number; ok: boolean; taskId?: string; summary?: string }
+}
+
+export interface AppNotification {
+  id: string
+  ts: number
+  title: string
+  summary?: string
+  reason?: string
+  priority?: 'low' | 'normal' | 'high'
+  source?: string
+  url?: string
+  dedupeKey?: string
+  kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system'
+  read?: boolean
+}
+
+/* ---------------------------- Automations ---------------------------- */
+
+export type AutomationTrigger =
+  | { type: 'schedule'; cron: string }
+  | { type: 'interval'; everyMs: number }
+  | { type: 'manual' }
+  | { type: 'app'; app: string; event: 'activate' | 'launch' }
+  | { type: 'hotkey'; accelerator: string }
+
+export interface Automation {
+  id: string
+  name: string
+  enabled: boolean
+  trigger: AutomationTrigger
+  goal: string
+  skill?: string
+  allowTools: string[]
+  confirmPolicy: 'block' | 'notify' | 'preapproved'
+  budget: Partial<AgentBudget>
+  workspace?: string
+  notify: 'always' | 'failures-only' | 'off'
+  quietHours?: { from: string; to: string }
+  /** 只预览计划，不产生副作用 */
+  dryRun?: boolean
+  lastRun?: { ts: number; status: string; taskId: string }
+}
+
+/* ---------------------------- IM Channels ---------------------------- */
+
+export interface ChannelDeliver {
+  watch: boolean
+  task: boolean
+  budget: boolean
+  ask: boolean
+}
+
+export interface ChannelConfig {
+  id: string
+  enabled: boolean
+  pairedChats: string[]
+  deliver: ChannelDeliver
+  tokenRef?: string
+  readOnlyRemote?: boolean
+}
+
+export interface InboundMessage {
+  channelId: string
+  chatId: string
+  userId: string
+  messageId: string
+  text: string
+  ts: number
+  actionId?: string
+  chatType?: 'private' | 'group'
+}
+
+export interface OutboundMessage {
+  text: string
+  actions?: Array<{ id: string; label: string }>
+  replyTo?: string
+}
+
+export interface PendingPrompt {
+  id: string
+  kind: 'budget' | 'ask' | 'confirm' | 'notification'
+  taskId?: string
+  text: string
+  options?: Array<{ id: string; label: string }>
+  createdAt: number
+  resolved?: boolean
+}
+
+/* ---------------------------- Pet stage ---------------------------- */
+
+export interface StageMessage {
+  from: string
+  to: string
+  kind: string
+  preview: string
+  ts: number
+}
+
+export interface StageSubagent {
+  subagentId: string
+  parentId: string
+  role: string
+  avatar: string
+  title: string
+  taskLabel: string
+  state: 'spawning' | 'working' | 'waiting' | 'message' | 'done' | 'failed' | 'stopped'
+  label?: string
+  tool?: string
+  step?: number
+}
