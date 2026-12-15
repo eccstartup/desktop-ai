@@ -1,9 +1,10 @@
 # 更新日志
 
-## 未发布（代码审计修复）
+## 0.9.0 补充更新（代码审计与全局配置）
 
 - 新增本地 `config.json` 全局配置（设置 → 模型与配置，首次启动自动生成完整默认配置）：供应商 / 模型角色 / API Key / 身份提示词 / 工具 / 运行参数统一可配置；默认值等于旧版行为，已有 API Key 通过 `apiKeyRef: main` 沿用，不配置也能照常使用
 - 新增「添加供应商 / 模型」向导：内置 OpenAI、Anthropic Claude、Gemini、DeepSeek、Kimi、智谱 GLM、通义千问、OpenRouter、SiliconFlow、Groq、Together、xAI、Mistral、Ollama、LM Studio 预设；支持从供应商 `/models` 接口拉取模型、本地免 Key 服务、把 Key 加密保存或直接写入配置
+- 交互：清空全部聊天记录、删除单条聊天记录、清空追问历史前都会先要求确认
 - 安全：所有窗口开启 sandbox、禁止跳转到应用外页面、外链只允许 http/https、生产构建注入 CSP；IPC 校验来源页面
 - 安全：MCP 配置工具执行前必须确认；无法判定的 MCP 工具默认按写操作处理；修复 MCP 连接失败时的子进程泄漏
 - 安全：技能目录禁止符号链接，脚本/参考文档路径改用 realpath 校验；远程只读渠道不能批准动作或调整预算；确认请求按任务/聊天归属校验；配对码改为 8 位

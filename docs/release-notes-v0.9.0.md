@@ -2,6 +2,14 @@
 
 常驻 macOS 桌面顶端的 AI 助手，这一版从「一问一答 + 单轮自动执行」升级为真正的桌面 Agent。
 
+## 同版本更新（2026-12-15）
+
+- **本地 `config.json` 全局配置**：供应商、模型角色、API Key、身份提示词、工具和运行参数统一配置；首次启动自动生成完整默认配置，已有 API Key 通过 `apiKeyRef: main` 沿用，不需要重新填写。
+- **引导式添加供应商 / 模型**：设置 → 模型与配置，内置 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、Kimi、智谱 GLM、通义千问、OpenRouter、SiliconFlow、Groq、Together、xAI、Mistral、Ollama、LM Studio、自定义；支持从供应商 `/models` 接口拉取模型、本地免 Key 服务、Key 加密保存或直接写进配置。
+- **配置页重排**：本地配置文件路径不会再被截断；添加模型改为四步向导和供应商预设卡片。
+- **清理前确认**：清空全部聊天记录、删除单条聊天记录、清空追问历史前都会弹出确认。
+- **安全与稳定性**：包含代码审计修复（窗口 sandbox / CSP / IPC 来源校验、MCP 配置确认、技能路径限制、危险命令黑名单、上下文压缩与文件搜索修复等）。
+
 ## 本次重点
 
 - **主进程 Agent Runtime**：统一工具注册表、计划、工具循环、预算暂停询问、停止、确认、向用户提问；原生 function calling 优先，自动回退 `actions` JSON。
