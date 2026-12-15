@@ -237,6 +237,25 @@ export interface SkillCandidate {
 
 /* ---------------------------- Subagents ---------------------------- */
 
+/** 子代理可选形象 id（与 renderer 的 AVATARS 保持一致，不含主宠物「知了」）。 */
+export const SUBAGENT_AVATAR_IDS = [
+  'xiaoyi',
+  'xiaoqing',
+  'xiaopiao',
+  'xiaohu',
+  'xiaosong',
+  'xiaomi',
+  'xiaozhu',
+  'xiaoying',
+  'xiaobian',
+  'xiaofu',
+  'xiaoge',
+  'xiaoxiao',
+  'xiaogui',
+  'xiaoying2',
+  'xiaotang'
+] as const
+
 export interface SubagentSpec {
   title: string
   taskLabel: string

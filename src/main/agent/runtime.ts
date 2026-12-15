@@ -42,6 +42,7 @@ import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks, ScreenSnapshot } from './hooks'
 import { ContextManager, messageTokens } from './context'
 import { friendlyError } from '../deepseek'
+import { pickSubagentAvatar } from './avatar'
 
 type Source = AgentStartOptions['source']
 
@@ -177,6 +178,8 @@ export class AgentRuntime {
   private activeBackground: string | null = null
   private backgroundQueue: LiveTask[] = []
   private listeners = new Set<(evt: Record<string, unknown>) => void>()
+  /** 未命中关键词时用于子代理形象轮换的游标 */
+  private avatarCursor = 0
 
   onEvent(cb: (evt: Record<string, unknown>) => void): () => void {
     this.listeners.add(cb)
@@ -1317,25 +1320,9 @@ export class AgentRuntime {
   }
 
   private pickAvatar(mode: string, text: string): string {
-    if (mode === 'review') return /安全|边界|权限/.test(text) ? 'xiaoxiao' : 'xiaopiao'
-    const table: Array<[RegExp, string]> = [
-      [/网络|搜索|网页|联网/, 'xiaoqing'],
-      [/复核|检查|review/, 'xiaopiao'],
-      [/计划|拆解|规划/, 'xiaohu'],
-      [/记忆|笔记|记录/, 'xiaosong'],
-      [/文件|归档|整理/, 'xiaomi'],
-      [/代码|命令|脚本|编程/, 'xiaozhu'],
-      [/翻译|转述/, 'xiaoying'],
-      [/看图|OCR|图片/, 'xiaobian'],
-      [/听写|语音/, 'xiaofu'],
-      [/通知|信使|提醒/, 'xiaoge'],
-      [/备份|回滚/, 'xiaogui'],
-      [/摘要|灵感|点子/, 'xiaoying2'],
-      [/数据|表格|统计/, 'xiaotang']
-    ]
-    for (const [re, avatar] of table) if (re.test(text)) return avatar
-    if (mode === 'worker') return 'xiaomi'
-    return 'xiaoyi'
+    const picked = pickSubagentAvatar(mode, text, this.avatarCursor)
+    this.avatarCursor = picked.nextCursor
+    return picked.avatar
   }
 
   private async sendSubagentMessage(
