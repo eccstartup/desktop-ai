@@ -2061,7 +2061,7 @@ export type AppEvent =
   - **区域放大**：`observe({ region, scale })` 裁剪当前屏幕区域并放大 1–4 倍，回复坐标映射信息。
   - **OCR 兜底**：AX 完全读不到元素且开启 `ocrFallback` 时调用 macOS Vision（JXA）识别截图文字；修复了 JXA 脚本中 `run` 函数名与命令行参数冲突的问题（同时修复了原 `ax.ts` 动作脚本的参数传递隐患）。
   - **项目/工作区上下文**：`settings.project` 支持项目根目录 + 项目指令（只作偏好，不覆盖安全策略），记忆检索按项目作用域隔离；`memory_write` 的 project scope 自动带根目录。
-  - **深度规划**：输入框新增「深度」按钮，首轮启用 thinking；模型不支持时自动回退无 thinking。设置里也有规划 thinking 开关。
+  - **Thinking 深度**：输入框「深度」按钮对本次任务启用首轮 thinking；设置里可选关闭 / 首轮规划 / 每轮（默认关闭，模型不支持时自动回退无 thinking）。
   - **失败复盘候选**：失败任务生成教训候选（`review-candidates.json`），设置里采纳写入情景记忆或忽略。
   - **后台任务抢占**：前台任务启动会让正在运行的后台任务在当前步骤结束后暂停，前台结束后自动恢复；后台排队、全部停止、任务检查点恢复均已可用。
   - **工具并行**：只读 safe 工具（含 `spawn_subagent`、MCP 只读工具、`fs_read`、`memory_search` 等）同一轮并行执行，UI/写入/执行/提问仍严格串行。

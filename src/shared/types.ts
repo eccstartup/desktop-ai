@@ -70,8 +70,8 @@ export interface AgentSettings {
   setOfMark: boolean
   /** AX 完全不可用时用系统 OCR 兜底 */
   ocrFallback: boolean
-  /** 规划阶段是否启用 thinking（需模型支持） */
-  planningThinking: boolean
+  /** thinking 深度：off 关闭；plan 首轮规划；all 每轮（需模型支持） */
+  thinkingDepth: 'off' | 'plan' | 'all'
   /** 规划 / 摘要 / 复核角色模型；留空使用默认模型 */
   planModel: string
   summaryModel: string

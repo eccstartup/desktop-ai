@@ -7,6 +7,8 @@ export interface ToolSpec {
   name: string
   title?: string
   description: string
+  /** 仅在该工具可见时注入系统提示的使用指导（参考 DSH tool guidance） */
+  guidance?: string
   inputSchema: Record<string, unknown>
   source: ToolSource
   server?: string

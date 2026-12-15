@@ -377,12 +377,28 @@ export function CapabilitySettings({
         </div>
         <div className="row">
           <div className="row-main">
-            <div className="row-label">Set-of-mark 截图编号 / OCR 兜底 / 规划 thinking</div>
-            <div className="row-desc">Set-of-mark 在截图上叠加可点控件编号；AX 读不到时用系统 Vision OCR；thinking 仅规划首轮尝试</div>
+            <div className="row-label">Set-of-mark 截图编号 / OCR 兜底</div>
+            <div className="row-desc">Set-of-mark 在截图上叠加可点控件编号；AX 读不到时用系统 Vision OCR</div>
           </div>
           <Toggle value={settings.agent.setOfMark} onChange={(v) => setAgent({ setOfMark: v })} />
           <Toggle value={settings.agent.ocrFallback} onChange={(v) => setAgent({ ocrFallback: v })} />
-          <Toggle value={settings.agent.planningThinking} onChange={(v) => setAgent({ planningThinking: v })} />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">Thinking 深度</div>
+            <div className="row-desc">默认关闭，速度优先；首轮规划只思考第一步；每轮每步都思考，更慢更贵但更稳（模型不支持时自动回退）</div>
+          </div>
+          <select
+            className="input input--mini"
+            value={settings.agent.thinkingDepth}
+            onChange={(e) =>
+              setAgent({ thinkingDepth: e.target.value as Settings['agent']['thinkingDepth'] })
+            }
+          >
+            <option value="off">关闭</option>
+            <option value="plan">首轮规划</option>
+            <option value="all">每轮</option>
+          </select>
         </div>
         <div className="row">
           <div className="row-main">

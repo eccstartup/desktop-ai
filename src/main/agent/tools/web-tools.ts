@@ -9,7 +9,9 @@ export function registerWebTools(registry: ToolRegistry): void {
       name: 'web_search',
       title: '联网搜索',
       description:
-        '用 DeepSeek 联网搜索。query 最多 128 字，支持 site:/lang:/after:/before: 等运算符；返回带编号、标题、URL、摘要、发布时间的来源。',
+        '搜索网页当前信息，返回带编号的来源（标题、URL、摘要、时间）。涉及最新信息、实时数据、价格、版本、新闻或没把握的事实时先调用。',
+      guidance:
+        '联网查证：涉及最新信息、实时数据、价格、版本、新闻等外部事实，或你没把握时，先 web_search；关键结论再用 web_fetch 核实，并在回答里给链接。常识和稳定知识不用搜，也不要等用户提醒。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -35,7 +37,8 @@ export function registerWebTools(registry: ToolRegistry): void {
     {
       name: 'web_fetch',
       title: '阅读网页',
-      description: '用 DeepSeek Fetch 抓取一个 http/https 网页并返回 Markdown 正文。',
+      description:
+        '抓取网页 Markdown 正文，用于核实 web_search 的关键来源或读取用户给的链接。',
       inputSchema: {
         type: 'object',
         properties: {

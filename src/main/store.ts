@@ -47,7 +47,7 @@ const DEFAULTS: Settings = {
     keepRounds: 6,
     setOfMark: false,
     ocrFallback: false,
-    planningThinking: false,
+    thinkingDepth: 'off',
     planModel: '',
     summaryModel: '',
     reviewModel: ''
@@ -299,7 +299,16 @@ function mergeSettings(base: Settings, patch: Partial<Settings> | Record<string,
 
 export function getSettings(): Settings {
   if (!cached) {
-    const stored = readJSON<Partial<Settings>>('settings.json', {})
+    const stored = readJSON<Record<string, unknown>>('settings.json', {})
+    const agent = stored['agent']
+    if (agent && typeof agent === 'object') {
+      const legacy = agent as Record<string, unknown>
+      // 兼容旧版 planningThinking 布尔项
+      if (legacy['thinkingDepth'] === undefined && legacy['planningThinking'] === true) {
+        legacy['thinkingDepth'] = 'plan'
+      }
+      delete legacy['planningThinking']
+    }
     cached = mergeSettings(DEFAULTS, stored)
   }
   return cached
