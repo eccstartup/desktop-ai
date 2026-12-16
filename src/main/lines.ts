@@ -1,5 +1,5 @@
 import { BrowserWindow, screen } from 'electron'
-import type { LinesState, LineEdge, LineNode } from '../shared/agents'
+import { isMultiAgentMode, type LinesState, type LineEdge, type LineNode } from '../shared/agents'
 import { listPeerThreads } from './agents/peer'
 import { presenceManager } from './agents/presence'
 import { activeDesktopKeys, displayForDesktopKey, parseDesktopKey } from './agents/desktop'
@@ -92,7 +92,7 @@ function activeEdgesFor(nodeIds: Set<string>): LineEdge[] {
 
 function buildStates(): Map<string, LinesState & { bounds: Electron.Rectangle }> {
   const out = new Map<string, LinesState & { bounds: Electron.Rectangle }>()
-  if (presenceManager.mode !== 'multi') return out
+  if (!isMultiAgentMode(presenceManager.mode)) return out
   const petBounds = listPetWindowBounds()
   for (const desktopKey of activeDesktopKeys()) {
     if (!desktopKey || desktopKey === 'single' || desktopKey === '__known__') continue

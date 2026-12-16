@@ -243,6 +243,13 @@ describe('presence and usage modes', () => {
           panels: { a: { open: true, x: 7, y: 8 } }
         }
       },
+      synced: {
+        initialized: false,
+        visibleAgentIds: [MAIN_AGENT_ID],
+        currentAgentId: MAIN_AGENT_ID,
+        recentAgentIds: [MAIN_AGENT_ID],
+        desktops: {}
+      },
       favoriteAgentIds: ['a']
     }
     const manager = new PresenceManager(initial, { knownDesktops: ['d1'] })
@@ -256,6 +263,77 @@ describe('presence and usage modes', () => {
     const back = manager.setMode('multi')
     expect(back.activeAgentIds).toEqual([MAIN_AGENT_ID, 'a'])
     expect(manager.effectiveDesktop('d1').currentAgentId).toBe('a')
+  })
+
+  it('keeps every desktop in sync in multi-sync and preserves the other mode layouts', () => {
+    const manager = new PresenceManager(defaultPresenceSettings(), { knownDesktops: ['d1', 'd2'] })
+    manager.setMode('multi')
+    manager.showAgent('a', 'd1')
+    manager.showAgent('b', 'd2')
+    manager.setCurrent('b', 'd2')
+
+    const entered = manager.setMode('multi-sync')
+    expect(entered.stoppedAgentIds).toEqual([])
+    expect(manager.activeAgentIds()).toEqual([MAIN_AGENT_ID, 'a', 'b'])
+    expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'a', 'b'])
+    expect(manager.effectiveDesktop('d2').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'a', 'b'])
+    expect(manager.currentAgent('d1')).toBe('b')
+    expect(manager.currentAgent('d2')).toBe('b')
+
+    manager.registerDesktop('d3')
+    expect(manager.effectiveDesktop('d3').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'a', 'b'])
+    expect(manager.currentAgent('d3')).toBe('b')
+
+    manager.setPetPosition('b', 'd1', { x: 1, y: 2 })
+    manager.setPetPosition('b', 'd2', { x: 30, y: 40 })
+    manager.openPanel('b', 'd1', { x: 3, y: 4 })
+    expect(manager.petPosition('b', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.petPosition('b', 'd2')).toEqual({ x: 30, y: 40 })
+    expect(manager.panelState('b', 'd1')?.open).toBe(true)
+    expect(manager.panelState('b', 'd2')?.open ?? false).toBe(false)
+
+    const hidden = manager.hideAgent('a', 'd1')
+    expect(hidden.scope).toBe('all')
+    expect(hidden.nowInactive).toBe(true)
+    expect(manager.effectiveDesktop('d2').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b'])
+
+    manager.showAgent('c', 'd2')
+    expect(manager.effectiveDesktop('d3').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b', 'c'])
+    manager.setCurrent('c', 'd3')
+    expect(manager.currentAgent('d1')).toBe('c')
+
+    const toSingle = manager.setMode('single')
+    expect(toSingle.stoppedAgentIds).toEqual(['b', 'c'])
+    expect(manager.snapshot().desktops.d1.visibleAgentIds).toEqual([MAIN_AGENT_ID, 'a'])
+    expect(manager.snapshot().synced.visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b', 'c'])
+
+    const back = manager.setMode('multi-sync')
+    expect(back.stoppedAgentIds).toEqual([])
+    expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b', 'c'])
+    expect(manager.petPosition('b', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.panelState('b', 'd1')?.open).toBe(true)
+    expect(manager.currentAgent('d1')).toBe('c')
+
+    manager.setMode('multi')
+    expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'a'])
+    expect(manager.effectiveDesktop('d2').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b'])
+    expect(manager.currentAgent('d2')).toBe('b')
+  })
+
+  it('initializes multi-sync from single visibility and its per-desktop positions', () => {
+    const manager = new PresenceManager(defaultPresenceSettings(), { knownDesktops: ['d1'] })
+    manager.setPetPosition(MAIN_AGENT_ID, 'd1', { x: 5, y: 6 })
+    manager.openPanel(MAIN_AGENT_ID, 'd1', { x: 7, y: 8 })
+    manager.setMode('multi-sync')
+    expect(manager.activeAgentIds()).toEqual([MAIN_AGENT_ID])
+    expect(manager.petPosition(MAIN_AGENT_ID, 'd1')).toEqual({ x: 5, y: 6 })
+    expect(manager.panelState(MAIN_AGENT_ID, 'd1')?.open).toBe(true)
+
+    manager.hideAgent(MAIN_AGENT_ID, 'd1')
+    const toSingle = manager.setMode('single')
+    expect(toSingle.stoppedAgentIds).toEqual([])
+    expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID])
+    expect(manager.setMode('multi-sync').activeAgentIds).toEqual([])
   })
 })
 

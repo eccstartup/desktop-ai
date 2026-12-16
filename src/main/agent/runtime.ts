@@ -18,6 +18,7 @@ import type {
 import type { AgentStep } from '../../shared/types'
 import {
   MAIN_AGENT_ID,
+  isMultiAgentMode,
   type AgentWorkContent,
   type PeerAgentSummary,
   type PeerDelivery,
@@ -1089,7 +1090,7 @@ export class AgentRuntime {
   private peerPrompt(state: LiveTask, specs: ToolSpec[]): string {
     const settings = getSettings()
     if (settings.collaboration.enabled === false) return ''
-    if (presenceManager.mode !== 'multi') return ''
+    if (!isMultiAgentMode(presenceManager.mode)) return ''
     const source = state.opts.source ?? 'chat'
     if (source !== 'chat' && source !== 'peer') return ''
     const toolNames = new Set(specs.map((s) => s.name))
@@ -2552,7 +2553,7 @@ export class AgentRuntime {
       }
     } else {
       const currentKeys =
-        presenceManager.mode === 'multi' ? presenceManager.currentDesktopKeysFor(agentId) : []
+        isMultiAgentMode(presenceManager.mode) ? presenceManager.currentDesktopKeysFor(agentId) : []
       const origin = state.task.originDesktopKey
       // 用户从某只宠物的浮层 / 桌面发起任务时，发起桌面就是最明确的意图。
       // 只要目标在该桌面仍是当前宠物，就沿用发起桌面，不再让用户重复选择。

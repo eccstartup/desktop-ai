@@ -3,7 +3,13 @@ import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
-import { MAIN_AGENT_ID, type AgentIdentity } from '../shared/agents'
+import {
+  AGENT_USAGE_MODE_LABELS,
+  MAIN_AGENT_ID,
+  isMultiAgentMode,
+  type AgentIdentity,
+  type AgentUsageMode
+} from '../shared/agents'
 import { listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
 import { targetDesktopKey } from './agents/desktop'
@@ -56,7 +62,7 @@ function buildMenu(): Menu {
   const mode = presenceManager.mode
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
 
-  const confirmSwitchMode = async (targetMode: 'single' | 'multi'): Promise<void> => {
+  const confirmSwitchMode = async (targetMode: AgentUsageMode): Promise<void> => {
     const preview = previewModeSwitch(targetMode)
     const stopped = preview.result?.stoppedAgentIds ?? []
     if (stopped.length) {
@@ -66,8 +72,8 @@ function buildMenu(): Menu {
         defaultId: 1,
         cancelId: 1,
         title: '切换智能体使用方式',
-        message: `切换到${targetMode === 'single' ? '单智能体' : '多智能体'}模式`,
-        detail: `这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${stopped.map(nameOf).join('、')}\n\n身份定义、context、环境和两套显示布局都会保留；已停止的工作不会自动恢复。`
+        message: `切换到${AGENT_USAGE_MODE_LABELS[targetMode]}模式`,
+        detail: `这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${stopped.map(nameOf).join('、')}\n\n身份定义、context、环境和各模式的显示布局都会保留；已停止的工作不会自动恢复。`
       })
       if (res.response !== 0) return
     }
@@ -81,7 +87,7 @@ function buildMenu(): Menu {
         : []
       : presence.visibleAgentIds
   const sortedIdentities: AgentIdentity[] =
-    mode === 'single'
+    !isMultiAgentMode(mode)
       ? identities.filter((a) => a.id === MAIN_AGENT_ID)
       : identities.slice().sort((a, b) => {
           const fa = presenceManager.snapshot().favoriteAgentIds.includes(a.id) ? 0 : 1
@@ -93,14 +99,27 @@ function buildMenu(): Menu {
     const visible = visibleIds.includes(agent.id)
     const current = presence.currentAgentId === agent.id && visible
     const mark = `${visible ? '●' : '○'} ${agent.name}${current ? '（当前）' : ''}`
+    const syncVisibility = mode === 'multi-sync'
+    const toggleLabel =
+      mode === 'single'
+        ? '全局显示 / 隐藏'
+        : syncVisibility
+          ? visible
+            ? '在所有桌面隐藏'
+            : '在所有桌面显示'
+          : visible
+            ? '从当前桌面隐藏'
+            : '在当前桌面显示'
+    const toggle = (): void => {
+      if (visible) {
+        if (syncVisibility) void hideAgentEverywhere(agent.id)
+        else void hideAgentOnDesktop(agent.id, desktopKey)
+      } else {
+        showAgentOnDesktop(agent.id, desktopKey)
+      }
+    }
     const submenu: Electron.MenuItemConstructorOptions[] = [
-      {
-        label: visible ? '从当前桌面隐藏' : '在当前桌面显示',
-        click: () => {
-          if (visible) void hideAgentOnDesktop(agent.id, desktopKey)
-          else showAgentOnDesktop(agent.id, desktopKey)
-        }
-      },
+      { label: toggleLabel, click: toggle },
       ...(mode === 'multi'
         ? [
             {
@@ -114,23 +133,21 @@ function buildMenu(): Menu {
               click: () => void hideAgentEverywhere(agent.id)
             }
           ]
-        : [
-            {
-              label: '全局显示 / 隐藏',
-              click: () => {
-                if (visible) void hideAgentOnDesktop(agent.id, desktopKey)
-                else showAgentOnDesktop(agent.id, desktopKey)
+        : syncVisibility
+          ? [
+              { type: 'separator' as const },
+              {
+                label: '设为当前宠物',
+                enabled: visible,
+                click: () => setCurrentAgent(agent.id, desktopKey)
               }
-            }
-          ])
+            ]
+          : [])
     ]
     return {
       label: mark,
       submenu,
-      click: () => {
-        if (visible) void hideAgentOnDesktop(agent.id, desktopKey)
-        else showAgentOnDesktop(agent.id, desktopKey)
-      }
+      click: toggle
     }
   })
 
@@ -154,6 +171,12 @@ function buildMenu(): Menu {
               type: 'radio',
               checked: mode === 'multi',
               click: () => void confirmSwitchMode('multi')
+            },
+            {
+              label: AGENT_USAGE_MODE_LABELS['multi-sync'],
+              type: 'radio',
+              checked: mode === 'multi-sync',
+              click: () => void confirmSwitchMode('multi-sync')
             }
           ]
         },

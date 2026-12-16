@@ -115,6 +115,12 @@ describe('agent system prompt', () => {
       expect(systems[0]).not.toContain('# 对等智能体')
 
       systems.length = 0
+      expect(presenceManager.setMode('multi-sync').stoppedAgentIds).toEqual([])
+      await run('看看小美在忙什么', ['message_agent', 'finish'])
+      expect(systems[0]).toContain('# 对等智能体')
+      expect(systems[0]).toContain('「小美」')
+
+      systems.length = 0
       presenceManager.hideAgent(peerId, desktop)
       await run('看看小美在忙什么', ['message_agent', 'finish'])
       expect(systems[0]).not.toContain('# 对等智能体')

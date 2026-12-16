@@ -2464,7 +2464,7 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
 /* ---------------------------- 智能体设置 ---------------------------- */
 .agent-modes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
   margin: 8px 0 10px;
 }

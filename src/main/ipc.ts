@@ -74,7 +74,12 @@ import { watchManager } from './proactive/watches'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
-import { MAIN_AGENT_ID, type AgentUpdate, type CreateAgentInput } from '../shared/agents'
+import {
+  MAIN_AGENT_ID,
+  type AgentUpdate,
+  type AgentUsageMode,
+  type CreateAgentInput
+} from '../shared/agents'
 import { getAgent, listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
 import { resolveAgentEnvironment } from './agents/identity-registry'
@@ -509,8 +514,8 @@ export function registerIpc(): void {
   })
 
   handle('presence:get', () => presenceManager.snapshot())
-  handle('presence:setMode', async (_e, mode: 'single' | 'multi') => switchAgentMode(mode))
-  handle('presence:previewMode', (_e, mode: 'single' | 'multi') => previewModeSwitch(mode))
+  handle('presence:setMode', async (_e, mode: AgentUsageMode) => switchAgentMode(mode))
+  handle('presence:previewMode', (_e, mode: AgentUsageMode) => previewModeSwitch(mode))
   handle('presence:show', (_e, agentId: string, desktopKey?: string) => showAgentOnDesktop(agentId, desktopKey))
   handle('presence:hide', (_e, agentId: string, desktopKey?: string) => hideAgentOnDesktop(agentId, desktopKey))
   handle('presence:hideEverywhere', (_e, agentId: string) => hideAgentEverywhere(agentId))

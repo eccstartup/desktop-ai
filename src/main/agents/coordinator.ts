@@ -1,5 +1,15 @@
 import { powerMonitor, screen } from 'electron'
-import { MAIN_AGENT_ID, type AgentIdentity, type CreateAgentInput, type HideAgentResult, type ModeSwitchResult } from '../../shared/agents'
+import {
+  MAIN_AGENT_ID,
+  isAgentUsageMode,
+  isMultiAgentMode,
+  isSynchronizedVisibility,
+  type AgentIdentity,
+  type AgentUsageMode,
+  type CreateAgentInput,
+  type HideAgentResult,
+  type ModeSwitchResult
+} from '../../shared/agents'
 import type { AgentUpdate } from '../../shared/agents'
 import type { AgentWorkContent } from '../../shared/agents'
 import {
@@ -102,7 +112,7 @@ function registerSpaceListener(): void {
 
 export function initializeAgentCoordination(): void {
   getMainAgent()
-  if (presenceManager.mode === 'multi') seedDefaultAgents()
+  if (isMultiAgentMode(presenceManager.mode)) seedDefaultAgents()
   startSpaceMonitor()
   maybePrunePeerHistory()
   if (!getSpaceTopology()) {
@@ -132,7 +142,7 @@ export function showAgentOnDesktop(agentId: string, desktopKey?: string): { ok: 
   const modeCheck = modeAllowsAgent(agentId)
   if (!modeCheck.ok) return { ok: false, error: modeCheck.error }
   const key = desktopKey || targetDesktopKey()
-  if (presenceManager.mode === 'multi') presenceManager.registerDesktop(key)
+  if (isMultiAgentMode(presenceManager.mode)) presenceManager.registerDesktop(key)
   const res = presenceManager.showAgent(agentId, key)
   if (presenceManager.mode === 'single') presenceManager.setSingleVisible(true)
   reconcileWindows()
@@ -155,7 +165,7 @@ export async function hideAgentOnDesktop(
       await agentRuntime.stopWorkForAgentOnDesktop(agentId, key)
     }
     agentRuntime.revokeInvalidUiLeases()
-    hideAgentWindows(agentId, presenceManager.mode === 'single' ? undefined : key)
+    hideAgentWindows(agentId, isSynchronizedVisibility(presenceManager.mode) ? undefined : key)
     reconcileWindows()
     notifyPresence()
     changed()
@@ -188,8 +198,8 @@ export function setCurrentAgent(agentId: string, desktopKey?: string): { ok: boo
   return { ok: true }
 }
 
-export function previewModeSwitch(mode: 'single' | 'multi'): { ok: boolean; result?: ModeSwitchResult; error?: string } {
-  if (mode !== 'single' && mode !== 'multi') return { ok: false, error: '未知的使用方式' }
+export function previewModeSwitch(mode: AgentUsageMode): { ok: boolean; result?: ModeSwitchResult; error?: string } {
+  if (!isAgentUsageMode(mode)) return { ok: false, error: '未知的使用方式' }
   const preview = new PresenceManager(presenceManager.snapshot(), {
     knownDesktops: presenceManager.knownDesktopKeys()
   })
@@ -197,10 +207,10 @@ export function previewModeSwitch(mode: 'single' | 'multi'): { ok: boolean; resu
   return { ok: true, result }
 }
 
-export async function switchAgentMode(mode: 'single' | 'multi'): Promise<{ ok: boolean; result?: ModeSwitchResult; error?: string }> {
-  if (mode !== 'single' && mode !== 'multi') return { ok: false, error: '未知的使用方式' }
+export async function switchAgentMode(mode: AgentUsageMode): Promise<{ ok: boolean; result?: ModeSwitchResult; error?: string }> {
+  if (!isAgentUsageMode(mode)) return { ok: false, error: '未知的使用方式' }
   const result = presenceManager.setMode(mode)
-  const seeded = mode === 'multi' ? seedDefaultAgents() : 0
+  const seeded = isMultiAgentMode(mode) ? seedDefaultAgents() : 0
   if (seeded) notifyAgents()
   for (const agentId of result.stoppedAgentIds) {
     await agentRuntime.stopAllWorkForAgent(agentId)

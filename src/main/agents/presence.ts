@@ -1,5 +1,6 @@
 import {
   MAIN_AGENT_ID,
+  isAgentUsageMode,
   type AgentUsageMode,
   type DesktopPresence,
   type HideAgentResult,
@@ -7,7 +8,9 @@ import {
   type PanelState,
   type PetPosition,
   type PresenceSettings,
-  type SingleDesktopLayout
+  type SingleDesktopLayout,
+  type SyncedDesktopLayout,
+  type SyncedPresence
 } from '../../shared/agents'
 import { readDataJson, writeDataJson } from '../store'
 
@@ -28,7 +31,18 @@ export function defaultPresenceSettings(): PresenceSettings {
     mode: 'single',
     single: { visible: true, desktops: {} },
     desktops: {},
+    synced: defaultSyncedPresence(),
     favoriteAgentIds: []
+  }
+}
+
+export function defaultSyncedPresence(): SyncedPresence {
+  return {
+    initialized: false,
+    visibleAgentIds: [MAIN_AGENT_ID],
+    currentAgentId: MAIN_AGENT_ID,
+    recentAgentIds: [MAIN_AGENT_ID],
+    desktops: {}
   }
 }
 
@@ -38,6 +52,37 @@ function clone<T>(value: T): T {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+}
+
+function normalizePetPositions(raw: unknown): Record<string, PetPosition> {
+  const out: Record<string, PetPosition> = {}
+  if (!isPlainObject(raw)) return out
+  for (const [id, pos] of Object.entries(raw)) {
+    if (isPlainObject(pos) && typeof pos['x'] === 'number' && typeof pos['y'] === 'number') {
+      out[id] = {
+        x: pos['x'],
+        y: pos['y'],
+        ...(typeof pos['displayId'] === 'string' ? { displayId: pos['displayId'] } : {})
+      }
+    }
+  }
+  return out
+}
+
+function normalizePanels(raw: unknown): Record<string, PanelState> {
+  const out: Record<string, PanelState> = {}
+  if (!isPlainObject(raw)) return out
+  for (const [id, p] of Object.entries(raw)) {
+    if (isPlainObject(p) && typeof p['x'] === 'number' && typeof p['y'] === 'number') {
+      out[id] = {
+        open: p['open'] === true,
+        x: p['x'],
+        y: p['y'],
+        ...(typeof p['displayId'] === 'string' ? { displayId: p['displayId'] } : {})
+      }
+    }
+  }
+  return out
 }
 
 function normalizeDesktop(raw: unknown): DesktopPresence | null {
@@ -52,38 +97,48 @@ function normalizeDesktop(raw: unknown): DesktopPresence | null {
   if (!current && visible.length) {
     current = recent.find((id) => visible.includes(id)) ?? visible[0]
   }
-  const petPositions: Record<string, PetPosition> = {}
-  if (isPlainObject(raw['petPositions'])) {
-    for (const [id, pos] of Object.entries(raw['petPositions'] as Record<string, unknown>)) {
-      if (isPlainObject(pos) && typeof pos['x'] === 'number' && typeof pos['y'] === 'number') {
-        petPositions[id] = {
-          x: pos['x'],
-          y: pos['y'],
-          ...(typeof pos['displayId'] === 'string' ? { displayId: pos['displayId'] } : {})
-        }
-      }
-    }
-  }
-  const panels: Record<string, PanelState> = {}
-  if (isPlainObject(raw['panels'])) {
-    for (const [id, p] of Object.entries(raw['panels'] as Record<string, unknown>)) {
-      if (isPlainObject(p) && typeof p['x'] === 'number' && typeof p['y'] === 'number') {
-        panels[id] = {
-          open: p['open'] === true,
-          x: p['x'],
-          y: p['y'],
-          ...(typeof p['displayId'] === 'string' ? { displayId: p['displayId'] } : {})
-        }
-      }
-    }
-  }
+  const petPositions = normalizePetPositions(raw['petPositions'])
+  const panels = normalizePanels(raw['panels'])
   return { visibleAgentIds: visible, currentAgentId: current, petPositions, panels, recentAgentIds: recent }
+}
+
+function normalizeSynced(raw: unknown): SyncedPresence {
+  const base = defaultSyncedPresence()
+  if (!isPlainObject(raw)) return base
+  const visible = Array.isArray(raw['visibleAgentIds'])
+    ? [...new Set(raw['visibleAgentIds'].filter((x): x is string => typeof x === 'string' && x.length > 0))]
+    : base.visibleAgentIds
+  const recent = Array.isArray(raw['recentAgentIds'])
+    ? raw['recentAgentIds'].filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : []
+  const visibleSet = new Set(visible)
+  let current = typeof raw['currentAgentId'] === 'string' ? raw['currentAgentId'] : null
+  if (current && !visibleSet.has(current)) current = null
+  if (!current && visible.length) current = recent.find((id) => visibleSet.has(id)) ?? visible[0]
+  const desktops: Record<string, SyncedDesktopLayout> = {}
+  if (isPlainObject(raw['desktops'])) {
+    for (const [key, layoutRaw] of Object.entries(raw['desktops'])) {
+      if (!isPlainObject(layoutRaw)) continue
+      desktops[key] = {
+        petPositions: normalizePetPositions(layoutRaw['petPositions']),
+        panels: normalizePanels(layoutRaw['panels'])
+      }
+    }
+  }
+  return {
+    initialized: raw['initialized'] === true,
+    visibleAgentIds: visible,
+    currentAgentId: current,
+    recentAgentIds: recent,
+    desktops
+  }
 }
 
 function normalizePresence(raw: unknown): PresenceSettings {
   const base = defaultPresenceSettings()
   if (!isPlainObject(raw)) return base
-  const mode: AgentUsageMode = raw['mode'] === 'multi' ? 'multi' : 'single'
+  const mode: AgentUsageMode =
+    raw['mode'] === 'multi' ? 'multi' : raw['mode'] === 'multi-sync' ? 'multi-sync' : 'single'
   const singleRaw = isPlainObject(raw['single']) ? raw['single'] : {}
   const desktops: Record<string, SingleDesktopLayout> = {}
   if (isPlainObject(singleRaw['desktops'])) {
@@ -117,10 +172,13 @@ function normalizePresence(raw: unknown): PresenceSettings {
       if (d) mergedDesktops[key] = d
     }
   }
+  const synced = normalizeSynced(raw['synced'])
+  if (mode === 'multi-sync') synced.initialized = true
   return {
     mode,
     single: { visible: singleRaw['visible'] !== false, desktops },
     desktops: mergedDesktops,
+    synced,
     favoriteAgentIds: Array.isArray(raw['favoriteAgentIds'])
       ? [...new Set(raw['favoriteAgentIds'].filter((x): x is string => typeof x === 'string'))]
       : []
@@ -144,6 +202,7 @@ export class PresenceManager {
     this.persist = opts.persist ?? (() => undefined)
     for (const key of Object.keys(this.state.desktops)) this.knownDesktops.add(key)
     for (const key of Object.keys(this.state.single.desktops)) this.knownDesktops.add(key)
+    for (const key of Object.keys(this.state.synced.desktops)) this.knownDesktops.add(key)
     for (const key of opts.knownDesktops ?? []) if (key) this.knownDesktops.add(key)
   }
 
@@ -168,7 +227,7 @@ export class PresenceManager {
     return [...this.knownDesktops]
   }
 
-  /** 当前桌面没有记录时：multi 默认显示知了；single 使用全局开关 */
+  /** 当前桌面没有记录时：multi 默认显示知了；single / multi-sync 使用全局状态 */
   effectiveDesktop(desktopKey: string): DesktopPresence {
     if (this.state.mode === 'single') {
       const layout = this.state.single.desktops[desktopKey] ?? {}
@@ -178,6 +237,17 @@ export class PresenceManager {
         petPositions: layout.petPosition ? { [MAIN_AGENT_ID]: clone(layout.petPosition) } : {},
         panels: layout.panel ? { [MAIN_AGENT_ID]: clone(layout.panel) } : {},
         recentAgentIds: [MAIN_AGENT_ID]
+      }
+    }
+    if (this.state.mode === 'multi-sync') {
+      const synced = this.state.synced
+      const layout = synced.desktops[desktopKey]
+      return {
+        visibleAgentIds: clone(synced.visibleAgentIds),
+        currentAgentId: synced.currentAgentId,
+        petPositions: clone(layout?.petPositions ?? {}),
+        panels: clone(layout?.panels ?? {}),
+        recentAgentIds: clone(synced.recentAgentIds)
       }
     }
     const stored = this.state.desktops[desktopKey]
@@ -196,6 +266,17 @@ export class PresenceManager {
       if (!layout.panel) layout.panel = { open: false, x: 0, y: 0 }
       return this.effectiveDesktop(desktopKey)
     }
+    if (this.state.mode === 'multi-sync') {
+      const layout = (this.state.synced.desktops[desktopKey] ??= { petPositions: {}, panels: {} })
+      this.knownDesktops.add(desktopKey)
+      return {
+        visibleAgentIds: this.state.synced.visibleAgentIds,
+        currentAgentId: this.state.synced.currentAgentId,
+        petPositions: layout.petPositions,
+        panels: layout.panels,
+        recentAgentIds: this.state.synced.recentAgentIds
+      }
+    }
     if (!this.state.desktops[desktopKey]) {
       this.state.desktops[desktopKey] = defaultDesktopPresence()
     }
@@ -209,6 +290,9 @@ export class PresenceManager {
   activeAgentIds(): string[] {
     if (this.state.mode === 'single') {
       return this.state.single.visible ? [MAIN_AGENT_ID] : []
+    }
+    if (this.state.mode === 'multi-sync') {
+      return [...this.state.synced.visibleAgentIds]
     }
     if (!this.knownDesktops.size) {
       // 还没有任何真实桌面信息时，多智能体模式按「新桌面默认知了」处理
@@ -236,6 +320,10 @@ export class PresenceManager {
   currentDesktopKeysFor(agentId: string): string[] {
     if (this.state.mode === 'single') {
       if (!this.state.single.visible) return []
+      return [...this.knownDesktops]
+    }
+    if (this.state.mode === 'multi-sync') {
+      if (this.state.synced.currentAgentId !== agentId || !this.isAgentActive(agentId)) return []
       return [...this.knownDesktops]
     }
     const out: string[] = []
@@ -270,6 +358,14 @@ export class PresenceManager {
       if (agentId !== MAIN_AGENT_ID || !this.state.single.visible) return false
       return true
     }
+    if (this.state.mode === 'multi-sync') {
+      if (!this.state.synced.visibleAgentIds.includes(agentId)) return false
+      this.state.synced.currentAgentId = agentId
+      const recent = this.state.synced.recentAgentIds.filter((id) => id !== agentId)
+      this.state.synced.recentAgentIds = [agentId, ...recent]
+      this.save()
+      return true
+    }
     const d = this.ensureDesktop(desktopKey)
     if (!d.visibleAgentIds.includes(agentId)) return false
     d.currentAgentId = agentId
@@ -287,6 +383,17 @@ export class PresenceManager {
       this.state.single.visible = true
       this.save()
       return { changed }
+    }
+    if (this.state.mode === 'multi-sync') {
+      if (this.state.synced.visibleAgentIds.includes(agentId)) return { changed: false }
+      this.state.synced.visibleAgentIds = [...this.state.synced.visibleAgentIds, agentId]
+      if (!this.state.synced.currentAgentId) this.state.synced.currentAgentId = agentId
+      this.state.synced.recentAgentIds = this.state.synced.recentAgentIds.filter((id) => id !== agentId)
+      if (this.state.synced.currentAgentId === agentId) {
+        this.state.synced.recentAgentIds = [agentId, ...this.state.synced.recentAgentIds]
+      }
+      this.save()
+      return { changed: true }
     }
     const d = this.ensureDesktop(desktopKey)
     if (d.visibleAgentIds.includes(agentId)) return { changed: false }
@@ -310,6 +417,26 @@ export class PresenceManager {
       }
       this.save()
       return { agentId, desktopKey, changed, nowInactive: true, scope: 'all' }
+    }
+    if (this.state.mode === 'multi-sync') {
+      if (!this.state.synced.visibleAgentIds.includes(agentId)) {
+        return { agentId, desktopKey, changed: false, nowInactive: true, scope: 'all' }
+      }
+      this.state.synced.visibleAgentIds = this.state.synced.visibleAgentIds.filter((id) => id !== agentId)
+      this.state.synced.recentAgentIds = this.state.synced.recentAgentIds.filter((id) => id !== agentId)
+      if (this.state.synced.currentAgentId === agentId) {
+        this.state.synced.currentAgentId =
+          this.state.synced.recentAgentIds.find((id) =>
+            this.state.synced.visibleAgentIds.includes(id)
+          ) ??
+          this.state.synced.visibleAgentIds[0] ??
+          null
+      }
+      for (const layout of Object.values(this.state.synced.desktops)) {
+        if (layout.panels[agentId]) layout.panels[agentId].open = false
+      }
+      this.save()
+      return { agentId, desktopKey, changed: true, nowInactive: true, scope: 'all' }
     }
     const d = this.ensureDesktop(desktopKey)
     if (!d.visibleAgentIds.includes(agentId)) {
@@ -339,6 +466,9 @@ export class PresenceManager {
       const r = this.hideAgent(agentId, this.lastFocusedDesktopKey ?? '')
       return { ...r, scope: 'all' }
     }
+    if (this.state.mode === 'multi-sync') {
+      return this.hideAgent(agentId, this.lastFocusedDesktopKey ?? '')
+    }
     if (!this.knownDesktops.size && !Object.keys(this.state.desktops).length) {
       // 没有任何桌面记录时，至少把当前视角记为已隐藏，避免「缺省知了」把它重新填回
       this.knownDesktops.add('__known__')
@@ -366,8 +496,103 @@ export class PresenceManager {
     return ids
   }
 
+  /**
+   * 首次进入所有桌面一致模式时，用当前模式正在显示的身份初始化：
+   * - 从按桌面模式进入：取各桌面可见身份的并集，保证原本在某个桌面用到的身份切换后不会消失；
+   * - 从单智能体进入：沿用知了的全局显示状态；
+   * - 位置 / 浮层按桌面复制，避免首次切换后宠物全部跳回默认位置。
+   */
+  private initializeSyncedLayout(): void {
+    if (this.state.mode === 'multi-sync' || this.state.synced.initialized) return
+    const keys = [...this.knownDesktops]
+    const visible: string[] = []
+    const visibleSet = new Set<string>()
+    const addVisible = (id: string | null | undefined): void => {
+      if (!id || visibleSet.has(id)) return
+      visibleSet.add(id)
+      visible.push(id)
+    }
+    const states: Array<{ key: string; state: DesktopPresence }> = []
+    if (this.state.mode === 'multi') {
+      for (const key of keys) {
+        const state = this.effectiveDesktop(key)
+        states.push({ key, state })
+        for (const id of state.visibleAgentIds) addVisible(id)
+      }
+      if (!states.length) {
+        const state = this.effectiveDesktop('')
+        states.push({ key: '', state })
+        for (const id of state.visibleAgentIds) addVisible(id)
+      }
+    } else if (this.state.single.visible) {
+      addVisible(MAIN_AGENT_ID)
+    }
+
+    let current: string | null = null
+    if (this.lastFocusedDesktopKey) {
+      const focused = this.effectiveDesktop(this.lastFocusedDesktopKey).currentAgentId
+      if (focused && visibleSet.has(focused)) current = focused
+    }
+    if (!current) {
+      current =
+        states.find(({ state }) => state.currentAgentId && visibleSet.has(state.currentAgentId))?.state
+          .currentAgentId ?? null
+    }
+    if (!current) current = visible[0] ?? null
+
+    const recent: string[] = []
+    const addRecent = (id: string | null | undefined): void => {
+      if (!id || !visibleSet.has(id) || recent.includes(id)) return
+      recent.push(id)
+    }
+    addRecent(current)
+    for (const { state } of states) {
+      if (state.currentAgentId) addRecent(state.currentAgentId)
+      for (const id of state.recentAgentIds ?? []) addRecent(id)
+    }
+    for (const id of visible) addRecent(id)
+
+    const desktops: Record<string, SyncedDesktopLayout> = {}
+    for (const key of keys) {
+      if (this.state.mode === 'single') {
+        const layout = this.state.single.desktops[key]
+        if (!layout) continue
+        const petPositions: Record<string, PetPosition> = {}
+        const panels: Record<string, PanelState> = {}
+        if (this.state.single.visible && layout.petPosition) {
+          petPositions[MAIN_AGENT_ID] = clone(layout.petPosition)
+        }
+        if (this.state.single.visible && layout.panel) panels[MAIN_AGENT_ID] = clone(layout.panel)
+        if (Object.keys(petPositions).length || Object.keys(panels).length) {
+          desktops[key] = { petPositions, panels }
+        }
+      } else {
+        const state = this.effectiveDesktop(key)
+        const petPositions: Record<string, PetPosition> = {}
+        const panels: Record<string, PanelState> = {}
+        for (const [id, pos] of Object.entries(state.petPositions)) {
+          if (visibleSet.has(id)) petPositions[id] = clone(pos)
+        }
+        for (const [id, panel] of Object.entries(state.panels)) {
+          if (visibleSet.has(id)) panels[id] = clone(panel)
+        }
+        if (Object.keys(petPositions).length || Object.keys(panels).length) {
+          desktops[key] = { petPositions, panels }
+        }
+      }
+    }
+
+    this.state.synced = {
+      initialized: true,
+      visibleAgentIds: visible,
+      currentAgentId: current,
+      recentAgentIds: recent,
+      desktops
+    }
+  }
+
   setMode(mode: AgentUsageMode): ModeSwitchResult {
-    if (mode !== 'single' && mode !== 'multi') {
+    if (!isAgentUsageMode(mode)) {
       return {
         previousMode: this.state.mode,
         mode: this.state.mode,
@@ -387,6 +612,7 @@ export class PresenceManager {
         stoppedAgentIds: []
       }
     }
+    if (mode === 'multi-sync') this.initializeSyncedLayout()
     this.state.mode = mode
     const active = this.activeAgentIds()
     const stoppedAgentIds = previousActive.filter((id) => !active.includes(id))
@@ -506,6 +732,21 @@ export class PresenceManager {
       delete d.panels[agentId]
       d.recentAgentIds = (d.recentAgentIds ?? []).filter((id) => id !== agentId)
       if (d.currentAgentId === agentId) d.currentAgentId = d.visibleAgentIds[0] ?? null
+    }
+    if (this.state.synced.visibleAgentIds.includes(agentId)) had = true
+    this.state.synced.visibleAgentIds = this.state.synced.visibleAgentIds.filter((id) => id !== agentId)
+    this.state.synced.recentAgentIds = this.state.synced.recentAgentIds.filter((id) => id !== agentId)
+    if (this.state.synced.currentAgentId === agentId) {
+      this.state.synced.currentAgentId =
+        this.state.synced.recentAgentIds.find((id) =>
+          this.state.synced.visibleAgentIds.includes(id)
+        ) ??
+        this.state.synced.visibleAgentIds[0] ??
+        null
+    }
+    for (const layout of Object.values(this.state.synced.desktops)) {
+      delete layout.petPositions[agentId]
+      delete layout.panels[agentId]
     }
     if (this.state.mode === 'single' && agentId === MAIN_AGENT_ID) {
       had = this.state.single.visible

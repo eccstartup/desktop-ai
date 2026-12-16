@@ -4,8 +4,33 @@ import type { IdentityConfig } from './config'
 /** 主身份（知了）的固定 id；不可删除，可隐藏。 */
 export const MAIN_AGENT_ID = 'zhiliao'
 
-/** 智能体使用方式：默认只有知了；多智能体模式按桌面分别记录显示状态。 */
-export type AgentUsageMode = 'single' | 'multi'
+/**
+ * 智能体使用方式：
+ * - single：只有知了，显示状态在所有桌面同步；
+ * - multi：所有身份可用，每个桌面分别记录显示状态；
+ * - multi-sync：所有身份可用，所有桌面使用同一组显示状态（位置 / 浮层仍按桌面保存）。
+ */
+export type AgentUsageMode = 'single' | 'multi' | 'multi-sync'
+
+export const AGENT_USAGE_MODE_LABELS: Record<AgentUsageMode, string> = {
+  single: '单智能体',
+  multi: '多智能体',
+  'multi-sync': '多智能体（所有桌面一致）'
+}
+
+export function isAgentUsageMode(value: unknown): value is AgentUsageMode {
+  return value === 'single' || value === 'multi' || value === 'multi-sync'
+}
+
+/** 是否有多个身份可用（按桌面分别调出、所有桌面一致都算多智能体模式）。 */
+export function isMultiAgentMode(mode: AgentUsageMode): boolean {
+  return mode !== 'single'
+}
+
+/** 显示 / 隐藏是否是全局开关（单智能体和所有桌面一致模式）。 */
+export function isSynchronizedVisibility(mode: AgentUsageMode): boolean {
+  return mode === 'single' || mode === 'multi-sync'
+}
 
 export interface PetPosition {
   x: number
@@ -44,10 +69,29 @@ export interface DesktopPresence {
   recentAgentIds?: string[]
 }
 
+/** 所有桌面一致模式下，每个桌面只独立保存位置和浮层；显示 / 当前由外层统一决定。 */
+export interface SyncedDesktopLayout {
+  petPositions: Record<string, PetPosition>
+  panels: Record<string, PanelState>
+}
+
+export interface SyncedPresence {
+  /** 是否已经保存过布局；首次进入时用当前模式的显示状态初始化，避免切换时无谓停止工作 */
+  initialized: boolean
+  /** 所有桌面共同显示的身份；新桌面直接继承 */
+  visibleAgentIds: string[]
+  /** 所有桌面共同的当前宠物 */
+  currentAgentId: string | null
+  recentAgentIds: string[]
+  /** 位置与浮层仍按桌面分别保存，适配不同显示器尺寸 */
+  desktops: Record<string, SyncedDesktopLayout>
+}
+
 export interface PresenceSettings {
   mode: AgentUsageMode
   single: SinglePresence
   desktops: Record<string, DesktopPresence>
+  synced: SyncedPresence
   favoriteAgentIds: string[]
 }
 

@@ -2,6 +2,7 @@ import { BrowserWindow, app, screen } from 'electron'
 import type { WebContents } from 'electron'
 import {
   MAIN_AGENT_ID,
+  isSynchronizedVisibility,
   type AgentUsageMode,
   type WindowContext
 } from '../shared/agents'
@@ -676,13 +677,23 @@ export function hideAgentWindows(agentId: string, desktopKey?: string): void {
   for (const [key, win] of petWindows) {
     const ctx = contextForWindow(win)
     if (!ctx || ctx.agentId !== agentId) continue
-    if (desktopKey && presenceManager.mode !== 'single' && winKeyDesktop(key) !== desktopKey) continue
+    if (
+      desktopKey &&
+      !isSynchronizedVisibility(presenceManager.mode) &&
+      winKeyDesktop(key) !== desktopKey
+    )
+      continue
     if (!win.isDestroyed()) win.hide()
   }
   for (const [key, win] of chatWindows) {
     const ctx = contextForWindow(win)
     if (!ctx || ctx.agentId !== agentId) continue
-    if (desktopKey && presenceManager.mode !== 'single' && winKeyDesktop(key) !== desktopKey) continue
+    if (
+      desktopKey &&
+      !isSynchronizedVisibility(presenceManager.mode) &&
+      winKeyDesktop(key) !== desktopKey
+    )
+      continue
     if (!win.isDestroyed()) win.hide()
     chatShown.set(key, false)
   }
@@ -778,7 +789,7 @@ export function reconcileWindows(): void {
   }
 
   // 拔掉显示器 / 桌面消失后清理属于已不存在桌面的隐藏窗口，避免留下孤儿宠物 / 浮层
-  if (mode === 'multi') {
+  if (mode !== 'single') {
     const known = new Set(presenceManager.knownDesktopKeys())
     for (const [key, win] of [...petWindows]) {
       if (known.has(winKeyDesktop(key))) continue

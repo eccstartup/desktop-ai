@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type {
-  AgentEnvironmentUpdate,
-  AgentIdentity,
-  AgentToolSelection,
-  AgentUpdate,
-  AgentUsageMode,
-  PeerThread,
-  PeerTrust,
-  PresenceSettings
+import {
+  AGENT_USAGE_MODE_LABELS,
+  isMultiAgentMode,
+  type AgentEnvironmentUpdate,
+  type AgentIdentity,
+  type AgentToolSelection,
+  type AgentUpdate,
+  type AgentUsageMode,
+  type PeerThread,
+  type PeerTrust,
+  type PresenceSettings
 } from '../../../shared/agents'
 import type { Settings } from '../../../shared/types'
 import { PetAvatar, avatarLabel } from './Avatar'
@@ -119,9 +121,11 @@ export function AgentSettings({
 
   const mainId = useMemo(() => agents.find((a) => a.kind === 'main')?.id ?? 'zhiliao', [agents])
   const mode: AgentUsageMode = presence?.mode ?? 'single'
+  const multiAgentMode = isMultiAgentMode(mode)
+  const syncedMode = mode === 'multi-sync'
 
   const ensureMulti = async (): Promise<boolean> => {
-    if (mode === 'multi') return true
+    if (multiAgentMode) return true
     const preview = await window.zhiliao.presencePreviewMode('multi')
     const stopped = preview.result?.stoppedAgentIds ?? []
     const stoppedText = stopped.length
@@ -129,7 +133,7 @@ export function AgentSettings({
       : ''
     if (
       !window.confirm(
-        `单智能体模式只有知了。新建 / 调出其他身份需要切换到多智能体模式，切换后两套布局都会保留。${stoppedText}\n继续？`
+        `单智能体模式只有知了。新建 / 调出其他身份需要切换到多智能体模式，切换后各模式的显示布局都会保留。${stoppedText}\n继续？`
       )
     ) {
       return false
@@ -151,7 +155,7 @@ export function AgentSettings({
       const names = stopped.map((id) => agents.find((a) => a.id === id)?.name ?? id).join('、')
       if (
         !window.confirm(
-          `切换到${next === 'single' ? '单智能体' : '多智能体'}模式后，这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${names}\n\n身份定义、context、环境和两套显示布局都会保留，已停止的工作不会自动恢复。继续？`
+          `切换到${AGENT_USAGE_MODE_LABELS[next]}模式后，这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${names}\n\n身份定义、context、环境和各模式的显示布局都会保留，已停止的工作不会自动恢复。继续？`
         )
       ) {
         return
@@ -163,7 +167,7 @@ export function AgentSettings({
       if (!res.ok) onNote(res.error ?? '切换失败')
       else {
         await refresh()
-        onNote(`已切换到${next === 'single' ? '单智能体' : '多智能体'}模式，恢复了该模式上次的布局`)
+        onNote(`已切换到${AGENT_USAGE_MODE_LABELS[next]}模式，恢复了该模式上次的布局`)
       }
     } finally {
       setBusy(false)
@@ -281,13 +285,14 @@ export function AgentSettings({
   }
 
   const hide = async (agent: AgentIdentity, everywhere: boolean): Promise<void> => {
-    const res = everywhere
+    const global = everywhere || mode === 'single' || syncedMode
+    const res = global
       ? await window.zhiliao.presenceHideEverywhere(agent.id)
       : await window.zhiliao.presenceHide(agent.id)
     if (!res.ok) onNote(res.error ?? '隐藏失败')
     else {
       await refresh()
-      onNote(everywhere ? `已在所有桌面隐藏「${agent.name}」` : `已在当前桌面隐藏「${agent.name}」`)
+      onNote(global ? `已在所有桌面隐藏「${agent.name}」` : `已在当前桌面隐藏「${agent.name}」`)
     }
   }
 
@@ -299,7 +304,7 @@ export function AgentSettings({
     if (!res.ok) onNote(res.error ?? '显示失败')
     else {
       await refresh()
-      onNote(`已在当前桌面显示「${agent.name}」`)
+      onNote(`${syncedMode ? '已在所有桌面显示' : '已在当前桌面显示'}「${agent.name}」`)
     }
   }
 
@@ -402,7 +407,8 @@ export function AgentSettings({
       <section className="sec" data-page="agents">
         <h2>智能体使用方式</h2>
         <p className="row-desc">
-          单智能体模式只有知了，显示 / 隐藏同步到所有桌面；多智能体模式可以让多个完整身份按桌面分别调出 / 隐藏。
+          单智能体模式只有知了，显示 / 隐藏同步到所有桌面；多智能体模式可以让多个完整身份按桌面分别调出 / 隐藏，
+          也可以选「所有桌面一致」让每个桌面显示同一组身份。
           每个身份都有独立的 context 与环境；隐藏会停止相关工作。
         </p>
         <div className="agent-modes">
@@ -419,12 +425,21 @@ export function AgentSettings({
             disabled={busy}
             onClick={() => void switchMode('multi')}
           >
-            <strong>多智能体</strong>
+            <strong>多智能体（按桌面分别调出）</strong>
             <span>所有身份可按桌面分别调出；每个桌面可以同时多只宠物</span>
+          </button>
+          <button
+            className={`agent-mode ${mode === 'multi-sync' ? 'agent-mode--on' : ''}`}
+            disabled={busy}
+            onClick={() => void switchMode('multi-sync')}
+          >
+            <strong>多智能体（所有桌面一致）</strong>
+            <span>每个桌面显示同一组身份；显示 / 隐藏和当前宠物同步到所有桌面</span>
           </button>
         </div>
         <p className="row-desc">
           切换模式会恢复该模式上次保存的布局；只有在新模式下不可见 / 不可用的身份会停止当前工作，已停止的工作不会自动恢复。
+          「所有桌面一致」首次进入时会沿用当前各桌面正在显示的身份并集。
         </p>
         <label className="agent-checks">
           <input
@@ -479,16 +494,29 @@ export function AgentSettings({
               </div>
             </div>
             <div className="agent-actions agent-actions--bottom">
-              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void show(agent)}>
-                在当前桌面显示
-              </button>
-              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, false)}>
-                在当前桌面隐藏
-              </button>
-              {mode === 'multi' && (
-                <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, true)}>
-                  在所有桌面隐藏
-                </button>
+              {syncedMode ? (
+                <>
+                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void show(agent)}>
+                    在所有桌面显示
+                  </button>
+                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, true)}>
+                    在所有桌面隐藏
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void show(agent)}>
+                    在当前桌面显示
+                  </button>
+                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, false)}>
+                    在当前桌面隐藏
+                  </button>
+                  {mode === 'multi' && (
+                    <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, true)}>
+                      在所有桌面隐藏
+                    </button>
+                  )}
+                </>
               )}
             </div>
             {editingId === agent.id && form && (

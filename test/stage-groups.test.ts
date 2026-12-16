@@ -39,4 +39,13 @@ describe('subagent stage grouping', () => {
     expect([...groupStageSubagents('multi', subs).keys()]).toEqual(['space:1', 'space:2'])
     expect([...groupStageSubagents('single', subs).keys()]).toEqual(['single'])
   })
+
+  it('splits stages per desktop in the synchronized multi-agent mode too', () => {
+    const subs = [
+      { subagentId: 'a', desktopKey: 'space:1' },
+      { subagentId: 'b', desktopKey: 'space:2' }
+    ]
+    expect(stageGroupKey('multi-sync', 'space:1')).toBe('space:1')
+    expect([...groupStageSubagents('multi-sync', subs).keys()]).toEqual(['space:1', 'space:2'])
+  })
 })
