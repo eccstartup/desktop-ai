@@ -94,12 +94,13 @@ function buildStates(): Map<string, LinesState & { bounds: Electron.Rectangle }>
   const out = new Map<string, LinesState & { bounds: Electron.Rectangle }>()
   if (!isMultiAgentMode(presenceManager.mode)) return out
   const petBounds = listPetWindowBounds()
+  const syncedWindows = presenceManager.mode === 'multi-sync'
   for (const desktopKey of activeDesktopKeys()) {
     if (!desktopKey || desktopKey === 'single' || desktopKey === '__known__') continue
     const bounds = desktopBounds(desktopKey)
     if (!bounds) continue
     const nodes: LineNode[] = petBounds
-      .filter((p) => p.desktopKey === desktopKey)
+      .filter((p) => syncedWindows || p.desktopKey === desktopKey)
       .map((p) => ({
         agentId: p.agentId,
         x: p.x - bounds.x,

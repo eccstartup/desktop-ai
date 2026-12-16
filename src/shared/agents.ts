@@ -8,7 +8,7 @@ export const MAIN_AGENT_ID = 'zhiliao'
  * 智能体使用方式：
  * - single：只有知了，显示状态在所有桌面同步；
  * - multi：所有身份可用，每个桌面分别记录显示状态；
- * - multi-sync：所有身份可用，所有桌面使用同一组显示状态（位置 / 浮层仍按桌面保存）。
+ * - multi-sync：所有身份可用，所有桌面使用同一组显示状态（同一组窗口、位置和浮层）。
  */
 export type AgentUsageMode = 'single' | 'multi' | 'multi-sync'
 
@@ -69,12 +69,6 @@ export interface DesktopPresence {
   recentAgentIds?: string[]
 }
 
-/** 所有桌面一致模式下，每个桌面只独立保存位置和浮层；显示 / 当前由外层统一决定。 */
-export interface SyncedDesktopLayout {
-  petPositions: Record<string, PetPosition>
-  panels: Record<string, PanelState>
-}
-
 export interface SyncedPresence {
   /** 是否已经保存过布局；首次进入时用当前模式的显示状态初始化，避免切换时无谓停止工作 */
   initialized: boolean
@@ -83,8 +77,10 @@ export interface SyncedPresence {
   /** 所有桌面共同的当前宠物 */
   currentAgentId: string | null
   recentAgentIds: string[]
-  /** 位置与浮层仍按桌面分别保存，适配不同显示器尺寸 */
-  desktops: Record<string, SyncedDesktopLayout>
+  /** 所有桌面共享的位置：同一组窗口固定在所有桌面，不再按桌面拆分 */
+  petPositions: Record<string, PetPosition>
+  /** 所有桌面共享的浮层 */
+  panels: Record<string, PanelState>
 }
 
 export interface PresenceSettings {

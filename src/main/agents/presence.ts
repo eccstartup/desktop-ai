@@ -9,7 +9,6 @@ import {
   type PetPosition,
   type PresenceSettings,
   type SingleDesktopLayout,
-  type SyncedDesktopLayout,
   type SyncedPresence
 } from '../../shared/agents'
 import { readDataJson, writeDataJson } from '../store'
@@ -42,7 +41,8 @@ export function defaultSyncedPresence(): SyncedPresence {
     visibleAgentIds: [MAIN_AGENT_ID],
     currentAgentId: MAIN_AGENT_ID,
     recentAgentIds: [MAIN_AGENT_ID],
-    desktops: {}
+    petPositions: {},
+    panels: {}
   }
 }
 
@@ -115,22 +115,31 @@ function normalizeSynced(raw: unknown): SyncedPresence {
   let current = typeof raw['currentAgentId'] === 'string' ? raw['currentAgentId'] : null
   if (current && !visibleSet.has(current)) current = null
   if (!current && visible.length) current = recent.find((id) => visibleSet.has(id)) ?? visible[0]
-  const desktops: Record<string, SyncedDesktopLayout> = {}
-  if (isPlainObject(raw['desktops'])) {
-    for (const [key, layoutRaw] of Object.entries(raw['desktops'])) {
+  let petPositions = normalizePetPositions(raw['petPositions'])
+  let panels = normalizePanels(raw['panels'])
+  // 兼容上一版按桌面保存的位置 / 浮层：迁移为所有桌面共享的一份布局。
+  if (!Object.keys(petPositions).length && !Object.keys(panels).length && isPlainObject(raw['desktops'])) {
+    const legacyPositions: Record<string, PetPosition> = {}
+    const legacyPanels: Record<string, PanelState> = {}
+    for (const layoutRaw of Object.values(raw['desktops'])) {
       if (!isPlainObject(layoutRaw)) continue
-      desktops[key] = {
-        petPositions: normalizePetPositions(layoutRaw['petPositions']),
-        panels: normalizePanels(layoutRaw['panels'])
+      for (const [id, pos] of Object.entries(normalizePetPositions(layoutRaw['petPositions']))) {
+        if (!legacyPositions[id]) legacyPositions[id] = pos
+      }
+      for (const [id, panel] of Object.entries(normalizePanels(layoutRaw['panels']))) {
+        if (!legacyPanels[id]) legacyPanels[id] = panel
       }
     }
+    petPositions = legacyPositions
+    panels = legacyPanels
   }
   return {
     initialized: raw['initialized'] === true,
     visibleAgentIds: visible,
     currentAgentId: current,
     recentAgentIds: recent,
-    desktops
+    petPositions,
+    panels
   }
 }
 
@@ -202,7 +211,6 @@ export class PresenceManager {
     this.persist = opts.persist ?? (() => undefined)
     for (const key of Object.keys(this.state.desktops)) this.knownDesktops.add(key)
     for (const key of Object.keys(this.state.single.desktops)) this.knownDesktops.add(key)
-    for (const key of Object.keys(this.state.synced.desktops)) this.knownDesktops.add(key)
     for (const key of opts.knownDesktops ?? []) if (key) this.knownDesktops.add(key)
   }
 
@@ -241,12 +249,11 @@ export class PresenceManager {
     }
     if (this.state.mode === 'multi-sync') {
       const synced = this.state.synced
-      const layout = synced.desktops[desktopKey]
       return {
         visibleAgentIds: clone(synced.visibleAgentIds),
         currentAgentId: synced.currentAgentId,
-        petPositions: clone(layout?.petPositions ?? {}),
-        panels: clone(layout?.panels ?? {}),
+        petPositions: clone(synced.petPositions),
+        panels: clone(synced.panels),
         recentAgentIds: clone(synced.recentAgentIds)
       }
     }
@@ -267,13 +274,12 @@ export class PresenceManager {
       return this.effectiveDesktop(desktopKey)
     }
     if (this.state.mode === 'multi-sync') {
-      const layout = (this.state.synced.desktops[desktopKey] ??= { petPositions: {}, panels: {} })
       this.knownDesktops.add(desktopKey)
       return {
         visibleAgentIds: this.state.synced.visibleAgentIds,
         currentAgentId: this.state.synced.currentAgentId,
-        petPositions: layout.petPositions,
-        panels: layout.panels,
+        petPositions: this.state.synced.petPositions,
+        panels: this.state.synced.panels,
         recentAgentIds: this.state.synced.recentAgentIds
       }
     }
@@ -432,9 +438,7 @@ export class PresenceManager {
           this.state.synced.visibleAgentIds[0] ??
           null
       }
-      for (const layout of Object.values(this.state.synced.desktops)) {
-        if (layout.panels[agentId]) layout.panels[agentId].open = false
-      }
+      if (this.state.synced.panels[agentId]) this.state.synced.panels[agentId].open = false
       this.save()
       return { agentId, desktopKey, changed: true, nowInactive: true, scope: 'all' }
     }
@@ -500,7 +504,7 @@ export class PresenceManager {
    * 首次进入所有桌面一致模式时，用当前模式正在显示的身份初始化：
    * - 从按桌面模式进入：取各桌面可见身份的并集，保证原本在某个桌面用到的身份切换后不会消失；
    * - 从单智能体进入：沿用知了的全局显示状态；
-   * - 位置 / 浮层按桌面复制，避免首次切换后宠物全部跳回默认位置。
+   * - 位置 / 浮层取最近聚焦桌面的一份，之后由所有桌面共享；同一组窗口固定在所有桌面。
    */
   private initializeSyncedLayout(): void {
     if (this.state.mode === 'multi-sync' || this.state.synced.initialized) return
@@ -552,33 +556,22 @@ export class PresenceManager {
     }
     for (const id of visible) addRecent(id)
 
-    const desktops: Record<string, SyncedDesktopLayout> = {}
-    for (const key of keys) {
-      if (this.state.mode === 'single') {
-        const layout = this.state.single.desktops[key]
-        if (!layout) continue
-        const petPositions: Record<string, PetPosition> = {}
-        const panels: Record<string, PanelState> = {}
-        if (this.state.single.visible && layout.petPosition) {
-          petPositions[MAIN_AGENT_ID] = clone(layout.petPosition)
-        }
-        if (this.state.single.visible && layout.panel) panels[MAIN_AGENT_ID] = clone(layout.panel)
-        if (Object.keys(petPositions).length || Object.keys(panels).length) {
-          desktops[key] = { petPositions, panels }
-        }
-      } else {
-        const state = this.effectiveDesktop(key)
-        const petPositions: Record<string, PetPosition> = {}
-        const panels: Record<string, PanelState> = {}
-        for (const [id, pos] of Object.entries(state.petPositions)) {
-          if (visibleSet.has(id)) petPositions[id] = clone(pos)
-        }
-        for (const [id, panel] of Object.entries(state.panels)) {
-          if (visibleSet.has(id)) panels[id] = clone(panel)
-        }
-        if (Object.keys(petPositions).length || Object.keys(panels).length) {
-          desktops[key] = { petPositions, panels }
-        }
+    const layoutKey = this.lastFocusedDesktopKey ?? keys[0] ?? ''
+    const petPositions: Record<string, PetPosition> = {}
+    const panels: Record<string, PanelState> = {}
+    if (this.state.mode === 'single') {
+      const layout = this.state.single.desktops[layoutKey]
+      if (this.state.single.visible && layout?.petPosition) {
+        petPositions[MAIN_AGENT_ID] = clone(layout.petPosition)
+      }
+      if (this.state.single.visible && layout?.panel) panels[MAIN_AGENT_ID] = clone(layout.panel)
+    } else {
+      const state = this.effectiveDesktop(layoutKey)
+      for (const [id, pos] of Object.entries(state.petPositions)) {
+        if (visibleSet.has(id)) petPositions[id] = clone(pos)
+      }
+      for (const [id, panel] of Object.entries(state.panels)) {
+        if (visibleSet.has(id)) panels[id] = clone(panel)
       }
     }
 
@@ -587,7 +580,8 @@ export class PresenceManager {
       visibleAgentIds: visible,
       currentAgentId: current,
       recentAgentIds: recent,
-      desktops
+      petPositions,
+      panels
     }
   }
 
@@ -744,10 +738,8 @@ export class PresenceManager {
         this.state.synced.visibleAgentIds[0] ??
         null
     }
-    for (const layout of Object.values(this.state.synced.desktops)) {
-      delete layout.petPositions[agentId]
-      delete layout.panels[agentId]
-    }
+    delete this.state.synced.petPositions[agentId]
+    delete this.state.synced.panels[agentId]
     if (this.state.mode === 'single' && agentId === MAIN_AGENT_ID) {
       had = this.state.single.visible
       this.state.single.visible = false

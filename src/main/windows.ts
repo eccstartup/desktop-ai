@@ -85,14 +85,16 @@ function forgetContext(win: BrowserWindow): void {
   }
 }
 
-/** 该窗口上下文对应的 presence 桌面槽；single 模式下位置 / 浮层仍按当前桌面分别保存 */
+/** 窗口 IPC 对应的当前桌面；全局窗口（单智能体 / 所有桌面一致）始终取此刻所在桌面 */
 function presenceDesktopFor(ctx: WindowContext): string {
-  if (presenceManager.mode === 'single') return targetDesktopKey()
+  if (isSynchronizedVisibility(presenceManager.mode)) return targetDesktopKey()
   return ctx.desktopKey && ctx.desktopKey !== SINGLE_DESKTOP ? ctx.desktopKey : targetDesktopKey()
 }
 
 function windowDesktopFor(ctx: WindowContext): string {
-  return presenceManager.mode === 'single' ? SINGLE_DESKTOP : ctx.desktopKey ?? targetDesktopKey()
+  return isSynchronizedVisibility(presenceManager.mode)
+    ? SINGLE_DESKTOP
+    : ctx.desktopKey ?? targetDesktopKey()
 }
 
 function refreshedContext(ctx: WindowContext): WindowContext {
@@ -189,7 +191,7 @@ export function targetContextForPoint(point?: { x: number; y: number }): WindowC
     role: 'pet',
     mode: presenceManager.mode,
     agentId,
-    desktopKey: presenceManager.mode === 'single' ? SINGLE_DESKTOP : desktopKey
+    desktopKey: isSynchronizedVisibility(presenceManager.mode) ? SINGLE_DESKTOP : desktopKey
   }
 }
 
@@ -412,7 +414,7 @@ function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_
 
   win.once('ready-to-show', () => {
     const desktopActive =
-      presenceManager.mode === 'single' || activeDesktopKeys().includes(desktopKey)
+      isSynchronizedVisibility(presenceManager.mode) || activeDesktopKeys().includes(desktopKey)
     if (desktopActive && shouldShowPet(ctx, desktopKey, agentId)) {
       win.showInactive()
       // NSPanel 每次 show 可能重新加入所有 Space，必须在显示后再绑一次
@@ -721,6 +723,17 @@ export function reconcileWindows(): void {
         open: panel?.open === true
       })
     }
+  } else if (mode === 'multi-sync') {
+    // 所有桌面一致模式使用同一组全局窗口并固定到所有 Space：
+    // 切换 Space 时不需要隐藏 / 重建窗口，也不会留下上一个桌面的宠物残影。
+    for (const agentId of presenceManager.activeAgentIds()) {
+      desiredPets.set(windowKey(agentId, SINGLE_DESKTOP), { agentId, desktopKey: SINGLE_DESKTOP })
+      const panel = presenceManager.panelState(agentId, SINGLE_DESKTOP)
+      desiredChats.set(windowKey(agentId, SINGLE_DESKTOP), {
+        context: normalizeContext({ role: 'chat', agentId, desktopKey: SINGLE_DESKTOP }),
+        open: panel?.open === true
+      })
+    }
   } else {
     const active = activeDesktopKeys()
     const known = knownDesktopKeys()
@@ -789,7 +802,7 @@ export function reconcileWindows(): void {
   }
 
   // 拔掉显示器 / 桌面消失后清理属于已不存在桌面的隐藏窗口，避免留下孤儿宠物 / 浮层
-  if (mode !== 'single') {
+  if (mode === 'multi') {
     const known = new Set(presenceManager.knownDesktopKeys())
     for (const [key, win] of [...petWindows]) {
       if (known.has(winKeyDesktop(key))) continue

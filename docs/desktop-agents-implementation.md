@@ -27,8 +27,9 @@
 
 - 新增显示状态管理 `src/main/agents/presence.ts`：
   - 单智能体模式只有知了，可见性是全局开关；多智能体模式按桌面分别记录 `visibleAgentIds` / `currentAgentId` / 位置 / 浮层 / 最近使用顺序。
-  - 新增「多智能体（所有桌面一致）」模式：`synced.visibleAgentIds` / `currentAgentId` / `recentAgentIds` 全局共享，新桌面直接继承；`synced.desktops` 仍按桌面保存每只宠物的位置与浮层。按桌面分别调出模式的布局保存在 `desktops`，两种多智能体布局互不覆盖。
-  - 首次进入所有桌面一致模式时，把当前各桌面正在显示的身份取并集，并复制各桌面的位置 / 浮层，避免模式切换立刻停掉正在工作的身份。
+  - 新增「多智能体（所有桌面一致）」模式：`synced.visibleAgentIds` / `currentAgentId` / `recentAgentIds` 全局共享，`synced.petPositions` / `synced.panels` 保存所有桌面共享的位置与浮层；新桌面直接继承。按桌面分别调出模式的布局保存在 `desktops`，两种多智能体布局互不覆盖。
+  - 首次进入所有桌面一致模式时，把当前各桌面正在显示的身份取并集，位置 / 浮层取最近聚焦桌面的一份，避免模式切换立刻停掉正在工作的身份。
+  - 所有桌面一致模式窗口使用全局 `single|agentId` 键并固定到所有 Space（不再按 Space 复制宠物窗口），因此切换 Space 不会残留上一桌面的宠物位置。
   - 显式空桌面保持为空，不会因为「默认值」把知了重新填回来；新桌面默认显示知了。
   - 隐藏当前宠物后从最近使用的可见宠物回退；没有则当前为空。
   - 三种模式分别保存布局；切换模式只是切换哪套布局生效，人设 / context / 环境 / 各模式布局都不丢。
@@ -118,7 +119,7 @@
   - 私有符号仍全部用 `dlsym` 隔离在原生文件里；缺失时 `available()` 返回 false，JS 回退到现有「固定所有 Space + 按活动 Space 显示 / 隐藏」。
 - 加载与策略：`src/main/agents/space-window.ts` 在资源目录 / app 路径 / 环境变量 `ZHILIAO_SPACE_WINDOW_ADDON` 中查找 addon；`src/main/windows.ts` 的 `applyWindowSpacePolicy` 对多智能体模式的 `space:<id>` 窗口做绑定，对单智能体模式、`display:<id>` 回退键或没有 addon 的情况继续固定到所有 Space。
 - **NSPanel 的关键行为**：`type: 'panel'` 的宠物 / 浮层窗口默认加入所有 Space，且每次 `show()` 后可能重新加入所有 Space。因此宠物、对话浮层、连线层、舞台窗口以及截图后的恢复，都在显示后再次调用 `applyWindowSpacePolicy`；单测与 smoke 都覆盖了这个顺序。
-- 多智能体模式下，只要原生绑定可用且桌面键都是 `space:<id>`，宠物窗口会为所有已知 Space 预先创建并保持显示，由系统按 Space 决定可见性；切换 Space 时不再依赖 helper 轮询后重新 show / hide，避免出现「先在旧桌面位置、再跳到新桌面位置」。没有绑定能力或使用 `display:<id>` 回退键时，仍只按活动桌面创建 / 显示。
+- 按桌面分别调出的多智能体模式下，只要原生绑定可用且桌面键都是 `space:<id>`，宠物窗口会为所有已知 Space 预先创建并保持显示，由系统按 Space 决定可见性；切换 Space 时不再依赖 helper 轮询后重新 show / hide，避免出现「先在旧桌面位置、再跳到新桌面位置」。没有绑定能力或使用 `display:<id>` 回退键时，仍只按活动桌面创建 / 显示。所有桌面一致模式不走这条路径，改用固定到所有 Space 的全局窗口，见第 2 节。
 - 宠物窗口的 `ready-to-show` 还会确认所在桌面当前活跃，避免已切走后迟到的 ready 事件把旧桌面窗口重新显示。
 - `scripts/build-desktop-helper.sh` 同时构建 Swift helper 和 N-API addon；Node-API 头文件随仓库放在 `native/include/node/`，不依赖本机是否单独安装了 Node 头文件。打包时两个二进制都进入 `Contents/Resources/`。
 - `ZHILIAO_SPACE_DEBUG=1` 会打印绑定策略和绑定结果，便于在真机上排查。

@@ -248,7 +248,8 @@ describe('presence and usage modes', () => {
         visibleAgentIds: [MAIN_AGENT_ID],
         currentAgentId: MAIN_AGENT_ID,
         recentAgentIds: [MAIN_AGENT_ID],
-        desktops: {}
+        petPositions: {},
+        panels: {}
       },
       favoriteAgentIds: ['a']
     }
@@ -285,12 +286,14 @@ describe('presence and usage modes', () => {
     expect(manager.currentAgent('d3')).toBe('b')
 
     manager.setPetPosition('b', 'd1', { x: 1, y: 2 })
+    expect(manager.petPosition('b', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.petPosition('b', 'd2')).toEqual({ x: 1, y: 2 })
     manager.setPetPosition('b', 'd2', { x: 30, y: 40 })
     manager.openPanel('b', 'd1', { x: 3, y: 4 })
-    expect(manager.petPosition('b', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.petPosition('b', 'd1')).toEqual({ x: 30, y: 40 })
     expect(manager.petPosition('b', 'd2')).toEqual({ x: 30, y: 40 })
     expect(manager.panelState('b', 'd1')?.open).toBe(true)
-    expect(manager.panelState('b', 'd2')?.open ?? false).toBe(false)
+    expect(manager.panelState('b', 'd2')?.open).toBe(true)
 
     const hidden = manager.hideAgent('a', 'd1')
     expect(hidden.scope).toBe('all')
@@ -310,7 +313,7 @@ describe('presence and usage modes', () => {
     const back = manager.setMode('multi-sync')
     expect(back.stoppedAgentIds).toEqual([])
     expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID, 'b', 'c'])
-    expect(manager.petPosition('b', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.petPosition('b', 'd1')).toEqual({ x: 30, y: 40 })
     expect(manager.panelState('b', 'd1')?.open).toBe(true)
     expect(manager.currentAgent('d1')).toBe('c')
 
@@ -320,7 +323,7 @@ describe('presence and usage modes', () => {
     expect(manager.currentAgent('d2')).toBe('b')
   })
 
-  it('initializes multi-sync from single visibility and its per-desktop positions', () => {
+  it('initializes multi-sync from single visibility and its latest desktop positions', () => {
     const manager = new PresenceManager(defaultPresenceSettings(), { knownDesktops: ['d1'] })
     manager.setPetPosition(MAIN_AGENT_ID, 'd1', { x: 5, y: 6 })
     manager.openPanel(MAIN_AGENT_ID, 'd1', { x: 7, y: 8 })
@@ -334,6 +337,35 @@ describe('presence and usage modes', () => {
     expect(toSingle.stoppedAgentIds).toEqual([])
     expect(manager.effectiveDesktop('d1').visibleAgentIds).toEqual([MAIN_AGENT_ID])
     expect(manager.setMode('multi-sync').activeAgentIds).toEqual([])
+  })
+
+  it('migrates legacy per-desktop multi-sync layouts into one shared layout', () => {
+    const legacy = {
+      mode: 'multi-sync',
+      single: { visible: true, desktops: {} },
+      desktops: {},
+      synced: {
+        initialized: true,
+        visibleAgentIds: [MAIN_AGENT_ID, 'a'],
+        currentAgentId: 'a',
+        recentAgentIds: ['a', MAIN_AGENT_ID],
+        desktops: {
+          d1: {
+            petPositions: { a: { x: 1, y: 2 } },
+            panels: { a: { open: true, x: 3, y: 4 } }
+          },
+          d2: {
+            petPositions: { a: { x: 30, y: 40 } },
+            panels: {}
+          }
+        }
+      },
+      favoriteAgentIds: []
+    } as unknown as PresenceSettings
+    const manager = new PresenceManager(legacy, { knownDesktops: ['d1', 'd2'] })
+    expect(manager.petPosition('a', 'd1')).toEqual({ x: 1, y: 2 })
+    expect(manager.petPosition('a', 'd2')).toEqual({ x: 1, y: 2 })
+    expect(manager.panelState('a', 'd2')?.open).toBe(true)
   })
 })
 

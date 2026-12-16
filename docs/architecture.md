@@ -20,7 +20,7 @@ Electron 主进程
 
 **macOS 多桌面（Space）**：pet / chat / settings / overlay / 子智能体舞台都建成 `type: 'panel'` 的非激活面板，而不是普通窗口。普通 `NSWindow` 的 `show()`/`focus()` 会激活应用，macOS 会切回窗口最初创建时所在的桌面；非激活面板可以成为 key window 接收输入，但不会激活应用，所以从任意桌面唤出都不会跳回。改这几类窗口时不要退回普通窗口。
 
-多智能体模式下每个宠物 / 浮层属于具体 Space，不能一直呆在所有 Space：`native/space-window.mm` 作为 N-API addon 加载进主进程，用 `CGSAddWindowsToSpaces` / `CGSRemoveWindowsFromSpaces` 把窗口的 Space 成员关系收窄到目标 Space（跨进程调用私有窗口 API 会被忽略，所以不能放在独立 helper 里）。`type: 'panel'` 的窗口默认加入所有 Space，而且每次 `show()` 后可能重新加入所有 Space；宠物、对话浮层、连线层、舞台和截图恢复都在显示后再次调用 `applyWindowSpacePolicy`。单智能体模式、`display:<id>` 回退键或 addon 不可用时，仍用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` 固定到所有 Space。私有符号全部用 `dlsym` 隔离在 `/native/space-window.mm`，由 `scripts/build-desktop-helper.sh` 构建。
+按桌面分别调出的多智能体模式下，每个宠物 / 浮层属于具体 Space，不能一直呆在所有 Space：`native/space-window.mm` 作为 N-API addon 加载进主进程，用 `CGSAddWindowsToSpaces` / `CGSRemoveWindowsFromSpaces` 把窗口的 Space 成员关系收窄到目标 Space（跨进程调用私有窗口 API 会被忽略，所以不能放在独立 helper 里）。`type: 'panel'` 的窗口默认加入所有 Space，而且每次 `show()` 后可能重新加入所有 Space；宠物、对话浮层、连线层、舞台和截图恢复都在显示后再次调用 `applyWindowSpacePolicy`。单智能体模式、「所有桌面一致」多智能体模式、`display:<id>` 回退键或 addon 不可用时，仍用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` 固定到所有 Space。所有桌面一致模式每个身份只有一组全局窗口，位置和浮层也全局共享，所以切换 Space 不依赖逐 Space 绑定、不会出现上一桌面的宠物残影。私有符号全部用 `dlsym` 隔离在 `/native/space-window.mm`，由 `scripts/build-desktop-helper.sh` 构建。
 
 ---
 
