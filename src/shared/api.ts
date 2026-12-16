@@ -129,6 +129,7 @@ export interface ZhiliaoApi {
   sessionSave(session: ChatSession): Promise<{ ok: boolean }>
   sessionDelete(id: string): Promise<{ ok: boolean }>
   sessionClear(): Promise<{ ok: boolean }>
+  appVersion(): Promise<string>
   openSettings(): Promise<{ ok: boolean }>
   quit(): Promise<{ ok: boolean }>
   relaunch(): Promise<{ ok: boolean }>

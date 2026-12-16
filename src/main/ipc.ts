@@ -850,6 +850,7 @@ export function registerIpc(): void {
     openSettings()
     return { ok: true }
   })
+  handle('app:version', () => app.getVersion())
   handle('app:relaunch', () => {
     app.relaunch()
     app.exit(0)

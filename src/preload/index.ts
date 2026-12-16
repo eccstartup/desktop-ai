@@ -42,6 +42,7 @@ const api: ZhiliaoApi = {
   sessionSave: (session) => ipcRenderer.invoke('sessions:save', session),
   sessionDelete: (id) => ipcRenderer.invoke('sessions:delete', id),
   sessionClear: () => ipcRenderer.invoke('sessions:clear'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
   openSettings: () => ipcRenderer.invoke('app:openSettings'),
   quit: () => ipcRenderer.invoke('app:quit'),
   relaunch: () => ipcRenderer.invoke('app:relaunch'),

@@ -64,6 +64,7 @@ function money(usd: number): string {
 
 export function SettingsApp() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [appVersion, setAppVersion] = useState('')
   const [page, setPage] = useState<SettingsPage>(() => {
     try {
       const saved = localStorage.getItem(PAGE_STORAGE_KEY)
@@ -131,6 +132,10 @@ export function SettingsApp() {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [refresh])
+
+  useEffect(() => {
+    void window.zhiliao.appVersion().then(setAppVersion)
+  }, [])
 
   useEffect(() => {
     if (!note) return
@@ -737,7 +742,7 @@ export function SettingsApp() {
         </section>
 
         <footer className="set-foot">
-          <span>知了 v0.9.0</span>
+          <span>知了 v{appVersion || '0.10.0'}</span>
           <span>智能体、环境与模型可在「智能体 / 模型与配置」里调整</span>
         </footer>
       </div>
