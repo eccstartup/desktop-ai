@@ -26,7 +26,7 @@ const SETTINGS_PAGES: Array<{ key: SettingsPage; label: string }> = [
   { key: 'general', label: '基础' },
   { key: 'appearance', label: '外观与语音' },
   { key: 'agents', label: '智能体' },
-  { key: 'agent', label: 'Agent' },
+  { key: 'agent', label: '运行与能力' },
   { key: 'knowledge', label: '记忆与技能' },
   { key: 'integration', label: '集成' },
   { key: 'automation', label: '自动化' },

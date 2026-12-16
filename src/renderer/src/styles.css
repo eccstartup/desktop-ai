@@ -2062,6 +2062,7 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
 }
 .settings[data-settings-page='general'] [data-page]:not([data-page='general']),
 .settings[data-settings-page='appearance'] [data-page]:not([data-page='appearance']),
+.settings[data-settings-page='agents'] [data-page]:not([data-page='agents']),
 .settings[data-settings-page='agent'] [data-page]:not([data-page='agent']),
 .settings[data-settings-page='knowledge'] [data-page]:not([data-page='knowledge']),
 .settings[data-settings-page='integration'] [data-page]:not([data-page='integration']),
