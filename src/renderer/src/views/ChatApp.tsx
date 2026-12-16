@@ -3,6 +3,7 @@ import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, PlanStep } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
+import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import {
@@ -268,6 +269,8 @@ export function ChatApp() {
   sessionIdRef.current = sessionId
   const agentIdRef = useRef<string | undefined>(agent?.id)
   agentIdRef.current = agent?.id
+  /** 全部身份（含隐藏的）；发送时用来识别用户是否点名了某个对等智能体 */
+  const knownAgentsRef = useRef<AgentIdentity[]>([])
   const restoredSessionRef = useRef(false)
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
   const screenCtxRef = useRef<{
@@ -362,9 +365,17 @@ export function ChatApp() {
         if (ctx.agentId) setAgent(await window.zhiliao.agentGet(ctx.agentId))
       })
     }
+    const loadAgents = (): void => {
+      void window.zhiliao.agentsList().then((list) => {
+        knownAgentsRef.current = list
+      })
+    }
     loadAgent()
+    loadAgents()
     const off = window.zhiliao.onEvent((evt) => {
-      if (evt.type === 'agents:changed') loadAgent()
+      if (evt.type !== 'agents:changed') return
+      loadAgent()
+      loadAgents()
     })
     return off
   }, [])
@@ -1072,10 +1083,26 @@ export function ChatApp() {
     []
   )
 
+  /** 这句话该不该交给 Agent Runtime：动手 / 能力配置 / 对等智能体协作 */
+  const shouldUseAgent = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
+      if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
+      if (!knownAgentsRef.current.length) {
+        knownAgentsRef.current = await window.zhiliao.agentsList()
+      }
+      const peerNames = knownAgentsRef.current
+        .filter((a) => a.id !== agentIdRef.current)
+        .map((a) => a.name)
+      return looksLikePeerRequest(text, peerNames)
+    },
+    [autoMode, ACTION_HINT, CAPABILITY_HINT]
+  )
+
   /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，最多 50 步 / 10 轮 */
   /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
   const runAuto = useCallback(
-    async (goal: string) => {
+    async (goal: string, priorHistory?: ChatArgs['history']) => {
       autoStopRef.current = false
       setAutoRunning(true)
       const res = await window.zhiliao.agentStart(goal, {
@@ -1083,7 +1110,7 @@ export function ChatApp() {
         sessionId,
         noMemory: tempChat,
         deepPlan: agentDeep,
-        history: historyOf(turnsRef.current)
+        history: priorHistory ?? historyOf(turnsRef.current)
       })
       if (res.error) {
         setAutoRunning(false)
@@ -1105,12 +1132,10 @@ export function ChatApp() {
     if (!text) return
 
     // 自动模式或明确的动手 / 能力配置意图：交给主进程 Agent Runtime
-    if (autoMode || settingsRef.current?.agent.enabled !== false) {
-      if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) {
-        setInput('')
-        await runAuto(text)
-        return
-      }
+    if (await shouldUseAgent(text)) {
+      setInput('')
+      await runAuto(text)
+      return
     }
 
     const id = crypto.randomUUID()
@@ -1130,7 +1155,7 @@ export function ChatApp() {
     })
     setInput('')
     setImage(null)
-  }, [answerMode, image, input, startChat])
+  }, [answerMode, image, input, runAuto, shouldUseAgent, startChat])
 
   const sendWithImage = useCallback(
     (preset?: string) => {
@@ -1456,11 +1481,18 @@ export function ChatApp() {
   }, [busyId, cancelInflightChats])
 
   const retry = useCallback(
-    (botId: string) => {
+    async (botId: string) => {
       const idx = turns.findIndex((t) => t.id === botId)
       if (idx < 0) return
       const userMsg = [...turns.slice(0, idx)].reverse().find((t) => t.role === 'user')
       if (!userMsg) return
+      if (await shouldUseAgent(userMsg.text)) {
+        // 同一次请求交给 Agent Runtime；先移除旧的普通问答对，agent:start 会补回一条新消息
+        const userIdx = turns.findIndex((t) => t.id === userMsg.id)
+        setTurns((list) => list.filter((m) => m.id !== botId && m.id !== userMsg.id))
+        void runAuto(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))))
+        return
+      }
       const id = crypto.randomUUID()
       setTurns((list) =>
         list.map((m) => (m.id === botId ? { id, role: 'assistant', text: '', pending: true } : m))
@@ -1474,7 +1506,7 @@ export function ChatApp() {
         history: historyOf(turns.slice(0, idx - 1))
       })
     },
-    [answerMode, startChat, turns]
+    [answerMode, runAuto, shouldUseAgent, startChat, turns]
   )
 
   const speakOrStop = useCallback(
