@@ -2,7 +2,7 @@
   "name": "zhiliao",
   "productName": "知了",
   "version": "0.10.2",
-  "description": "常驻桌面的 AI 助手：划词、识图、语音，一次问清楚",
+  "description": "常驻 macOS 桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
   "main": "./out/main/index.js",
   "author": "eccstartup",
   "license": "MIT",
