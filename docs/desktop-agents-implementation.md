@@ -1,7 +1,7 @@
 # 知了 · 多智能体架构实现记录
 
 > 对应计划：[desktop-agents-plan.md](desktop-agents-plan.md)
-> 状态：基础架构 + 对等委托 / 异步 / 共享上下文 + 逐桌面子智能体舞台 + 协作记录检索 / 清理 + 逐 Space 原生窗口绑定已落地（2026-12-16）；跨显示器真机验收与可选公证仍需继续，不阻塞自构建使用。
+> 状态：基础架构 + 对等委托 / 异步 / 共享上下文 + 逐桌面子智能体舞台 + 协作记录检索 / 清理 + 逐 Space 原生窗口绑定 + 默认身份与宠物窗口预热已落地（2026-12-16）；跨显示器真机验收与可选公证仍需继续，不阻塞自构建使用。
 
 本次先把计划里决定整体结构的部分写进代码，并保证现有单智能体行为、测试与构建不回归。下面记录「已经怎么落地」和「还差什么」，方便后续按阶段继续。
 
@@ -15,6 +15,7 @@
   - 每个身份有独立的 `AgentEnvironment`：工作区根、启用工具集合、MCP / Skills 过滤、权限档案、可选模型 / 声音覆盖。
   - 主身份的人设继续以 `config.json` 的 `identity` 为准；修改主身份人设会写回全局配置。
   - 删除身份会清理它的会话、记忆、任务记录，不删除工作区里的实际文件。
+  - 首次进入多智能体模式（启动时已是 multi，或从 single 切换时）自动生成默认对等身份：小美（文档 / 资料）、小工（代码 / 测试）、小蜜（待办 / 日程），各自有独立工作区和默认环境，不自动显示在任何桌面。`agents.json` 记录 `seededDefaults`，只播种一次；用户删除后不会再生成，已有同名 / 同 id 身份时跳过对应默认项。
 - 新增权限档案 `src/main/agents/permission-profiles.ts`：
   - `default` / `readonly` / `strict`，只能收紧，不能绕过全局危险命令拦截与受保护路径。
   - `strict` 对界面、写入、执行、联网逐次确认；`readonly` 直接拒绝界面 / 写入 / 执行风险工具。
@@ -115,6 +116,7 @@
   - 私有符号仍全部用 `dlsym` 隔离在原生文件里；缺失时 `available()` 返回 false，JS 回退到现有「固定所有 Space + 按活动 Space 显示 / 隐藏」。
 - 加载与策略：`src/main/agents/space-window.ts` 在资源目录 / app 路径 / 环境变量 `ZHILIAO_SPACE_WINDOW_ADDON` 中查找 addon；`src/main/windows.ts` 的 `applyWindowSpacePolicy` 对多智能体模式的 `space:<id>` 窗口做绑定，对单智能体模式、`display:<id>` 回退键或没有 addon 的情况继续固定到所有 Space。
 - **NSPanel 的关键行为**：`type: 'panel'` 的宠物 / 浮层窗口默认加入所有 Space，且每次 `show()` 后可能重新加入所有 Space。因此宠物、对话浮层、连线层、舞台窗口以及截图后的恢复，都在显示后再次调用 `applyWindowSpacePolicy`；单测与 smoke 都覆盖了这个顺序。
+- 多智能体模式下，只要原生绑定可用且桌面键都是 `space:<id>`，宠物窗口会为所有已知 Space 预先创建并保持显示，由系统按 Space 决定可见性；切换 Space 时不再依赖 helper 轮询后重新 show / hide，避免出现「先在旧桌面位置、再跳到新桌面位置」。没有绑定能力或使用 `display:<id>` 回退键时，仍只按活动桌面创建 / 显示。
 - 宠物窗口的 `ready-to-show` 还会确认所在桌面当前活跃，避免已切走后迟到的 ready 事件把旧桌面窗口重新显示。
 - `scripts/build-desktop-helper.sh` 同时构建 Swift helper 和 N-API addon；Node-API 头文件随仓库放在 `native/include/node/`，不依赖本机是否单独安装了 Node 头文件。打包时两个二进制都进入 `Contents/Resources/`。
 - `ZHILIAO_SPACE_DEBUG=1` 会打印绑定策略和绑定结果，便于在真机上排查。
@@ -122,8 +124,8 @@
 ## 验证
 
 - `npm run typecheck` 通过。
-- `npm test`：23 个测试文件 / 94 个测试通过，其中新增：
-  - `test/agents.test.ts`：身份 / 环境 / 复制 / 删除清理 / 模式与显示状态 / 对等权限与线程预算 / 工作区文件边界。
+- `npm test`：23 个测试文件 / 95 个测试通过，其中新增：
+  - `test/agents.test.ts`：身份 / 环境 / 复制 / 删除清理 / 模式与显示状态 / 对等权限与线程预算 / 工作区文件边界 / 默认身份一次性播种。
   - `test/agents-runtime.test.ts`：按身份提示词与工作内容边界；对等消息工具与线程回复；忙碌插入暂停与恢复；非当前宠物的 UI 工具暂停且不执行；多个桌面同时是当前宠物时的 UI 桌面选择事件；按发起桌面停止且不影响另一桌面任务。
   - `test/agents-delegation.test.ts`：同步委托与首次信任；异步结果推回运行中调用者 / 收件箱；观察、等待、取消工具；忙碌投递选择；显式共享上下文确认；自动摘要共享开关；对等 UI 交权单独确认。
   - `test/stage-groups.test.ts`：单 / 多模式舞台分组键、按桌面拆分、模式切换后的重新分组。
@@ -132,10 +134,12 @@
 - `npm run build` 通过（包含 helper 构建）。
 - `npm run pack` 通过：本地稳定身份签名（`codesign --verify --deep --strict` 通过），打包后的 app 在隔离 user-data-dir 下做过启动 smoke：宠物窗口和设置窗口出现，智能体设置页加载新的协作搜索 / 清理 UI，`peerPruneFinished` IPC 可用，退出时主进程无未捕获异常。
 - 逐 Space 绑定 smoke（单显示器、5 个 Space）：多智能体模式下给 `space:3` 显示知了，宠物窗口的 Space 成员关系是 `[3]`；把当前 Space 切到 2970 后出现绑定到 `[2970]` 的宠物窗口，旧窗口仍是 `[3]` 且不再位于当前 Space；切回 3 后恢复。App 没有自动切换 Space。
+- 默认身份与预热 smoke：空桌面布局的 multi profile 启动后自动生成小美 / 小工 / 小蜜（`seededDefaults: true`），并为全部 5 个已知 Space 预创建宠物窗口；每个宠物窗口只属于对应 Space。
 
 ## 仍需继续的事项
 
-1. **跨显示器共享 Space 的宠物摆放**：Space 跨显示器时目前每只宠物在其中一个显示器上；拖动跨显示器后位置会保存，但没有完整的跨显示器拖动 / 连线统一坐标系验收。
-2. **P0 其余原生项**：每显示器原生顶部入口（已有 `⌥⇧M` 全局菜单回退）、休眠 / 唤醒 / 显示器热插拔后的长时间稳定性；双显示器 / 跨显示器 Space、全屏 Space 下的宠物 / 浮层 / 连线 / 舞台还需在真机上按 [macos 回归记录](desktop-agents-macos-regression.md) 验收。
-3. **macOS 升级回归**：`native/desktop-spaces.swift` 和 `native/space-window.mm` 依赖未文档化 Space API；升级 macOS 后按回归记录重新验证，addon 不可用时必须确认能回退到按活动 Space 显示 / 隐藏。当前 SIP 开启环境已验证自拥有窗口可以绑定，不需要用户关闭 SIP。
-4. **分发签名（可选）**：当前按「开源、自构建分发」处理，不依赖 Developer ID；`scripts/notarize.sh` 仅保留给需要 Apple 公证的发布者，未实际执行也不阻塞本地 / 自构建使用。
+1. **对话浮层 / 连线层 / 舞台的跨桌面预热**：宠物窗口已经在绑定时为所有已知 Space 预创建；对话浮层、连线层和子智能体舞台仍只对活动 Space 创建 / 显示，切换到已有面板 / 舞台的桌面可能有一次创建延迟，后续可以复用同样的预热策略。
+2. **跨显示器共享 Space 的宠物摆放**：Space 跨显示器时目前每只宠物在其中一个显示器上；拖动跨显示器后位置会保存，但没有完整的跨显示器拖动 / 连线统一坐标系验收。
+3. **P0 其余原生项**：每显示器原生顶部入口（已有 `⌥⇧M` 全局菜单回退）、休眠 / 唤醒 / 显示器热插拔后的长时间稳定性；双显示器 / 跨显示器 Space、全屏 Space 下的宠物 / 浮层 / 连线 / 舞台还需在真机上按 [macos 回归记录](desktop-agents-macos-regression.md) 验收。
+4. **macOS 升级回归**：`native/desktop-spaces.swift` 和 `native/space-window.mm` 依赖未文档化 Space API；升级 macOS 后按回归记录重新验证，addon 不可用时必须确认能回退到按活动 Space 显示 / 隐藏。当前 SIP 开启环境已验证自拥有窗口可以绑定，不需要用户关闭 SIP。
+5. **分发签名（可选）**：当前按「开源、自构建分发」处理，不依赖 Developer ID；`scripts/notarize.sh` 仅保留给需要 Apple 公证的发布者，未实际执行也不阻塞本地 / 自构建使用。

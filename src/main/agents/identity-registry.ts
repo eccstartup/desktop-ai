@@ -30,10 +30,47 @@ const ID_RE = /^[a-z][a-z0-9_-]{1,47}$/
 interface AgentsFile {
   version: number
   agents: AgentIdentity[]
+  /** 默认对等身份是否已经播种过；用户删除后不再重新生成 */
+  seededDefaults?: boolean
 }
 
 let cache: AgentIdentity[] | null = null
 let cachePath = ''
+let defaultsSeeded = false
+
+const DEFAULT_AGENT_SEEDS: Array<{
+  id: string
+  name: string
+  description: string
+  avatar: string
+  color: string
+  instructions: string
+}> = [
+  {
+    id: 'xiaomei',
+    name: '小美',
+    description: '读文档、查资料、整理要点的搭档',
+    avatar: 'xiaoqing',
+    color: '#4bb6d9',
+    instructions: '你擅长快速阅读文档和网页，提炼要点并给出处。'
+  },
+  {
+    id: 'xiaogong',
+    name: '小工',
+    description: '写代码、跑测试、修 bug 的搭档',
+    avatar: 'xiaohu',
+    color: '#e08a3c',
+    instructions: '你擅长阅读代码、修复测试和运行命令；改动前先说明计划。'
+  },
+  {
+    id: 'xiaomi',
+    name: '小蜜',
+    description: '整理待办、日程和日常事务的搭档',
+    avatar: 'xiaomi',
+    color: '#f0c23c',
+    instructions: '你擅长把零散事务拆成清单，记录时间地点并跟进。'
+  }
+]
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -123,7 +160,11 @@ function filePath(): string {
 
 function persist(): void {
   if (!cache) return
-  writeDataJson(FILE, { version: 1, agents: cache } satisfies AgentsFile)
+  writeDataJson(FILE, {
+    version: 1,
+    agents: cache,
+    seededDefaults: defaultsSeeded
+  } satisfies AgentsFile)
 }
 
 function normalizeLoaded(raw: unknown): AgentIdentity[] {
@@ -183,8 +224,11 @@ function ensureLoaded(): AgentIdentity[] {
   cachePath = target
   let list: AgentIdentity[] = []
   try {
-    list = normalizeLoaded(readDataJson<unknown>(FILE, null))
+    const raw = readDataJson<unknown>(FILE, null)
+    defaultsSeeded = isPlainObject(raw) && raw['seededDefaults'] === true
+    list = normalizeLoaded(raw)
   } catch {
+    defaultsSeeded = false
     list = []
   }
   const existingMain = list.find((a) => a.id === MAIN_AGENT_ID)
@@ -206,6 +250,46 @@ function ensureLoaded(): AgentIdentity[] {
 export function resetAgentRegistry(): void {
   cache = null
   cachePath = ''
+  defaultsSeeded = false
+}
+
+/**
+ * 首次进入多智能体模式时生成一组可直接使用的对等身份。
+ * 每个身份有独立工作区与默认环境；不会自动显示在任何桌面。
+ * 只播种一次：用户删除默认身份后不会再生成。
+ */
+export function seedDefaultAgents(): number {
+  const list = ensureLoaded()
+  if (defaultsSeeded) return 0
+  defaultsSeeded = true
+  const ids = new Set(list.map((a) => a.id))
+  const names = new Set(list.map((a) => a.name))
+  const now = Date.now()
+  let added = 0
+  for (const seed of DEFAULT_AGENT_SEEDS) {
+    if (ids.has(seed.id) || names.has(seed.name)) continue
+    const identity = defaultIdentityFor(seed.name)
+    identity.extraInstructions = seed.instructions
+    list.push({
+      id: seed.id,
+      kind: 'agent',
+      name: seed.name,
+      description: seed.description,
+      avatar: seed.avatar,
+      color: seed.color,
+      identity,
+      environment: defaultEnvironment(seed.id),
+      callable: true,
+      shareWork: true,
+      createdAt: now,
+      updatedAt: now
+    })
+    ids.add(seed.id)
+    names.add(seed.name)
+    added += 1
+  }
+  persist()
+  return added
 }
 
 export function getMainAgent(): AgentIdentity {

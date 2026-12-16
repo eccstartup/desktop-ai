@@ -17,7 +17,7 @@ import {
   targetDesktopKey
 } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
-import { bindWindowToDesktopSpace } from './agents/space-window'
+import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agents/space-window'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -711,11 +711,26 @@ export function reconcileWindows(): void {
       })
     }
   } else {
-    for (const desktopKey of activeDesktopKeys()) {
+    const active = activeDesktopKeys()
+    const known = knownDesktopKeys()
+    // 只有能真正把窗口绑定到单个 Space 时，才提前为所有已知桌面准备好宠物窗口；
+    // 没有绑定能力时仍按活动桌面显示 / 隐藏，避免固定到所有 Space 的窗口同时出现。
+    const bindAllSpaces =
+      isSpaceWindowBindingAvailable() &&
+      known.length > 0 &&
+      known.every((key) => key.startsWith('space:'))
+    const petDesktops = bindAllSpaces ? known : active
+    for (const desktopKey of petDesktops) {
       if (!desktopKey || desktopKey === '__known__') continue
       const d = presenceManager.effectiveDesktop(desktopKey)
       for (const agentId of d.visibleAgentIds) {
         desiredPets.set(windowKey(agentId, desktopKey), { agentId, desktopKey })
+      }
+    }
+    for (const desktopKey of active) {
+      if (!desktopKey || desktopKey === '__known__') continue
+      const d = presenceManager.effectiveDesktop(desktopKey)
+      for (const agentId of d.visibleAgentIds) {
         const panel = d.panels[agentId]
         desiredChats.set(windowKey(agentId, desktopKey), {
           context: normalizeContext({ role: 'chat', agentId, desktopKey }),

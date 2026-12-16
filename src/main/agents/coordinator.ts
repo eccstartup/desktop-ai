@@ -9,6 +9,7 @@ import {
   getAgent,
   getMainAgent,
   listAgents,
+  seedDefaultAgents,
   updateAgent as updateIdentity
 } from './identity-registry'
 import { PresenceManager, presenceManager } from './presence'
@@ -101,6 +102,7 @@ function registerSpaceListener(): void {
 
 export function initializeAgentCoordination(): void {
   getMainAgent()
+  if (presenceManager.mode === 'multi') seedDefaultAgents()
   startSpaceMonitor()
   maybePrunePeerHistory()
   if (!getSpaceTopology()) {
@@ -198,6 +200,8 @@ export function previewModeSwitch(mode: 'single' | 'multi'): { ok: boolean; resu
 export async function switchAgentMode(mode: 'single' | 'multi'): Promise<{ ok: boolean; result?: ModeSwitchResult; error?: string }> {
   if (mode !== 'single' && mode !== 'multi') return { ok: false, error: '未知的使用方式' }
   const result = presenceManager.setMode(mode)
+  const seeded = mode === 'multi' ? seedDefaultAgents() : 0
+  if (seeded) notifyAgents()
   for (const agentId of result.stoppedAgentIds) {
     await agentRuntime.stopAllWorkForAgent(agentId)
   }

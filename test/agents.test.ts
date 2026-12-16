@@ -9,8 +9,10 @@ import {
   deleteAgent,
   getAgent,
   getMainAgent,
+  listAgents,
   resetAgentRegistry,
   resolveAgentEnvironment,
+  seedDefaultAgents,
   updateAgent
 } from '../src/main/agents/identity-registry'
 import { PresenceManager, defaultPresenceSettings, presenceManager } from '../src/main/agents/presence'
@@ -127,6 +129,22 @@ describe('agent identities and environments', () => {
     created.pop()
     expect(getSession('s_agent_ctx', id)).toBeNull()
     expect(memoryManager.search(`记忆-${id}`, { agentId: id, includeExpired: true }).length).toBe(0)
+  })
+
+  it('seeds a few default peer identities once and keeps user deletions', () => {
+    const added = seedDefaultAgents()
+    expect(added).toBe(3)
+    const peers = listAgents().filter((a) => a.kind !== 'main')
+    expect(peers.map((a) => a.name)).toEqual(expect.arrayContaining(['小美', '小工', '小蜜']))
+    expect(new Set(peers.map((a) => a.environment.workspaceRoot)).size).toBeGreaterThanOrEqual(3)
+    for (const peer of peers) created.push(peer.id)
+
+    expect(seedDefaultAgents()).toBe(0)
+    const xiaomei = peers.find((a) => a.name === '小美')!
+    expect(deleteAgent(xiaomei.id).ok).toBe(true)
+    resetAgentRegistry()
+    expect(seedDefaultAgents()).toBe(0)
+    expect(getAgent(xiaomei.id)).toBeNull()
   })
 })
 
