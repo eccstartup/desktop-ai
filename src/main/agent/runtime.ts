@@ -2553,7 +2553,12 @@ export class AgentRuntime {
     } else {
       const currentKeys =
         presenceManager.mode === 'multi' ? presenceManager.currentDesktopKeysFor(agentId) : []
-      if (currentKeys.length > 1) {
+      const origin = state.task.originDesktopKey
+      // 用户从某只宠物的浮层 / 桌面发起任务时，发起桌面就是最明确的意图。
+      // 只要目标在该桌面仍是当前宠物，就沿用发起桌面，不再让用户重复选择。
+      if (origin && currentKeys.includes(origin)) {
+        desktopKey = origin
+      } else if (currentKeys.length > 1) {
         return {
           ok: false,
           needsChoice: true,
@@ -2567,8 +2572,9 @@ export class AgentRuntime {
             }
           })
         }
+      } else {
+        desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
       }
-      desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
       if (!desktopKey) {
         const fallback = targetDesktopKey()
         if (presenceManager.isAgentActive(agentId) && presenceManager.currentAgent(fallback) === agentId) {

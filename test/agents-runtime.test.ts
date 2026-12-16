@@ -351,7 +351,51 @@ describe('per-identity runtime', () => {
     }
   })
 
-  it('asks which desktop to use when one identity is the current pet on multiple desktops', async () => {
+  it('prefers the starting desktop when the pet is the current pet on several desktops', async () => {
+    const targetId = setupTarget()
+    presenceManager.registerDesktop('rt-d2')
+    presenceManager.showAgent(targetId, 'rt-d2')
+    presenceManager.setCurrent(targetId, DESKTOP)
+    presenceManager.setCurrent(targetId, 'rt-d2')
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const { user } = requestText(init)
+      if (!user.includes('多桌面界面操作')) return finish('其他')
+      calls++
+      if (calls === 1) return toolCall('click', { rx: 0.5, ry: 0.5 })
+      return finish('完成')
+    }) as typeof fetch
+    const { events, waitFor, off } = collectEvents()
+    try {
+      const start = await agentRuntime.startTask('多桌面界面操作', {
+        source: 'chat',
+        agentId: targetId,
+        originDesktopKey: DESKTOP,
+        observe: false,
+        silentDone: true,
+        noMemory: true,
+        allowTools: ['click', 'finish']
+      })
+      expect(start.error).toBeUndefined()
+      const lease = await waitFor(
+        (e) => e['type'] === 'agent:ui-lease' && e['taskId'] === start.taskId
+      )
+      expect(lease['desktopKey']).toBe(DESKTOP)
+      expect(agentRuntime.getTask(start.taskId)?.uiDesktopKey).toBe(DESKTOP)
+      expect(
+        events.some((e) => e['type'] === 'agent:ui-desktop' && e['taskId'] === start.taskId)
+      ).toBe(false)
+      await agentRuntime.stopTask(start.taskId)
+      await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === start.taskId)
+    } finally {
+      off()
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('asks which desktop to use when the starting desktop is not one where the pet is current', async () => {
     const targetId = setupTarget()
     presenceManager.registerDesktop('rt-d2')
     presenceManager.showAgent(targetId, 'rt-d2')
@@ -372,7 +416,7 @@ describe('per-identity runtime', () => {
       const start = await agentRuntime.startTask('多桌面界面操作', {
         source: 'chat',
         agentId: targetId,
-        originDesktopKey: DESKTOP,
+        originDesktopKey: 'rt-origin-not-current',
         observe: false,
         silentDone: true,
         noMemory: true,
