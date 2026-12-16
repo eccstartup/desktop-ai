@@ -10,6 +10,7 @@ import type {
   PresenceSettings
 } from '../../../shared/agents'
 import type { Settings } from '../../../shared/types'
+import { PetAvatar, avatarLabel } from './Avatar'
 
 const ACTIVE_THREAD_STATUSES = ['queued', 'running', 'pending-confirm', 'waiting-user']
 
@@ -447,8 +448,8 @@ export function AgentSettings({
         {agents.map((agent) => (
           <div className="agent-card" key={agent.id}>
             <div className="agent-card-head">
-              <div className="agent-avatar" style={{ background: agent.color }}>
-                {agent.name.slice(0, 1)}
+              <div className="agent-avatar" title={`${agent.name} · ${avatarLabel(agent.avatar)}`}>
+                <PetAvatar avatar={agent.avatar} size={40} animate={false} />
               </div>
               <div className="row-main">
                 <div className="row-label">

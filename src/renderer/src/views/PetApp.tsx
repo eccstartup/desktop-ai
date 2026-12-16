@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentIdentity } from '../../../shared/agents'
 import { Mascot } from '../components/Mascot'
-import { PetAvatar } from './StageApp'
+import { PetAvatar } from '../components/Avatar'
 
 /**
  * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
@@ -73,7 +73,9 @@ export function PetApp() {
 
   return (
     <div
-      className={`pet ${call ? 'pet--call' : ''} ${dragging ? 'pet--dragging' : ''}`}
+      className={`pet ${call ? 'pet--call' : ''} ${dragging ? 'pet--dragging' : ''} ${
+        agent && agent.avatar !== 'zhiliao' ? 'pet--cat' : ''
+      }`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={finishDrag}

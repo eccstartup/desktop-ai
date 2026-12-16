@@ -19,9 +19,9 @@ const KEYWORDS: Array<[RegExp, string]> = [
 
 /**
  * 选择子代理形象。
- * - review 固定按文本落在小鸮（安全）或小瓢；
+ * - review 固定按文本落在狸花猫（安全）或玳瑁猫；
  * - 命中关键词时使用语义对应形象，不消耗轮换游标；
- * - 都没命中时在 15 套形象里轮换，避免 research/worker 每次都落到默认小蚁。
+ * - 都没命中时在 15 套形象里轮换，避免 research/worker 每次都落到默认橘猫。
  */
 export function pickSubagentAvatar(
   mode: string,

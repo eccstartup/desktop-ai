@@ -1,103 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { StageAnchor, StageMessage, StageSubagent } from '../../../shared/agent'
+import { PetAvatar, avatarLabel } from '../components/Avatar'
 
 interface SubagentNode extends StageSubagent {
   taskId?: string
   x?: number
   y?: number
-}
-
-interface AvatarDef {
-  id: string
-  name: string
-  color: string
-  accent: string
-  ears: 'antenna' | 'round' | 'pointy' | 'wing' | 'fin' | 'shell'
-}
-
-export const AVATARS: AvatarDef[] = [
-  { id: 'zhiliao', name: '知了', color: '#2bb6a3', accent: '#0e6f66', ears: 'wing' },
-  { id: 'xiaoyi', name: '小蚁', color: '#a9713f', accent: '#5b3418', ears: 'antenna' },
-  { id: 'xiaoqing', name: '小蜻', color: '#4bb6d9', accent: '#1a5f7a', ears: 'wing' },
-  { id: 'xiaopiao', name: '小瓢', color: '#d94b4b', accent: '#701b1b', ears: 'round' },
-  { id: 'xiaohu', name: '小狐', color: '#e08a3c', accent: '#7a4214', ears: 'pointy' },
-  { id: 'xiaosong', name: '小松', color: '#9c6b4a', accent: '#533322', ears: 'pointy' },
-  { id: 'xiaomi', name: '小蜜', color: '#f0c23c', accent: '#7a5c0d', ears: 'wing' },
-  { id: 'xiaozhu', name: '小蛛', color: '#8a63c9', accent: '#3f2a70', ears: 'round' },
-  { id: 'xiaoying', name: '小鹦', color: '#49b76b', accent: '#1c5e31', ears: 'fin' },
-  { id: 'xiaobian', name: '小变', color: '#4fbf9f', accent: '#225f4c', ears: 'fin' },
-  { id: 'xiaofu', name: '小蝠', color: '#5560a8', accent: '#262c5c', ears: 'wing' },
-  { id: 'xiaoge', name: '小鸽', color: '#d8dce3', accent: '#7b8494', ears: 'wing' },
-  { id: 'xiaoxiao', name: '小鸮', color: '#b98a5e', accent: '#5e4027', ears: 'round' },
-  { id: 'xiaogui', name: '小龟', color: '#4e8a5f', accent: '#254a31', ears: 'shell' },
-  { id: 'xiaoying2', name: '小萤', color: '#b7d94a', accent: '#5f7a16', ears: 'antenna' },
-  { id: 'xiaotang', name: '小螳', color: '#7bc04a', accent: '#3a641f', ears: 'fin' }
-]
-
-function avatarDef(id: string): AvatarDef {
-  return AVATARS.find((a) => a.id === id) ?? AVATARS[1]
-}
-
-export function PetAvatar({
-  avatar,
-  size = 56,
-  className,
-  animate = true
-}: {
-  avatar: string
-  size?: number | string
-  className?: string
-  animate?: boolean
-}) {
-  const def = avatarDef(avatar)
-  const s = size
-  const wing = def.ears === 'wing' || def.ears === 'fin'
-  return (
-    <svg
-      className={`pet-svg ${animate ? 'pet-svg--anim' : ''} ${className ?? ''}`}
-      width={s}
-      height={s}
-      viewBox="0 0 64 64"
-      aria-label={def.name}
-    >
-      {wing && (
-        <>
-          <ellipse cx="16" cy="30" rx="13" ry="8" fill={def.accent} opacity="0.55" transform="rotate(-22 16 30)" />
-          <ellipse cx="48" cy="30" rx="13" ry="8" fill={def.accent} opacity="0.55" transform="rotate(22 48 30)" />
-        </>
-      )}
-      {def.ears === 'pointy' && (
-        <>
-          <polygon points="16,22 22,6 30,20" fill={def.color} stroke={def.accent} strokeWidth="2" />
-          <polygon points="48,22 42,6 34,20" fill={def.color} stroke={def.accent} strokeWidth="2" />
-        </>
-      )}
-      {def.ears === 'antenna' && (
-        <>
-          <line x1="26" y1="18" x2="22" y2="6" stroke={def.accent} strokeWidth="2" />
-          <circle cx="22" cy="5" r="3" fill={def.accent} />
-          <line x1="38" y1="18" x2="42" y2="6" stroke={def.accent} strokeWidth="2" />
-          <circle cx="42" cy="5" r="3" fill={def.accent} />
-        </>
-      )}
-      {def.ears === 'round' && (
-        <>
-          <circle cx="18" cy="22" r="6" fill={def.color} stroke={def.accent} strokeWidth="2" />
-          <circle cx="46" cy="22" r="6" fill={def.color} stroke={def.accent} strokeWidth="2" />
-        </>
-      )}
-      {def.ears === 'shell' && (
-        <ellipse cx="32" cy="34" rx="22" ry="20" fill={def.color} stroke={def.accent} strokeWidth="2" />
-      )}
-      <ellipse cx="32" cy="32" rx="18" ry="20" fill={def.color} stroke={def.accent} strokeWidth="2" />
-      <circle cx="25" cy="29" r="4" fill="#fff" />
-      <circle cx="39" cy="29" r="4" fill="#fff" />
-      <circle cx="25.5" cy="29.5" r="2" fill="#1b1d24" className="pet-eye" />
-      <circle cx="38.5" cy="29.5" r="2" fill="#1b1d24" className="pet-eye" />
-      <path d="M27 40 Q32 44 37 40" fill="none" stroke={def.accent} strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  )
 }
 
 function pointOnRing(root: { x: number; y: number }, index: number, count: number, width: number, height: number): { x: number; y: number } {
@@ -336,7 +245,7 @@ export function StageApp() {
           <div className="stage-bubble">{n.label ?? (n.state === 'spawning' ? '来了…' : '工作中…')}</div>
           <PetAvatar avatar={n.avatar} size={nodeSize} animate={settings.showAnimations} />
           <div className="stage-name">
-            {avatarDef(n.avatar).name} · {n.title.slice(0, 8)}
+            {avatarLabel(n.avatar)} · {n.title.slice(0, 8)}
           </div>
           {hover === n.subagentId && (
             <div className="stage-tip">
