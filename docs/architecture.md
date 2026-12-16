@@ -18,6 +18,8 @@ Electron 主进程
 
 **为什么宠物和对话拆成两个窗口**：早期是一个窗口从 96px 动画拉成 690px，透明窗口缩放非常卡；拆开后宠物窗永远不缩放，对话窗直接出现。拖动也不再依赖 `-webkit-app-region`（透明窗口上不可靠），改成自己算屏幕坐标移动窗口。
 
+**macOS 多桌面（Space）**：pet / chat / settings 都建成 `type: 'panel'` 的非激活面板，而不是普通窗口。普通 `NSWindow` 的 `show()`/`focus()` 会激活应用，macOS 会切回窗口最初创建时所在的桌面（`setVisibleOnAllWorkspaces` 只控制可见性，不改变这个行为，Electron 也没有暴露 `moveToActiveSpace`）；非激活面板可以成为 key window 接收输入，但不会激活应用，所以从任意桌面唤出都不会跳回。`setVisibleOnAllWorkspaces` 统一传 `skipTransformProcessType: true`（应用已经是 accessory，不需要再做进程类型转换）。改这几类窗口时不要退回普通窗口。
+
 ---
 
 ## 二、取词（读选中文字）

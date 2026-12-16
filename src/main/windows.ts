@@ -18,6 +18,23 @@ let moveTimer: NodeJS.Timeout | null = null
 let quitting = false
 let settingsWin: BrowserWindow | null = null
 
+/**
+ * macOS 窗口默认和创建时的桌面（Space）绑定：之后在别的桌面调用 show()/focus()
+ * 激活应用时，系统会跳回窗口原来的桌面。
+ *
+ * 改用非激活面板窗口（type: 'panel'）后，Electron 的 show()/focus() 不再调用
+ * activateIgnoringOtherApps，面板可以成为 key window 接收输入，但不会激活应用，
+ * 也就不会触发桌面切换。宠物只有鼠标交互，同样不需要激活应用。
+ */
+function panelWindowOptions(): { type?: string } {
+  return process.platform === 'darwin' ? { type: 'panel' } : {}
+}
+
+/** 应用已经是 accessory（UIElement），跳过 Electron 的进程类型转换（会短暂隐藏窗口/Dock） */
+function pinToAllSpaces(win: BrowserWindow): void {
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+}
+
 app.on('before-quit', () => {
   quitting = true
 })
@@ -105,11 +122,12 @@ export function createPet(): BrowserWindow {
     acceptFirstMouse: true,
     alwaysOnTop: true,
     roundedCorners: false,
+    ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
 
   pet.setAlwaysOnTop(true, s.topLevel)
-  pet.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  pinToAllSpaces(pet)
   void pet.loadURL(rendererUrl('/pet'))
   hardenWebContents(pet.webContents)
 
@@ -163,12 +181,13 @@ export function createChat(): BrowserWindow {
     acceptFirstMouse: true,
     alwaysOnTop: true,
     roundedCorners: false,
+    ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
 
   const s = getSettings()
   chat.setAlwaysOnTop(true, s.topLevel)
-  chat.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  pinToAllSpaces(chat)
   void chat.loadURL(rendererUrl('/chat'))
   hardenWebContents(chat.webContents)
 
@@ -265,13 +284,14 @@ export function applyTopLevel(): void {
   for (const win of [pet, chat]) {
     if (!win || win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    pinToAllSpaces(win)
   }
 }
 
 export function openSettings(): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
-    app.focus({ steal: true })
+    // 面板窗口的 show()/focus() 不会激活应用，因此不会把当前桌面切走
+    if (process.platform !== 'darwin') app.focus({ steal: true })
     settingsWin.show()
     settingsWin.focus()
     return
@@ -286,13 +306,19 @@ export function openSettings(): void {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 16 },
     backgroundColor: '#15161b',
+    ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  if (process.platform === 'darwin') {
+    // 面板默认是 floating 层级；设置窗不需要浮在其它应用之上
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
   void win.loadURL(rendererUrl('/settings'))
   hardenWebContents(win.webContents)
   settingsWin = win
   win.once('ready-to-show', () => {
-    app.focus({ steal: true })
+    if (process.platform !== 'darwin') app.focus({ steal: true })
     win.show()
     win.focus()
     if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'settings', 2600)

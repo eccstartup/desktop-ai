@@ -96,7 +96,10 @@ function ensureStage(): BrowserWindow | null {
   try {
     stage.setIgnoreMouseEvents(true, { forward: true })
     stage.setAlwaysOnTop(true, settings.topLevel)
-    stage.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    stage.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   } catch {
     /* ignore */
   }
