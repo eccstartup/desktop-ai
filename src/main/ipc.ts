@@ -73,7 +73,7 @@ import { notificationManager } from './proactive/notify'
 import { watchManager } from './proactive/watches'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
-import { applyStageSettings, stageState, setStageMouseInteractive } from './stage'
+import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
 import { MAIN_AGENT_ID, type AgentUpdate, type CreateAgentInput } from '../shared/agents'
 import { getAgent, listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
@@ -98,6 +98,8 @@ import {
   getPeerThread,
   listPeerThreads,
   listPeerTrusts,
+  pruneFinishedPeerThreads,
+  prunePeerThreadsByRetention,
   revokePeerTrust
 } from './agents/peer'
 
@@ -523,6 +525,13 @@ export function registerIpc(): void {
   handle('peer:threadGet', (_e, id: string) => getPeerThread(id))
   handle('peer:threadStop', (_e, id: string) => agentRuntime.stopPeerThread(id))
   handle('peer:threadDelete', (_e, id: string) => deletePeerThreadSafe(id))
+  handle('peer:prune', (_e, days?: number) => {
+    const removed =
+      typeof days === 'number' && Number.isFinite(days) && days > 0
+        ? pruneFinishedPeerThreads(days * 24 * 60 * 60 * 1000)
+        : prunePeerThreadsByRetention()
+    return { ok: true, removed }
+  })
   handle('peer:trusts', () => listPeerTrusts())
   handle('peer:trustRevoke', (_e, callerAgentId: string, targetAgentId: string) => ({
     ok: true,
@@ -726,10 +735,10 @@ export function registerIpc(): void {
   )
 
   /* ---------------- 子代理宠物网舞台 ---------------- */
-  handle('stage:state', () => stageState())
+  handle('stage:state', (event) => stageStateForSender(event.sender.id))
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
-    setStageMouseInteractive(Boolean(interactive))
+    setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))
   })
 
   handle('dialog:chooseFolder', async () => {

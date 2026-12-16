@@ -18,7 +18,9 @@ Electron 主进程
 
 **为什么宠物和对话拆成两个窗口**：早期是一个窗口从 96px 动画拉成 690px，透明窗口缩放非常卡；拆开后宠物窗永远不缩放，对话窗直接出现。拖动也不再依赖 `-webkit-app-region`（透明窗口上不可靠），改成自己算屏幕坐标移动窗口。
 
-**macOS 多桌面（Space）**：pet / chat / settings 都建成 `type: 'panel'` 的非激活面板，而不是普通窗口。普通 `NSWindow` 的 `show()`/`focus()` 会激活应用，macOS 会切回窗口最初创建时所在的桌面（`setVisibleOnAllWorkspaces` 只控制可见性，不改变这个行为，Electron 也没有暴露 `moveToActiveSpace`）；非激活面板可以成为 key window 接收输入，但不会激活应用，所以从任意桌面唤出都不会跳回。`setVisibleOnAllWorkspaces` 统一传 `skipTransformProcessType: true`（应用已经是 accessory，不需要再做进程类型转换）。改这几类窗口时不要退回普通窗口。
+**macOS 多桌面（Space）**：pet / chat / settings / overlay / 子智能体舞台都建成 `type: 'panel'` 的非激活面板，而不是普通窗口。普通 `NSWindow` 的 `show()`/`focus()` 会激活应用，macOS 会切回窗口最初创建时所在的桌面；非激活面板可以成为 key window 接收输入，但不会激活应用，所以从任意桌面唤出都不会跳回。改这几类窗口时不要退回普通窗口。
+
+多智能体模式下每个宠物 / 浮层属于具体 Space，不能一直呆在所有 Space：`native/space-window.mm` 作为 N-API addon 加载进主进程，用 `CGSAddWindowsToSpaces` / `CGSRemoveWindowsFromSpaces` 把窗口的 Space 成员关系收窄到目标 Space（跨进程调用私有窗口 API 会被忽略，所以不能放在独立 helper 里）。`type: 'panel'` 的窗口默认加入所有 Space，而且每次 `show()` 后可能重新加入所有 Space；宠物、对话浮层、连线层、舞台和截图恢复都在显示后再次调用 `applyWindowSpacePolicy`。单智能体模式、`display:<id>` 回退键或 addon 不可用时，仍用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` 固定到所有 Space。私有符号全部用 `dlsym` 隔离在 `/native/space-window.mm`，由 `scripts/build-desktop-helper.sh` 构建。
 
 ---
 
@@ -128,6 +130,8 @@ Electron 主进程
 `scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。
 
 自签名的好处：**身份跨构建不变**，macOS 的权限授权不会因为重新打包而失效。`.signing/` 已在 gitignore 里，绝不能提交。
+
+公开分发版本用 `scripts/notarize.sh`：需要 Apple Developer ID Application 证书和 `notarytool` 钥匙串凭据，脚本会重签 app（含原生 helper）、提交公证并 staple，可选再生成和公证 DMG。流程、检查单与 macOS 大版本回归记录见 [desktop-agents-macos-regression.md](desktop-agents-macos-regression.md)。
 
 ---
 

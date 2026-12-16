@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "pack": "bash scripts/package.sh dir",
     "dist": "bash scripts/package.sh dmg",
+    "notarize": "bash scripts/notarize.sh",
     "icon": "env -u ELECTRON_RUN_AS_NODE electron scripts/icon-main.cjs --no-sandbox",
     "test": "vitest run",
     "helper": "bash scripts/build-desktop-helper.sh",

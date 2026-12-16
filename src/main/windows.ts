@@ -17,6 +17,7 @@ import {
   targetDesktopKey
 } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
+import { bindWindowToDesktopSpace } from './agents/space-window'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -32,6 +33,8 @@ const chatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
+/** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
+const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
 const moveTimers = new Map<string, NodeJS.Timeout>()
 const floatingListeners = new Set<() => void>()
@@ -61,11 +64,24 @@ function contextForWindow(win: BrowserWindow | null): WindowContext | null {
 }
 
 function rememberContext(win: BrowserWindow, ctx: WindowContext): void {
-  windowContexts.set(win.webContents.id, normalizeContext(ctx))
+  const id = win.webContents.id
+  windowContextIds.set(win, id)
+  windowContexts.set(id, normalizeContext(ctx))
 }
 
 function forgetContext(win: BrowserWindow): void {
-  windowContexts.delete(win.webContents.id)
+  const remembered = windowContextIds.get(win)
+  if (remembered !== undefined) {
+    windowContextIds.delete(win)
+    windowContexts.delete(remembered)
+    return
+  }
+  // 兜底：万一窗口没有经过 rememberContext，也只在 webContents 还活着时读取 id
+  try {
+    if (!win.isDestroyed()) windowContexts.delete(win.webContents.id)
+  } catch {
+    /* webContents 已销毁，忽略 */
+  }
 }
 
 /** 该窗口上下文对应的 presence 桌面槽；single 模式下位置 / 浮层仍按当前桌面分别保存 */
@@ -277,6 +293,19 @@ function pinToAllSpaces(win: BrowserWindow): void {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
 }
 
+/**
+ * 多智能体模式下每个宠物 / 浮层属于具体 Space：优先真正绑定到该 Space；
+ * 单智能体模式的全局窗口或无法绑定时，继续固定到所有 Space 并按活动 Space 显示 / 隐藏。
+ */
+export function applyWindowSpacePolicy(win: BrowserWindow, desktopKey?: string): void {
+  if (!win || win.isDestroyed()) return
+  if (process.env['ZHILIAO_SPACE_DEBUG'] === '1') {
+    console.log('[知了] 窗口 Space 策略', { desktopKey })
+  }
+  if (desktopKey && desktopKey !== SINGLE_DESKTOP && bindWindowToDesktopSpace(win, desktopKey)) return
+  pinToAllSpaces(win)
+}
+
 function baseWebPreferences(): Electron.WebPreferences {
   return {
     preload: preloadPath(),
@@ -376,12 +405,18 @@ function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_
   rememberContext(win, ctx)
 
   win.setAlwaysOnTop(true, s.topLevel)
-  pinToAllSpaces(win)
+  applyWindowSpacePolicy(win, desktopKey)
   void win.loadURL(rendererUrl('/pet'))
   hardenWebContents(win.webContents)
 
   win.once('ready-to-show', () => {
-    if (shouldShowPet(ctx, desktopKey, agentId)) win.showInactive()
+    const desktopActive =
+      presenceManager.mode === 'single' || activeDesktopKeys().includes(desktopKey)
+    if (desktopActive && shouldShowPet(ctx, desktopKey, agentId)) {
+      win.showInactive()
+      // NSPanel 每次 show 可能重新加入所有 Space，必须在显示后再绑一次
+      applyWindowSpacePolicy(win, desktopKey)
+    }
     devShot(win, 'pet', Number(process.env['ZHILIAO_SHOT_DELAY'] ?? 1600))
   })
 
@@ -468,7 +503,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
 
   const s = getSettings()
   win.setAlwaysOnTop(true, s.topLevel)
-  pinToAllSpaces(win)
+  applyWindowSpacePolicy(win, desktopKey)
   void win.loadURL(rendererUrl('/chat'))
   hardenWebContents(win.webContents)
 
@@ -551,6 +586,7 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   } else {
     chat.showInactive()
   }
+  applyWindowSpacePolicy(chat, desktopKey)
   chatShown.set(key, true)
   presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
   emitChat({ type: 'ui:mode', mode }, ctx)
@@ -704,6 +740,7 @@ export function reconcileWindows(): void {
     const win = createPet(info.agentId, info.desktopKey)
     if (!win.isVisible() && shouldShowPet(normalizeContext({ role: 'pet', agentId: info.agentId, desktopKey: info.desktopKey }), info.desktopKey, info.agentId)) {
       win.showInactive()
+      applyWindowSpacePolicy(win, info.desktopKey)
     }
   }
 
@@ -770,7 +807,8 @@ export function applyTopLevel(): void {
   for (const win of [...petWindows.values(), ...chatWindows.values()]) {
     if (win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
-    pinToAllSpaces(win)
+    const ctx = contextForWindow(win)
+    applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
 }
 
@@ -791,8 +829,18 @@ export function hideAllFloatingForCapture(): () => void {
     }
   }
   return () => {
-    for (const win of shownPets) if (!win.isDestroyed()) win.showInactive()
-    for (const win of shownChats) if (!win.isDestroyed()) win.showInactive()
+    for (const win of shownPets) {
+      if (win.isDestroyed()) continue
+      win.showInactive()
+      const ctx = contextForWindow(win)
+      applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+    }
+    for (const win of shownChats) {
+      if (win.isDestroyed()) continue
+      win.showInactive()
+      const ctx = contextForWindow(win)
+      applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+    }
   }
 }
 

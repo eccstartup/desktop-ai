@@ -105,6 +105,7 @@ const api: ZhiliaoApi = {
   peerThreadGet: (id) => ipcRenderer.invoke('peer:threadGet', id),
   peerThreadStop: (id) => ipcRenderer.invoke('peer:threadStop', id),
   peerThreadDelete: (id) => ipcRenderer.invoke('peer:threadDelete', id),
+  peerPruneFinished: (days) => ipcRenderer.invoke('peer:prune', days),
   peerTrusts: () => ipcRenderer.invoke('peer:trusts'),
   peerTrustRevoke: (callerAgentId, targetAgentId) =>
     ipcRenderer.invoke('peer:trustRevoke', callerAgentId, targetAgentId),

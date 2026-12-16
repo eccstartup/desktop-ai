@@ -17,6 +17,9 @@ import { presenceManager } from './presence'
 const FILE = 'peer-threads.json'
 const VERSION = 1
 const MAX_THREADS = 200
+const FINISHED_STATUSES: PeerThreadStatus[] = ['done', 'failed', 'stopped']
+const RETENTION_CHECK_INTERVAL = 60 * 60 * 1000
+let lastRetentionCheck = 0
 
 interface ThreadsFile {
   version: number
@@ -119,12 +122,47 @@ function loadThreads(): PeerThread[] {
 }
 
 function saveThreads(threads: PeerThread[]): void {
-  const sorted = threads.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS)
-  writeDataJson(FILE, { version: VERSION, threads: sorted } satisfies ThreadsFile)
+  const byUpdated = (a: PeerThread, b: PeerThread): number => b.updatedAt - a.updatedAt
+  // 活动线程绝不因为条数上限被丢弃；超过上限时只淘汰最旧的已结束线程
+  const active = threads.filter((t) => !FINISHED_STATUSES.includes(t.status)).sort(byUpdated)
+  const finished = threads.filter((t) => FINISHED_STATUSES.includes(t.status)).sort(byUpdated)
+  const kept = [...active, ...finished.slice(0, Math.max(0, MAX_THREADS - active.length))]
+  kept.sort(byUpdated)
+  writeDataJson(FILE, { version: VERSION, threads: kept } satisfies ThreadsFile)
 }
 
 export function listPeerThreads(): PeerThread[] {
+  maybePrunePeerHistory()
   return loadThreads().sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/** 清理超过指定时长的已结束线程；活动线程不受影响 */
+export function pruneFinishedPeerThreads(maxAgeMs: number, now = Date.now()): number {
+  if (!Number.isFinite(maxAgeMs) || maxAgeMs <= 0) return 0
+  const cutoff = now - maxAgeMs
+  const threads = loadThreads()
+  const next = threads.filter((t) => {
+    if (!FINISHED_STATUSES.includes(t.status)) return true
+    const archivedAt = typeof t.archivedAt === 'number' ? t.archivedAt : t.updatedAt
+    return archivedAt >= cutoff
+  })
+  const removed = threads.length - next.length
+  if (removed > 0) saveThreads(next)
+  return removed
+}
+
+/** 按设置中的保留天数清理已结束线程；0 表示不自动清理 */
+export function prunePeerThreadsByRetention(now = Date.now()): number {
+  const days = Number(getSettings().collaboration.finishedRetentionDays ?? 0)
+  if (!Number.isFinite(days) || days <= 0) return 0
+  return pruneFinishedPeerThreads(days * 24 * 60 * 60 * 1000, now)
+}
+
+/** 自动清理入口：启动后首次调用立即执行，之后每小时最多检查一次 */
+export function maybePrunePeerHistory(now = Date.now()): number {
+  if (now - lastRetentionCheck < RETENTION_CHECK_INTERVAL) return 0
+  lastRetentionCheck = now
+  return prunePeerThreadsByRetention(now)
 }
 
 export function getPeerThread(id: string): PeerThread | null {
@@ -242,15 +280,8 @@ export function createPeerThread(input: CreateThreadInput): { ok: boolean; threa
   const text = (input.text ?? '').trim()
   if (!text) return { ok: false, error: '消息不能为空' }
   const settings = getSettings().collaboration
+  maybePrunePeerHistory()
   const threads = loadThreads()
-  if (threads.length >= MAX_THREADS) {
-    // 清理最旧的已结束线程，保留活动线程
-    const finished = threads.filter((t) => ['done', 'failed', 'stopped'].includes(t.status))
-    if (finished.length) {
-      threads.sort((a, b) => a.updatedAt - b.updatedAt)
-      threads.splice(0, Math.max(1, Math.ceil(threads.length * 0.1)))
-    }
-  }
   const activePair = threads.filter(
     (t) =>
       ((t.callerAgentId === input.callerAgentId && t.targetAgentId === input.targetAgentId) ||

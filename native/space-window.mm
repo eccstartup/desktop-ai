@@ -1,0 +1,173 @@
+// 逐 Space 窗口绑定的原生 addon。
+//
+// Electron 主进程的窗口是进程自己拥有的 NSWindow；私有 Space API 只允许
+// 窗口所属进程修改自己的窗口（跨进程调用会被 WindowServer 忽略）。
+// 因此这里以 N-API addon 的形式加载进主进程，直接从 BrowserWindow 的
+// NSView* 取 windowNumber，再调用 CGSAddWindowsToSpaces /
+// CGSRemoveWindowsFromSpaces 把窗口的 Space 成员关系收窄到目标 Space。
+//
+// 注意：Electron 的 NSPanel（type: 'panel'）默认加入所有 Space，而且每次
+// show() 后可能重新加入所有 Space；所以 JS 侧必须在每次显示窗口后再绑一次。
+//
+// 私有 API 全部通过 dlsym 隔离在本文件；缺失时 addon 的 available() 返回
+// false，JS 侧回退到「setVisibleOnAllWorkspaces + 按活动 Space 显示/隐藏」。
+#define NAPI_VERSION 8
+#include <node_api.h>
+
+#import <Cocoa/Cocoa.h>
+#import <dlfcn.h>
+#include <cstring>
+
+namespace {
+
+typedef int32_t (*MainConnectionFn)(void);
+typedef void (*MoveWindowsToManagedSpaceFn)(int32_t, CFArrayRef, unsigned long long);
+typedef CFArrayRef (*CopySpacesForWindowsFn)(int32_t, int32_t, CFArrayRef);
+typedef void (*WindowsToSpacesFn)(int32_t, CFArrayRef, CFArrayRef);
+
+struct PrivateSpaceApi {
+  MainConnectionFn mainConnection = nullptr;
+  MoveWindowsToManagedSpaceFn moveWindows = nullptr;
+  CopySpacesForWindowsFn copySpacesForWindows = nullptr;
+  WindowsToSpacesFn addWindows = nullptr;
+  WindowsToSpacesFn removeWindows = nullptr;
+  bool ok = false;
+};
+
+PrivateSpaceApi& privateApi() {
+  static PrivateSpaceApi api;
+  static bool initialized = false;
+  if (initialized) return api;
+  initialized = true;
+  const char* paths[] = {
+    "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+  };
+  for (const char* path : paths) {
+    void* handle = dlopen(path, RTLD_NOW);
+    if (!handle) continue;
+    if (!api.mainConnection) {
+      api.mainConnection =
+          (MainConnectionFn)dlsym(handle, "CGSMainConnectionID");
+    }
+    if (!api.moveWindows) {
+      api.moveWindows = (MoveWindowsToManagedSpaceFn)dlsym(
+          handle, "CGSMoveWindowsToManagedSpace");
+    }
+    if (!api.copySpacesForWindows) {
+      api.copySpacesForWindows = (CopySpacesForWindowsFn)dlsym(
+          handle, "CGSCopySpacesForWindows");
+    }
+    if (!api.addWindows) {
+      api.addWindows =
+          (WindowsToSpacesFn)dlsym(handle, "CGSAddWindowsToSpaces");
+    }
+    if (!api.removeWindows) {
+      api.removeWindows =
+          (WindowsToSpacesFn)dlsym(handle, "CGSRemoveWindowsFromSpaces");
+    }
+  }
+  api.ok = api.mainConnection != nullptr &&
+           ((api.moveWindows != nullptr) ||
+            (api.addWindows != nullptr && api.removeWindows != nullptr));
+  return api;
+}
+
+// getNativeWindowHandle() 返回的 Buffer 里存的是 NSView* 指针值本身，
+// 需要先解引用，不能直接把 Buffer 数据地址当成 NSView*。
+CGWindowID windowIdFromHandle(napi_env env, napi_value value) {
+  void* data = nullptr;
+  size_t length = 0;
+  if (napi_get_buffer_info(env, value, &data, &length) != napi_ok) return 0;
+  if (!data || length < sizeof(void*)) return 0;
+  void* viewPointer = nullptr;
+  memcpy(&viewPointer, data, sizeof(viewPointer));
+  if (!viewPointer) return 0;
+  NSView* view = (__bridge NSView*)viewPointer;
+  NSWindow* window = nil;
+  @try {
+    window = [view window];
+  } @catch (NSException* exception) {
+    return 0;
+  }
+  if (!window) return 0;
+  return (CGWindowID)[window windowNumber];
+}
+
+napi_value makeBool(napi_env env, bool value) {
+  napi_value out = nullptr;
+  napi_get_boolean(env, value, &out);
+  return out;
+}
+
+napi_value Available(napi_env env, napi_callback_info info) {
+  (void)info;
+  return makeBool(env, privateApi().ok);
+}
+
+napi_value BindToSpace(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  PrivateSpaceApi& api = privateApi();
+  if (argc < 2 || !api.ok) return makeBool(env, false);
+  CGWindowID windowId = windowIdFromHandle(env, argv[0]);
+  double spaceId = 0;
+  if (!windowId ||
+      napi_get_value_double(env, argv[1], &spaceId) != napi_ok ||
+      spaceId <= 0) {
+    return makeBool(env, false);
+  }
+  int32_t connection = api.mainConnection();
+  NSNumber* windowNumber = @(windowId);
+  NSArray* windows = @[windowNumber];
+  NSArray* targetSpaces = @[@(spaceId)];
+
+  // 先把目标 Space 加进成员关系，再移除当前所在的其它 Space。
+  // NSPanel 默认在所有 Space 上，仅做 move 不会移除这些成员关系。
+  @try {
+    if (api.copySpacesForWindows && api.addWindows && api.removeWindows) {
+      CFArrayRef copied = api.copySpacesForWindows(
+          connection, 7, (__bridge CFArrayRef)windows);
+      NSArray* current = copied ? (__bridge_transfer NSArray*)copied : nil;
+      api.addWindows(connection, (__bridge CFArrayRef)windows,
+                     (__bridge CFArrayRef)targetSpaces);
+      NSMutableArray<NSNumber*>* remove = [NSMutableArray array];
+      for (NSNumber* number in current) {
+        if (number.unsignedLongLongValue != (unsigned long long)spaceId) {
+          [remove addObject:number];
+        }
+      }
+      if (remove.count) {
+        api.removeWindows(connection, (__bridge CFArrayRef)windows,
+                          (__bridge CFArrayRef)remove);
+      }
+      return makeBool(env, true);
+    }
+    if (api.moveWindows) {
+      api.moveWindows(connection, (__bridge CFArrayRef)windows,
+                      (unsigned long long)spaceId);
+      return makeBool(env, true);
+    }
+  } @catch (NSException* exception) {
+    return makeBool(env, false);
+  }
+  return makeBool(env, false);
+}
+
+napi_value Init(napi_env env, napi_value exports) {
+  napi_property_descriptor properties[] = {
+    {"available", nullptr, Available, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+    {"bindToSpace", nullptr, BindToSpace, nullptr, nullptr, nullptr, napi_enumerable, nullptr}
+  };
+  napi_define_properties(env, exports,
+                         sizeof(properties) / sizeof(properties[0]),
+                         properties);
+  return exports;
+}
+
+} // namespace
+
+NAPI_MODULE_INIT() {
+  return Init(env, exports);
+}

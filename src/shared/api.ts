@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -80,7 +80,7 @@ export type AppEvent =
   | { type: 'memory:changed' }
   | { type: 'skills:changed' }
   | { type: 'skills:candidates'; candidates?: unknown[] }
-  | { type: 'stage:state'; subagents?: unknown[]; messages?: unknown[]; petPosition?: { x: number; y: number }; settings?: unknown }
+  | { type: 'stage:state'; subagents?: unknown[]; messages?: unknown[]; petPosition?: { x: number; y: number }; settings?: unknown; anchor?: StageAnchor }
   | { type: 'stage:pet-position'; x: number; y: number }
   | { type: 'stage:empty' }
 
@@ -207,6 +207,7 @@ export interface ZhiliaoApi {
   peerThreadGet(id: string): Promise<PeerThread | null>
   peerThreadStop(id: string): Promise<{ ok: boolean; stoppedTaskIds?: string[]; error?: string }>
   peerThreadDelete(id: string): Promise<{ ok: boolean; error?: string }>
+  peerPruneFinished(days?: number): Promise<{ ok: boolean; removed: number }>
   peerTrusts(): Promise<PeerTrust[]>
   peerTrustRevoke(callerAgentId: string, targetAgentId: string): Promise<{ ok: boolean; removed: boolean }>
   /* ---------------- Memory ---------------- */
@@ -279,7 +280,7 @@ export interface ZhiliaoApi {
   channelTest(id: string): Promise<{ ok: boolean; detail?: string; username?: string; error?: string }>
   channelPairCode(id: string): Promise<{ ok: boolean; code?: string; expiresAt?: number; link?: string; error?: string }>
   channelSetSecrets(id: string, patch: Record<string, string>): Promise<{ ok: boolean }>
-  stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown }>
+  stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>
   overlay: {

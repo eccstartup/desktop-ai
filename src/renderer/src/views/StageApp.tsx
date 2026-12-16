@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
-import type { StageMessage, StageSubagent } from '../../../shared/agent'
+import type { StageAnchor, StageMessage, StageSubagent } from '../../../shared/agent'
 
 interface SubagentNode extends StageSubagent {
   taskId?: string
@@ -123,6 +123,7 @@ export function StageApp() {
   const [petPosition, setPetPosition] = useState({ x: 300, y: 200 })
   const [selected, setSelected] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
+  const [anchor, setAnchor] = useState<StageAnchor | null>(null)
   const interactiveRef = useRef(false)
   const [now, setNow] = useState(Date.now())
   const [settings, setSettings] = useState({ nodeSize: 56, showAnimations: true, stageWidth: 900, stageHeight: 620 })
@@ -138,6 +139,7 @@ export function StageApp() {
       setMessages((state.messages as StageMessage[]) ?? [])
       setPetPosition(state.petPosition ?? { x: 300, y: 200 })
       if (state.settings) setSettings(state.settings as typeof settings)
+      setAnchor(state.anchor ?? null)
     })
     return window.zhiliao.onEvent((evt: AppEvent) => {
       switch (evt.type) {
@@ -146,6 +148,7 @@ export function StageApp() {
           setMessages((evt.messages as StageMessage[]) ?? [])
           if (evt.petPosition) setPetPosition(evt.petPosition)
           if (evt.settings) setSettings(evt.settings as typeof settings)
+          setAnchor(evt.anchor ?? null)
           break
         }
         case 'stage:pet-position':
@@ -210,6 +213,7 @@ export function StageApp() {
           setNodes([])
           setMessages([])
           setSelected(null)
+          setAnchor(null)
           break
         default:
           break
@@ -308,8 +312,9 @@ export function StageApp() {
         className="stage-root"
         style={{ left: petPosition.x - nodeSize / 2, top: petPosition.y - nodeSize / 2 }}
         data-pet-node="root"
+        title={anchor?.name}
       >
-        <PetAvatar avatar="zhiliao" size={nodeSize} animate={settings.showAnimations} />
+        <PetAvatar avatar={anchor?.avatar ?? 'zhiliao'} size={nodeSize} animate={settings.showAnimations} />
       </div>
 
       {positioned.map((n) => (

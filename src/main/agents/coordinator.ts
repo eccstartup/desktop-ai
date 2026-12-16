@@ -22,9 +22,10 @@ import {
   registerDisplayDesktops,
   targetContextForPoint
 } from '../windows'
-import { deletePeerThreadsForAgent, deletePeerTrustsForAgent } from './peer'
+import { deletePeerThreadsForAgent, deletePeerTrustsForAgent, maybePrunePeerHistory } from './peer'
 import { targetDesktopKey } from './desktop'
 import { getSpaceTopology, onSpaceTopologyChange, refreshSpaceTopology, startSpaceMonitor } from './desktop-space'
+import { isSpaceWindowBindingAvailable } from './space-window'
 
 const changeListeners = new Set<() => void>()
 let listenersRegistered = false
@@ -101,8 +102,12 @@ function registerSpaceListener(): void {
 export function initializeAgentCoordination(): void {
   getMainAgent()
   startSpaceMonitor()
+  maybePrunePeerHistory()
   if (!getSpaceTopology()) {
     console.warn('[知了] 桌面 Space helper 不可用，暂时按显示器区分桌面（不会丢失显示状态）')
+  }
+  if (isSpaceWindowBindingAvailable()) {
+    console.log('[知了] 逐 Space 窗口绑定已启用')
   }
   refreshScreenDesktops()
   registerScreenListeners()

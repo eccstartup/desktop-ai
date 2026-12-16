@@ -24,9 +24,12 @@ import {
   getPeerThread,
   isPeerTrusted,
   listPeerTrusts,
+  pruneFinishedPeerThreads,
+  prunePeerThreadsByRetention,
   revokePeerTrust,
   trustPeer,
-  stopPeerThread
+  stopPeerThread,
+  updatePeerThread
 } from '../src/main/agents/peer'
 import { getSettings, setSettings, saveSession, getSession } from '../src/main/store'
 import { memoryManager } from '../src/main/memory/manager'
@@ -325,6 +328,46 @@ describe('peer threads and work-content permissions', () => {
     trustPeer(MAIN_AGENT_ID, targetId)
     expect(deletePeerTrustsForAgent(targetId)).toBeGreaterThanOrEqual(1)
     expect(isPeerTrusted(MAIN_AGENT_ID, targetId)).toBe(false)
+  })
+
+  it('prunes old finished threads by retention while keeping active ones', () => {
+    const previous = getSettings().collaboration
+    const ids: string[] = []
+    try {
+      const oldFinished = createPeerThread({
+        callerAgentId: MAIN_AGENT_ID,
+        targetAgentId: targetId,
+        originDesktopKey: 'peer-test-desktop',
+        text: '很久以前的记录'
+      })
+      expect(oldFinished.ok).toBe(true)
+      ids.push(oldFinished.thread!.id)
+      expect(stopPeerThread(oldFinished.thread!.id).ok).toBe(true)
+      const old = Date.now() - 40 * 24 * 60 * 60 * 1000
+      updatePeerThread(oldFinished.thread!.id, { archivedAt: old })
+
+      const active = createPeerThread({
+        callerAgentId: MAIN_AGENT_ID,
+        targetAgentId: targetId,
+        originDesktopKey: 'peer-test-desktop',
+        text: '还在进行中'
+      })
+      expect(active.ok).toBe(true)
+      ids.push(active.thread!.id)
+
+      setSettings({ collaboration: { ...previous, finishedRetentionDays: 30 } })
+      const removed = prunePeerThreadsByRetention()
+      expect(removed).toBeGreaterThanOrEqual(1)
+      expect(getPeerThread(oldFinished.thread!.id)).toBeNull()
+      expect(getPeerThread(active.thread!.id)?.status).toBe('queued')
+
+      // 即使把已结束记录的清理窗口缩到 1ms，活动线程也不会被清理
+      pruneFinishedPeerThreads(1)
+      expect(getPeerThread(active.thread!.id)?.status).toBe('queued')
+    } finally {
+      setSettings({ collaboration: previous })
+      for (const id of ids) deletePeerThread(id)
+    }
   })
 })
 

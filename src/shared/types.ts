@@ -163,6 +163,8 @@ export interface CollaborationSettings {
   maxThreadsPerPair: number
   /** 对等任务树最大深度；0 表示不限制深度但仍受消息预算约束 */
   maxDepth: number
+  /** 已结束（done / failed / stopped）协作记录的保留天数；0 表示不自动清理 */
+  finishedRetentionDays: number
 }
 
 export interface Settings {

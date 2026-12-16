@@ -7,7 +7,7 @@ import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space
 import { getSettings } from './store'
 import { preloadPath, rendererUrl } from './util'
 import { hardenWebContents } from './security'
-import { listPetWindowBounds, onFloatingChange, raiseFloatingWindows } from './windows'
+import { applyWindowSpacePolicy, listPetWindowBounds, onFloatingChange, raiseFloatingWindows } from './windows'
 
 interface Overlay {
   win: BrowserWindow
@@ -157,10 +157,10 @@ function createOverlay(key: string, state: LinesState & { bounds: Electron.Recta
   try {
     win.setIgnoreMouseEvents(true, { forward: true })
     win.setAlwaysOnTop(true, settings.topLevel)
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   } catch {
     /* ignore */
   }
+  applyWindowSpacePolicy(win, state.desktopKey)
   void win.loadURL(rendererUrl('/lines'))
   hardenWebContents(win.webContents)
   const overlay: Overlay = {
@@ -228,6 +228,7 @@ export function updateLines(): void {
     if (overlay.loaded) sendState(overlay)
     if (!overlay.win.isVisible()) {
       overlay.win.showInactive()
+      applyWindowSpacePolicy(overlay.win, overlay.state.desktopKey)
       needRaise = true
     }
   }
@@ -269,14 +270,18 @@ export function stopLinesManager(): void {
 }
 
 export function hideLinesForCapture(): () => void {
-  const shown: BrowserWindow[] = []
+  const shown: Array<{ win: BrowserWindow; desktopKey: string }> = []
   for (const overlay of overlays.values()) {
     if (!overlay.win.isDestroyed() && overlay.win.isVisible()) {
-      shown.push(overlay.win)
+      shown.push({ win: overlay.win, desktopKey: overlay.state.desktopKey })
       overlay.win.hide()
     }
   }
   return () => {
-    for (const win of shown) if (!win.isDestroyed()) win.showInactive()
+    for (const item of shown) {
+      if (item.win.isDestroyed()) continue
+      item.win.showInactive()
+      applyWindowSpacePolicy(item.win, item.desktopKey)
+    }
   }
 }

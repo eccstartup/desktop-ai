@@ -11,6 +11,12 @@ import type {
 } from '../../../shared/agents'
 import type { Settings } from '../../../shared/types'
 
+const ACTIVE_THREAD_STATUSES = ['queued', 'running', 'pending-confirm', 'waiting-user']
+
+function threadIsActive(thread: PeerThread): boolean {
+  return ACTIVE_THREAD_STATUSES.includes(thread.status)
+}
+
 interface FormState {
   name: string
   description: string
@@ -82,6 +88,9 @@ export function AgentSettings({
   const [newName, setNewName] = useState('')
   const [cloneFrom, setCloneFrom] = useState('')
   const [busy, setBusy] = useState(false)
+  const [threadQuery, setThreadQuery] = useState('')
+  const [threadScope, setThreadScope] = useState<'all' | 'active' | 'finished'>('all')
+  const [cleanupDays, setCleanupDays] = useState(30)
 
   const refresh = useCallback(async () => {
     const [list, p, peerThreads, peerTrusts] = await Promise.all([
@@ -294,6 +303,43 @@ export function AgentSettings({
   }
 
   const nameOf = (id: string): string => agents.find((a) => a.id === id)?.name ?? id
+
+  const matchingThreads = useMemo(() => {
+    const query = threadQuery.trim().toLowerCase()
+    return threads.filter((thread) => {
+      const active = threadIsActive(thread)
+      if (threadScope === 'active' && !active) return false
+      if (threadScope === 'finished' && active) return false
+      if (!query) return true
+      const haystack = [
+        nameOf(thread.callerAgentId),
+        nameOf(thread.targetAgentId),
+        thread.callerAgentId,
+        thread.targetAgentId,
+        thread.kind,
+        thread.status,
+        thread.delivery,
+        thread.originDesktopKey,
+        thread.uiDesktopKey ?? '',
+        ...thread.messages.map((m) => `${nameOf(m.from)} ${m.text}`)
+      ]
+        .join('\n')
+        .toLowerCase()
+      return haystack.includes(query)
+    })
+  }, [threads, threadQuery, threadScope, agents])
+
+  const pruneThreads = async (): Promise<void> => {
+    const days = Math.floor(Number(cleanupDays))
+    if (!Number.isFinite(days) || days <= 0) {
+      onNote('请输入大于 0 的天数')
+      return
+    }
+    if (!window.confirm(`清理已结束且超过 ${days} 天的协作记录？不会删除已完成的工作或产物。`)) return
+    const res = await window.zhiliao.peerPruneFinished(days)
+    await refresh()
+    onNote(res.removed ? `已清理 ${res.removed} 条协作记录` : '没有需要清理的协作记录')
+  }
 
   const stopThread = async (thread: PeerThread): Promise<void> => {
     const res = await window.zhiliao.peerThreadStop(thread.id)
@@ -570,9 +616,61 @@ export function AgentSettings({
           对等消息 / 委托 / 工作内容请求的记录。消息默认免确认；工作内容只返回状态、摘要、产物与任务共享项，不包含私有
           context 或环境。
         </p>
+        <label className="agent-field">
+          <span>已结束协作记录自动保留天数（0 = 不自动清理）</span>
+          <input
+            className="input"
+            type="number"
+            min={0}
+            value={settings.collaboration.finishedRetentionDays}
+            onChange={(e) => {
+              const days = Math.max(0, Math.floor(Number(e.target.value) || 0))
+              void onPatch({
+                collaboration: { ...settings.collaboration, finishedRetentionDays: days }
+              })
+            }}
+          />
+        </label>
+        <p className="row-desc">只清理已结束（完成 / 失败 / 停止）的记录；进行中的线程不会被自动清理，原始工作 / 产物也不会被删除。</p>
+        <div className="agent-create">
+          <input
+            className="input"
+            placeholder="搜索身份、消息内容、桌面或状态"
+            value={threadQuery}
+            onChange={(e) => setThreadQuery(e.target.value)}
+          />
+          <select
+            className="select"
+            value={threadScope}
+            onChange={(e) => setThreadScope(e.target.value as 'all' | 'active' | 'finished')}
+          >
+            <option value="all">全部线程</option>
+            <option value="active">进行中</option>
+            <option value="finished">已结束</option>
+          </select>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            value={cleanupDays}
+            onChange={(e) => setCleanupDays(Number(e.target.value))}
+            aria-label="清理天数"
+            style={{ width: 90 }}
+          />
+          <button className="btn btn--ghost btn--sm" onClick={() => void pruneThreads()}>
+            清理超过该天数的已结束线程
+          </button>
+        </div>
+        <p className="row-desc">
+          共 {threads.length} 条，匹配 {matchingThreads.length} 条
+          {matchingThreads.length > 50 ? '，仅显示前 50 条' : ''}
+        </p>
         {threads.length === 0 && <p className="row-desc">还没有协作线程。</p>}
-        {threads.slice(0, 20).map((thread) => {
-          const active = ['queued', 'running', 'pending-confirm', 'waiting-user'].includes(thread.status)
+        {threads.length > 0 && matchingThreads.length === 0 && (
+          <p className="row-desc">没有匹配的协作线程。</p>
+        )}
+        {matchingThreads.slice(0, 50).map((thread) => {
+          const active = threadIsActive(thread)
           return (
             <div className="agent-card" key={thread.id}>
               <div className="agent-card-head">

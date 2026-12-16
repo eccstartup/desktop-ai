@@ -1,7 +1,7 @@
 # 知了 · 多智能体架构实现记录
 
 > 对应计划：[desktop-agents-plan.md](desktop-agents-plan.md)
-> 状态：基础架构 + 对等委托 / 异步 / 共享上下文已落地（2026-12-16）；P0 的逐 Space 窗口绑定仍需继续。
+> 状态：基础架构 + 对等委托 / 异步 / 共享上下文 + 逐桌面子智能体舞台 + 协作记录检索 / 清理 + 逐 Space 原生窗口绑定已落地（2026-12-16）；跨显示器真机验收与可选公证仍需继续，不阻塞自构建使用。
 
 本次先把计划里决定整体结构的部分写进代码，并保证现有单智能体行为、测试与构建不回归。下面记录「已经怎么落地」和「还差什么」，方便后续按阶段继续。
 
@@ -30,6 +30,7 @@
   - 隐藏当前宠物后从最近使用的可见宠物回退；没有则当前为空。
   - 两种模式分别保存布局；切换模式只是切换哪套布局生效，人设 / context / 环境 / 两套布局都不丢。
   - 切换模式前可预览哪些身份会变成不可用 / 停止工作。
+  - 模式切换时浮层的 `open` 状态保留并随布局恢复（产品已确认）；不强制关闭，也不在恢复时额外重开别的浮层。
 - 显示状态持久化到 `presence.json`，模式切换与隐藏逻辑有单元测试。
 
 ### 3. 多宠物、浮层、托盘与停止（P3 / P4）
@@ -38,6 +39,7 @@
   - 一个桌面可以同时显示多只宠物；每只宠物有独立的对话浮层窗口，可以同时打开。
   - 每个窗口有自己的输入状态；关闭浮层不等于隐藏宠物 / 停止工作。
   - 同一身份跨桌面的窗口通过 `sessions:changed` 事件同步当前会话内容；新开浮层会恢复该身份上次使用的会话。
+- 修复窗口 `closed` 后访问已销毁 `webContents.id` 导致主进程 `TypeError: Object has been destroyed` 的问题：窗口上下文在创建时缓存 `webContents.id`，销毁后不再从 `win.webContents` 取 id。
 - 新增 `src/main/agents/coordinator.ts` 统一处理显示 / 隐藏 / 切换模式 / 删除 / 停止，并把 UI 操作接到工作停止：
   - 隐藏某桌面宠物：停止该身份从该桌面发起的任务，以及此刻在该桌面持有 UI 租约的跨桌面任务；若它在其他桌面仍可见，那些桌面的工作继续。
   - 在所有桌面隐藏 / 最后一只宠物隐藏：停止该身份全部工作，拒绝新任务 / 消息 / 工作内容请求。
@@ -78,26 +80,62 @@
   - `scripts/build-desktop-helper.sh` 编译；`npm run dev` / `build` / 打包前自动构建；bundle 打包到资源目录。
   - helper 以 watch 模式只在拓扑变化时输出 JSON；主进程 `src/main/agents/desktop-space.ts` 管理子进程、解析和变化通知。
 - 桌面键优先使用稳定的 `space:<ManagedSpaceID>`；跨显示器 Space 共享同一个桌面键。当前没有 helper 时退回 `display:<id>`。
-- 多宠物 / 多浮层按桌面调和：只展示当前活动 Space 的窗口；Space 切换、显示器增删、重排后自动调和；不存在的桌面窗口会被清理，避免孤儿窗口。
+- 多宠物 / 多浮层按桌面调和：只展示当前活动 Space 的窗口；Space 切换、显示器增删、重排后自动调和；不存在的桌面窗口会被清理，避免孤儿窗口。多智能体模式下窗口还会被真正绑定到对应 Space（见第 8 节）。
 - 同桌面活动协作关系用透明、点击穿透的连线层展示：`src/main/lines.ts` + `src/renderer/src/views/LinesApp.tsx`；只有两端在当前桌面同时可见才画，关系结束或端点隐藏时消失；子智能体舞台仍独立。
 - 子智能体舞台会取最近一个子代理的父任务身份 / 桌面作为锚点，只在该桌面处于活动状态时显示；桌面切换或父任务隐藏时隐藏。
 - 截图 / 自动化前会同时隐藏宠物、浮层、连线层与子智能体舞台。
 
+### 6. 协作记录历史检索与清理（2026-12-16 增强）
+
+- `src/main/agents/peer.ts` 增加按时间清理：
+  - 设置 `collaboration.finishedRetentionDays`（默认 30，0 = 不自动清理）只作用于已结束（`done` / `failed` / `stopped`）线程，按 `archivedAt`（缺失时回退 `updatedAt`）计算。
+  - 启动时、之后每小时最多一次、创建新线程前自动检查；`pruneFinishedPeerThreads` 支持显式传天数 / 毫秒窗口，活动线程永不被时间清理。
+  - 线程总数上限仍为 200，但超限时只淘汰已结束线程，不再可能挤掉活动线程。
+- IPC / preload 增加 `peerPruneFinished(days?)`，对应 `peer:prune`。
+- 设置 → 智能体 → 协作线程：
+  - 可搜索调用方 / 目标身份名、消息正文、类型、状态、投递方式和来源 / UI 桌面；可筛选全部 / 进行中 / 已结束；显示匹配数与截断提示（最多显示前 50 条）。
+  - 可设置自动保留天数，也可手动清理「已结束且超过 N 天」的记录；删除记录不删除已完成工作 / 产物。
+- 单测覆盖：清理保留活动线程、按保留天数删除旧已结束线程、显式清理窗口不影响活动线程。
+
+### 7. 逐桌面子智能体舞台（2026-12-16 增强）
+
+- `src/main/stage.ts` 从单个全局舞台改为按分组管理多个舞台窗口：
+  - 多智能体模式按父任务所在桌面分组，每个桌面一个舞台窗口；单智能体模式仍只有一个全局舞台。
+  - 锚点优先选该组当前可见的父身份；父任务被隐藏时可在同一桌面回退到另一只可见父任务；没有可见锚点时隐藏该组。多智能体模式下父任务来自 `system`（自动化等无桌面）时没有可锚定的宠物，舞台不显示。
+  - 舞台窗口的初始状态 / 鼠标交互 IPC 按发送方 webContents 归属到对应分组；`stage:state` 会带上当前锚定父身份，渲染层中心节点不再固定显示知了。
+  - 同一桌面上有多个可见父身份时共用该桌面舞台，中心节点取最近可见父身份，不拆成互相重叠的多个舞台。
+  - 模式切换时把正在运行的子智能体按新模式重新分组；截图 / 自动化前隐藏全部分组，恢复时重新显示所有有活动锚点的分组。
+- 分组键 / 重新分组逻辑抽到 `src/main/agents/stage-groups.ts`，有单测覆盖 single / multi 和模式切换后的分组。
+
+### 8. 逐 Space 真正的 NSWindow 绑定（2026-12-16 再增强）
+
+- 新增原生 addon `native/space-window.mm`（N-API，构建为 `native/bin/zhiliao-space-window.node`）：
+  - 实测跨进程调用 `CGSMoveWindowsToManagedSpace` / `CGSAddWindowsToSpaces` 会被 WindowServer 忽略，只有窗口所属进程能改自己的 Space 成员关系，所以必须把私有 API 作为 addon 加载进 Electron 主进程，而不是继续放在独立 helper 进程里。
+  - 从 `BrowserWindow.getNativeWindowHandle()` 的 `NSView*` 取 `windowNumber`，用 `CGSAddWindowsToSpaces` + `CGSRemoveWindowsFromSpaces` 把成员关系收窄到目标 Space；`CGSMoveWindowsToManagedSpace` 作为缺少 add/remove 时的回退。
+  - 私有符号仍全部用 `dlsym` 隔离在原生文件里；缺失时 `available()` 返回 false，JS 回退到现有「固定所有 Space + 按活动 Space 显示 / 隐藏」。
+- 加载与策略：`src/main/agents/space-window.ts` 在资源目录 / app 路径 / 环境变量 `ZHILIAO_SPACE_WINDOW_ADDON` 中查找 addon；`src/main/windows.ts` 的 `applyWindowSpacePolicy` 对多智能体模式的 `space:<id>` 窗口做绑定，对单智能体模式、`display:<id>` 回退键或没有 addon 的情况继续固定到所有 Space。
+- **NSPanel 的关键行为**：`type: 'panel'` 的宠物 / 浮层窗口默认加入所有 Space，且每次 `show()` 后可能重新加入所有 Space。因此宠物、对话浮层、连线层、舞台窗口以及截图后的恢复，都在显示后再次调用 `applyWindowSpacePolicy`；单测与 smoke 都覆盖了这个顺序。
+- 宠物窗口的 `ready-to-show` 还会确认所在桌面当前活跃，避免已切走后迟到的 ready 事件把旧桌面窗口重新显示。
+- `scripts/build-desktop-helper.sh` 同时构建 Swift helper 和 N-API addon；Node-API 头文件随仓库放在 `native/include/node/`，不依赖本机是否单独安装了 Node 头文件。打包时两个二进制都进入 `Contents/Resources/`。
+- `ZHILIAO_SPACE_DEBUG=1` 会打印绑定策略和绑定结果，便于在真机上排查。
+
 ## 验证
 
 - `npm run typecheck` 通过。
-- `npm test`：20 个测试文件 / 85 个测试通过，其中新增：
+- `npm test`：23 个测试文件 / 94 个测试通过，其中新增：
   - `test/agents.test.ts`：身份 / 环境 / 复制 / 删除清理 / 模式与显示状态 / 对等权限与线程预算 / 工作区文件边界。
   - `test/agents-runtime.test.ts`：按身份提示词与工作内容边界；对等消息工具与线程回复；忙碌插入暂停与恢复；非当前宠物的 UI 工具暂停且不执行；多个桌面同时是当前宠物时的 UI 桌面选择事件；按发起桌面停止且不影响另一桌面任务。
   - `test/agents-delegation.test.ts`：同步委托与首次信任；异步结果推回运行中调用者 / 收件箱；观察、等待、取消工具；忙碌投递选择；显式共享上下文确认；自动摘要共享开关；对等 UI 交权单独确认。
+  - `test/stage-groups.test.ts`：单 / 多模式舞台分组键、按桌面拆分、模式切换后的重新分组。
+  - `test/stage.test.ts`：子智能体出现 / 离开时舞台显示 / 隐藏；父宠物隐藏后舞台隐藏、重新显示后恢复。
+  - `test/space-window.test.ts`：Space 键绑定、display / single 键不绑定、绑定成功时不固定所有 Space、addon 缺失或抛错时回退固定所有 Space。
 - `npm run build` 通过（包含 helper 构建）。
+- `npm run pack` 通过：本地稳定身份签名（`codesign --verify --deep --strict` 通过），打包后的 app 在隔离 user-data-dir 下做过启动 smoke：宠物窗口和设置窗口出现，智能体设置页加载新的协作搜索 / 清理 UI，`peerPruneFinished` IPC 可用，退出时主进程无未捕获异常。
+- 逐 Space 绑定 smoke（单显示器、5 个 Space）：多智能体模式下给 `space:3` 显示知了，宠物窗口的 Space 成员关系是 `[3]`；把当前 Space 切到 2970 后出现绑定到 `[2970]` 的宠物窗口，旧窗口仍是 `[3]` 且不再位于当前 Space；切回 3 后恢复。App 没有自动切换 Space。
 
 ## 仍需继续的事项
 
-1. **逐 Space 窗口绑定**：当前宠物 / 浮层窗口仍是「setVisibleOnAllWorkspaces + 按活动 Space 显示 / 隐藏」，由 helper 每 500ms 检测变化后调和；不是把 NSWindow 真正绑定到某个 Space。也实测过 `CGSMoveWindowsToManagedSpace` / `CGSAddWindowsToSpaces` 这类私有窗口 API：在开启 SIP 的当前系统上调用返回但不移动窗口（与社区经验一致），因此没有接入，避免留下假实现。后续若要走原生绑定，需要改用等价原生层或明确要求用户禁用 SIP。
-2. **跨显示器共享 Space 的宠物摆放**：Space 跨显示器时目前每只宠物在其中一个显示器上；拖动跨显示器后位置会保存，但没有完整的跨显示器拖动 / 连线统一坐标系验收。
-3. **P0 其余原生项**：每显示器原生顶部入口（已有 `⌥⇧M` 全局菜单回退）、休眠 / 唤醒 / 显示器热插拔后的长时间稳定性、私有 API 隔离与 macOS 升级回归记录还需补完。
-4. **协作记录历史检索 / 清理**：结束线程会记录 `archivedAt`，线程总数按 200 条上限保存；还没有按时间清理策略或协作记录搜索 UI。
-5. **子智能体舞台多父任务**：舞台会锚定最近一个子代理的父任务桌面，但仍是单个全局舞台；多个不同桌面 / 父任务同时派生子代理时没有拆成逐桌面舞台，需要继续收口。
-6. **内部 API 与打包风险**：`native/desktop-spaces.swift` 依赖未文档化 Space API；macOS 升级后需要回归；helper 目前随构建脚本编译，未做公证 / 升级签名流程。
-7. **模式切换时的浮层细节**：当前两套布局连同面板 `open` 状态一起保留；切换回来时按保存状态恢复。若产品确认「切换时强制关闭浮层且不恢复打开状态」，需要在 `presence.setMode` 与 `reconcileWindows` 之间补一层关闭策略。
+1. **跨显示器共享 Space 的宠物摆放**：Space 跨显示器时目前每只宠物在其中一个显示器上；拖动跨显示器后位置会保存，但没有完整的跨显示器拖动 / 连线统一坐标系验收。
+2. **P0 其余原生项**：每显示器原生顶部入口（已有 `⌥⇧M` 全局菜单回退）、休眠 / 唤醒 / 显示器热插拔后的长时间稳定性；双显示器 / 跨显示器 Space、全屏 Space 下的宠物 / 浮层 / 连线 / 舞台还需在真机上按 [macos 回归记录](desktop-agents-macos-regression.md) 验收。
+3. **macOS 升级回归**：`native/desktop-spaces.swift` 和 `native/space-window.mm` 依赖未文档化 Space API；升级 macOS 后按回归记录重新验证，addon 不可用时必须确认能回退到按活动 Space 显示 / 隐藏。当前 SIP 开启环境已验证自拥有窗口可以绑定，不需要用户关闭 SIP。
+4. **分发签名（可选）**：当前按「开源、自构建分发」处理，不依赖 Developer ID；`scripts/notarize.sh` 仅保留给需要 Apple 公证的发布者，未实际执行也不阻塞本地 / 自构建使用。

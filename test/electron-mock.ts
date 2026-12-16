@@ -57,9 +57,13 @@ export const screen = {
   getCursorScreenPoint: () => ({ x: 0, y: 0 })
 }
 
+let nextWebContentsId = 1
+
 export class BrowserWindow {
   private bounds = { x: 0, y: 0, width: 400, height: 400 }
+  private visible = false
   webContents = {
+    id: nextWebContentsId++,
     send: () => undefined,
     on: () => undefined,
     setWindowOpenHandler: () => undefined
@@ -74,13 +78,13 @@ export class BrowserWindow {
     return Promise.resolve()
   }
   show(): void {
-    /* ignore */
+    this.visible = true
   }
   hide(): void {
-    /* ignore */
+    this.visible = false
   }
   showInactive(): void {
-    /* ignore */
+    this.visible = true
   }
   focus(): void {
     /* ignore */
@@ -95,7 +99,7 @@ export class BrowserWindow {
     return false
   }
   isVisible(): boolean {
-    return false
+    return this.visible
   }
   on(): void {
     /* ignore */
@@ -119,6 +123,9 @@ export class BrowserWindow {
     /* ignore */
   }
   setIgnoreMouseEvents(): void {
+    /* ignore */
+  }
+  moveTop(): void {
     /* ignore */
   }
   setFocusable(): void {

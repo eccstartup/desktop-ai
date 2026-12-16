@@ -114,7 +114,8 @@ const DEFAULTS: Settings = {
     autoShareSummary: true,
     maxMessagesPerThread: 24,
     maxThreadsPerPair: 12,
-    maxDepth: 6
+    maxDepth: 6,
+    finishedRetentionDays: 30
   }
 }
 

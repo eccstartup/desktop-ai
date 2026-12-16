@@ -445,3 +445,11 @@ export interface StageSubagent {
   tool?: string
   step?: number
 }
+
+/** 舞台当前锚定的父身份；渲染层用它决定中心节点的形象，不再固定显示知了 */
+export interface StageAnchor {
+  agentId: string
+  name: string
+  avatar: string
+  color: string
+}

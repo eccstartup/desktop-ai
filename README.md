@@ -190,6 +190,8 @@ npm run typecheck
 npm test         # vitest 纯逻辑单测
 ```
 
+开源自构建不需要 Apple Developer ID：`npm run pack` / `npm run dist` 使用本地固定自签名，并会自动构建原生 Space helper 与逐 Space 窗口绑定 addon。
+
 不花钱跑通全链路：
 
 ```bash
@@ -231,7 +233,7 @@ docs/          使用指南、架构、截图
 - 部分 Java / 游戏 / Canvas 应用不暴露无障碍树，只能退回坐标点击
 - 多显示器时按「鼠标所在的那块屏」截图
 - 历史对话不保存截图原图（只存文字），避免本地文件膨胀
-- 未做 Apple 公证，需要手动绕过 Gatekeeper
+- 默认本地构建未做 Apple 公证，需要手动绕过 Gatekeeper；公开分发的签名 / 公证流程见 [桌面智能体 macOS 回归记录](docs/desktop-agents-macos-regression.md)
 
 ## 路线图
 
