@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import type { MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts } from '../../shared/agent'
+import { MAIN_AGENT_ID } from '../../shared/agents'
 import { readJsonl, writeJsonl } from '../store'
 
 const FILES: Record<MemoryKind, string> = {
@@ -163,6 +164,10 @@ export class MemoryManager {
       for (const r of all) {
         if (!opts.includeExpired && r.expiresAt && r.expiresAt < now) continue
         if ((opts.minConfidence ?? 0.4) > r.confidence) continue
+        if (opts.agentId) {
+          const owner = r.agentId || MAIN_AGENT_ID
+          if (owner !== opts.agentId) continue
+        }
         if (opts.scope) {
           const scopeOk =
             r.scope === 'global' ||
@@ -198,6 +203,7 @@ export class MemoryManager {
     tags?: string[]
     scope?: MemoryScope
     scopeKey?: string
+    agentId?: string
     importance?: number
     confidence?: number
     source?: MemoryRecord['source']
@@ -217,6 +223,7 @@ export class MemoryManager {
     for (const r of this.records.values()) {
       if (
         r.kind !== kind ||
+        (r.agentId || MAIN_AGENT_ID) !== (input.agentId || MAIN_AGENT_ID) ||
         r.scope !== (input.scope ?? 'global') ||
         (r.scopeKey ?? '') !== (input.scopeKey ?? '')
       ) {
@@ -239,6 +246,7 @@ export class MemoryManager {
     const now = Date.now()
     const record: MemoryRecord = {
       id: `m_${crypto.randomBytes(4).toString('hex')}`,
+      agentId: input.agentId || MAIN_AGENT_ID,
       kind,
       scope: input.scope ?? 'global',
       scopeKey: input.scopeKey,
@@ -298,6 +306,17 @@ export class MemoryManager {
       this.persist(kind)
     }
     this.rebuild()
+  }
+
+  /** 删除某个智能体身份的上下文记忆；主身份也允许清空（删除身份时不会走到这里） */
+  deleteByAgent(agentId: string): number {
+    this.load()
+    if (!agentId) return 0
+    let removed = 0
+    for (const r of [...this.records.values()]) {
+      if ((r.agentId || MAIN_AGENT_ID) === agentId && this.delete(r.id)) removed++
+    }
+    return removed
   }
 
   formatForPrompt(records: MemoryRecord[]): string {

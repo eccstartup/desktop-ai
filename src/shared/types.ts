@@ -150,6 +150,21 @@ export interface ProjectSettings {
   instructions: string
 }
 
+export interface CollaborationSettings {
+  /** 全局协作开关：关闭后对等消息 / 委托 / 工作内容读取都拒绝 */
+  enabled: boolean
+  /** 允许读取工作内容（目标的 shareWork 还要单独开启） */
+  allowWorkAccess: boolean
+  /** 任务成功后自动把摘要共享给当前活动协作线程；只共享摘要，不包含私有 context */
+  autoShareSummary: boolean
+  /** 单条对等线程最多消息数；防止两个智能体无限互发 */
+  maxMessagesPerThread: number
+  /** 同一对身份最多保留多少条活动线程 */
+  maxThreadsPerPair: number
+  /** 对等任务树最大深度；0 表示不限制深度但仍受消息预算约束 */
+  maxDepth: number
+}
+
 export interface Settings {
   mode: AnswerMode
   model: string
@@ -193,6 +208,7 @@ export interface Settings {
   petNet: PetNetSettings
   im: ImSettings
   project: ProjectSettings
+  collaboration: CollaborationSettings
 }
 
 export interface Permissions {
@@ -259,6 +275,8 @@ export interface StoredTurn {
 
 export interface ChatSession {
   id: string
+  /** 会话属于哪个智能体身份；缺省视为主身份（兼容旧会话） */
+  agentId?: string
   title: string
   createdAt: number
   updatedAt: number
@@ -271,6 +289,7 @@ export interface ChatSession {
 
 export interface SessionMeta {
   id: string
+  agentId?: string
   title: string
   updatedAt: number
   count: number

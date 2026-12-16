@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
+import type { AgentIdentity } from '../../../shared/agents'
 import { Mascot } from '../components/Mascot'
+import { PetAvatar } from './StageApp'
 
 /**
  * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
@@ -10,13 +12,22 @@ import { Mascot } from '../components/Mascot'
 export function PetApp() {
   const [call, setCall] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const drag = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
   const suppress = useRef(false)
 
   useEffect(() => {
-    return window.zhiliao.onEvent((evt: AppEvent) => {
+    const loadAgent = (): void => {
+      void window.zhiliao.agentWindowContext().then(async (ctx) => {
+        if (ctx.agentId) setAgent(await window.zhiliao.agentGet(ctx.agentId))
+      })
+    }
+    loadAgent()
+    const off = window.zhiliao.onEvent((evt: AppEvent) => {
       if (evt.type === 'call:state') setCall(evt.active)
+      if (evt.type === 'agents:changed') loadAgent()
     })
+    return off
   }, [])
 
   const onPointerDown = (e: React.PointerEvent): void => {
@@ -67,9 +78,18 @@ export function PetApp() {
       onPointerMove={onPointerMove}
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        window.zhiliao.petContextMenu()
+      }}
     >
       <div className="pet-drag" onClick={act(() => void window.zhiliao.lookAtScreen())} />
-      <Mascot className="pet-art" />
+      {agent && agent.kind !== 'main' ? (
+        <PetAvatar avatar={agent.avatar} size="100%" className="pet-art" />
+      ) : (
+        <Mascot className="pet-art" />
+      )}
+      {agent && <div className="pet-name">{agent.name}</div>}
 
       <button
         className="hotspot hit-head"

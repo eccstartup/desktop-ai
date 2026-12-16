@@ -5,8 +5,8 @@ import { registerIpc } from './ipc'
 import { agentRuntime } from './agent/runtime'
 import { registerShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
-import { createTray, destroyTray } from './tray'
-import { createChat, createPet, openSettings, showChat, togglePanel } from './windows'
+import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
+import { openSettings, showChat, togglePanel } from './windows'
 import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
 import { watchManager } from './proactive/watches'
@@ -14,6 +14,9 @@ import { channelManager } from './channels/manager'
 import { stageHandleEvent } from './stage'
 import { isAppUrl } from './util'
 import { ensureConfigFile } from './config'
+import { initializeAgentCoordination, onAgentStateChange, stopCurrentDesktop } from './agents/coordinator'
+import { stopSpaceMonitor } from './agents/desktop-space'
+import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './lines'
 
 app.setName('知了')
 
@@ -49,8 +52,9 @@ if (!locked) {
       console.warn('[知了] 初始化 config.json 失败：', err)
     }
 
-    createPet()
-    createChat()
+    initializeAgentCoordination()
+    startLinesManager()
+    onAgentStateChange(() => refreshTray())
     startForegroundTracker()
     registerIpc()
 
@@ -62,7 +66,9 @@ if (!locked) {
       vision: () => void askFromScreen(),
       voice: () => toggleVoice(),
       panel: () => togglePanel(),
-      screen: () => triggerLookAtScreen()
+      screen: () => triggerLookAtScreen(),
+      stop: () => void stopCurrentDesktop(),
+      menu: () => popupAgentMenu()
     })
     const failed = Object.entries(registered).filter(([, ok]) => !ok)
     if (failed.length) console.warn('[知了] 这些快捷键被别的应用占用了：', failed.map(([k]) => k).join(', '))
@@ -74,7 +80,10 @@ if (!locked) {
     automationManager.start()
     watchManager.start()
     void channelManager.start().catch(() => undefined)
-    agentRuntime.onEvent((evt) => stageHandleEvent(evt))
+    agentRuntime.onEvent((evt) => {
+      stageHandleEvent(evt)
+      if (String(evt['type'] ?? '').startsWith('peer:')) scheduleLinesUpdate()
+    })
 
     app.on('activate', () => showChat('panel'))
 
@@ -96,6 +105,8 @@ if (!locked) {
     destroyTray()
     automationManager.stop()
     watchManager.stop()
+    stopSpaceMonitor()
+    stopLinesManager()
     void channelManager.stop()
   })
 }

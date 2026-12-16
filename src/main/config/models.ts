@@ -136,9 +136,19 @@ function providerFor(config: GlobalConfig, providerId: string): ProviderConfig {
  * 按角色取生效模型。角色找不到时会沿用上一级（plan/summary/review → agent → chat），
  * 配置不完整时抛错，由调用方转成用户可读的提示。
  */
-export function resolveModelRole(role: ModelRole): ResolvedModel {
+export function resolveModelRole(role: ModelRole, modelOverride?: string): ResolvedModel {
   const config = getConfig()
-  const ref = roleRef(config, role)
+  let ref = roleRef(config, role)
+  const override = (modelOverride ?? '').trim()
+  if (override) {
+    if (override.includes('/')) {
+      ref = override
+    } else {
+      // 只给了模型名时沿用当前角色所在供应商
+      const provider = ref.includes('/') ? ref.slice(0, ref.indexOf('/')) : 'deepseek'
+      ref = `${provider}/${override}`
+    }
+  }
   if (!ref) throw new Error(`没有为模型角色「${role}」配置模型`)
   const { provider: providerId, model: modelId } = parseRef(ref)
   if (!providerId || !modelId) throw new Error(`模型角色「${role}」应写成 provider/model，当前是「${ref}」`)

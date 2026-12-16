@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, Usage } from '../shared/types'
+import { MAIN_AGENT_ID } from '../shared/agents'
 
 const DEFAULTS: Settings = {
   mode: 'explain',
@@ -106,6 +107,14 @@ const DEFAULTS: Settings = {
     enabled: false,
     root: '',
     instructions: ''
+  },
+  collaboration: {
+    enabled: true,
+    allowWorkAccess: true,
+    autoShareSummary: true,
+    maxMessagesPerThread: 24,
+    maxThreadsPerPair: 12,
+    maxDepth: 6
   }
 }
 
@@ -462,23 +471,37 @@ export function clearHistory(): void {
 const SESSIONS = 'sessions.json'
 const MAX_SESSIONS = 50
 
-export function listSessions(): SessionMeta[] {
-  const all = readJSON<ChatSession[]>(SESSIONS, [])
+function sessionFile(agentId?: string): string {
+  const id = (agentId ?? MAIN_AGENT_ID).trim() || MAIN_AGENT_ID
+  if (id === MAIN_AGENT_ID || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) return SESSIONS
+  return `sessions.${id}.json`
+}
+
+export function listSessions(agentId?: string): SessionMeta[] {
+  const all = readJSON<ChatSession[]>(sessionFile(agentId), [])
   return all
     .slice()
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, count: s.turns.length }))
+    .map((s) => ({
+      id: s.id,
+      title: s.title,
+      updatedAt: s.updatedAt,
+      count: s.turns.length,
+      ...(s.agentId ? { agentId: s.agentId } : {})
+    }))
 }
 
-export function getSession(id: string): ChatSession | null {
-  const all = readJSON<ChatSession[]>(SESSIONS, [])
+export function getSession(id: string, agentId?: string): ChatSession | null {
+  const all = readJSON<ChatSession[]>(sessionFile(agentId), [])
   return all.find((s) => s.id === id) ?? null
 }
 
-export function saveSession(session: ChatSession): void {
+export function saveSession(session: ChatSession, agentId?: string): void {
   if (!session?.id) return
   const turns = session.turns.slice(-200)
-  const all = readJSON<ChatSession[]>(SESSIONS, []).filter((s) => s.id !== session.id)
+  const file = sessionFile(agentId ?? session.agentId)
+  const owner = (agentId ?? session.agentId ?? MAIN_AGENT_ID).trim() || MAIN_AGENT_ID
+  const all = readJSON<ChatSession[]>(file, []).filter((s) => s.id !== session.id)
   const derivedSummary =
     session.summary ||
     turns
@@ -491,6 +514,7 @@ export function saveSession(session: ChatSession): void {
     [...new Set(turns.filter((t) => t.role === 'user').flatMap((t) => t.text.split(/[\s，。,.!?]+/)).filter((w) => w.length >= 2 && w.length <= 12))].slice(0, 8)
   all.push({
     ...session,
+    agentId: owner,
     title: (session.title || '新对话').slice(0, 60),
     updatedAt: Date.now(),
     turns,
@@ -498,16 +522,17 @@ export function saveSession(session: ChatSession): void {
     topics
   })
   all.sort((a, b) => b.updatedAt - a.updatedAt)
-  writeJSON(SESSIONS, all.slice(0, MAX_SESSIONS))
+  writeJSON(file, all.slice(0, MAX_SESSIONS))
 }
 
-export function deleteSession(id: string): void {
-  const all = readJSON<ChatSession[]>(SESSIONS, []).filter((s) => s.id !== id)
-  writeJSON(SESSIONS, all)
+export function deleteSession(id: string, agentId?: string): void {
+  const file = sessionFile(agentId)
+  const all = readJSON<ChatSession[]>(file, []).filter((s) => s.id !== id)
+  writeJSON(file, all)
 }
 
-export function clearSessions(): void {
-  writeJSON(SESSIONS, [])
+export function clearSessions(agentId?: string): void {
+  writeJSON(sessionFile(agentId), [])
 }
 
 /* ---------------- 用量与花费 ---------------- */

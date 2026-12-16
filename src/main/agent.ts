@@ -3,12 +3,14 @@ import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import { promisify } from 'node:util'
 import { grabDisplay } from './screenshot'
-import { getChat, getPet, isChatVisible } from './windows'
+import { hideAllFloatingForCapture } from './windows'
 import { getSettings } from './store'
 import { hideStage, isStageVisible, showStage } from './stage'
 import { axAct, snapshotAx, waitForUiIdle } from './ax'
 import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import { isDangerousCommand } from './agent/policy'
+import { displayForDesktopKey } from './agents/desktop'
+import { hideLinesForCapture } from './lines'
 import type {
   AgentCapture,
   AgentStep,
@@ -145,35 +147,33 @@ function describeNodes(nodes: AxNode[], max = 120): string {
 }
 
 /** 抓当前屏幕 + 无障碍树，交给模型看 */
-export async function captureForAgent(): Promise<AgentCapture | null> {
+export async function captureForAgent(desktopKey?: string): Promise<AgentCapture | null> {
   // 先把知了自己的窗口藏起来，否则截图里全是它自己
-  const pet = getPet()
-  const chat = getChat()
-  const petVisible = pet?.isVisible() ?? false
-  const chatVisible = isChatVisible()
   const stageVisible = isStageVisible()
   const target = lastForeground
   if (stageVisible) hideStage()
-  pet?.hide()
-  if (chatVisible) chat?.hide()
+  const restoreFloating = hideAllFloatingForCapture()
+  const restoreLines = hideLinesForCapture()
 
   // 切回用户刚才在用的应用，否则截到的是桌面/知了自己
   if (target) await activateApp(target.pid)
   await new Promise((r) => setTimeout(r, 280))
 
   try {
-    const shot = await captureAndSnapshot()
+    const display = desktopKey
+      ? displayForDesktopKey(desktopKey) ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const shot = await captureAndSnapshot(display)
     if (shot && target && !shot.app) shot.app = target.name
     return shot
   } finally {
     if (stageVisible) showStage()
-    if (petVisible) pet?.showInactive()
-    if (chatVisible) chat?.showInactive()
+    restoreFloating()
+    restoreLines()
   }
 }
 
-async function captureAndSnapshot(): Promise<AgentCapture | null> {
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+async function captureAndSnapshot(display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())): Promise<AgentCapture | null> {
   const grabbed = await grabDisplay(display)
   if (!grabbed) return null
 
@@ -389,14 +389,10 @@ export async function runAgentSteps(
   }
 
   const ctx = snapshots.get(token)
-  const petWin = getPet()
-  const chatWin = getChat()
-  const petWasVisible = petWin?.isVisible() ?? false
-  const chatWasVisible = isChatVisible()
   const stageWasVisible = isStageVisible()
   if (stageWasVisible) hideStage()
-  petWin?.hide()
-  if (chatWasVisible) chatWin?.hide()
+  const restoreFloating = hideAllFloatingForCapture()
+  const restoreLines = hideLinesForCapture()
 
   try {
     if (ctx?.targetPid) {
@@ -451,8 +447,8 @@ export async function runAgentSteps(
     return { ok: true, done: steps.length, results }
   } finally {
     if (stageWasVisible) showStage()
-    if (petWasVisible) petWin?.showInactive()
-    if (chatWasVisible) chatWin?.showInactive()
+    restoreFloating()
+    restoreLines()
   }
 }
 

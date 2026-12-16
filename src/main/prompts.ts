@@ -1,7 +1,7 @@
-import type { GlobalConfig } from '../shared/config'
+import type { GlobalConfig, IdentityConfig } from '../shared/config'
 import type { AnswerMode, AskContext, ShotIntent, Turn } from '../shared/types'
 import { getConfig } from './config'
-import { getPromptSet } from './config/prompts'
+import { getPromptSet, getPromptSetForIdentity } from './config/prompts'
 
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -20,11 +20,13 @@ export interface BuildOpts {
   context?: AskContext
   history?: Turn[]
   intent?: ShotIntent
+  /** 当前宠物所属身份的人设 / 提示词；不传用全局身份 */
+  identity?: IdentityConfig
 }
 
 export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig()): ChatMessage[] {
-  const { text, mode, source, imageDataUrl, context, history, intent } = opts
-  const prompts = getPromptSet(config)
+  const { text, mode, source, imageDataUrl, context, history, intent, identity } = opts
+  const prompts = identity ? getPromptSetForIdentity(identity) : getPromptSet(config)
   const intentPrompt = intent ? prompts.intents[intent] : undefined
   const system = intentPrompt
     ? [prompts.basePrompt, intentPrompt].filter(Boolean).join('\n\n')

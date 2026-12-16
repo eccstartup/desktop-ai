@@ -1,50 +1,211 @@
 import { BrowserWindow, app, screen } from 'electron'
-import { getSettings, setSettings } from './store'
+import type { WebContents } from 'electron'
+import {
+  MAIN_AGENT_ID,
+  type AgentUsageMode,
+  type WindowContext
+} from '../shared/agents'
+import { getSettings } from './store'
 import { clamp, preloadPath, rendererUrl } from './util'
 import { devShot } from './devshot'
 import { hardenWebContents } from './security'
+import { presenceManager } from './agents/presence'
+import {
+  activeDesktopKeys,
+  displayForDesktopKey,
+  knownDesktopKeys,
+  targetDesktopKey
+} from './agents/desktop'
+import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
 export const PANEL_W = 460
 export const PANEL_H = 690
 
-let pet: BrowserWindow | null = null
-let chat: BrowserWindow | null = null
-let chatMode: 'bubble' | 'panel' = 'bubble'
-let chatShown = false
-let saveTimer: NodeJS.Timeout | null = null
-let moveTimer: NodeJS.Timeout | null = null
-let quitting = false
+const SINGLE_DESKTOP = 'single'
+
+type ChatMode = 'bubble' | 'panel'
+
+const petWindows = new Map<string, BrowserWindow>()
+const chatWindows = new Map<string, BrowserWindow>()
+const chatModes = new Map<string, ChatMode>()
+const chatShown = new Map<string, boolean>()
+const windowContexts = new Map<number, WindowContext>()
+const saveTimers = new Map<string, NodeJS.Timeout>()
+const moveTimers = new Map<string, NodeJS.Timeout>()
+const floatingListeners = new Set<() => void>()
 let settingsWin: BrowserWindow | null = null
-
-/**
- * macOS 窗口默认和创建时的桌面（Space）绑定：之后在别的桌面调用 show()/focus()
- * 激活应用时，系统会跳回窗口原来的桌面。
- *
- * 改用非激活面板窗口（type: 'panel'）后，Electron 的 show()/focus() 不再调用
- * activateIgnoringOtherApps，面板可以成为 key window 接收输入，但不会激活应用，
- * 也就不会触发桌面切换。宠物只有鼠标交互，同样不需要激活应用。
- */
-function panelWindowOptions(): { type?: string } {
-  return process.platform === 'darwin' ? { type: 'panel' } : {}
-}
-
-/** 应用已经是 accessory（UIElement），跳过 Electron 的进程类型转换（会短暂隐藏窗口/Dock） */
-function pinToAllSpaces(win: BrowserWindow): void {
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
-}
+let quitting = false
 
 app.on('before-quit', () => {
   quitting = true
 })
 
-export function emitChat(event: Record<string, unknown>): void {
-  if (chat && !chat.isDestroyed()) chat.webContents.send('app:event', event)
+function windowKey(agentId: string, desktopKey: string): string {
+  return `${desktopKey}|${agentId}`
 }
 
-export function emitPet(event: Record<string, unknown>): void {
-  if (pet && !pet.isDestroyed()) pet.webContents.send('app:event', event)
+function normalizeContext(ctx: Partial<WindowContext>): WindowContext {
+  return {
+    role: ctx.role ?? 'pet',
+    mode: presenceManager.mode,
+    agentId: ctx.agentId ?? MAIN_AGENT_ID,
+    desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP
+  }
+}
+
+function contextForWindow(win: BrowserWindow | null): WindowContext | null {
+  if (!win || win.isDestroyed()) return null
+  return windowContexts.get(win.webContents.id) ?? null
+}
+
+function rememberContext(win: BrowserWindow, ctx: WindowContext): void {
+  windowContexts.set(win.webContents.id, normalizeContext(ctx))
+}
+
+function forgetContext(win: BrowserWindow): void {
+  windowContexts.delete(win.webContents.id)
+}
+
+/** 该窗口上下文对应的 presence 桌面槽；single 模式下位置 / 浮层仍按当前桌面分别保存 */
+function presenceDesktopFor(ctx: WindowContext): string {
+  if (presenceManager.mode === 'single') return targetDesktopKey()
+  return ctx.desktopKey && ctx.desktopKey !== SINGLE_DESKTOP ? ctx.desktopKey : targetDesktopKey()
+}
+
+function windowDesktopFor(ctx: WindowContext): string {
+  return presenceManager.mode === 'single' ? SINGLE_DESKTOP : ctx.desktopKey ?? targetDesktopKey()
+}
+
+function refreshedContext(ctx: WindowContext): WindowContext {
+  return { ...ctx, mode: presenceManager.mode }
+}
+
+export interface PetWindowBounds {
+  agentId: string
+  desktopKey: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export function onFloatingChange(cb: () => void): () => void {
+  floatingListeners.add(cb)
+  return () => floatingListeners.delete(cb)
+}
+
+function notifyFloatingChange(): void {
+  for (const cb of floatingListeners) {
+    try {
+      cb()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function listPetWindowBounds(): PetWindowBounds[] {
+  const out: PetWindowBounds[] = []
+  for (const win of petWindows.values()) {
+    if (win.isDestroyed()) continue
+    const ctx = contextForWindow(win)
+    if (!ctx?.agentId) continue
+    const b = win.getBounds()
+    out.push({
+      agentId: ctx.agentId,
+      desktopKey: windowDesktopFor(ctx),
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height
+    })
+  }
+  return out
+}
+
+export function raisePetWindows(): void {
+  for (const win of petWindows.values()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.moveTop()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function raiseFloatingWindows(): void {
+  raisePetWindows()
+  for (const win of chatWindows.values()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.moveTop()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function contextForSender(sender: WebContents): WindowContext | null {
+  const ctx = windowContexts.get(sender.id)
+  return ctx ? refreshedContext(ctx) : null
+}
+
+export function agentIdForSender(sender: WebContents): string | null {
+  return windowContexts.get(sender.id)?.agentId ?? null
+}
+
+export function desktopKeyForSender(sender: WebContents): string | null {
+  const ctx = windowContexts.get(sender.id)
+  if (!ctx) return null
+  const fresh = refreshedContext(ctx)
+  return presenceDesktopFor(fresh)
+}
+
+export function targetContextForPoint(point?: { x: number; y: number }): WindowContext | null {
+  const desktopKey = targetDesktopKey(point)
+  const agentId = presenceManager.currentAgent(desktopKey)
+  if (!agentId) return null
+  return {
+    role: 'pet',
+    mode: presenceManager.mode,
+    agentId,
+    desktopKey: presenceManager.mode === 'single' ? SINGLE_DESKTOP : desktopKey
+  }
+}
+
+export function emitChat(event: Record<string, unknown>, context?: WindowContext | null): void {
+  const targetAgentId = typeof event['agentId'] === 'string' ? event['agentId'] : undefined
+  if (context?.agentId) {
+    const key = windowKey(context.agentId, windowDesktopFor(context))
+    const win = chatWindows.get(key)
+    if (win && !win.isDestroyed()) win.webContents.send('app:event', event)
+    return
+  }
+  for (const [key, win] of chatWindows) {
+    if (win.isDestroyed()) continue
+    const keyAgentId = key.slice(key.lastIndexOf('|') + 1)
+    if (targetAgentId && keyAgentId !== targetAgentId) continue
+    win.webContents.send('app:event', event)
+  }
+}
+
+export function emitPet(event: Record<string, unknown>, context?: WindowContext | null): void {
+  const targetAgentId = typeof event['agentId'] === 'string' ? event['agentId'] : undefined
+  if (context?.agentId) {
+    const key = windowKey(context.agentId, windowDesktopFor(context))
+    const win = petWindows.get(key)
+    if (win && !win.isDestroyed()) win.webContents.send('app:event', event)
+    return
+  }
+  for (const [key, win] of petWindows) {
+    if (win.isDestroyed()) continue
+    const keyAgentId = key.slice(key.lastIndexOf('|') + 1)
+    if (targetAgentId && keyAgentId !== targetAgentId) continue
+    win.webContents.send('app:event', event)
+  }
 }
 
 export function emitAll(event: Record<string, unknown>): void {
@@ -52,39 +213,68 @@ export function emitAll(event: Record<string, unknown>): void {
   emitPet(event)
 }
 
-export function getPet(): BrowserWindow | null {
-  return pet
-}
-
-export function getChat(): BrowserWindow | null {
-  return chat
-}
-
-export function isChatVisible(): boolean {
-  return chatShown
-}
-
-export function getChatMode(): 'bubble' | 'panel' {
-  return chatMode
-}
-
-function workAreaOf(x: number, y: number): Electron.Rectangle {
-  return screen.getDisplayNearestPoint({ x, y }).workArea
-}
-
-function petPosition(size: number): { x: number; y: number } {
-  const saved = getSettings().position
-  const area = saved ? workAreaOf(saved.x, saved.y) : screen.getPrimaryDisplay().workArea
-  if (saved) {
-    return {
-      x: clamp(saved.x, area.x, area.x + area.width - size),
-      y: clamp(saved.y, area.y, area.y + area.height - size)
-    }
+function currentContext(): WindowContext | null {
+  const active = targetContextForPoint()
+  if (active) return active
+  if (presenceManager.mode === 'single') {
+    const visible = presenceManager.activeAgentIds().includes(MAIN_AGENT_ID)
+    if (visible) return normalizeContext({ role: 'pet', agentId: MAIN_AGENT_ID, desktopKey: SINGLE_DESKTOP })
   }
-  return {
-    x: Math.round(area.x + (area.width - size) / 2),
-    y: Math.round(area.y + 8)
+  return null
+}
+
+export function getPet(context?: WindowContext | null): BrowserWindow | null {
+  if (context?.agentId) {
+    const key = windowKey(context.agentId, windowDesktopFor(context))
+    const win = petWindows.get(key)
+    return win && !win.isDestroyed() ? win : null
   }
+  for (const win of petWindows.values()) {
+    if (!win.isDestroyed() && win.isVisible()) return win
+  }
+  const mainSingle = petWindows.get(windowKey(MAIN_AGENT_ID, SINGLE_DESKTOP))
+  if (mainSingle && !mainSingle.isDestroyed()) return mainSingle
+  const first = petWindows.values().next().value as BrowserWindow | undefined
+  return first && !first.isDestroyed() ? first : null
+}
+
+export function getChat(context?: WindowContext | null): BrowserWindow | null {
+  if (context?.agentId) {
+    const key = windowKey(context.agentId, windowDesktopFor(context))
+    const win = chatWindows.get(key)
+    return win && !win.isDestroyed() ? win : null
+  }
+  for (const [key, win] of chatWindows) {
+    if (!win.isDestroyed() && chatShown.get(key)) return win
+  }
+  const first = chatWindows.values().next().value as BrowserWindow | undefined
+  return first && !first.isDestroyed() ? first : null
+}
+
+export function isChatVisible(context?: WindowContext | null): boolean {
+  if (context?.agentId) {
+    const key = windowKey(context.agentId, windowDesktopFor(context))
+    const win = chatWindows.get(key)
+    return Boolean(chatShown.get(key) && win && !win.isDestroyed() && win.isVisible())
+  }
+  for (const [key, win] of chatWindows) {
+    if (chatShown.get(key) && win && !win.isDestroyed() && win.isVisible()) return true
+  }
+  return false
+}
+
+export function getChatMode(context?: WindowContext | null): ChatMode {
+  const ctx = context ?? currentContext()
+  if (!ctx?.agentId) return 'bubble'
+  return chatModes.get(windowKey(ctx.agentId, windowDesktopFor(ctx))) ?? 'bubble'
+}
+
+function panelWindowOptions(): { type?: string } {
+  return process.platform === 'darwin' ? { type: 'panel' } : {}
+}
+
+function pinToAllSpaces(win: BrowserWindow): void {
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
 }
 
 function baseWebPreferences(): Electron.WebPreferences {
@@ -98,12 +288,68 @@ function baseWebPreferences(): Electron.WebPreferences {
   }
 }
 
-export function createPet(): BrowserWindow {
-  const s = getSettings()
-  const size = s.orbSize
-  const pos = petPosition(size)
+function petSize(): number {
+  return getSettings().orbSize
+}
 
-  pet = new BrowserWindow({
+function petPositionFor(agentId: string, desktopKey: string, size: number): { x: number; y: number; displayId?: string } {
+  const slot = presenceDesktopFor(normalizeContext({ role: 'pet', agentId, desktopKey }))
+  const saved = presenceManager.petPosition(agentId, slot)
+  const old = agentId === MAIN_AGENT_ID && desktopKey === SINGLE_DESKTOP ? getSettings().position : null
+  const anchor = saved ?? old
+  const allDisplays = typeof (screen as unknown as { getAllDisplays?: () => Electron.Display[] }).getAllDisplays === 'function'
+    ? screen.getAllDisplays()
+    : [screen.getPrimaryDisplay()]
+  const display = saved?.displayId
+    ? allDisplays.find((d) => String(d.id) === saved.displayId) ?? displayForDesktopKey(desktopKey)
+    : anchor
+      ? screen.getDisplayNearestPoint({ x: anchor.x, y: anchor.y })
+      : (() => {
+          const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+          const spaceId = parseSpaceDesktopKey(desktopKey)
+          const spaceDisplays = spaceId !== null ? displayIdsForSpace(spaceId) : []
+          const cursorId = Number((cursorDisplay as unknown as { id?: number }).id ?? 0)
+          if (spaceDisplays.includes(cursorId)) return cursorDisplay
+          return displayForDesktopKey(desktopKey) ?? cursorDisplay
+        })()
+  const area = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  if (anchor) {
+    return {
+      x: clamp(anchor.x, area.x, area.x + area.width - size),
+      y: clamp(anchor.y, area.y, area.y + area.height - size),
+      ...(display ? { displayId: String(display.id) } : {})
+    }
+  }
+  const state = presenceManager.effectiveDesktop(desktopKey)
+  const index = state.visibleAgentIds.indexOf(agentId)
+  const offset = index > 0 ? index * Math.round(size * 0.72) : 0
+  return {
+    x: clamp(
+      Math.round(area.x + area.width - size - 40 - offset),
+      area.x,
+      area.x + area.width - size
+    ),
+    y: clamp(area.y + 8 + (index > 0 ? offset % Math.round(size * 0.5) : 0), area.y, area.y + area.height - size),
+    ...(display ? { displayId: String(display.id) } : {})
+  }
+}
+
+function shouldShowPet(ctx: WindowContext, desktopKey: string, agentId: string): boolean {
+  if (presenceManager.mode === 'single') {
+    return agentId === MAIN_AGENT_ID && presenceManager.activeAgentIds().includes(MAIN_AGENT_ID)
+  }
+  const key = desktopKey === SINGLE_DESKTOP ? targetDesktopKey() : desktopKey
+  return presenceManager.isVisibleOn(agentId, key)
+}
+
+function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_DESKTOP): BrowserWindow {
+  const key = windowKey(agentId, desktopKey)
+  const existing = petWindows.get(key)
+  if (existing && !existing.isDestroyed()) return existing
+  const s = getSettings()
+  const size = petSize()
+  const pos = petPositionFor(agentId, desktopKey, size)
+  const win = new BrowserWindow({
     width: size,
     height: size,
     x: pos.x,
@@ -125,46 +371,76 @@ export function createPet(): BrowserWindow {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  petWindows.set(key, win)
+  const ctx = normalizeContext({ role: 'pet', agentId, desktopKey })
+  rememberContext(win, ctx)
 
-  pet.setAlwaysOnTop(true, s.topLevel)
-  pinToAllSpaces(pet)
-  void pet.loadURL(rendererUrl('/pet'))
-  hardenWebContents(pet.webContents)
+  win.setAlwaysOnTop(true, s.topLevel)
+  pinToAllSpaces(win)
+  void win.loadURL(rendererUrl('/pet'))
+  hardenWebContents(win.webContents)
 
-  pet.once('ready-to-show', () => {
-    pet?.showInactive()
-    devShot(pet as BrowserWindow, 'pet', Number(process.env['ZHILIAO_SHOT_DELAY'] ?? 1600))
+  win.once('ready-to-show', () => {
+    if (shouldShowPet(ctx, desktopKey, agentId)) win.showInactive()
+    devShot(win, 'pet', Number(process.env['ZHILIAO_SHOT_DELAY'] ?? 1600))
   })
 
-  pet.on('moved', () => {
-    if (chatShown) {
-      if (moveTimer) clearTimeout(moveTimer)
-      moveTimer = setTimeout(() => positionChat(), 80)
-    }
-    if (saveTimer) clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => {
-      if (!pet) return
-      const b = pet.getBounds()
-      setSettings({ position: { x: b.x, y: b.y } })
-    }, 500)
+  win.on('moved', () => {
+    notifyFloatingChange()
+    const existingMove = moveTimers.get(key)
+    if (existingMove) clearTimeout(existingMove)
+    moveTimers.set(
+      key,
+      setTimeout(() => {
+        if (win.isDestroyed()) return
+        for (const [chatKey, chatWin] of chatWindows) {
+          if (chatKey !== key && chatKey !== windowKey(agentId, desktopKey)) continue
+          positionChatFor(chatWin, chatModes.get(chatKey) ?? 'bubble', win)
+        }
+      }, 80)
+    )
+    const existingSave = saveTimers.get(key)
+    if (existingSave) clearTimeout(existingSave)
+    saveTimers.set(
+      key,
+      setTimeout(() => {
+        if (win.isDestroyed()) return
+        const b = win.getBounds()
+        const display = screen.getDisplayMatching(b)
+        presenceManager.setPetPosition(agentId, presenceDesktopFor(refreshedContext(ctx)), {
+          x: b.x,
+          y: b.y,
+          displayId: String(display.id)
+        })
+      }, 300)
+    )
   })
 
-  pet.on('close', (e) => {
+  win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
-      pet?.hide()
+      win.hide()
     }
   })
 
-  pet.on('closed', () => {
-    pet = null
+  win.on('closed', () => {
+    petWindows.delete(key)
+    forgetContext(win)
+    notifyFloatingChange()
   })
 
-  return pet
+  return win
 }
 
-export function createChat(): BrowserWindow {
-  chat = new BrowserWindow({
+function chatWindowKeyFor(agentId: string, desktopKey: string): string {
+  return windowKey(agentId, desktopKey)
+}
+
+function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_DESKTOP): BrowserWindow {
+  const key = chatWindowKeyFor(agentId, desktopKey)
+  const existing = chatWindows.get(key)
+  if (existing && !existing.isDestroyed()) return existing
+  const win = new BrowserWindow({
     width: BUBBLE_W,
     height: BUBBLE_H,
     show: false,
@@ -184,113 +460,344 @@ export function createChat(): BrowserWindow {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  chatWindows.set(key, win)
+  chatModes.set(key, 'bubble')
+  chatShown.set(key, false)
+  const ctx = normalizeContext({ role: 'chat', agentId, desktopKey })
+  rememberContext(win, ctx)
 
   const s = getSettings()
-  chat.setAlwaysOnTop(true, s.topLevel)
-  pinToAllSpaces(chat)
-  void chat.loadURL(rendererUrl('/chat'))
-  hardenWebContents(chat.webContents)
+  win.setAlwaysOnTop(true, s.topLevel)
+  pinToAllSpaces(win)
+  void win.loadURL(rendererUrl('/chat'))
+  hardenWebContents(win.webContents)
 
-  chat.on('close', (e) => {
+  win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
-      chat?.hide()
-      if (chatShown) emitChat({ type: 'ui:hidden' })
-      chatShown = false
+      win.hide()
+      if (chatShown.get(key)) emitChat({ type: 'ui:hidden' }, ctx)
+      chatShown.set(key, false)
+      presenceManager.closePanel(agentId, presenceDesktopFor(refreshedContext(ctx)))
     }
   })
 
-  chat.on('closed', () => {
-    chat = null
-    chatShown = false
+  win.on('closed', () => {
+    chatWindows.delete(key)
+    chatModes.delete(key)
+    chatShown.delete(key)
+    forgetContext(win)
   })
 
-  return chat
+  win.on('moved', () => {
+    if (win.isDestroyed()) return
+    const b = win.getBounds()
+    const display = screen.getDisplayMatching(b)
+    presenceManager.movePanel(agentId, presenceDesktopFor(refreshedContext(ctx)), b.x, b.y, String(display.id))
+  })
+
+  return win
 }
 
-function computeChatBounds(mode: 'bubble' | 'panel'): Electron.Rectangle | null {
-  if (!pet) return null
+function computeChatBounds(
+  anchor: BrowserWindow | null | undefined,
+  mode: ChatMode,
+  fallbackDesktopKey: string
+): Electron.Rectangle {
   const width = mode === 'panel' ? PANEL_W : BUBBLE_W
   const height = mode === 'panel' ? PANEL_H : BUBBLE_H
-  const anchor = pet.getBounds()
-  const wa = screen.getDisplayMatching(anchor).workArea
+  const display = anchor && !anchor.isDestroyed()
+    ? screen.getDisplayMatching(anchor.getBounds())
+    : displayForDesktopKey(fallbackDesktopKey) ?? screen.getPrimaryDisplay()
+  const wa = display.workArea
+  const anchorBounds = anchor && !anchor.isDestroyed()
+    ? anchor.getBounds()
+    : { x: wa.x + wa.width - width - 20, y: wa.y + 20, width: 0, height: 0 }
   const gap = 12
-
-  let x = anchor.x + anchor.width + gap
-  if (x + width > wa.x + wa.width - 8) x = anchor.x - width - gap
+  let x = anchorBounds.x + anchorBounds.width + gap
+  if (x + width > wa.x + wa.width - 8) x = anchorBounds.x - width - gap
   x = clamp(x, wa.x + 8, wa.x + wa.width - width - 8)
-
   const y = clamp(
-    Math.round(anchor.y + anchor.height / 2 - height / 2),
+    Math.round(anchorBounds.y + anchorBounds.height / 2 - height / 2),
     wa.y + 8,
     wa.y + wa.height - height - 8
   )
   return { x, y, width, height }
 }
 
-export function positionChat(): void {
-  if (!chat || !chatShown) return
-  const bounds = computeChatBounds(chatMode)
-  if (bounds) chat.setBounds(bounds)
+function positionChatFor(win: BrowserWindow, mode: ChatMode, anchor?: BrowserWindow | null): void {
+  if (win.isDestroyed()) return
+  const ctx = contextForWindow(win)
+  if (!ctx) return
+  const pet = anchor ?? petWindows.get(windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx)))
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
+  win.setBounds(bounds)
 }
 
-export function showChat(mode: 'bubble' | 'panel'): void {
-  if (!pet) createPet()
-  if (!chat) createChat()
-  if (!chat || !pet) return
-  chatMode = mode
-  const bounds = computeChatBounds(mode)
-  if (!bounds) return
+function showChatForContext(context: WindowContext, mode: ChatMode): void {
+  const ctx = refreshedContext(context)
+  const agentId = ctx.agentId ?? MAIN_AGENT_ID
+  const desktopKey = windowDesktopFor(ctx)
+  const pet = createPet(agentId, desktopKey)
+  const chat = createChat(agentId, desktopKey)
+  const key = windowKey(agentId, desktopKey)
+  chatModes.set(key, mode)
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
   chat.setBounds(bounds)
   if (mode === 'panel') {
     chat.show()
     chat.focus()
+    presenceManager.setCurrent(agentId, presenceDesktopFor(ctx))
   } else {
     chat.showInactive()
   }
-  chatShown = true
-  emitChat({ type: 'ui:mode', mode })
+  chatShown.set(key, true)
+  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
+  emitChat({ type: 'ui:mode', mode }, ctx)
   if (process.env['ZHILIAO_SHOT_DIR']) devShot(chat, `chat-${mode}`, 1200)
 }
 
-export function hideChat(): void {
-  if (!chat) return
+export function showChat(mode: ChatMode): void {
+  const ctx = currentContext()
+  if (!ctx) return
+  showChatForContext(ctx, mode)
+}
+
+export function showChatFor(context: WindowContext, mode: ChatMode): void {
+  showChatForContext(context, mode)
+}
+
+function hideChatForContext(context: WindowContext): void {
+  const ctx = refreshedContext(context)
+  const agentId = ctx.agentId ?? MAIN_AGENT_ID
+  const key = windowKey(agentId, windowDesktopFor(ctx))
+  const chat = chatWindows.get(key)
+  if (!chat || chat.isDestroyed()) return
   chat.hide()
-  chatShown = false
-  emitChat({ type: 'ui:hidden' })
+  chatShown.set(key, false)
+  presenceManager.closePanel(agentId, presenceDesktopFor(ctx))
+  emitChat({ type: 'ui:hidden' }, ctx)
+}
+
+export function hideChat(context?: WindowContext | null): void {
+  if (context?.agentId) {
+    hideChatForContext(context)
+    return
+  }
+  const active = currentContext()
+  if (active) {
+    hideChatForContext(active)
+    return
+  }
+  for (const [key, win] of chatWindows) {
+    if (!win.isDestroyed()) win.hide()
+    chatShown.set(key, false)
+    const ctx = contextForWindow(win)
+    if (ctx) presenceManager.closePanel(ctx.agentId ?? MAIN_AGENT_ID, presenceDesktopFor(ctx))
+  }
+}
+
+export function hideChatFor(context: WindowContext): void {
+  hideChatForContext(context)
 }
 
 export function togglePanel(): void {
-  if (chatShown && chatMode === 'panel') hideChat()
-  else showChat('panel')
+  const ctx = currentContext()
+  if (!ctx) return
+  togglePanelForContext(ctx)
+}
+
+export function togglePanelFor(context: WindowContext): void {
+  togglePanelForContext(context)
+}
+
+function togglePanelForContext(context: WindowContext): void {
+  const ctx = refreshedContext(context)
+  const agentId = ctx.agentId ?? MAIN_AGENT_ID
+  const key = windowKey(agentId, windowDesktopFor(ctx))
+  if (chatShown.get(key) && chatModes.get(key) === 'panel') hideChatForContext(ctx)
+  else showChatForContext(ctx, 'panel')
+}
+
+export function closeAgentWindows(agentId: string): void {
+  for (const [key, win] of [...petWindows]) {
+    const ctx = contextForWindow(win)
+    if (ctx?.agentId !== agentId) continue
+    petWindows.delete(key)
+    if (!win.isDestroyed()) win.destroy()
+  }
+  for (const [key, win] of [...chatWindows]) {
+    const ctx = contextForWindow(win)
+    if (ctx?.agentId !== agentId) continue
+    chatWindows.delete(key)
+    chatModes.delete(key)
+    chatShown.delete(key)
+    if (!win.isDestroyed()) win.destroy()
+  }
+}
+
+export function hideAgentWindows(agentId: string, desktopKey?: string): void {
+  for (const [key, win] of petWindows) {
+    const ctx = contextForWindow(win)
+    if (!ctx || ctx.agentId !== agentId) continue
+    if (desktopKey && presenceManager.mode !== 'single' && winKeyDesktop(key) !== desktopKey) continue
+    if (!win.isDestroyed()) win.hide()
+  }
+  for (const [key, win] of chatWindows) {
+    const ctx = contextForWindow(win)
+    if (!ctx || ctx.agentId !== agentId) continue
+    if (desktopKey && presenceManager.mode !== 'single' && winKeyDesktop(key) !== desktopKey) continue
+    if (!win.isDestroyed()) win.hide()
+    chatShown.set(key, false)
+  }
+}
+
+function winKeyDesktop(key: string): string {
+  return key.slice(0, key.lastIndexOf('|'))
+}
+
+/** 按 presence 状态调和每只宠物与每个对话浮层；不销毁身份/布局 */
+export function reconcileWindows(): void {
+  const mode = presenceManager.mode
+  const desiredPets = new Map<string, { agentId: string; desktopKey: string }>()
+  const desiredChats = new Map<string, { context: WindowContext; open: boolean }>()
+
+  if (mode === 'single') {
+    const active = presenceManager.activeAgentIds()
+    if (active.includes(MAIN_AGENT_ID)) {
+      const desktopKey = SINGLE_DESKTOP
+      desiredPets.set(windowKey(MAIN_AGENT_ID, desktopKey), { agentId: MAIN_AGENT_ID, desktopKey })
+      const slot = presenceDesktopFor(normalizeContext({ role: 'chat', agentId: MAIN_AGENT_ID }))
+      const panel = presenceManager.panelState(MAIN_AGENT_ID, slot)
+      desiredChats.set(windowKey(MAIN_AGENT_ID, desktopKey), {
+        context: normalizeContext({ role: 'chat', agentId: MAIN_AGENT_ID, desktopKey }),
+        open: panel?.open === true
+      })
+    }
+  } else {
+    for (const desktopKey of activeDesktopKeys()) {
+      if (!desktopKey || desktopKey === '__known__') continue
+      const d = presenceManager.effectiveDesktop(desktopKey)
+      for (const agentId of d.visibleAgentIds) {
+        desiredPets.set(windowKey(agentId, desktopKey), { agentId, desktopKey })
+        const panel = d.panels[agentId]
+        desiredChats.set(windowKey(agentId, desktopKey), {
+          context: normalizeContext({ role: 'chat', agentId, desktopKey }),
+          open: panel?.open === true
+        })
+      }
+    }
+  }
+
+  for (const [key, win] of petWindows) {
+    if (desiredPets.has(key)) continue
+    if (!win.isDestroyed() && win.isVisible()) win.hide()
+    const ctx = contextForWindow(win)
+    if (ctx) {
+      const chat = chatWindows.get(key)
+      if (chat && !chat.isDestroyed()) chat.hide()
+      chatShown.set(key, false)
+    }
+  }
+
+  for (const info of desiredPets.values()) {
+    const win = createPet(info.agentId, info.desktopKey)
+    if (!win.isVisible() && shouldShowPet(normalizeContext({ role: 'pet', agentId: info.agentId, desktopKey: info.desktopKey }), info.desktopKey, info.agentId)) {
+      win.showInactive()
+    }
+  }
+
+  for (const [key, info] of desiredChats) {
+    if (info.open) {
+      showChatForContext(info.context, chatModes.get(key) ?? 'bubble')
+    } else {
+      const chat = chatWindows.get(key)
+      if (chat && !chat.isDestroyed()) chat.hide()
+      chatShown.set(key, false)
+      const ctx = contextForWindow(chat ?? null)
+      if (ctx) presenceManager.closePanel(ctx.agentId ?? MAIN_AGENT_ID, presenceDesktopFor(ctx))
+    }
+  }
+  for (const [key, win] of chatWindows) {
+    if (!desiredChats.has(key)) {
+      if (!win.isDestroyed()) win.hide()
+      chatShown.set(key, false)
+    }
+  }
+
+  // 拔掉显示器 / 桌面消失后清理属于已不存在桌面的隐藏窗口，避免留下孤儿宠物 / 浮层
+  if (mode === 'multi') {
+    const known = new Set(presenceManager.knownDesktopKeys())
+    for (const [key, win] of [...petWindows]) {
+      if (known.has(winKeyDesktop(key))) continue
+      petWindows.delete(key)
+      forgetContext(win)
+      if (!win.isDestroyed()) win.destroy()
+    }
+    for (const [key, win] of [...chatWindows]) {
+      if (known.has(winKeyDesktop(key))) continue
+      chatWindows.delete(key)
+      chatModes.delete(key)
+      chatShown.delete(key)
+      forgetContext(win)
+      if (!win.isDestroyed()) win.destroy()
+    }
+  }
+  notifyFloatingChange()
 }
 
 export function applyOrbSize(): void {
-  if (!pet) return
   const s = getSettings()
-  const b = pet.getBounds()
-  const wa = screen.getDisplayMatching(b).workArea
-  pet.setBounds({
-    x: clamp(b.x, wa.x, wa.x + wa.width - s.orbSize),
-    y: clamp(b.y, wa.y, wa.y + wa.height - s.orbSize),
-    width: s.orbSize,
-    height: s.orbSize
-  })
-  if (chatShown) positionChat()
+  for (const win of petWindows.values()) {
+    if (win.isDestroyed()) continue
+    const b = win.getBounds()
+    const wa = screen.getDisplayMatching(b).workArea
+    win.setBounds({
+      x: clamp(b.x, wa.x, wa.x + wa.width - s.orbSize),
+      y: clamp(b.y, wa.y, wa.y + wa.height - s.orbSize),
+      width: s.orbSize,
+      height: s.orbSize
+    })
+    for (const chatWin of chatWindows.values()) {
+      const ctx = contextForWindow(chatWin)
+      if (ctx && ctx.agentId) positionChatFor(chatWin, chatModes.get(windowKey(ctx.agentId, windowDesktopFor(ctx))) ?? 'bubble', win)
+    }
+  }
 }
 
 export function applyTopLevel(): void {
   const s = getSettings()
-  for (const win of [pet, chat]) {
-    if (!win || win.isDestroyed()) continue
+  for (const win of [...petWindows.values(), ...chatWindows.values()]) {
+    if (win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
     pinToAllSpaces(win)
   }
 }
 
+/** 截图 / 录屏 / 自动化前隐藏本应用所有宠物、浮层与调用方处理舞台 */
+export function hideAllFloatingForCapture(): () => void {
+  const shownPets: BrowserWindow[] = []
+  const shownChats: BrowserWindow[] = []
+  for (const win of petWindows.values()) {
+    if (!win.isDestroyed() && win.isVisible()) {
+      shownPets.push(win)
+      win.hide()
+    }
+  }
+  for (const [key, win] of chatWindows) {
+    if (!win.isDestroyed() && chatShown.get(key) && win.isVisible()) {
+      shownChats.push(win)
+      win.hide()
+    }
+  }
+  return () => {
+    for (const win of shownPets) if (!win.isDestroyed()) win.showInactive()
+    for (const win of shownChats) if (!win.isDestroyed()) win.showInactive()
+  }
+}
+
 export function openSettings(): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
-    // 面板窗口的 show()/focus() 不会激活应用，因此不会把当前桌面切走
     if (process.platform !== 'darwin') app.focus({ steal: true })
     settingsWin.show()
     settingsWin.focus()
@@ -310,10 +817,10 @@ export function openSettings(): void {
     webPreferences: baseWebPreferences()
   })
   if (process.platform === 'darwin') {
-    // 面板默认是 floating 层级；设置窗不需要浮在其它应用之上
     win.setAlwaysOnTop(false)
     pinToAllSpaces(win)
   }
+  rememberContext(win, normalizeContext({ role: 'settings' }))
   void win.loadURL(rendererUrl('/settings'))
   hardenWebContents(win.webContents)
   settingsWin = win
@@ -324,10 +831,38 @@ export function openSettings(): void {
     if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'settings', 2600)
   })
   win.on('closed', () => {
+    forgetContext(win)
     settingsWin = null
   })
 }
 
 export function notifySettings(): void {
   emitChat({ type: 'settings:changed', settings: getSettings() })
+}
+
+export function markPetFocused(context: WindowContext, mode: AgentUsageMode = presenceManager.mode): void {
+  const desktopKey = presenceDesktopFor(context)
+  presenceManager.setCurrent(context.agentId ?? MAIN_AGENT_ID, desktopKey)
+  void mode
+  void desktopKey
+}
+
+/** 启动 / 显示器变化后，把所有已知显示器登记为 presence 桌面 */
+export function registerDisplayDesktops(): void {
+  try {
+    for (const key of [...knownDesktopKeys(), ...activeDesktopKeys()]) {
+      presenceManager.registerDesktop(key)
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function petDesktopKeysForAgent(agentId: string): string[] {
+  const keys: string[] = []
+  for (const win of petWindows.values()) {
+    const ctx = contextForWindow(win)
+    if (ctx?.agentId === agentId && ctx.desktopKey) keys.push(ctx.desktopKey)
+  }
+  return keys
 }

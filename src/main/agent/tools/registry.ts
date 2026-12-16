@@ -6,6 +6,10 @@ export interface ToolContext {
   signal: AbortSignal
   /** 子代理 / 后台任务等来源 */
   source: string
+  /** 任务所属智能体身份 */
+  agentId?: string
+  /** 这个身份的工作区根；文件工具据此解析相对路径并限制越界访问 */
+  workspaceRoot?: string
   /** 由 Runtime 注入的能力钩子 */
   hooks: Record<string, unknown>
 }

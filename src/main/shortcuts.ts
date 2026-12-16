@@ -6,6 +6,8 @@ export interface ShortcutMap {
   voice: string
   panel: string
   screen: string
+  stop: string
+  menu: string
 }
 
 export const SHORTCUTS: ShortcutMap = {
@@ -13,7 +15,9 @@ export const SHORTCUTS: ShortcutMap = {
   vision: 'Alt+Shift+Space',
   voice: 'Alt+V',
   panel: 'Alt+Z',
-  screen: 'Alt+A'
+  screen: 'Alt+A',
+  stop: 'Alt+Shift+Escape',
+  menu: 'Alt+Shift+M'
 }
 
 export interface ShortcutHandlers {
@@ -22,6 +26,8 @@ export interface ShortcutHandlers {
   voice: () => void
   panel: () => void
   screen: () => void
+  stop: () => void
+  menu: () => void
 }
 
 export function registerShortcuts(handlers: ShortcutHandlers): Record<string, boolean> {
@@ -30,7 +36,9 @@ export function registerShortcuts(handlers: ShortcutHandlers): Record<string, bo
     [SHORTCUTS.vision, handlers.vision],
     [SHORTCUTS.voice, handlers.voice],
     [SHORTCUTS.panel, handlers.panel],
-    [SHORTCUTS.screen, handlers.screen]
+    [SHORTCUTS.screen, handlers.screen],
+    [SHORTCUTS.stop, handlers.stop],
+    [SHORTCUTS.menu, handlers.menu]
   ]
   const result: Record<string, boolean> = {}
   for (const [accelerator, fn] of defs) {

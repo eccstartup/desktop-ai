@@ -3,6 +3,7 @@ import type { AnswerMode, Permissions, Settings, Stats, VoiceInfo } from '../../
 import { Mascot } from '../components/Mascot'
 import { CapabilitySettings } from '../components/CapabilitySettings'
 import { ConfigSettings } from '../components/ConfigSettings'
+import { AgentSettings } from '../components/AgentSettings'
 
 const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
   { key: 'quick', label: '秒懂', desc: '120 字以内，带一个类比' },
@@ -13,6 +14,7 @@ const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
 export type SettingsPage =
   | 'general'
   | 'appearance'
+  | 'agents'
   | 'agent'
   | 'knowledge'
   | 'integration'
@@ -23,6 +25,7 @@ export type SettingsPage =
 const SETTINGS_PAGES: Array<{ key: SettingsPage; label: string }> = [
   { key: 'general', label: '基础' },
   { key: 'appearance', label: '外观与语音' },
+  { key: 'agents', label: '智能体' },
   { key: 'agent', label: 'Agent' },
   { key: 'knowledge', label: '记忆与技能' },
   { key: 'integration', label: '集成' },
@@ -683,6 +686,8 @@ export function SettingsApp() {
               ['⌥ A', '看屏幕（给建议 / 操作计划）'],
               ['⌥ V', '开始 / 结束语音'],
               ['⌥ Z', '展开 / 收起面板'],
+              ['⌥ ⇧ Esc', '停止当前桌面工作'],
+              ['⌥ ⇧ M', '在指针所在桌面打开智能体菜单'],
               ['Esc', '收起面板 / 取消框选'],
               ['Enter', '发送'],
               ['Shift Enter', '换行']
@@ -694,6 +699,8 @@ export function SettingsApp() {
             ))}
           </div>
         </section>
+
+        <AgentSettings onNote={setNote} settings={settings} onPatch={patch} />
 
         <CapabilitySettings settings={settings} patch={patch} />
 
@@ -731,7 +738,7 @@ export function SettingsApp() {
 
         <footer className="set-foot">
           <span>知了 v0.9.0</span>
-          <span>模型 / 身份 / 工具可在「模型与配置」里替换</span>
+          <span>智能体、环境与模型可在「智能体 / 模型与配置」里调整</span>
         </footer>
       </div>
 

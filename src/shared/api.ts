@@ -1,6 +1,20 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
 import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
+import type {
+  AgentEnvironmentUpdate,
+  AgentIdentity,
+  AgentUpdate,
+  AgentUsageMode,
+  AgentWorkContent,
+  CreateAgentInput,
+  HideAgentResult,
+  ModeSwitchResult,
+  PeerThread,
+  PeerTrust,
+  PresenceSettings,
+  WindowContext
+} from './agents'
 
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
@@ -36,6 +50,25 @@ export type AppEvent =
   | { type: 'agent:stopped'; taskId: string }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
+  | { type: 'agent:ui-lease'; taskId: string; agentId: string; desktopKey: string }
+  | { type: 'agent:ui-revoked'; taskId: string; desktopKey: string }
+  | { type: 'agent:ui-waiting'; taskId: string; agentId: string; agentName: string; reason?: string }
+  | { type: 'agent:ui-resumed'; taskId: string; agentId: string; desktopKey?: string }
+  | {
+      type: 'agent:ui-desktop'
+      taskId: string
+      requestId: string
+      agentId: string
+      agentName: string
+      options: Array<{ desktopKey: string; label: string }>
+    }
+  | { type: 'agent:peer-result'; taskId: string; result?: unknown }
+  | { type: 'agent:peer-delivery'; taskId: string; requestId: string; targetAgentId: string; targetName: string }
+  | { type: 'peer:thread'; thread?: PeerThread }
+  | { type: 'presence:changed'; presence?: PresenceSettings }
+  | { type: 'agents:changed'; agents?: AgentIdentity[] }
+  | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
+  | { type: 'lines:state'; state: unknown }
   | { type: 'agent:subagent-spawned'; subagentId: string; parentId: string; role: string; avatar: string; title: string; taskLabel: string; mode?: string; taskId?: string }
   | { type: 'agent:subagent-status'; subagentId: string; state: string; label?: string; tool?: string; step?: number }
   | { type: 'agent:subagent-message'; from: string; to: string; kind: string; preview: string; ts: number }
@@ -111,6 +144,7 @@ export interface ZhiliaoApi {
   petDragStart(x: number, y: number): void
   petDragMove(x: number, y: number): void
   petDragEnd(): void
+  petContextMenu(): void
   diagnoseScreen(): Promise<{ status: string; ok: boolean; size: string; method: string }>
   agentCapture(): Promise<AgentCapture | null>
   agentAutomation(): Promise<{ ok: boolean; error?: string }>
@@ -140,6 +174,8 @@ export interface ZhiliaoApi {
     taskId?: string
   ): Promise<{ ok: boolean }>
   agentBudgetDecision(taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number): Promise<{ ok: boolean }>
+  agentPeerDelivery(requestId: string, delivery: 'insert' | 'queue'): Promise<{ ok: boolean }>
+  agentUiDesktopChoice(requestId: string, desktopKey: string): Promise<{ ok: boolean }>
   agentCompact(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentTasks(): Promise<AgentTask[]>
   agentStoredTasks(): Promise<AgentTask[]>
@@ -148,6 +184,31 @@ export interface ZhiliaoApi {
   agentResume(taskId: string): Promise<{ taskId: string; error?: string }>
   agentStopAll(): Promise<{ ok: boolean; stopped: string[] }>
   agentExportTask(taskId: string): Promise<{ ok: boolean; json?: string; markdown?: string; error?: string }>
+  /* ---------------- 身份 / 环境 / 显示状态 / 对等协作 ---------------- */
+  agentWindowContext(): Promise<WindowContext>
+  agentsList(): Promise<AgentIdentity[]>
+  agentGet(id: string): Promise<AgentIdentity | null>
+  agentCreate(input: CreateAgentInput): Promise<{ ok: boolean; agent?: AgentIdentity; error?: string }>
+  agentUpdate(id: string, patch: AgentUpdate): Promise<{ ok: boolean; agent?: AgentIdentity; error?: string }>
+  agentUpdateEnvironment(id: string, patch: AgentEnvironmentUpdate): Promise<{ ok: boolean; agent?: AgentIdentity; error?: string }>
+  agentDelete(id: string): Promise<{ ok: boolean; error?: string }>
+  agentClone(fromId: string, input: CreateAgentInput): Promise<{ ok: boolean; agent?: AgentIdentity; error?: string }>
+  agentWorkContent(agentId?: string): Promise<AgentWorkContent>
+  presenceGet(): Promise<PresenceSettings>
+  presenceSetMode(mode: AgentUsageMode): Promise<{ ok: boolean; result?: ModeSwitchResult; error?: string }>
+  presencePreviewMode(mode: AgentUsageMode): Promise<{ ok: boolean; result?: ModeSwitchResult; error?: string }>
+  presenceShow(agentId: string, desktopKey?: string): Promise<{ ok: boolean; changed?: boolean; error?: string }>
+  presenceHide(agentId: string, desktopKey?: string): Promise<{ ok: boolean; result?: HideAgentResult; error?: string }>
+  presenceHideEverywhere(agentId: string): Promise<{ ok: boolean; result?: HideAgentResult; error?: string }>
+  presenceSetCurrent(agentId: string, desktopKey?: string): Promise<{ ok: boolean; error?: string }>
+  presenceStopDesktop(desktopKey?: string): Promise<{ ok: boolean; stopped: string[]; desktopKey: string }>
+  presenceSetFavorite(agentId: string, favorite: boolean): Promise<{ ok: boolean }>
+  peerThreads(): Promise<PeerThread[]>
+  peerThreadGet(id: string): Promise<PeerThread | null>
+  peerThreadStop(id: string): Promise<{ ok: boolean; stoppedTaskIds?: string[]; error?: string }>
+  peerThreadDelete(id: string): Promise<{ ok: boolean; error?: string }>
+  peerTrusts(): Promise<PeerTrust[]>
+  peerTrustRevoke(callerAgentId: string, targetAgentId: string): Promise<{ ok: boolean; removed: boolean }>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>

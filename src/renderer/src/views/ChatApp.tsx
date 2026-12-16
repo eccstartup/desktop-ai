@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
-import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult } from '../../../shared/types'
+import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, PlanStep } from '../../../shared/agent'
+import type { AgentIdentity } from '../../../shared/agents'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import {
@@ -199,6 +200,37 @@ interface Msg {
   images?: string[]
 }
 
+function msgsFromStored(turns: StoredTurn[]): Msg[] {
+  return turns.map((t) => ({
+    id: t.id,
+    role: t.role,
+    text: t.text,
+    error: t.error,
+    fromVoice: t.fromVoice,
+    usage: t.usage,
+    sources: t.sources
+  }))
+}
+
+function savedTurnsOf(turns: Msg[]): StoredTurn[] {
+  return turns
+    .filter((m) => !m.pending && (m.text.trim() || m.image))
+    .map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      error: m.error,
+      fromVoice: m.fromVoice,
+      hasImage: Boolean(m.image),
+      usage: m.usage,
+      sources: m.sources
+    }))
+}
+
+function sessionStorageKey(agentId: string): string {
+  return `zhiliao.session.${agentId}`
+}
+
 const INTENT_LABEL: Record<string, string> = {
   ocr: '提取图中的文字',
   translate: '翻译图中的文字',
@@ -218,6 +250,7 @@ interface ChatArgs {
 
 export function ChatApp() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const [mode, setMode] = useState<'bubble' | 'panel'>('bubble')
   const [turns, setTurns] = useState<Msg[]>([])
   const [answerMode, setAnswerMode] = useState<AnswerMode>('explain')
@@ -231,6 +264,11 @@ export function ChatApp() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+  const agentIdRef = useRef<string | undefined>(agent?.id)
+  agentIdRef.current = agent?.id
+  const restoredSessionRef = useRef(false)
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
   const screenCtxRef = useRef<{
     token: string
@@ -262,6 +300,18 @@ export function ChatApp() {
   const [agentConfirm, setAgentConfirm] = useState<{
     taskId: string
     request: ConfirmRequest
+  } | null>(null)
+  const [peerDelivery, setPeerDelivery] = useState<{
+    taskId: string
+    requestId: string
+    targetAgentId: string
+    targetName: string
+  } | null>(null)
+  const [uiDesktop, setUiDesktop] = useState<{
+    taskId: string
+    requestId: string
+    agentName: string
+    options: Array<{ desktopKey: string; label: string }>
   } | null>(null)
   const [jevReady, setJevReady] = useState(false)
   const autoStopRef = useRef(false)
@@ -307,6 +357,41 @@ export function ChatApp() {
   }, [settings])
 
   useEffect(() => {
+    const loadAgent = (): void => {
+      void window.zhiliao.agentWindowContext().then(async (ctx) => {
+        if (ctx.agentId) setAgent(await window.zhiliao.agentGet(ctx.agentId))
+      })
+    }
+    loadAgent()
+    const off = window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'agents:changed') loadAgent()
+    })
+    return off
+  }, [])
+
+  // 同一身份的各桌面宠物共享当前会话：新开浮层时恢复上次使用的会话
+  useEffect(() => {
+    const id = agent?.id
+    if (!id || restoredSessionRef.current) return
+    restoredSessionRef.current = true
+    if (turnsRef.current.length) return
+    let saved = ''
+    try {
+      saved = localStorage.getItem(sessionStorageKey(id)) ?? ''
+    } catch {
+      /* ignore */
+    }
+    if (!saved) return
+    void window.zhiliao.sessionGet(saved).then((s) => {
+      if (!s || turnsRef.current.length) return
+      sessionIdRef.current = s.id
+      setSessionId(s.id)
+      createdAtRef.current = s.createdAt
+      setTurns(msgsFromStored(s.turns))
+    })
+  }, [agent?.id])
+
+  useEffect(() => {
     const el = threadRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [turns])
@@ -317,21 +402,20 @@ export function ChatApp() {
     if (!usable.length) return
     const timer = window.setTimeout(() => {
       const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
+      const owner = agentIdRef.current
+      if (owner) {
+        try {
+          localStorage.setItem(sessionStorageKey(owner), sessionId)
+        } catch {
+          /* ignore */
+        }
+      }
       void window.zhiliao.sessionSave({
         id: sessionId,
         title,
         createdAt: createdAtRef.current,
         updatedAt: Date.now(),
-        turns: usable.map((m) => ({
-          id: m.id,
-          role: m.role,
-          text: m.text,
-          error: m.error,
-          fromVoice: m.fromVoice,
-          hasImage: Boolean(m.image),
-          usage: m.usage,
-          sources: m.sources
-        }))
+        turns: savedTurnsOf(usable)
       })
     }, 800)
     return () => window.clearTimeout(timer)
@@ -764,6 +848,25 @@ export function ChatApp() {
         case 'settings:changed':
           if (evt.settings) setSettings(evt.settings)
           break
+        case 'sessions:changed': {
+          const owner = agentIdRef.current
+          if (evt.agentId && owner && evt.agentId !== owner) break
+          if (!evt.sessionId) break
+          const targetId = evt.sessionId
+          if (targetId !== sessionIdRef.current) break
+          if (streamRef.current.size || agentTaskRef.current) break
+          if (turnsRef.current.some((m) => m.pending)) break
+          void window.zhiliao.sessionGet(targetId).then((s) => {
+            if (!s || sessionIdRef.current !== targetId) return
+            if (streamRef.current.size || agentTaskRef.current) return
+            if (turnsRef.current.some((m) => m.pending)) return
+            if (JSON.stringify(savedTurnsOf(turnsRef.current)) === JSON.stringify(s.turns)) return
+            createdAtRef.current = s.createdAt
+            sessionIdRef.current = targetId
+            setTurns(msgsFromStored(s.turns))
+          })
+          break
+        }
         case 'agent:start': {
           if (evt.source && evt.source !== 'chat') break
           const taskId = evt.taskId
@@ -849,6 +952,32 @@ export function ChatApp() {
         case 'agent:confirm-request':
           setAgentConfirm({ taskId: evt.taskId, request: evt.request as ConfirmRequest })
           break
+        case 'agent:peer-delivery':
+          setPeerDelivery({
+            taskId: evt.taskId,
+            requestId: evt.requestId,
+            targetAgentId: evt.targetAgentId,
+            targetName: evt.targetName
+          })
+          break
+        case 'agent:ui-waiting':
+          showToastRef.current(
+            `任务在等待：请在某个桌面点击「${evt.agentName}」把它设为当前宠物`,
+            'warn',
+            5000
+          )
+          break
+        case 'agent:ui-resumed':
+          showToastRef.current('已获得当前宠物资格，继续执行界面操作', 'info', 2600)
+          break
+        case 'agent:ui-desktop':
+          setUiDesktop({
+            taskId: evt.taskId,
+            requestId: evt.requestId,
+            agentName: evt.agentName,
+            options: evt.options
+          })
+          break
         case 'agent:context-compacted':
           setTurns((list) =>
             list.map((m) =>
@@ -892,12 +1021,16 @@ export function ChatApp() {
           setAgentAsk((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setAgentBudget((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setAgentConfirm((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {
             agentTaskRef.current = null
             setAutoRunning(false)
           }
           break
         case 'agent:stopped':
+          setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {
             agentTaskRef.current = null
             setAutoRunning(false)
@@ -1053,7 +1186,17 @@ export function ChatApp() {
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
     pendingVerify.current = null
-    setSessionId(crypto.randomUUID())
+    const nextId = crypto.randomUUID()
+    sessionIdRef.current = nextId
+    setSessionId(nextId)
+    const owner = agentIdRef.current
+    if (owner) {
+      try {
+        localStorage.setItem(sessionStorageKey(owner), nextId)
+      } catch {
+        /* ignore */
+      }
+    }
     createdAtRef.current = Date.now()
     setHistoryOpen(false)
     setTurns([])
@@ -1274,19 +1417,18 @@ export function ChatApp() {
   const loadSession = useCallback(async (id: string) => {
     const s = await window.zhiliao.sessionGet(id)
     if (!s) return
+    sessionIdRef.current = s.id
     setSessionId(s.id)
     createdAtRef.current = s.createdAt
-    setTurns(
-      s.turns.map((t) => ({
-        id: t.id,
-        role: t.role,
-        text: t.text,
-        error: t.error,
-        fromVoice: t.fromVoice,
-        usage: t.usage,
-        sources: t.sources
-      }))
-    )
+    const owner = agentIdRef.current
+    if (owner) {
+      try {
+        localStorage.setItem(sessionStorageKey(owner), s.id)
+      } catch {
+        /* ignore */
+      }
+    }
+    setTurns(msgsFromStored(s.turns))
     setHistoryOpen(false)
     window.setTimeout(() => inputRef.current?.focus(), 100)
   }, [])
@@ -1615,6 +1757,56 @@ export function ChatApp() {
           </div>
         </div>
       )}
+      {peerDelivery && (
+        <div className="agent-card">
+          <div className="agent-card-title">「{peerDelivery.targetName}」正在工作</div>
+          <div className="agent-card-body">
+            这条对等消息 / 委托要插进来，还是排到它当前工作之后？不选择会在 20 秒后按「插进来」处理。
+          </div>
+          <div className="agent-card-actions">
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentPeerDelivery(peerDelivery.requestId, 'insert')
+                setPeerDelivery(null)
+              }}
+            >
+              插进来（默认）
+            </button>
+            <button
+              className="btn btn--sm"
+              onClick={() => {
+                void window.zhiliao.agentPeerDelivery(peerDelivery.requestId, 'queue')
+                setPeerDelivery(null)
+              }}
+            >
+              排队
+            </button>
+          </div>
+        </div>
+      )}
+      {uiDesktop && (
+        <div className="agent-card">
+          <div className="agent-card-title">「{uiDesktop.agentName}」同时在多个桌面</div>
+          <div className="agent-card-body">
+            它第一次需要执行界面操作，请选择使用哪个桌面；20 秒不选会使用最近聚焦的桌面。
+          </div>
+          <div className="agent-card-actions">
+            {uiDesktop.options.map((option) => (
+              <button
+                key={option.desktopKey}
+                className="btn btn--primary btn--sm"
+                onClick={() => {
+                  void window.zhiliao.agentUiDesktopChoice(uiDesktop.requestId, option.desktopKey)
+                  setUiDesktop(null)
+                }}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 
@@ -1777,7 +1969,7 @@ export function ChatApp() {
           <div className="brand-orb">
             <Mascot size={22} />
           </div>
-          <span className="brand-name">知了</span>
+          <span className="brand-name">{agent?.name ?? '知了'}</span>
         </div>
 
         <div className="modes">

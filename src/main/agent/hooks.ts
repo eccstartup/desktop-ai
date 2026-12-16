@@ -45,4 +45,12 @@ export interface RuntimeHooks {
   webFetch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   fsOp(tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   mcpConfigure?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  listPeerAgents?(): Promise<{ ok: boolean; content: string; error?: string }>
+  messagePeer?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  requestPeerWork?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  delegatePeer?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  observePeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  waitPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  cancelPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  sharePeerContext?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
 }

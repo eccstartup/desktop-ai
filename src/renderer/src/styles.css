@@ -2414,3 +2414,181 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   cursor: pointer;
   text-decoration: underline;
 }
+
+/* ---------------------------- 智能体设置 ---------------------------- */
+.agent-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 8px 0 10px;
+}
+.agent-mode {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.agent-mode span {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.agent-mode--on {
+  border-color: rgba(255, 178, 87, 0.55);
+  background: rgba(255, 178, 87, 0.1);
+}
+.agent-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: rgba(255, 255, 255, 0.02);
+}
+.agent-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.agent-avatar {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  color: #18191d;
+}
+.agent-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-actions--bottom {
+  margin-top: 8px;
+  padding-left: 42px;
+}
+.agent-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.agent-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.agent-field .input,
+.agent-field .select {
+  max-width: none;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+.agent-field textarea.input {
+  min-height: 70px;
+  resize: vertical;
+}
+.agent-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agent-checks label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-create {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.agent-create .input {
+  flex: 1;
+  min-height: 34px;
+  padding: 7px 10px;
+  max-height: 34px;
+  field-sizing: fixed;
+}
+.agent-create .select {
+  max-width: 220px;
+}
+
+.pet-name {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(21, 22, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f4f4f7;
+  font-size: 10px;
+  line-height: 1.5;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.thread-messages {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.thread-messages summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.thread-message {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 7px 0;
+}
+.thread-message strong {
+  color: var(--text);
+  margin-right: 8px;
+}
+.thread-message p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.lines-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: transparent;
+}
+.lines-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}

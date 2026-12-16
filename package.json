@@ -14,7 +14,10 @@
     "pack": "bash scripts/package.sh dir",
     "dist": "bash scripts/package.sh dmg",
     "icon": "env -u ELECTRON_RUN_AS_NODE electron scripts/icon-main.cjs --no-sandbox",
-    "test": "vitest run"
+    "test": "vitest run",
+    "helper": "bash scripts/build-desktop-helper.sh",
+    "predev": "bash scripts/build-desktop-helper.sh",
+    "prebuild": "bash scripts/build-desktop-helper.sh"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2",

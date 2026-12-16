@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 MODE="${1:-dir}"
 export PATH="$PWD/node_modules/.bin:$PATH"
 export ELECTRON_BUILDER_CACHE="${ELECTRON_BUILDER_CACHE:-$PWD/.cache/electron-builder}"
+bash scripts/build-desktop-helper.sh
 electron-vite build
 electron-builder --mac --dir
 bash scripts/adhoc-sign.sh

@@ -1,9 +1,12 @@
 import { BrowserWindow, screen } from 'electron'
 import type { StageSubagent } from '../shared/agent'
 import { getSettings } from './store'
-import { getPet } from './windows'
+import { getPet, onFloatingChange } from './windows'
 import { clamp, preloadPath, rendererUrl } from './util'
 import { hardenWebContents } from './security'
+import { presenceManager } from './agents/presence'
+import { activeDesktopKeys } from './agents/desktop'
+import { onSpaceTopologyChange } from './agents/desktop-space'
 
 interface StageMessage {
   from: string
@@ -18,7 +21,75 @@ let subagents = new Map<string, StageSubagent & { taskId?: string }>()
 let messages: StageMessage[] = []
 let petPosition = { x: 0, y: 0 }
 let visible = false
-let followPet: (() => void) | null = null
+let stageListenersRegistered = false
+
+function anchorContext(): { agentId?: string; desktopKey?: string } {
+  const list = [...subagents.values()].reverse()
+  const hit = list.find((s) => s.agentId || s.desktopKey)
+  if (!hit) return {}
+  return { agentId: hit.agentId, desktopKey: hit.desktopKey }
+}
+
+function anchorIsActive(): boolean {
+  const anchor = anchorContext()
+  if (!anchor.agentId) return true
+  if (!presenceManager.isAgentActive(anchor.agentId)) return false
+  if (presenceManager.mode !== 'multi') return true
+  if (!anchor.desktopKey || anchor.desktopKey === 'system') return true
+  if (!activeDesktopKeys().includes(anchor.desktopKey)) return false
+  return presenceManager.isVisibleOn(anchor.agentId, anchor.desktopKey)
+}
+
+function petForAnchor(): ReturnType<typeof getPet> {
+  const anchor = anchorContext()
+  if (anchor.agentId) {
+    return getPet({
+      role: 'pet',
+      mode: presenceManager.mode,
+      agentId: anchor.agentId,
+      desktopKey: anchor.desktopKey ?? 'single'
+    })
+  }
+  return getPet()
+}
+
+/** 父任务桌面切换 / 宠物移动 / 显示器变化后，重新对准子智能体舞台 */
+export function refreshStage(): void {
+  if (!subagents.size) {
+    hideStage()
+    return
+  }
+  const bounds = computeBounds()
+  if (!bounds) {
+    hideStage()
+    return
+  }
+  const win = ensureStage()
+  if (!win) return
+  win.setBounds(bounds)
+  if (!win.isVisible()) win.showInactive()
+  visible = true
+  updatePetPosition()
+  const pet = petForAnchor()
+  if (pet && !pet.isDestroyed()) {
+    try {
+      pet.moveTop()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function registerStageListeners(): void {
+  if (stageListenersRegistered) return
+  stageListenersRegistered = true
+  onFloatingChange(() => {
+    if (subagents.size) refreshStage()
+  })
+  onSpaceTopologyChange(() => {
+    if (subagents.size) refreshStage()
+  })
+}
 
 function prefs(): Electron.WebPreferences {
   return {
@@ -32,7 +103,8 @@ function prefs(): Electron.WebPreferences {
 }
 
 function computeBounds(): Electron.Rectangle | null {
-  const pet = getPet()
+  if (!anchorIsActive()) return null
+  const pet = petForAnchor()
   if (!pet) return null
   const settings = getSettings()
   const width = Math.max(400, settings.petNet.stageWidth || 900)
@@ -49,7 +121,7 @@ function computeBounds(): Electron.Rectangle | null {
 
 function updatePetPosition(): void {
   if (!stage || stage.isDestroyed()) return
-  const pet = getPet()
+  const pet = petForAnchor()
   if (!pet) return
   const sb = stage.getBounds()
   const pb = pet.getBounds()
@@ -70,6 +142,7 @@ function send(type: string, payload: Record<string, unknown> = {}): void {
 }
 
 function ensureStage(): BrowserWindow | null {
+  registerStageListeners()
   const settings = getSettings()
   if (!settings.petNet.enabled) return null
   if (stage && !stage.isDestroyed()) return stage
@@ -106,27 +179,9 @@ function ensureStage(): BrowserWindow | null {
   void stage.loadURL(rendererUrl('/stage'))
   hardenWebContents(stage.webContents)
   stage.on('closed', () => {
-    const pet = getPet()
-    if (pet && followPet) {
-      pet.removeListener('move', followPet)
-      pet.removeListener('moved', followPet)
-    }
-    followPet = null
     stage = null
     visible = false
   })
-  const pet = getPet()
-  if (pet) {
-    const follow = (): void => {
-      if (!stage || stage.isDestroyed()) return
-      const b = computeBounds()
-      if (b) stage.setBounds(b)
-      updatePetPosition()
-    }
-    followPet = follow
-    pet.on('move', follow)
-    pet.on('moved', follow)
-  }
   stage.webContents.on('did-finish-load', () => {
     updatePetPosition()
     send('stage:state', stageState() as unknown as Record<string, unknown>)
@@ -160,6 +215,10 @@ export function isStageVisible(): boolean {
 
 export function showStage(inactive = true): void {
   if (!subagents.size) return
+  if (!anchorIsActive()) {
+    hideStage()
+    return
+  }
   const win = ensureStage()
   if (!win) return
   if (!win.isVisible()) {
@@ -167,7 +226,7 @@ export function showStage(inactive = true): void {
     else win.show()
   }
   visible = true
-  const pet = getPet()
+  const pet = petForAnchor()
   if (pet && !pet.isDestroyed()) {
     try {
       pet.moveTop()
@@ -210,7 +269,9 @@ export function stageHandleEvent(evt: Record<string, unknown>): void {
       taskLabel: String(evt['taskLabel'] ?? ''),
       state: 'spawning',
       label: '来了…',
-      taskId: evt['taskId'] ? String(evt['taskId']) : undefined
+      taskId: evt['taskId'] ? String(evt['taskId']) : undefined,
+      agentId: typeof evt['agentId'] === 'string' ? evt['agentId'] : undefined,
+      desktopKey: typeof evt['desktopKey'] === 'string' ? evt['desktopKey'] : undefined
     }
     subagents.set(id, sub)
     showStage()
@@ -258,6 +319,8 @@ export function stageHandleEvent(evt: Record<string, unknown>): void {
     if (!subagents.size) {
       send('stage:empty')
       hideStage()
+    } else {
+      refreshStage()
     }
     return
   }

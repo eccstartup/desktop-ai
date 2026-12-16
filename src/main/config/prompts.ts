@@ -1,4 +1,5 @@
 import type { GlobalConfig } from '../../shared/config'
+import type { IdentityConfig } from '../../shared/config'
 import type { AnswerMode, ShotIntent } from '../../shared/types'
 import {
   DEFAULT_AGENT_PROMPT,
@@ -41,8 +42,7 @@ function withExtra(prompt: string, extra: string): string {
  * 生效提示词：默认值来自 defaults.ts，与改造前文案一致；
  * 用户在 config.json 里覆盖的字段优先生效，留空则回退默认。
  */
-export function getPromptSet(config: GlobalConfig = getConfig()): PromptSet {
-  const id = config.identity
+export function getPromptSetForIdentity(id: IdentityConfig): PromptSet {
   const name = id.name.trim() || '知了'
   const userName = id.userName.trim() || '用户'
   const platform = id.platform.trim() || 'macOS'
@@ -78,4 +78,8 @@ export function getPromptSet(config: GlobalConfig = getConfig()): PromptSet {
     visionPrompt: renderTemplate(visionRaw, vars),
     intents
   }
+}
+
+export function getPromptSet(config: GlobalConfig = getConfig()): PromptSet {
+  return getPromptSetForIdentity(config.identity)
 }

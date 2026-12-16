@@ -121,12 +121,34 @@ function isBinary(buf: Buffer): boolean {
   return false
 }
 
-function resolveDir(p: string): string {
+interface FsToolOptions {
+  workspaceRoot?: string
+  allowOutsideWorkspace?: boolean
+}
+
+function resolveDir(p: string, root?: string): string {
   const raw = p?.trim()
-  if (!raw) return process.env.HOME ?? dataDir()
+  const home = process.env.HOME ?? dataDir()
+  const base = root?.trim() ? root : home
+  if (!raw) return base
   if (raw === '~') return process.env.HOME ?? dataDir()
   if (raw.startsWith('~/')) return path.join(process.env.HOME ?? dataDir(), raw.slice(2))
-  return path.resolve(raw)
+  return path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw)
+}
+
+function insideRoot(root: string, target: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+function outsideWorkspace(
+  root: string | undefined,
+  allowOutside: boolean,
+  target: string
+): string | null {
+  if (!root || allowOutside) return null
+  if (insideRoot(root, target)) return null
+  return `路径在工作区外，当前身份权限不允许访问：${target}（工作区：${root}）`
 }
 
 function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.Stats) => boolean | void): void {
@@ -163,7 +185,9 @@ function spotlightEscape(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
-export function registerFsTools(registry: ToolRegistry): void {
+export function registerFsTools(registry: ToolRegistry, options: FsToolOptions = {}): void {
+  const workspaceRoot = options.workspaceRoot
+  const allowOutside = options.allowOutsideWorkspace === true
   registry.register(
     {
       name: 'fs_list',
@@ -178,7 +202,9 @@ export function registerFsTools(registry: ToolRegistry): void {
       risk: 'safe'
     },
     async (args) => {
-      const dir = resolveDir(String(args['path'] ?? ''))
+      const dir = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const outside = outsideWorkspace(workspaceRoot, allowOutside, dir)
+      if (outside) return { ok: false, content: '', error: outside }
       try {
         const entries = fs.readdirSync(dir, { withFileTypes: true })
         const lines = entries.slice(0, 200).map((e) => {
@@ -219,7 +245,9 @@ export function registerFsTools(registry: ToolRegistry): void {
       maxOutputChars: 12_000
     },
     async (args) => {
-      const file = resolveDir(String(args['path'] ?? ''))
+      const file = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const outside = outsideWorkspace(workspaceRoot, allowOutside, file)
+      if (outside) return { ok: false, content: '', error: outside }
       try {
         const stat = fs.statSync(file)
         if (stat.isDirectory()) return { ok: false, content: '', error: '这是一个目录，请用 fs_list' }
@@ -269,7 +297,13 @@ export function registerFsTools(registry: ToolRegistry): void {
       const query = String(args['query'] ?? '').trim()
       if (!query) return { ok: false, content: '', error: 'query 不能为空' }
       const limit = Math.max(1, Math.min(50, Number(args['limit'] ?? 20) || 20))
-      const root = args['root'] ? resolveDir(String(args['root'])) : ''
+      const root = workspaceRoot
+        ? resolveDir(String(args['root'] ?? '.') || '.', workspaceRoot)
+        : args['root']
+          ? resolveDir(String(args['root']))
+          : ''
+      const outside = root ? outsideWorkspace(workspaceRoot, allowOutside, root) : null
+      if (outside) return { ok: false, content: '', error: outside }
       const results: string[] = []
       try {
         const wantContent = args['content'] === true || args['content'] === 'true'
@@ -319,7 +353,9 @@ export function registerFsTools(registry: ToolRegistry): void {
       risk: 'write'
     },
     async (args, ctx) => {
-      const file = resolveDir(String(args['path'] ?? ''))
+      const file = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const outside = outsideWorkspace(workspaceRoot, allowOutside, file)
+      if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(file)
       if (bad) return { ok: false, content: '', error: bad }
       try {
@@ -358,7 +394,9 @@ export function registerFsTools(registry: ToolRegistry): void {
       risk: 'write'
     },
     async (args, ctx) => {
-      const file = resolveDir(String(args['path'] ?? ''))
+      const file = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const outside = outsideWorkspace(workspaceRoot, allowOutside, file)
+      if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(file)
       if (bad) return { ok: false, content: '', error: bad }
       try {
@@ -386,8 +424,12 @@ export function registerFsTools(registry: ToolRegistry): void {
       risk: 'write'
     },
     async (args, ctx) => {
-      const from = resolveDir(String(args['from'] ?? ''))
-      const to = resolveDir(String(args['to'] ?? ''))
+      const from = resolveDir(String(args['from'] ?? ''), workspaceRoot)
+      const to = resolveDir(String(args['to'] ?? ''), workspaceRoot)
+      const outside =
+        outsideWorkspace(workspaceRoot, allowOutside, from) ??
+        outsideWorkspace(workspaceRoot, allowOutside, to)
+      if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(from) ?? assertWritablePath(to)
       if (bad) return { ok: false, content: '', error: bad }
       if (!fs.existsSync(from)) return { ok: false, content: '', error: `源路径不存在：${from}` }
@@ -417,7 +459,9 @@ export function registerFsTools(registry: ToolRegistry): void {
       risk: 'write'
     },
     async (args, ctx) => {
-      const target = resolveDir(String(args['path'] ?? ''))
+      const target = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const outside = outsideWorkspace(workspaceRoot, allowOutside, target)
+      if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(target)
       if (bad) return { ok: false, content: '', error: bad }
       if (!fs.existsSync(target)) return { ok: false, content: '', error: `路径不存在：${target}` }

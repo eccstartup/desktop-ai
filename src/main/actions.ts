@@ -8,9 +8,8 @@ import { accessibilityTrusted, readSelection } from './selection'
 import { ScreenPermissionError, captureRegion } from './screenshot'
 import {
   emitChat,
-  getChat,
   getChatMode,
-  getPet,
+  hideAllFloatingForCapture,
   hideChat,
   isChatVisible,
   openSettings,
@@ -90,21 +89,14 @@ export async function askFromSelection(): Promise<void> {
 export async function askFromScreen(): Promise<void> {
   if (!requireKey()) return
 
-  const pet = getPet()
-  const chat = getChat()
-  const petWasVisible = pet?.isVisible() ?? false
   const chatWasVisible = isChatVisible()
   const chatWasPanel = chatWasVisible && getChatMode() === 'panel'
 
-  pet?.hide()
-  if (chatWasVisible) chat?.hide()
+  const restoreFloating = hideAllFloatingForCapture()
 
   const restore = (): void => {
-    if (petWasVisible) pet?.showInactive()
-    if (chatWasVisible) {
-      if (chatWasPanel) showChat('panel')
-      else chat?.showInactive()
-    }
+    restoreFloating()
+    if (chatWasPanel) showChat('panel')
   }
 
   try {
@@ -114,7 +106,7 @@ export async function askFromScreen(): Promise<void> {
       return
     }
     // 截图成功后一定要把宠物窗放回来，否则它会一直藏着
-    if (petWasVisible) pet?.showInactive()
+    restoreFloating()
     showChat(chatWasPanel ? 'panel' : 'bubble')
     emitChat({ type: 'shot', payload: shot })
   } catch (err) {

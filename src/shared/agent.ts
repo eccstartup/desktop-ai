@@ -88,6 +88,16 @@ export interface AgentTask {
   summary?: string
   /** 任务产生的文件（Artifacts） */
   artifacts?: string[]
+  /** 任务所属智能体身份；旧任务迁移时回退主身份 */
+  agentId: string
+  /** 发起桌面：一键停止 / 隐藏的归属 */
+  originDesktopKey: string
+  /** 最近一次获得 UI 资格的桌面；可以不同于发起桌面 */
+  uiDesktopKey?: string
+  /** 父子任务关系；子任务继承父任务的发起桌面与身份 */
+  parentTaskId?: string
+  /** 对等消息 / 委托线程 */
+  threadId?: string
 }
 
 export interface AgentUsage {
@@ -120,7 +130,15 @@ export interface AskRequest {
 
 export interface AgentStartOptions {
   sessionId?: string
-  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent'
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer'
+  /** 任务所属身份；不传用主身份（自动化 / 关注 / IM 仍固定用主身份） */
+  agentId?: string
+  /** 发起桌面；不传时前台任务取当前指针桌面，系统任务记为 system */
+  originDesktopKey?: string
+  /** 对等消息 / 委托的目标忙时投递方式；默认插进来 */
+  delivery?: 'insert' | 'queue'
+  /** 对等线程 id（由 Peer service 创建） */
+  threadId?: string
   allowTools?: string[]
   denyTools?: string[]
   budget?: Partial<AgentBudget>
@@ -176,6 +194,8 @@ export interface MemorySearchOpts {
   kinds?: MemoryKind[]
   topK?: number
   scope?: { scope: MemoryScope; scopeKey?: string }
+  /** 只检索属于这个身份的上下文记忆；主身份兼容旧的无归属记录 */
+  agentId?: string
   minConfidence?: number
   includeExpired?: boolean
   touch?: boolean
@@ -183,6 +203,8 @@ export interface MemorySearchOpts {
 
 export interface MemoryRecord {
   id: string
+  /** 这条记忆属于哪个智能体身份；缺省视为主身份（兼容旧数据） */
+  agentId?: string
   kind: MemoryKind
   scope: MemoryScope
   scopeKey?: string
@@ -411,6 +433,9 @@ export interface StageMessage {
 export interface StageSubagent {
   subagentId: string
   parentId: string
+  /** 父任务所属身份与桌面；子智能体舞台只在父任务所在桌面出现 */
+  agentId?: string
+  desktopKey?: string
   role: string
   avatar: string
   title: string

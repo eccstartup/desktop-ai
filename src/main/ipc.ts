@@ -1,4 +1,4 @@
-import { app, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,18 +34,25 @@ import { diagnoseSelection } from './selection'
 import { captureForAgent, diagAutomation, runAgentSteps } from './agent'
 import { isJevReady, judgeRound, jevDecide } from './judge'
 import {
+  agentIdForSender,
   applyOrbSize,
   applyTopLevel,
+  contextForSender,
+  desktopKeyForSender,
   emitChat,
   emitPet,
   hideChat,
+  hideChatFor,
   isChatVisible,
   notifySettings,
   openSettings,
-  showChat
+  showChat,
+  showChatFor,
+  targetContextForPoint,
+  togglePanelFor
 } from './windows'
 import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from './actions'
-import { createTray, destroyTray, refreshTray } from './tray'
+import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import { getPet } from './windows'
 import { clamp } from './util'
 import { isAppUrl } from './util'
@@ -67,6 +74,32 @@ import { watchManager } from './proactive/watches'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, stageState, setStageMouseInteractive } from './stage'
+import { MAIN_AGENT_ID, type AgentUpdate, type CreateAgentInput } from '../shared/agents'
+import { getAgent, listAgents } from './agents/identity-registry'
+import { presenceManager } from './agents/presence'
+import { resolveAgentEnvironment } from './agents/identity-registry'
+import { targetDesktopKey } from './agents/desktop'
+import {
+  agentWorkContent,
+  cloneAgentInMode,
+  createAgentInMode,
+  deleteAgentInMode,
+  hideAgentEverywhere,
+  hideAgentOnDesktop,
+  previewModeSwitch,
+  setCurrentAgent,
+  showAgentOnDesktop,
+  stopCurrentDesktop,
+  switchAgentMode,
+  updateAgentInMode
+} from './agents/coordinator'
+import {
+  deletePeerThreadSafe,
+  getPeerThread,
+  listPeerThreads,
+  listPeerTrusts,
+  revokePeerTrust
+} from './agents/peer'
 
 const inflight = new Map<string, AbortController>()
 
@@ -79,14 +112,22 @@ export function registerIpc(): void {
       return listener(event, ...(args as never[]))
     })) as typeof ipcMain.handle
 
+  const senderAgentId = (event: IpcMainInvokeEvent): string =>
+    agentIdForSender(event.sender) ?? MAIN_AGENT_ID
+
   handle('chat', async (event, payload: AskPayload) => {
     const id = payload?.id
     if (!id) return { ok: false, error: 'bad request' }
 
     const settings = getSettings()
+    const chatAgentId = senderAgentId(event)
+    const chatEnv = resolveAgentEnvironment(chatAgentId)
+    const chatModelOverride = chatEnv.model
+      ? `${chatEnv.model.providerId ? `${chatEnv.model.providerId}/` : ''}${chatEnv.model.model}`
+      : undefined
     let model
     try {
-      model = resolveModelRole('chat')
+      model = resolveModelRole('chat', chatModelOverride)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       event.sender.send('app:event', { type: 'chat:done', id, error: message })
@@ -108,7 +149,8 @@ export function registerIpc(): void {
       imageDataUrl: payload.imageDataUrl,
       context: payload.context,
       history: payload.history,
-      intent: payload.intent
+      intent: payload.intent,
+      ...(getAgent(chatAgentId) ? { identity: getAgent(chatAgentId)!.identity } : {})
     })
 
     try {
@@ -162,8 +204,9 @@ export function registerIpc(): void {
   })
 
   let lastTtsNotice = 0
-  handle('speak', async (_e, text: string) => {
+  handle('speak', async (event, text: string) => {
     const s = getSettings()
+    const env = resolveAgentEnvironment(senderAgentId(event))
     if (!text) return { ok: false }
     stopSpeaking()
     emitChat({ type: 'speak:state', speaking: true })
@@ -189,9 +232,9 @@ export function registerIpc(): void {
     let result: 'ok' | 'fallback' = 'ok'
     try {
       result = await speak(text, {
-        engine: s.ttsEngine,
-        sayVoice: s.voice,
-        dsVoice: s.dsVoice,
+        engine: env.voice?.engine ?? s.ttsEngine,
+        sayVoice: env.voice?.name ?? s.voice,
+        dsVoice: env.voice?.dsVoice ?? s.dsVoice,
         rate: s.rate,
         apiKey: tts?.apiKey ?? '',
         baseUrl: tts?.baseUrl ?? '',
@@ -243,32 +286,47 @@ export function registerIpc(): void {
 
   /* ---------------- 窗口 ---------------- */
 
-  handle('ui:panel', () => {
-    showChat('panel')
+  const senderContext = (event: IpcMainInvokeEvent): ReturnType<typeof contextForSender> =>
+    contextForSender(event.sender) ?? targetContextForPoint()
+
+  handle('ui:panel', (event) => {
+    const ctx = senderContext(event)
+    if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+    else showChat('panel')
     return { ok: true }
   })
-  handle('ui:bubble', () => {
-    showChat('bubble')
+  handle('ui:bubble', (event) => {
+    const ctx = senderContext(event)
+    if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'bubble')
+    else showChat('bubble')
     return { ok: true }
   })
-  handle('ui:hide', () => {
-    hideChat()
+  handle('ui:hide', (event) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx) hideChatFor(ctx)
+    else hideChat()
     return { ok: true }
   })
-  handle('ui:togglePanel', () => {
-    toggleChatPanel()
+  handle('ui:togglePanel', (event) => {
+    const ctx = senderContext(event)
+    if (ctx) togglePanelFor({ ...ctx, role: 'chat' })
+    else toggleChatPanel()
     return { ok: true }
   })
-  handle('capture', async () => {
+  handle('capture', async (event) => {
+    const ctx = senderContext(event)
+    if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
     await askFromScreen()
     return { ok: true }
   })
-  handle('voice:toggle', () => {
+  handle('voice:toggle', (event) => {
+    const ctx = senderContext(event)
+    if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
     toggleVoice()
     return { ok: true }
   })
-  handle('call:state', (_e, active: boolean, phase: string) => {
-    emitPet({ type: 'call:state', active, phase })
+  handle('call:state', (event, active: boolean, phase: string) => {
+    emitPet({ type: 'call:state', active, phase }, contextForSender(event.sender))
     return { ok: true }
   })
 
@@ -360,8 +418,17 @@ export function registerIpc(): void {
   })
 
   /* ---------------- Agent Runtime ---------------- */
-  handle('agent:start', async (_e, goal: string, opts: AgentStartOptions = {}) => {
-    const res = await agentRuntime.startTask(goal, opts)
+  handle('agent:start', async (event, goal: string, opts: AgentStartOptions = {}) => {
+    const ctx = contextForSender(event.sender)
+    const nextOpts: AgentStartOptions = { ...opts }
+    if (!nextOpts.agentId && ctx?.agentId) nextOpts.agentId = ctx.agentId
+    if (!nextOpts.originDesktopKey) {
+      nextOpts.originDesktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
+    }
+    if (nextOpts.originDesktopKey && nextOpts.originDesktopKey !== 'system') {
+      presenceManager.markDesktopFocused(nextOpts.originDesktopKey)
+    }
+    const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
       openSettings()
@@ -383,10 +450,29 @@ export function registerIpc(): void {
     (_e, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) =>
       agentRuntime.budgetDecision(taskId, decision, extension)
   )
+  handle('agent:peer-delivery', (_e, requestId: string, delivery: 'insert' | 'queue') =>
+    agentRuntime.peerDelivery(requestId, delivery)
+  )
+  handle('agent:ui-desktop-choice', (_e, requestId: string, desktopKey: string) =>
+    agentRuntime.uiDesktopChoice(requestId, desktopKey)
+  )
   handle('agent:compact', (_e, taskId: string) => agentRuntime.compactTask(taskId))
-  handle('agent:tasks', () => agentRuntime.listTasks())
-  handle('agent:storedTasks', () => agentRuntime.listStoredTasks())
-  handle('agent:taskGet', (_e, id: string) => agentRuntime.getTask(id))
+  handle('agent:tasks', (event) => {
+    const agentId = agentIdForSender(event.sender)
+    const tasks = agentRuntime.listTasks()
+    return agentId ? tasks.filter((t) => (t.agentId ?? MAIN_AGENT_ID) === agentId) : tasks
+  })
+  handle('agent:storedTasks', (event) => {
+    const agentId = agentIdForSender(event.sender)
+    const tasks = agentRuntime.listStoredTasks()
+    return agentId ? tasks.filter((t) => (t.agentId ?? MAIN_AGENT_ID) === agentId) : tasks
+  })
+  handle('agent:taskGet', (event, id: string) => {
+    const task = agentRuntime.getTask(id)
+    const agentId = agentIdForSender(event.sender)
+    if (task && agentId && (task.agentId ?? MAIN_AGENT_ID) !== agentId) return null
+    return task
+  })
   handle('agent:rollback', (_e, taskId: string) => agentRuntime.rollback(taskId))
   handle('agent:resume', (_e, taskId: string) => agentRuntime.resumeTask(taskId))
   handle('agent:exportTask', (_e, taskId: string) => agentRuntime.exportTask(taskId))
@@ -394,6 +480,54 @@ export function registerIpc(): void {
     const stopped = agentRuntime.stopAll()
     return { ok: true, stopped }
   })
+
+  /* ---------------- 身份 / 环境 / 显示状态 / 对等协作 ---------------- */
+  handle('agent:windowContext', (event) => {
+    return (
+      contextForSender(event.sender) ?? {
+        role: 'chat',
+        mode: presenceManager.mode,
+        agentId: senderAgentId(event),
+        desktopKey: desktopKeyForSender(event.sender) ?? undefined
+      }
+    )
+  })
+  handle('agents:list', () => listAgents())
+  handle('agent:get', (_e, id: string) => getAgent(id))
+  handle('agent:create', (_e, input: CreateAgentInput) => createAgentInMode(input))
+  handle('agent:update', (_e, id: string, patch: AgentUpdate) => updateAgentInMode(id, patch ?? {}))
+  handle('agent:updateEnvironment', (_e, id: string, patch: Record<string, unknown>) =>
+    updateAgentInMode(id, { environment: patch as AgentUpdate['environment'] })
+  )
+  handle('agent:delete', (_e, id: string) => deleteAgentInMode(id))
+  handle('agent:clone', (_e, fromId: string, input: CreateAgentInput) => cloneAgentInMode(fromId, input))
+  handle('agent:workContent', (event, agentId?: string) => {
+    const target = agentId || senderAgentId(event)
+    return agentWorkContent(target)
+  })
+
+  handle('presence:get', () => presenceManager.snapshot())
+  handle('presence:setMode', async (_e, mode: 'single' | 'multi') => switchAgentMode(mode))
+  handle('presence:previewMode', (_e, mode: 'single' | 'multi') => previewModeSwitch(mode))
+  handle('presence:show', (_e, agentId: string, desktopKey?: string) => showAgentOnDesktop(agentId, desktopKey))
+  handle('presence:hide', (_e, agentId: string, desktopKey?: string) => hideAgentOnDesktop(agentId, desktopKey))
+  handle('presence:hideEverywhere', (_e, agentId: string) => hideAgentEverywhere(agentId))
+  handle('presence:setCurrent', (_e, agentId: string, desktopKey?: string) => setCurrentAgent(agentId, desktopKey))
+  handle('presence:stopDesktop', (_e, desktopKey?: string) => stopCurrentDesktop(desktopKey))
+  handle('presence:setFavorite', (_e, agentId: string, favorite: boolean) => {
+    presenceManager.setFavorite(agentId, favorite)
+    return { ok: true }
+  })
+
+  handle('peer:threads', () => listPeerThreads())
+  handle('peer:threadGet', (_e, id: string) => getPeerThread(id))
+  handle('peer:threadStop', (_e, id: string) => agentRuntime.stopPeerThread(id))
+  handle('peer:threadDelete', (_e, id: string) => deletePeerThreadSafe(id))
+  handle('peer:trusts', () => listPeerTrusts())
+  handle('peer:trustRevoke', (_e, callerAgentId: string, targetAgentId: string) => ({
+    ok: true,
+    removed: revokePeerTrust(callerAgentId, targetAgentId)
+  }))
 
   /* ---------------- Memory ---------------- */
   handle('memory:list', () => memoryManager.list())
@@ -633,7 +767,7 @@ export function registerIpc(): void {
   handle('perms:open', (_e, pane: PermPane) => openPermissionPane(pane))
   handle('diag:selection', () => diagnoseSelection())
   handle('diag:screen', () => diagScreen())
-  handle('agent:capture', () => captureForAgent())
+  handle('agent:capture', (event) => captureForAgent(desktopKeyForSender(event.sender) ?? undefined))
   handle('agent:automation', () => diagAutomation())
   handle('jev:ready', () => isJevReady())
   handle('jev:judge', (_e, goal: string, contextText: string) => judgeRound(goal, contextText))
@@ -648,11 +782,17 @@ export function registerIpc(): void {
     return { ok: true, hasKey: hasJevKey() }
   })
   handle('settings:hasJevKey', () => hasJevKey())
-  handle('ui:ensure', () => {
-    if (!isChatVisible()) showChat('bubble')
+  handle('ui:ensure', (event) => {
+    const ctx = senderContext(event)
+    if (!isChatVisible(ctx)) {
+      if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'bubble')
+      else showChat('bubble')
+    }
     return { ok: true }
   })
-  handle('ui:look', () => {
+  handle('ui:look', (event) => {
+    const ctx = senderContext(event)
+    if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
     triggerLookAtScreen()
     return { ok: true }
   })
@@ -679,18 +819,21 @@ export function registerIpc(): void {
     return { ok: true }
   })
 
-  handle('sessions:list', () => listSessions())
-  handle('sessions:get', (_e, id: string) => getSession(id))
-  handle('sessions:save', (_e, session: ChatSession) => {
-    saveSession(session)
+  handle('sessions:list', (event) => listSessions(senderAgentId(event)))
+  handle('sessions:get', (event, id: string) => getSession(id, senderAgentId(event)))
+  handle('sessions:save', (event, session: ChatSession) => {
+    saveSession(session, senderAgentId(event))
+    emitChat({ type: 'sessions:changed', sessionId: session.id, agentId: senderAgentId(event) })
     return { ok: true }
   })
-  handle('sessions:delete', (_e, id: string) => {
-    deleteSession(id)
+  handle('sessions:delete', (event, id: string) => {
+    deleteSession(id, senderAgentId(event))
+    emitChat({ type: 'sessions:changed', sessionId: id, agentId: senderAgentId(event) })
     return { ok: true }
   })
-  handle('sessions:clear', () => {
-    clearSessions()
+  handle('sessions:clear', (event) => {
+    clearSessions(senderAgentId(event))
+    emitChat({ type: 'sessions:changed', agentId: senderAgentId(event) })
     return { ok: true }
   })
 
@@ -718,7 +861,7 @@ export function registerIpc(): void {
 
   ipcMain.on('pet:drag-start', (e, x: number, y: number) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
-    const pet = getPet()
+    const pet = getPet(contextForSender(e.sender))
     if (!pet) return
     const b = pet.getBounds()
     dragOffset = { x: x - b.x, y: y - b.y }
@@ -726,7 +869,7 @@ export function registerIpc(): void {
 
   ipcMain.on('pet:drag-move', (e, x: number, y: number) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
-    const pet = getPet()
+    const pet = getPet(contextForSender(e.sender))
     if (!pet || !dragOffset) return
     const { width, height } = pet.getBounds()
     const wa = screen.getDisplayNearestPoint({ x, y }).workArea
@@ -738,10 +881,29 @@ export function registerIpc(): void {
   ipcMain.on('pet:drag-end', (e) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     dragOffset = null
-    const pet = getPet()
+    const ctx = contextForSender(e.sender)
+    const pet = getPet(ctx)
     if (!pet) return
     const b = pet.getBounds()
-    setSettings({ position: { x: b.x, y: b.y } })
+    const display = screen.getDisplayMatching(b)
+    if (ctx?.agentId) {
+      const desktopKey = desktopKeyForSender(e.sender) ?? targetDesktopKey()
+      presenceManager.setPetPosition(ctx.agentId, desktopKey, {
+        x: b.x,
+        y: b.y,
+        displayId: String(display.id)
+      })
+      if (presenceManager.mode === 'single' && ctx.agentId === MAIN_AGENT_ID) {
+        setSettings({ position: { x: b.x, y: b.y } })
+      }
+    } else {
+      setSettings({ position: { x: b.x, y: b.y } })
+    }
+  })
+
+  ipcMain.on('pet:context-menu', (e) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    popupAgentMenu(BrowserWindow.fromWebContents(e.sender) ?? undefined)
   })
 
   /* ------------------ 框选遮罩 ------------------ */

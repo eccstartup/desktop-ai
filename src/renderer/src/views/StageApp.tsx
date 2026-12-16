@@ -46,7 +46,7 @@ export function PetAvatar({
   animate = true
 }: {
   avatar: string
-  size?: number
+  size?: number | string
   className?: string
   animate?: boolean
 }) {
