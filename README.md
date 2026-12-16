@@ -2,7 +2,7 @@
 
 一只停在屏幕顶端的小虫子。选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、或者点它的身体，它就用 [deepseek-flash](https://api-docs.deepseek.com/) 把事讲明白；需要动手时，它也能真的去点按钮、填表单、跑命令。
 
-当前版本：**0.10.1**（小猫身份形象）。新版本说明见 [0.10.1 发布说明](docs/release-notes-v0.10.1.md)。
+当前版本：**0.10.2**（所有桌面一致模式）。新版本说明见 [0.10.2 发布说明](docs/release-notes-v0.10.2.md)。
 
 ![桌面宠物](docs/screenshots/pet.png)
 
@@ -230,6 +230,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.10.2 发布说明](docs/release-notes-v0.10.2.md)
 - [0.10.1 发布说明](docs/release-notes-v0.10.1.md)
 - [0.10.0 发布说明](docs/release-notes-v0.10.0.md)
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
