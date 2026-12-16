@@ -157,7 +157,7 @@ describe('peer delegation lifecycle', () => {
     })
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         return finish(firstUser.includes('二') ? '子任务二完成' : '子任务完成')
       }
       const n = (callerCounts.get(firstUser) ?? 0) + 1
@@ -239,7 +239,7 @@ describe('peer delegation lifecycle', () => {
     let inboxReleased = false
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         if (firstUser.includes('快速任务')) {
           await gates.get('快速任务')!.promise
           return finish('快速任务完成')
@@ -339,7 +339,7 @@ describe('peer delegation lifecycle', () => {
     const cancelStarted = deferred()
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         if (firstUser.includes('等待闸门')) {
           started.resolve()
           await gate.promise
@@ -489,7 +489,7 @@ describe('peer delegation lifecycle', () => {
     let deliveryEvent: Record<string, unknown> | null = null
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         started.resolve()
         await new Promise<void>((_resolve, reject) => {
           const timer = setTimeout(() => reject(new Error('aborted')), 5000)
@@ -567,7 +567,7 @@ describe('peer delegation lifecycle', () => {
     })
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         return finish(firstUser.includes('用户选中的一段话') ? '已收到共享上下文' : '目标其他完成')
       }
       if (firstUser.includes('共享上下文测试')) {
@@ -623,7 +623,7 @@ describe('peer delegation lifecycle', () => {
     const callerCounts = new Map<string, number>()
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         if (firstUser.includes('保持忙碌')) {
           targetStarted.resolve()
           await gate.promise
@@ -717,7 +717,7 @@ describe('peer delegation lifecycle', () => {
     })
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
-      if (system.includes(target.name)) {
+      if (system.includes(`你是「${target.name}」`)) {
         targetCalls++
         if (firstUser.includes('点击测试') && targetCalls === 1) {
           return toolCall('click', { rx: 0.5, ry: 0.5 })

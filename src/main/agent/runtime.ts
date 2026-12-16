@@ -1081,6 +1081,90 @@ export class AgentRuntime {
     return `已知记忆（来自历史，仅供参考，可能过时）：\n${text}`
   }
 
+  /**
+   * 把「其他智能体此刻就在桌面上」写进系统提示。
+   * 只有真正能协作时（多智能体模式、有活跃对等身份、对等工具可见）才注入，
+   * 避免智能体把单智能体模式也当成有对象可呼叫，或对隐藏身份反复尝试。
+   */
+  private peerPrompt(state: LiveTask, specs: ToolSpec[]): string {
+    const settings = getSettings()
+    if (settings.collaboration.enabled === false) return ''
+    if (presenceManager.mode !== 'multi') return ''
+    const source = state.opts.source ?? 'chat'
+    if (source !== 'chat' && source !== 'peer') return ''
+    const toolNames = new Set(specs.map((s) => s.name))
+    const availablePeerTools = [...toolNames].filter((name) =>
+      (PEER_TOOLS as readonly string[]).includes(name)
+    )
+    if (!availablePeerTools.length) return ''
+    const peers = listActivePeerAgents().filter((p) => p.id !== state.task.agentId)
+    if (!peers.length) return ''
+
+    const roster = peers.map((p) => {
+      const desc = (p.description || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+      const flags = [
+        p.callable ? '可被呼叫' : '已关闭呼叫',
+        p.shareWork && settings.collaboration.allowWorkAccess !== false
+          ? '可读工作内容'
+          : '不开放工作内容'
+      ].join('，')
+      return `- 「${p.name}」（id: ${p.id}）${desc ? `：${desc}` : ''}；${flags}`
+    })
+
+    const usage: string[] = []
+    if (toolNames.has('list_peer_agents')) {
+      usage.push(
+        '- 需要确认此刻还有谁在线，或用户提到的名字不在下面时 → list_peer_agents。'
+      )
+    }
+    if (toolNames.has('message_agent')) {
+      usage.push(
+        '- 只是问一句、同步信息或请对方回一句话 → message_agent（默认免确认，可跨桌面；对方忙时默认 insert 插进来，也可传 queue 排队）。'
+      )
+    }
+    if (toolNames.has('call_agent')) {
+      usage.push(
+        '- 请对方用自己的环境完成一个有明确目标的子任务 → call_agent（默认同步等结果；async=true 后台执行并回传结果；首次委托需要用户确认，之后记住这条委托信任）。'
+      )
+    }
+    if (toolNames.has('request_agent_work')) {
+      usage.push(
+        '- 想看对方当前 / 最近任务在做什么、进度和结论 → request_agent_work（仅当对方允许读取工作内容时可用）。'
+      )
+    }
+    if (
+      toolNames.has('observe_agent_task') ||
+      toolNames.has('wait_agent_task') ||
+      toolNames.has('cancel_agent_task')
+    ) {
+      usage.push(
+        '- 跟踪自己已经发起的委托 → observe_agent_task / wait_agent_task / cancel_agent_task。'
+      )
+    }
+    if (toolNames.has('share_context')) {
+      usage.push(
+        '- 共享用户明确选择的消息、记忆片段或文件 / 产物引用 → share_context（逐次确认，只发送 items 里的内容）。'
+      )
+    }
+
+    return [
+      '# 对等智能体（此刻至少在一个桌面可见，和你对等）',
+      '你是这台电脑上多智能体桌面的一员，不是只能和用户对话的孤立助手。下面这些身份此刻至少在一个桌面可见，可以跨桌面直接协作；用户可能只说「让小美查一下」「去问小工」，并不需要先点名你。',
+      ...roster,
+      '',
+      '怎么联系（to 填上面的名字或 id）：',
+      ...usage,
+      '',
+      '规则：',
+      '- 用户提到某个可见对等的名字、或让你「去找 / 让 / 叫」它时，直接按目的地选工具，不要回答「我无法联系其他智能体」，也不要先反问工具名；不要把对方要做的事当成自己已经做了。',
+      '- 任务明显属于某个可见对等的专长（看它的描述）且用户没有限制时，可以直接委托它，不必等用户点名；首次委托会请用户确认。',
+      '- 每个身份有自己的 context、工作区、工具和权限：你只能用上面的协作工具联系它，不能调用它的工具、读它的工作区或替它审批；它也拿不到你的。',
+      '- 子智能体不是对等身份，不能对子智能体使用这些工具；对等身份之间的对话按线程隔离，不要混进用户与你的日常对话。',
+      `- 只列出了此刻可见的对等身份；用户提到的名字不在其中时，它可能已被隐藏，${toolNames.has('list_peer_agents') ? '先 list_peer_agents 确认，或' : ''}请用户把它调出来，不要假装已联系或自行调用隐藏身份。`,
+      '- 没有合适对等、对方不可呼叫 / 不可读工作内容，或已经委托失败时，直接告诉用户原因或自己完成，不要反复尝试。'
+    ].join('\n')
+  }
+
   private async buildSystem(state: LiveTask, includeCatalog: boolean): Promise<string> {
     const settings = getSettings()
     const params = getConfig().params
@@ -1111,6 +1195,8 @@ export class AgentRuntime {
     }
     if (state.opts.readOnly) parts.push('本任务只读：不能调用写入、执行或UI操作类工具。')
     if (state.opts.suppressNotify) parts.push('这次不发送任何通知（试运行 / 首次基线）：不要调用 notify_user，只做检查并总结看到了什么。')
+    const peerPrompt = this.peerPrompt(state, specs)
+    if (peerPrompt) parts.push(peerPrompt)
     if (state.opts.contextNote) parts.push(state.opts.contextNote)
     if (settings.project.enabled && settings.project.instructions.trim()) {
       parts.push(
