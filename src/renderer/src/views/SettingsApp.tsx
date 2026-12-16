@@ -742,7 +742,7 @@ export function SettingsApp() {
         </section>
 
         <footer className="set-foot">
-          <span>知了 v{appVersion || '0.10.0'}</span>
+          <span>知了 v{appVersion || '0.10.1'}</span>
           <span>智能体、环境与模型可在「智能体 / 模型与配置」里调整</span>
         </footer>
       </div>
