@@ -146,10 +146,16 @@ describe('Feishu event parsing', () => {
     expect(
       feishuEventToInbound(
         {
-          message: { chat_id: 'oc_2', chat_type: 'group', message_type: 'text', content: '{"text":"hi"}' }
+          message: {
+            message_id: 'om_2',
+            chat_id: 'oc_2',
+            chat_type: 'group',
+            message_type: 'text',
+            content: '{"text":"hi"}'
+          }
         },
         'feishu'
       )
-    ).toBeNull()
+    ).toMatchObject({ chatId: 'oc_2', text: 'hi', chatType: 'group' })
   })
 })

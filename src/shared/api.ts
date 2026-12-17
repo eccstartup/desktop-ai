@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -75,7 +75,7 @@ export type AppEvent =
   | { type: 'agent:subagent-message'; from: string; to: string; kind: string; preview: string; ts: number }
   | { type: 'agent:subagent-done'; subagentId: string; ok: boolean; summary?: string }
   | { type: 'agent:subagent-removed'; subagentId: string }
-  | { type: 'notification:new'; notification: unknown; queued?: boolean }
+  | { type: 'notification:new'; notification: unknown; queued?: boolean; observed?: boolean }
   | { type: 'mcp:changed'; servers?: unknown }
   | { type: 'channel:status'; channelId: string; state: string; error?: string }
   | { type: 'memory:changed' }
@@ -286,10 +286,22 @@ export interface ZhiliaoApi {
   webTest(query: string): Promise<{ ok: boolean; results?: Array<{ title: string; url: string; snippet: string }>; error?: string }>
   webClearCache(): Promise<{ ok: boolean }>
   /* ---------------- Proactive / Notifications / Automations ---------------- */
-  notificationsList(): Promise<unknown[]>
+  notificationsList(): Promise<AppNotification[]>
   notificationRead(id: string): Promise<{ ok: boolean }>
   notificationDelete(id: string): Promise<{ ok: boolean }>
   notificationsClear(): Promise<{ ok: boolean }>
+  notificationFeedback(
+    id: string,
+    value: 'useful' | 'not-useful'
+  ): Promise<{ ok: boolean; autoPaused?: boolean; error?: string }>
+  notificationStatus(id: string, status: 'done' | 'dismissed' | 'new'): Promise<{ ok: boolean }>
+  notificationSnooze(id: string, ms: number): Promise<{ ok: boolean }>
+  notificationAct(id: string, actionId: string): Promise<{ ok: boolean; error?: string }>
+  notificationAnswer(
+    id: string,
+    text: string
+  ): Promise<{ ok: boolean; resumed?: boolean; queued?: boolean; error?: string }>
+  notificationConfirm(id: string, allow: boolean): Promise<{ ok: boolean; error?: string }>
   watchesList(): Promise<Watch[]>
   watchSave(watch: Partial<Watch> & { name: string; goal: string }): Promise<{ ok: boolean; watch?: Watch; error?: string }>
   watchDelete(id: string): Promise<{ ok: boolean }>
@@ -298,6 +310,10 @@ export interface ZhiliaoApi {
   watchPreview(id: string): Promise<{ ok: boolean; taskId?: string; summary?: string; error?: string }>
   watchesPaused(): Promise<boolean>
   watchesPauseAll(paused: boolean): Promise<{ ok: boolean }>
+  goalsList(): Promise<ProactiveGoal[]>
+  goalSave(goal: Partial<ProactiveGoal> & { name: string }): Promise<{ ok: boolean; goal?: ProactiveGoal; error?: string }>
+  goalSetStatus(id: string, status: ProactiveGoal['status']): Promise<{ ok: boolean }>
+  goalDelete(id: string): Promise<{ ok: boolean }>
   automationsList(): Promise<Automation[]>
   automationSave(a: Partial<Automation> & { name: string; goal: string; trigger: Automation['trigger'] }): Promise<{ ok: boolean; automation?: Automation; error?: string }>
   automationDelete(id: string): Promise<{ ok: boolean }>

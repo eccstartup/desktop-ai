@@ -330,7 +330,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
     {
       name: 'ask_user',
       title: '询问用户',
-      description: '遇到歧义或需要用户决定时暂停任务提问。',
+      description: '遇到歧义或需要用户决定时暂停任务提问；后台关注任务的提问会出现在注意力收件箱，用户回答后继续同一个任务。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -342,7 +342,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       },
       source: 'builtin',
       risk: 'safe',
-      timeoutMs: 10 * 60_000
+      timeoutMs: 35 * 60_000
     },
     async (args, ctx) => {
       const options = Array.isArray(args['options']) ? (args['options'] as unknown[]).map(String) : undefined

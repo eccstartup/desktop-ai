@@ -89,7 +89,8 @@ const DEFAULTS: Settings = {
     quietHours: { from: '22:00', to: '08:00' },
     digestAt: '09:00',
     notifySystem: true,
-    notifyInbox: true
+    notifyInbox: true,
+    dailyLimit: 20
   },
   petNet: {
     enabled: true,

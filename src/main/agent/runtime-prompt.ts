@@ -39,8 +39,9 @@ export function buildPeerPrompt(state: LiveTask, specs: ToolSpec[]): string {
   if (settings.collaboration.enabled === false) return ''
   if (!isMultiAgentMode(presenceManager.mode)) return ''
   const source = state.opts.source ?? 'chat'
-  if (source !== 'chat' && source !== 'peer') return ''
   const toolNames = new Set(specs.map((s) => s.name))
+  const isWatchHandoff = source === 'watch' && toolNames.has('handoff_task')
+  if (source !== 'chat' && source !== 'peer' && !isWatchHandoff) return ''
   const availablePeerTools = [...toolNames].filter((name) =>
     (PEER_TOOLS as readonly string[]).includes(name)
   )
@@ -87,6 +88,16 @@ export function buildPeerPrompt(state: LiveTask, specs: ToolSpec[]): string {
   ) {
     usage.push(
       '- 跟踪自己已经发起的委托 → observe_agent_task / wait_agent_task / cancel_agent_task。'
+    )
+  }
+  if (toolNames.has('handoff_task')) {
+    usage.push(
+      '- 关注任务发现需要别的身份继续完成的工作 → handoff_task（默认后台执行，结果完成后回到用户注意力收件箱；首次交接需要用户确认，之后记住委托信任）。'
+    )
+  }
+  if (isWatchHandoff) {
+    usage.push(
+      '- 你正在后台关注任务里：只在确实需要别的身份接力时才交接；交接目标必须自包含，不要把用户还没确认的大范围工作派出去。'
     )
   }
   if (toolNames.has('share_context')) {
@@ -177,7 +188,7 @@ export function buildSystemPrompt(
   const source = state.opts.source ?? 'chat'
   if (source === 'watch') {
     parts.push(
-      '这是关注任务：只在发现需要用户知道的新事项时调用 notify_user；没有就不要通知、不要打扰；只使用允许的工具；默认只读。首次运行只建基线时不要通知。'
+      '这是关注任务：只在发现需要用户知道的新事项时才调用 notify_user；没有就安静结束。写清 reason（为什么值得打扰）和 evidence（具体依据）；需要用户决定时用 question 一次问一件具体的事，并可附上 actions（打开链接 / 完成 / 忽略 / 稍后）。如果这件事必须等用户回答才能继续处理，用 ask_user：后台提问会变成注意力收件箱里的一条，用户回答后继续同一个任务。只使用允许的工具；是否只读由本次运行模式决定。首次运行只建基线时不要通知。'
     )
   }
   if (source === 'im') {
@@ -190,6 +201,13 @@ export function buildSystemPrompt(
   }
   if (state.opts.readOnly) parts.push('本任务只读：不能调用写入、执行或UI操作类工具。')
   if (state.opts.suppressNotify) parts.push('这次不发送任何通知（试运行 / 首次基线）：不要调用 notify_user，只做检查并总结看到了什么。')
+  if (state.opts.proactiveObserve) {
+    parts.push('当前是观察模式：notify_user 只会记录候选、不会打扰用户；不要调用 ask_user。仍按正常标准判断，不要因为不会打扰就降低门槛。')
+  }
+  if (state.opts.requireConfirm) {
+    parts.push('当前是执行模式：可以做有副作用的动作，但每次写入 / 执行 / 界面动作都会先请求用户确认；被拒绝就换方案或收尾。需要别的身份接力时可以用 handoff_task，结果会回到用户的注意力收件箱。')
+  }
+  if (state.opts.digestOnly) parts.push('当前提醒会进入摘要队列，不会立即打扰用户。')
   const peerPrompt = buildPeerPrompt(state, specs)
   if (peerPrompt) parts.push(peerPrompt)
   if (state.opts.contextNote) parts.push(state.opts.contextNote)

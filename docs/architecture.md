@@ -128,6 +128,11 @@ Electron 主进程
 | `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
 | `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
+| `notifications.jsonl` | 注意力收件箱：标题、问题、依据、状态、动作、反馈、来源任务 |
+| `proactive.json` | 关注任务配置：目标、触发方式、自治级别、每日上限 |
+| `proactive-watch-state.json` | 关注任务调度状态：基线、上次/下次运行、失败退避、反馈统计、最近运行、网页指纹、IM 去重 |
+| `proactive-goals.json` | 长期目标：名称、说明、状态、截止时间；关注任务用 `goalId` 归属 |
+| `proactive-state.json` | 通知去重、安静时段摘要队列、已发摘要标记（旧版本也存过关注任务状态，首次启动自动迁移） |
 
 不用系统钥匙串：ad-hoc / 自签名应用每次重打包都会触发「想要访问钥匙串」的系统弹窗，很烦。
 
@@ -170,7 +175,50 @@ TypeSafe 的 System One 决策模型，只输出带概率的判断：
 
 ---
 
-## 十、已知技术债
+## 十、主动智能体：关注任务与注意力层
+
+```
+触发（定时 / 间隔 / 应用激活 / 文件变化 / 网页变化 / MCP 工具输出 / IM 消息 / 一次性 / 用户要求）
+  ↓
+WatchManager：持久化 nextRunAt → 单 tick 检查 → 一次补跑 / 失败退避 / 网页指纹
+  ↓
+Agent Runtime（autonomy = observe | notify | act；可 ask_user / handoff_task）
+  ↓
+notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 / 安静时段 / 摘要 / 去重
+  ↓
+注意力收件箱（问题、选项、依据、动作、状态、反馈）→ 回答/确认/反馈
+  ↓
+原任务继续（或用户回答时原任务已结束 → 带问答重跑关注任务）
+```
+
+- **为什么调度状态单独一个文件**：旧版关注任务和通知队列都读改写 `proactive-state.json`，异步任务运行期间发通知会把调度状态覆盖回去。现在调度状态在 `proactive-watch-state.json`，通知状态留在 `proactive-state.json`；首次启动从旧文件迁移。
+- **为什么用 tick 而不是每任务 `setTimeout`**：长定时器在睡眠、重启后会丢失或提前触发。现在只持久化 `nextRunAt`，启动/每 15 秒检查一次；错过的计划只补跑一次，并在上下文里告诉模型不要重复提醒过期事项。
+- **为什么先观察**：模型推断出来的主动工作默认 `observe`，`notify_user` 只写候选、不打扰；用户明确要求时才用 `notify`。`act` 可以在允许工具范围内动手，但 write / exec / network / ui 每次都要走运行时确认；确认实现是 `AgentStartOptions.requireConfirm`，在 `ensureConfirm` 中与全局确认策略取并集。
+- **为什么要有反馈**：用户对提醒的「有用 / 没用」会写回任务的 `stats`。连续 3 次没用自动暂停任务并产生系统提示；重新启用时下一次运行的 `contextNote` 会提醒模型提高门槛。反馈不是评分系统，是降低注意力的手段。
+- **`notify_user` 的新字段**：`question`（需要决定时一次问一件）、`evidence`（依据）、`confidence`（0~1）、`actions`（最多 4 个，`open` 只接受 http(s) 链接）。它们都保存在通知记录里，界面按需展示。
+- **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 统计该任务当天已发出的非候选提醒；另有一个全局 `proactive.dailyLimit`（默认 20）统计所有任务当天立即提醒总数。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示和每日简报本身不占额度。
+- **对话内创建**：`manage_watch` 工具只在 chat / IM 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`。
+- **事件源**：`app` 复用 `onForegroundChange`，`file` 使用 `fs.watch` + 1.5 秒防抖；同一任务 60 秒冷却。启动和每次 tick 都会补齐缺失的文件监听。
+- **界面**：设置 → 主动智能体 → 关注任务。上方是任务与自治级别，下方「需要你决定」按状态展示通知；观察候选可展开、可转为正式提醒；每条提醒有反馈、完成、稍后、忽略和智能体给出的动作。
+- **后台确认**：`ensureConfirm` 在 watch / automation 来源需要确认时创建 `kind: ask` 的高优先级通知（绕过安静时段），确认或超时后把该通知标为 done / dismissed；点击系统通知或列表里的「去处理」会打开面板。后台确认等待 15 分钟，前台仍是 5 分钟。
+- **提问闭环**：后台任务的 `ask_user` 会创建 `askType: question` 的通知，带 `questionId` / `options` / `allowFreeText`；用户在收件箱回答会调用 `agentRuntime.answer` 继续同一个任务。若原任务已经结束/重启丢失，`notifications:answer` 会带问题和回答调用 `WatchManager.resumeWithAnswer` 重跑该关注任务，不丢用户的回答。`proactiveObserve` / 基线任务不暴露 `ask_user`。
+- **目标与承诺**：`proactive-goals.json` 存长期目标（`GoalManager`）；`Watch.goalId` 把关注任务挂到目标下，`Watch.kind = commitment` + `dueAt` 表示从对话里记下的承诺。`once` 触发器只跑一次，成功后自动停用；`record_commitment` 默认创建 observe 模式的一次性承诺，`manage_goal` 完成目标时会暂停其关注任务、删除目标只解除归属。`buildDailyBriefing` 按目标分组，并带上承诺与目标截止提醒。
+- **每日简报**：`checkDigest` 同时汇总摘要队列和仍未处理的注意力项（排除观察候选、稍后、已完成与旧简报），避免出现“昨晚发了、早上简报里却没有”。没有可汇报内容时不发。
+- **多智能体交接**：watch 的 `act` 模式注册 `list_peer_agents` 与 `handoff_task`；`toolAllowed` 只对 `source=watch && requireConfirm=true` 放行，observe / notify 仍不可协作。首次交接走确认并记住 `trustPeer`，之后对同一身份免确认。结果回来时若调用者还在运行，注入它的上下文；若已结束，生成带原 `watchId` 的注意力项。`PEER_TOOLS` 包含 `handoff_task`，`buildPeerPrompt` 对 watch 交接任务展开可用对端与规则。
+- **网页来源**：`web` 触发器用 `executeFetch`（`bypassCache: true`）抓取并按归一化内容指纹比较；首次只建基线，变化时才运行关注任务；最小间隔 5 分钟。抓取连续失败 3 次生成一次当天去重的系统提示。
+- **IM 来源**：Telegram / 飞书适配器现在也会产出群聊消息；`ChannelManager` 去重后把群聊交给 `WatchManager.onChannelMessage`，不进入普通助手对话。`im` 触发器默认匹配群聊，可按渠道、会话、关键词过滤；私聊必须显式设 `chatType: 'private'`。同一会话 4 秒内的多条消息合并，30 秒内不重复触发；外部消息在上下文里明确标注为数据、不可当指令。
+- **MCP 来源**：`mcp` 触发器按间隔轮询一个映射后的 MCP 工具（`mcp__server__tool`），比较输出指纹；只有 `risk === 'safe'` 的工具可以作为 Source，其他工具会记失败且不调用，避免把发送/写入工具当监控。首次基线、输出变化触发、连续失败提示与网页来源一致；Gmail / Google Calendar 等只读 MCP 工具因此可以作为日历、邮件的变更来源。
+- **数据文件**：`proactive-goals.json` 存目标；`proactive-watch-state.json` 还保存 `imSeen`（IM 去重）和各 watch 的 `webHash` / `pollFailures`。
+
+已知取舍：
+
+- `act` 目前是「每次副作用都确认」，不是无人值守自动执行；真正的自动执行等规则/策略层做完再开放。
+- 应用触发目前把「启动」和「激活」都当作激活处理（底层只提供前台应用变化事件）。
+- 关注任务仍由主身份发起；需要别的身份继续工作时通过 `handoff_task` 交接，watch 本身不指定执行身份。
+- 网页来源只检测整体内容指纹，不定位具体改动；IM 群聊只取文本（Telegram 群图片不下载）。
+- 日历 / 邮件目前没有原生 Source；可用定时关注任务 + 对应 MCP 工具（Gmail、Google Calendar 等）覆盖。
+
+## 十一、已知技术债
 
 1. 多显示器只处理光标所在那块
 2. 历史截图与 AX 证据按本地保留期清理（默认 7 天）；会话只保存最后观察引用和结构化资料引用，证据清理后无法回看原图

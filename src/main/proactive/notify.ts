@@ -1,15 +1,61 @@
 import crypto from 'node:crypto'
-import { Notification } from 'electron'
-import type { AppNotification } from '../../shared/agent'
+import { Notification, shell } from 'electron'
+import type {
+  AppNotification,
+  NotificationAction,
+  NotificationStatus
+} from '../../shared/agent'
 import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from '../store'
 import { getSettings } from '../store'
-import { emitAll } from '../windows'
+import { emitAll, showChat } from '../windows'
 import { refreshTray } from '../tray'
 
 interface ProactiveState {
   notified?: Record<string, number>
   queues?: { digest?: AppNotification[] }
   lastCheck?: number
+}
+
+export interface NotifyInput {
+  title: string
+  summary?: string
+  reason?: string
+  question?: string
+  evidence?: string
+  confidence?: number
+  priority?: string
+  source?: string
+  url?: string
+  dedupeKey?: string
+  kind?: AppNotification['kind']
+  quietHours?: { from: string; to: string }
+  actions?: unknown
+  /** ask 通知：确认 / 回答，以及回答所需的标识 */
+  askType?: 'confirm' | 'question'
+  questionId?: string
+  callId?: string
+  options?: unknown
+  allowFreeText?: boolean
+  /** 关注任务归属，用于每日提醒预算与反馈学习 */
+  watchId?: string
+  taskId?: string
+  agentId?: string
+  /** 每个自然日最多立即提醒的次数；超出进入摘要队列 */
+  maxPerDay?: number
+  /** 直接进入摘要队列，不立即打扰 */
+  digestOnly?: boolean
+  /** 观察模式：只记录候选，不打扰用户 */
+  observe?: boolean
+}
+
+export interface NotifyResult {
+  ok: boolean
+  duplicate?: boolean
+  queued?: boolean
+  observed?: boolean
+  notification?: AppNotification
+  error?: string
+  reason?: string
 }
 
 function parseClock(hhmm: string): number {
@@ -27,8 +73,41 @@ export function inQuietHours(now: Date, quiet?: { from: string; to: string }): b
   return cur >= from || cur < to
 }
 
+/** 自然日起点：提醒预算按本地时间统计 */
+export function startOfDay(now = Date.now()): number {
+  const d = new Date(now)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+function sanitizeActions(raw: unknown): NotificationAction[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: NotificationAction[] = []
+  for (let i = 0; i < raw.length && out.length < 4; i++) {
+    const item = raw[i]
+    if (!item || typeof item !== 'object') continue
+    const a = item as Record<string, unknown>
+    const label = String(a['label'] ?? '').trim().slice(0, 40)
+    if (!label) continue
+    const kind = a['kind']
+    if (kind !== 'open' && kind !== 'complete' && kind !== 'dismiss' && kind !== 'snooze') continue
+    let url: string | undefined
+    if (kind === 'open') {
+      const candidate = String(a['url'] ?? '').trim()
+      if (!/^https?:\/\//i.test(candidate)) continue
+      url = candidate
+    }
+    const id = String(a['id'] ?? `a${i}`).trim().slice(0, 24) || `a${i}`
+    if (out.some((x) => x.id === id)) continue
+    out.push({ id, label, kind, ...(url ? { url } : {}) })
+  }
+  return out.length ? out : undefined
+}
+
 export class NotificationManager {
   private listeners = new Set<(n: AppNotification, queued: boolean) => void>()
+  private snoozeTimer: NodeJS.Timeout | null = null
+  private started = false
 
   onNotification(cb: (n: AppNotification, queued: boolean) => void): () => void {
     this.listeners.add(cb)
@@ -54,20 +133,59 @@ export class NotificationManager {
   }
 
   list(limit = 100): AppNotification[] {
-    return readJsonl<AppNotification>('notifications.jsonl').slice(-limit).reverse()
+    return readJsonl<AppNotification>('notifications.jsonl')
+      .slice(-limit)
+      .reverse()
+      .map((n) => ({
+        ...n,
+        status: n.status ?? (n.observed ? 'candidate' : n.read ? 'seen' : 'new')
+      }))
   }
 
-  notify(input: {
-    title: string
-    summary?: string
-    reason?: string
-    priority?: string
-    source?: string
-    url?: string
-    dedupeKey?: string
-    kind?: AppNotification['kind']
-    quietHours?: { from: string; to: string }
-  }): { ok: boolean; duplicate?: boolean; queued?: boolean; notification?: AppNotification; error?: string } {
+  private emitNew(n: AppNotification, queued: boolean, observed = false): void {
+    void emitAll({
+      type: 'notification:new',
+      notification: n,
+      queued,
+      ...(observed ? { observed: true } : {})
+    })
+    this.emitNotification(n, queued)
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private systemNotify(n: AppNotification): void {
+    if (!getSettings().proactive.notifySystem) return
+    if (n.kind === 'budget') return
+    try {
+      if (!Notification.isSupported()) return
+      const sys = new Notification({
+        title: '知了提醒',
+        body: `${n.title}${n.summary ? `\n${n.summary.slice(0, 200)}` : ''}`,
+        silent: false
+      })
+      sys.on('click', () => {
+        const target = n.url ?? n.actions?.find((a) => a.kind === 'open')?.url
+        if (target && /^https?:\/\//i.test(target)) {
+          void shell.openExternal(target)
+        } else if (n.kind === 'ask') {
+          try {
+            showChat('panel')
+          } catch {
+            /* 窗口未就绪 */
+          }
+        }
+      })
+      sys.show()
+    } catch {
+      /* 通知权限不可用 */
+    }
+  }
+
+  notify(input: NotifyInput): NotifyResult {
     const settings = getSettings()
     const title = (input.title ?? '').trim().slice(0, 160)
     if (!title) return { ok: false, error: '通知标题不能为空' }
@@ -75,7 +193,9 @@ export class NotificationManager {
       input.dedupeKey?.trim() ||
       crypto
         .createHash('sha1')
-        .update(`${title}|${input.source ?? ''}|${input.url ?? ''}|${(input.summary ?? '').slice(0, 80)}`)
+        .update(
+          `${title}|${input.source ?? ''}|${input.url ?? ''}|${(input.question ?? input.summary ?? '').slice(0, 120)}`
+        )
         .digest('hex')
         .slice(0, 16)
     const state = this.state()
@@ -84,82 +204,272 @@ export class NotificationManager {
       return { ok: true, duplicate: true }
     }
     const now = Date.now()
+    const observed = input.observe === true
+    let overBudget = false
+    const maxPerDay = Number(input.maxPerDay)
+    if (!observed && input.watchId && Number.isFinite(maxPerDay) && maxPerDay > 0) {
+      const since = startOfDay(now)
+      const sent = readJsonl<AppNotification>('notifications.jsonl').filter(
+        (x) =>
+          x.watchId === input.watchId &&
+          x.status !== 'candidate' &&
+          !x.observed &&
+          x.ts >= since
+      ).length
+      overBudget = sent >= maxPerDay
+    }
+    // 全局每日上限：提问、确认、系统提示和简报本身不占额度
+    let overGlobal = false
+    const globalLimit = Number(settings.proactive.dailyLimit)
+    if (
+      !observed &&
+      input.kind !== 'ask' &&
+      input.kind !== 'system' &&
+      input.source !== 'digest' &&
+      Number.isFinite(globalLimit) &&
+      globalLimit > 0
+    ) {
+      const since = startOfDay(now)
+      const sent = readJsonl<AppNotification>('notifications.jsonl').filter(
+        (x) =>
+          x.ts >= since &&
+          x.status !== 'candidate' &&
+          !x.observed &&
+          x.kind !== 'ask' &&
+          x.kind !== 'system' &&
+          x.source !== 'digest'
+      ).length
+      overGlobal = sent >= globalLimit
+    }
+    const quiet = !observed && inQuietHours(
+      new Date(now),
+      input.quietHours ?? (settings.proactive.enabled ? settings.proactive.quietHours : undefined)
+    )
+    const toDigest = !observed && (quiet || input.digestOnly === true || overBudget || overGlobal)
     const n: AppNotification = {
       id: `n_${crypto.randomBytes(4).toString('hex')}`,
       ts: now,
       title,
       summary: input.summary?.slice(0, 2000),
       reason: input.reason?.slice(0, 500),
+      question: input.question?.trim().slice(0, 300) || undefined,
+      askType: input.askType,
+      questionId: input.questionId,
+      callId: input.callId,
+      options: Array.isArray(input.options)
+        ? input.options.map(String).map((x) => x.trim()).filter(Boolean).slice(0, 8)
+        : undefined,
+      allowFreeText: input.allowFreeText,
+      evidence: input.evidence?.slice(0, 1000),
+      confidence:
+        typeof input.confidence === 'number' && Number.isFinite(input.confidence)
+          ? Math.min(1, Math.max(0, input.confidence))
+          : undefined,
       priority: (input.priority as AppNotification['priority']) ?? 'normal',
       source: input.source,
       url: input.url,
       dedupeKey,
       kind: input.kind ?? 'watch',
-      read: false
+      read: false,
+      status: observed ? 'candidate' : 'new',
+      actions: sanitizeActions(input.actions),
+      watchId: input.watchId,
+      taskId: input.taskId,
+      agentId: input.agentId,
+      observed: observed || undefined,
+      queuedReason: toDigest
+        ? overBudget || overGlobal
+          ? 'budget'
+          : input.digestOnly
+            ? 'digest'
+            : 'quiet'
+        : undefined
     }
-    const quiet = inQuietHours(
-      new Date(now),
-      input.quietHours ?? (settings.proactive.enabled ? settings.proactive.quietHours : undefined)
-    )
     try {
       appendJsonl('notifications.jsonl', [n])
     } catch {
       /* ignore */
     }
     state.notified[dedupeKey] = now
-    if (quiet) {
+    if (observed) {
+      this.saveState(state)
+      this.emitNew(n, false, true)
+      return { ok: true, observed: true, notification: n }
+    }
+    if (toDigest) {
       state.queues = state.queues ?? {}
       state.queues.digest = state.queues.digest ?? []
       state.queues.digest.push(n)
       this.saveState(state)
-      void emitAll({ type: 'notification:new', notification: n, queued: true })
-      this.emitNotification(n, true)
+      this.emitNew(n, true)
+      return { ok: true, queued: true, notification: n, reason: n.queuedReason }
+    }
+    this.saveState(state)
+    this.systemNotify(n)
+    this.emitNew(n, false)
+    return { ok: true, notification: n }
+  }
+
+  private update(id: string, patch: Partial<AppNotification>): AppNotification | null {
+    const rows = readJsonl<AppNotification>('notifications.jsonl')
+    let found: AppNotification | null = null
+    const next = rows.map((r) => {
+      if (r.id !== id) return r
+      const updated = { ...r, ...patch, id: r.id, ts: r.ts }
+      found = updated
+      return updated
+    })
+    if (!found) return null
+    writeJsonl('notifications.jsonl', next)
+    return found
+  }
+
+  markRead(id: string): void {
+    const n = this.find(id)
+    if (!n) return
+    this.update(id, {
+      read: true,
+      ...(n.status === 'new' || !n.status ? { status: 'seen' as NotificationStatus } : {})
+    })
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private find(id: string): AppNotification | null {
+    return readJsonl<AppNotification>('notifications.jsonl').find((r) => r.id === id) ?? null
+  }
+
+  get(id: string): AppNotification | null {
+    return this.find(id)
+  }
+
+  setStatus(id: string, status: 'done' | 'dismissed' | 'new'): { ok: boolean } {
+    const n = this.find(id)
+    if (!n) return { ok: false }
+    // 观察候选被用户手动「现在提醒」：转为真正的提醒并立即通知。
+    if (n.status === 'candidate') {
+      if (status !== 'new') return { ok: false }
+      const promoted = this.update(id, {
+        status: 'new',
+        observed: false,
+        read: false,
+        queuedReason: undefined
+      })
+      if (!promoted) return { ok: false }
+      this.systemNotify(promoted)
+      this.emitNew(promoted, false)
+      return { ok: true }
+    }
+    this.update(id, {
+      status,
+      read: true,
+      ...(status === 'new' ? { read: false, snoozedUntil: undefined, queuedReason: undefined } : {})
+    })
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+    return { ok: true }
+  }
+
+  complete(id: string): { ok: boolean } {
+    return this.setStatus(id, 'done')
+  }
+
+  dismiss(id: string): { ok: boolean } {
+    return this.setStatus(id, 'dismissed')
+  }
+
+  snooze(id: string, ms: number): { ok: boolean } {
+    const n = this.find(id)
+    if (!n) return { ok: false }
+    const duration = Math.min(7 * 24 * 3600_000, Math.max(60_000, ms))
+    this.update(id, {
+      status: 'snoozed',
+      snoozedUntil: Date.now() + duration,
+      read: true
+    })
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+    return { ok: true }
+  }
+
+  feedback(id: string, value: 'useful' | 'not-useful'): { ok: boolean; notification?: AppNotification; error?: string } {
+    const n = this.find(id)
+    if (!n) return { ok: false, error: '提醒不存在' }
+    const updated = this.update(id, { feedback: value, read: true })
+    if (!updated) return { ok: false, error: '提醒不存在' }
+    return { ok: true, notification: updated }
+  }
+
+  /** 执行智能体给出的结构化动作，返回给界面是否需要继续处理 */
+  act(id: string, actionId: string): { ok: boolean; error?: string } {
+    const n = this.find(id)
+    if (!n) return { ok: false, error: '提醒不存在' }
+    const action = (n.actions ?? []).find((a) => a.id === actionId)
+    if (!action) return { ok: false, error: '动作不存在' }
+    switch (action.kind) {
+      case 'open': {
+        const url = action.url ?? n.url
+        if (!url || !/^https?:\/\//i.test(url)) return { ok: false, error: '只能打开 http(s) 链接' }
+        void shell.openExternal(url)
+        this.markRead(id)
+        return { ok: true }
+      }
+      case 'complete':
+        return this.complete(id)
+      case 'dismiss':
+        return this.dismiss(id)
+      case 'snooze':
+        return this.snooze(id, 4 * 3600_000)
+    }
+  }
+
+  /** 稍后提醒到期后重新回到待办；不改写原通知，保持同一条记录的连续性 */
+  private releaseSnoozed(): void {
+    const now = Date.now()
+    const rows = readJsonl<AppNotification>('notifications.jsonl')
+    let changed = false
+    for (const r of rows) {
+      if (r.status === 'snoozed' && r.snoozedUntil && r.snoozedUntil <= now) {
+        r.status = 'new'
+        r.snoozedUntil = undefined
+        r.read = false
+        changed = true
+        this.systemNotify(r)
+        void emitAll({ type: 'notification:new', notification: r })
+        this.emitNotification(r, false)
+      }
+    }
+    if (changed) {
+      writeJsonl('notifications.jsonl', rows)
       try {
         refreshTray()
       } catch {
         /* ignore */
       }
-      return { ok: true, queued: true, notification: n }
     }
-    this.saveState(state)
-    if (settings.proactive.notifySystem && input.kind !== 'budget') {
-      try {
-        if (Notification.isSupported()) {
-          const sys = new Notification({
-            title: '知了提醒',
-            body: `${title}${input.summary ? `\n${input.summary.slice(0, 200)}` : ''}`,
-            silent: false
-          })
-          sys.on('click', () => {
-            if (input.url && /^https?:\/\//i.test(input.url)) {
-              void import('electron').then(({ shell }) => shell.openExternal(input.url!))
-            }
-          })
-          sys.show()
-        }
-      } catch {
-        /* 通知权限不可用 */
-      }
-    }
-    void emitAll({ type: 'notification:new', notification: n })
-    this.emitNotification(n, false)
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
-    return { ok: true, notification: n }
   }
 
-  markRead(id: string): void {
-    const rows = readJsonl<AppNotification>('notifications.jsonl')
-    for (const r of rows) if (r.id === id) r.read = true
-    writeJsonl('notifications.jsonl', rows)
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
+  start(): void {
+    if (this.started) return
+    this.started = true
+    this.releaseSnoozed()
+    this.snoozeTimer = setInterval(() => this.releaseSnoozed(), 60_000)
+    this.snoozeTimer.unref?.()
+  }
+
+  stop(): void {
+    this.started = false
+    if (this.snoozeTimer) clearInterval(this.snoozeTimer)
+    this.snoozeTimer = null
   }
 
   delete(id: string): void {

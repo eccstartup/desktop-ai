@@ -118,6 +118,8 @@ export class AgentRuntime {
   private uiLease: { taskId: string; agentId: string; desktopKey: string } | null = null
   /** 对等工具 wait_agent_task / 同步 call_agent 用的任务完成等待者 */
   private taskWaiters = new Map<string, Array<(result: TaskCompletion) => void>>()
+  /** 后台任务提问对应的注意力项，用户在其他入口回答后也要同步关闭 */
+  private askNotices = new Map<string, { id: string; taskId: string }>()
   private listeners = new Set<(evt: Record<string, unknown>) => void>()
   /** 未命中关键词时用于子代理形象轮换的游标 */
   private avatarCursor = 0
@@ -386,6 +388,11 @@ export class AgentRuntime {
           ...(opts.noMemory ? { noMemory: true } : {}),
           ...(opts.suppressNotify ? { suppressNotify: true } : {}),
           ...(opts.silentDone ? { silentDone: true } : {}),
+          ...(opts.watchId ? { watchId: opts.watchId } : {}),
+          ...(opts.proactiveObserve ? { proactiveObserve: true } : {}),
+          ...(opts.notifyBudget && opts.notifyBudget > 0 ? { notifyBudget: opts.notifyBudget } : {}),
+          ...(opts.digestOnly ? { digestOnly: true } : {}),
+          ...(opts.requireConfirm ? { requireConfirm: true } : {}),
           ...(opts.deepPlan ? { deepPlan: true } : {}),
           ...(opts.nativeTools !== undefined ? { nativeTools: opts.nativeTools } : {}),
           ...(opts.quietHours ? { quietHours: { ...opts.quietHours } } : {}),
@@ -882,7 +889,17 @@ export class AgentRuntime {
     }
     const isPeerTool = (PEER_TOOLS as readonly string[]).includes(spec.name)
     if (isPeerTool) {
-      if (source === 'subagent' || source === 'automation' || source === 'watch' || source === 'im') return false
+      // 关注任务的「执行」模式可以把后续工作交接给对等智能体；观察/通知模式仍然只读、不协作。
+      const watchHandoff =
+        source === 'watch' &&
+        opts.requireConfirm === true &&
+        (spec.name === 'handoff_task' || spec.name === 'list_peer_agents')
+      if (
+        (source === 'subagent' || source === 'automation' || source === 'watch' || source === 'im') &&
+        !watchHandoff
+      ) {
+        return false
+      }
     } else {
       const enabled = state.env.tools.enabled
       if (Array.isArray(enabled) && !enabled.some((p) => matches(p, spec.name))) return false
@@ -896,6 +913,7 @@ export class AgentRuntime {
     if (spec.source === 'skill' && !settings.skills.enabled) return false
     if ((spec.name === 'web_search' || spec.name === 'web_fetch') && !settings.web.enabled) return false
     if (spec.name === 'notify_user' && (!['watch', 'automation'].includes(opts.source ?? '') || opts.suppressNotify)) return false
+    if (spec.name === 'ask_user' && (opts.proactiveObserve || opts.suppressNotify)) return false
     if (spec.name === 'send_message' && opts.source !== 'subagent') return false
     if (spec.name === 'spawn_subagent' && opts.source === 'subagent') return false
     if (spec.name === 'mcp_config' && (opts.source === 'subagent' || opts.readOnly)) return false
@@ -903,7 +921,7 @@ export class AgentRuntime {
     if (opts.allowTools !== undefined && !opts.allowTools.some((p) => matches(p, spec.name))) return false
     if (opts.readOnly) {
       if (spec.risk === 'write' || spec.risk === 'exec' || spec.risk === 'ui') return false
-      if (['observe', 'ask_user', 'memory_write', 'memory_forget', 'spawn_subagent'].includes(spec.name)) {
+      if (['observe', 'memory_write', 'memory_forget', 'spawn_subagent'].includes(spec.name)) {
         return false
       }
     }
@@ -2615,12 +2633,18 @@ export class AgentRuntime {
       this.emit({ type: 'agent:peer-result', taskId: caller.task.id, result })
       return
     }
+    const callerTask = this.getTask(callerTaskId)
     notificationManager.notify({
       title: `对等任务结果：${result.targetAgentName}`,
       summary: summary.slice(0, 300),
-      reason: `线程 ${thread.id} · 任务 ${taskId} 已完成，调用者当前不在运行`,
+      reason: `线程 ${thread.id} · 任务 ${taskId} 已完成，调用者当前不在运行${
+        callerTask?.taskLabel ? `；原关注任务：${callerTask.taskLabel}` : ''
+      }`,
       kind: 'task',
-      source: 'peer',
+      source: callerTask?.source === 'watch' ? 'watch' : 'peer',
+      watchId: callerTask?.watchId,
+      taskId,
+      agentId: callerTask?.agentId,
       dedupeKey: `peer:${thread.id}:${taskId}`
     })
   }
@@ -3245,9 +3269,16 @@ ${text}`
     options?: string[],
     allowFreeText?: boolean
   ): Promise<string> {
-    if (state.opts.readOnly) return '当前任务只读，不能提问'
+    if (state.opts.proactiveObserve) {
+      return '当前是观察模式：不能向用户提问；请用 notify_user 记录候选，由用户决定是否处理。'
+    }
+    if (state.opts.suppressNotify) {
+      return '这次不向用户提问（试运行 / 首次基线）；先自行判断并总结。'
+    }
     const questionId = `q_${crypto.randomBytes(4).toString('hex')}`
     const request: AskRequest = { questionId, taskId: state.task.id, question, options, allowFreeText }
+    const source = state.opts.source ?? 'chat'
+    const background = source === 'watch' || source === 'automation'
     appendTaskEvent(state.task.id, 'awaiting_answer', {
       questionId,
       question,
@@ -3264,15 +3295,41 @@ ${text}`
     })
     state.task.status = 'paused'
     this.persist(state.task)
+    // 后台任务的提问要出现在用户看得见的地方；回答后继续同一个任务。
+    if (background) {
+      const label = (state.opts.taskLabel ?? state.task.goal).slice(0, 30)
+      const n = notificationManager.notify({
+        title: `${source === 'watch' ? '关注任务' : '自动化'}「${label}」需要你回答`,
+        question,
+        reason: '任务在等你回答后继续；可以在收件箱直接回答，或打开面板处理。',
+        kind: 'ask',
+        askType: 'question',
+        questionId,
+        options,
+        allowFreeText,
+        priority: 'high',
+        source,
+        watchId: state.opts.watchId,
+        taskId: state.task.id,
+        agentId: state.task.agentId,
+        dedupeKey: `ask:${state.task.id}:${questionId}`,
+        quietHours: state.opts.quietHours ?? getSettings().proactive.quietHours
+      })
+      if (n.ok && n.notification) {
+        this.askNotices.set(questionId, { id: n.notification.id, taskId: state.task.id })
+      }
+    }
+    const answerTimeoutMs = background ? 30 * 60_000 : 10 * 60_000
     const answer = await new Promise<string>((resolve) => {
       const timer = setTimeout(() => {
         state.pendingAsks.delete(questionId)
+        this.askNotices.delete(questionId)
         appendTaskEvent(state.task.id, 'user_answer', { questionId, timedOut: true })
         removePendingInteraction(state.task, questionId)
         state.task.status = 'running'
         this.persist(state.task)
         resolve('（用户未回答）')
-      }, 10 * 60_000)
+      }, answerTimeoutMs)
       state.pendingAsks.set(questionId, { request, resolve, timer })
       this.emit({ type: 'agent:ask', taskId: state.task.id, request })
     })
@@ -3290,6 +3347,11 @@ ${text}`
         appendTaskEvent(state.task.id, 'user_answer', { questionId })
         removePendingInteraction(state.task, questionId)
         this.persist(state.task)
+        const notice = this.askNotices.get(questionId)
+        if (notice) {
+          notificationManager.setStatus(notice.id, 'done')
+          this.askNotices.delete(questionId)
+        }
         p.resolve(text)
         return { ok: true }
       }
@@ -3329,13 +3391,19 @@ ${text}`
 
   private async ensureConfirm(state: LiveTask, call: ToolCall, spec: ToolSpec): Promise<boolean> {
     const settings = getSettings()
-    if (spec.name === 'call_agent') {
+    if (spec.name === 'call_agent' || spec.name === 'handoff_task') {
       const target = this.resolvePeerTarget(call.args['to'])
       if (target && isPeerTrusted(state.task.agentId, target.id)) return true
     }
     const profileConfirm = state.env.permissionProfile.confirmRisks?.includes(spec.risk) === true
     const peerUiHandoff = (state.opts.source ?? 'chat') === 'peer' && spec.risk === 'ui'
-    if (!peerUiHandoff && !profileConfirm && !riskNeedsConfirm(spec, settings, call.args)) return true
+    // 关注任务的「执行」模式：可以做有副作用的动作，但每一次都要用户确认。
+    const watchConfirm =
+      state.opts.requireConfirm === true &&
+      (spec.risk === 'write' || spec.risk === 'exec' || spec.risk === 'network' || spec.risk === 'ui')
+    if (!peerUiHandoff && !profileConfirm && !watchConfirm && !riskNeedsConfirm(spec, settings, call.args)) {
+      return true
+    }
     const approval = callSignature(spec.name, call.args)
     const request: ConfirmRequest = {
       callId: call.id,
@@ -3370,6 +3438,31 @@ ${text}`
     })
     this.persist(state.task)
     this.trace(state.task.id, { kind: 'confirm-request', tool: spec.name, args: redactArgs(call.args) })
+    const background = state.opts.source === 'watch' || state.opts.source === 'automation'
+    const confirmTimeoutMs = background ? 15 * 60_000 : 5 * 60_000
+    // 后台任务停在确认上时，用户面前可能并没有打开的面板；把它变成一条注意力项。
+    let confirmNotice: string | null = null
+    if (background) {
+      const n = notificationManager.notify({
+        title: `${state.opts.source === 'watch' ? '关注任务' : '自动化'}需要你确认`,
+        question: `是否允许「${request.title}」？`,
+        reason: `这一步会产生副作用（${request.risk}），需要你的明确同意；${Math.round(
+          confirmTimeoutMs / 60_000
+        )} 分钟内不处理会自动拒绝。`,
+        priority: 'high',
+        kind: 'ask',
+        askType: 'confirm',
+        callId: call.id,
+        source: state.opts.source,
+        taskId: state.task.id,
+        watchId: state.opts.watchId,
+        agentId: state.task.agentId,
+        dedupeKey: `confirm:${state.task.id}:${call.id}`,
+        // 等待中的任务不能等到早上：安静时段也立即提醒
+        quietHours: { from: '00:00', to: '00:00' }
+      })
+      if (n.ok && n.notification) confirmNotice = n.notification.id
+    }
     const allowed = await new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         state.pendingConfirms.delete(call.id)
@@ -3377,7 +3470,7 @@ ${text}`
         removePendingInteraction(state.task, call.id)
         this.persist(state.task)
         resolve(false)
-      }, 5 * 60_000)
+      }, confirmTimeoutMs)
       state.pendingConfirms.set(call.id, {
         request,
         resolve: (allow) => {
@@ -3388,7 +3481,10 @@ ${text}`
       this.emit({ type: 'agent:confirm-request', taskId: state.task.id, request })
     })
     removePendingInteraction(state.task, call.id)
-    if (allowed && spec.name === 'call_agent') {
+    if (confirmNotice) {
+      notificationManager.setStatus(confirmNotice, allowed ? 'done' : 'dismissed')
+    }
+    if (allowed && (spec.name === 'call_agent' || spec.name === 'handoff_task')) {
       const target = this.resolvePeerTarget(call.args['to'])
       if (target) trustPeer(state.task.agentId, target.id)
     }
@@ -3404,16 +3500,44 @@ ${text}`
       title: String(input['title'] ?? ''),
       summary: input['summary'] ? String(input['summary']) : undefined,
       reason: input['reason'] ? String(input['reason']) : undefined,
+      question: input['question'] ? String(input['question']) : undefined,
+      evidence: input['evidence'] ? String(input['evidence']) : undefined,
+      confidence:
+        typeof input['confidence'] === 'number' && Number.isFinite(input['confidence'])
+          ? input['confidence']
+          : undefined,
       priority: input['priority'] ? String(input['priority']) : undefined,
       source: input['source'] ? String(input['source']) : state.opts.source,
       url: typeof input['url'] === 'string' ? input['url'] : undefined,
       dedupeKey: typeof input['dedupeKey'] === 'string' ? input['dedupeKey'] : undefined,
+      actions: input['actions'],
       kind: state.opts.source === 'watch' ? 'watch' : 'task',
-      quietHours: state.opts.quietHours ?? settings.proactive.quietHours
+      quietHours: state.opts.quietHours ?? settings.proactive.quietHours,
+      watchId: state.opts.watchId,
+      taskId: state.task.id,
+      agentId: state.task.agentId,
+      maxPerDay: state.opts.notifyBudget,
+      digestOnly: state.opts.digestOnly === true,
+      observe: state.opts.proactiveObserve === true
     })
     if (!r.ok) return { ok: false, content: '', error: r.error }
     if (r.duplicate) return { ok: true, content: '同一事项已通知过，已去重（不再重复提醒）' }
-    if (r.queued) return { ok: true, content: '安静时段：已写入收件箱/摘要队列，稍后通知' }
+    if (r.observed) {
+      return {
+        ok: true,
+        content:
+          '当前是观察模式：已把这次提醒记为候选，没有打扰用户。继续按同一标准判断即可。'
+      }
+    }
+    if (r.queued) {
+      const why =
+        r.reason === 'budget'
+          ? '今日提醒预算已用完'
+          : r.reason === 'digest'
+            ? '已按摘要模式处理'
+            : '当前是安静时段'
+      return { ok: true, content: `${why}：已写入收件箱/摘要队列，稍后汇总，不再立即打扰` }
+    }
     return { ok: true, content: `已提醒用户：${String(input['title'] ?? '').slice(0, 80)}` }
   }
 
@@ -3855,6 +3979,11 @@ ${text}`
       ...(stored.noMemory ? { noMemory: true } : {}),
       ...(stored.suppressNotify ? { suppressNotify: true } : {}),
       ...(stored.silentDone ? { silentDone: true } : {}),
+      ...(stored.watchId ? { watchId: stored.watchId } : {}),
+      ...(stored.proactiveObserve ? { proactiveObserve: true } : {}),
+      ...(stored.notifyBudget ? { notifyBudget: stored.notifyBudget } : {}),
+      ...(stored.digestOnly ? { digestOnly: true } : {}),
+      ...(stored.requireConfirm ? { requireConfirm: true } : {}),
       ...(stored.deepPlan ? { deepPlan: true } : {}),
       ...(stored.nativeTools !== undefined ? { nativeTools: stored.nativeTools } : {}),
       ...(stored.quietHours ? { quietHours: stored.quietHours } : {}),

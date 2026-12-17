@@ -55,7 +55,8 @@ function money(usd: number): string {
 
 function buildMenu(): Menu {
   const stats = getStats()
-  const unread = notificationManager.list(1000).filter((n) => !n.read).length
+  // 观察候选不算未读：它们只给用户翻看，不应该形成徽标压力
+  const unread = notificationManager.list(1000).filter((n) => !n.read && n.status !== 'candidate').length
   const desktopKey = targetDesktopKey()
   const presence = presenceManager.effectiveDesktop(desktopKey)
   const identities = listAgents()

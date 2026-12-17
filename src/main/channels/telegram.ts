@@ -211,16 +211,19 @@ export class TelegramAdapter implements ChannelAdapter {
     if (up.message) {
       const m = up.message
       if (m.from?.is_bot) return null
-      if (m.chat.type !== 'private') return null
+      const isPrivate = m.chat.type === 'private'
+      if (!isPrivate && m.chat.type !== 'group' && m.chat.type !== 'supergroup') return null
       let image: string | undefined
       const photos = [...(m.photo ?? [])].sort(
         (a, b) =>
           (b.file_size ?? 0) - (a.file_size ?? 0) ||
           (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0)
       )
-      const fileId =
-        photos[0]?.file_id ??
-        (m.document?.mime_type?.startsWith('image/') ? m.document.file_id : undefined)
+      // 群聊只接收文本，避免把群里的图片全部下载到本地
+      const fileId = isPrivate
+        ? photos[0]?.file_id ??
+          (m.document?.mime_type?.startsWith('image/') ? m.document.file_id : undefined)
+        : undefined
       let imageError = ''
       if (fileId) {
         try {
@@ -242,7 +245,7 @@ export class TelegramAdapter implements ChannelAdapter {
         text,
         image,
         ts: (m.date ?? Math.floor(Date.now() / 1000)) * 1000,
-        chatType: 'private'
+        chatType: isPrivate ? 'private' : 'group'
       }
     }
     if (up.callback_query) {

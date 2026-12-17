@@ -37,7 +37,8 @@ export function feishuEventToInbound(
 ): InboundMessage | null {
   const m = data.message
   if (!m || !m.chat_id) return null
-  if (m.chat_type !== 'p2p') return null
+  if (m.chat_type !== 'p2p' && m.chat_type !== 'group') return null
+  if (data.sender?.sender_type && data.sender.sender_type !== 'user') return null
   if (m.message_type && m.message_type !== 'text') return null
   const text = parseFeishuText(m.content).replace(/@_user_\d+/g, '').trim()
   if (!text) return null
@@ -48,7 +49,7 @@ export function feishuEventToInbound(
     messageId: m.message_id ?? `${Date.now()}`,
     text,
     ts: Date.now(),
-    chatType: 'private'
+    chatType: m.chat_type === 'p2p' ? 'private' : 'group'
   }
 }
 

@@ -131,6 +131,8 @@ export interface ProactiveSettings {
   digestAt: string
   notifySystem: boolean
   notifyInbox: boolean
+  /** 所有关注任务/自动化合计的每日立即提醒上限；0 表示不限制。提问/确认/系统提示不计入 */
+  dailyLimit: number
 }
 
 export interface PetNetSettings {

@@ -395,6 +395,8 @@ export class ChannelManager {
   }): Promise<void> {
     const kind: 'watch' | 'task' | 'budget' | 'ask' =
       n.kind === 'watch' ? 'watch' : n.kind === 'budget' ? 'budget' : n.kind === 'ask' ? 'ask' : 'task'
+    // 提问/确认已经通过 agent:ask / agent:confirm-request 的 IM 交互卡片发送，避免重复打扰
+    if (kind === 'ask') return
     if (!getSettings().im.enabled) return
     const text = `${n.title}${n.summary ? `\n${n.summary}` : ''}${n.reason ? `\n为什么提醒：${n.reason}` : ''}`
     this.broadcast(kind, { text })
@@ -554,7 +556,6 @@ export class ChannelManager {
 
   private async handleInbound(msg: InboundMessage): Promise<void> {
     if (!getSettings().im.enabled) return
-    if (msg.chatType === 'group') return
     const config = this.configs().find((c) => c.id === msg.channelId)
     if (!config || !config.enabled) return
     const state = this.state()
@@ -565,6 +566,12 @@ export class ChannelManager {
     if (processed.length > 500) processed.splice(0, processed.length - 500)
     state.processed[msg.channelId] = processed
     this.saveState(state)
+
+    // 群聊不进入普通助手对话，但可以作为用户显式创建的关注任务来源
+    if (msg.chatType === 'group') {
+      watchManager.onChannelMessage(msg)
+      return
+    }
 
     let text = (msg.text ?? '').trim()
     const paired = config.pairedChats.includes(msg.chatId)
@@ -613,6 +620,8 @@ export class ChannelManager {
     }
 
     if (!text && !msg.image) return
+    // 私聊消息在进入普通助手前，也可以作为显式配置的 IM 关注来源
+    watchManager.onChannelMessage(msg)
     // 远程消息 → Agent Runtime
     const key = this.key(msg.channelId, msg.chatId)
     const s = this.state()

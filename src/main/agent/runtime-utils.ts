@@ -29,7 +29,8 @@ export const PEER_TOOLS = [
   'observe_agent_task',
   'wait_agent_task',
   'cancel_agent_task',
-  'share_context'
+  'share_context',
+  'handoff_task'
 ] as const
 
 export const IMAGE_MIME_BY_EXT: Record<string, string> = {

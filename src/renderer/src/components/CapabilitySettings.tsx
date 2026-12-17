@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
-import type { AgentTask, Automation, MaterialMeta, MaterialSearchHit, MemoryRecord, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from '../../../shared/agent'
+import type { AgentTask, AppNotification, Automation, MaterialMeta, MaterialSearchHit, MemoryRecord, ProactiveGoal, ReviewCandidate, SkillCandidate, SkillMeta, Watch, WatchAutonomy, WatchTrigger } from '../../../shared/agent'
 import { EvidenceHistory } from './EvidenceHistory'
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
@@ -199,10 +199,9 @@ export function CapabilitySettings({
   const [mcpRaw, setMcpRaw] = useState<Record<string, McpServerConfigView>>({})
   const [mcpEditing, setMcpEditing] = useState<McpFormState | null>(null)
   const [watches, setWatches] = useState<Watch[]>([])
+  const [goals, setGoals] = useState<ProactiveGoal[]>([])
   const [pausedAll, setPausedAll] = useState(false)
-  const [notifications, setNotifications] = useState<
-    Array<{ id: string; title: string; summary?: string; ts: number; kind?: string }>
-  >([])
+  const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [channels, setChannels] = useState<
     Array<{
       id: string
@@ -222,6 +221,25 @@ export function CapabilitySettings({
   const [watchName, setWatchName] = useState('')
   const [watchGoal, setWatchGoal] = useState('')
   const [watchCron, setWatchCron] = useState('0 9 * * *')
+  const [watchTriggerType, setWatchTriggerType] = useState<'schedule' | 'interval' | 'app' | 'file' | 'web' | 'mcp' | 'im'>('schedule')
+  const [watchEveryMin, setWatchEveryMin] = useState('60')
+  const [watchApp, setWatchApp] = useState('')
+  const [watchFile, setWatchFile] = useState('')
+  const [watchWebUrl, setWatchWebUrl] = useState('')
+  const [watchMcpTool, setWatchMcpTool] = useState('')
+  const [watchMcpArgs, setWatchMcpArgs] = useState('')
+  const [watchImChannel, setWatchImChannel] = useState('')
+  const [watchImChatId, setWatchImChatId] = useState('')
+  const [watchImContains, setWatchImContains] = useState('')
+  const [watchImChatType, setWatchImChatType] = useState<'group' | 'private'>('group')
+  const [watchAutonomy, setWatchAutonomy] = useState<WatchAutonomy>('notify')
+  const [watchGoalId, setWatchGoalId] = useState('')
+  const [watchMaxPerDay, setWatchMaxPerDay] = useState('')
+  const [goalName, setGoalName] = useState('')
+  const [goalDesc, setGoalDesc] = useState('')
+  const [goalDeadline, setGoalDeadline] = useState('')
+  const [showObserved, setShowObserved] = useState(false)
+  const [askDrafts, setAskDrafts] = useState<Record<string, string>>({})
   const [autoName, setAutoName] = useState('')
   const [autoGoal, setAutoGoal] = useState('')
   const [autoCron, setAutoCron] = useState('0 9 * * *')
@@ -250,6 +268,7 @@ export function CapabilitySettings({
       })
       .catch(() => undefined)
     void window.zhiliao.watchesList().then(setWatches).catch(() => undefined)
+    void window.zhiliao.goalsList().then(setGoals).catch(() => undefined)
     void window.zhiliao.automationsList().then(setAutomations).catch(() => undefined)
     void window.zhiliao.watchesPaused().then(setPausedAll).catch(() => undefined)
     void window.zhiliao.notificationsList().then((n) => setNotifications(n as typeof notifications)).catch(() => undefined)
@@ -260,12 +279,125 @@ export function CapabilitySettings({
     refresh()
   }, [refresh])
 
+  useEffect(() => {
+    const off = window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'notification:new') refresh()
+    })
+    return off
+  }, [refresh])
+
   const flash = (text: string): void => {
     setNote(text)
     window.setTimeout(() => setNote(null), 3200)
   }
   const materialOwnerLabel = (id?: string): string =>
     id ? (materialAgents.find((a) => a.id === id)?.name ?? id) : '所有智能体共享'
+
+  const buildWatchTrigger = (): WatchTrigger => {
+    if (watchTriggerType === 'interval') {
+      return { type: 'interval', everyMs: Math.max(60_000, Number(watchEveryMin) * 60_000 || 3_600_000) }
+    }
+    if (watchTriggerType === 'app') return { type: 'app', app: watchApp.trim(), event: 'activate' }
+    if (watchTriggerType === 'file') return { type: 'file', path: watchFile.trim() }
+    if (watchTriggerType === 'web') {
+      return {
+        type: 'web',
+        url: watchWebUrl.trim(),
+        everyMs: Math.max(5, Number(watchEveryMin) || 15) * 60_000
+      }
+    }
+    if (watchTriggerType === 'mcp') {
+      const raw = watchMcpArgs.trim()
+      let args: Record<string, unknown> | undefined
+      if (raw) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(raw)
+        } catch {
+          throw new Error('MCP 参数不是合法 JSON')
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('MCP 参数必须是 JSON 对象')
+        }
+        args = parsed as Record<string, unknown>
+      }
+      return {
+        type: 'mcp',
+        tool: watchMcpTool.trim(),
+        ...(args ? { args } : {}),
+        everyMs: Math.max(5, Number(watchEveryMin) || 15) * 60_000
+      }
+    }
+    if (watchTriggerType === 'im') {
+      return {
+        type: 'im',
+        chatType: watchImChatType,
+        channelId: watchImChannel.trim() || undefined,
+        chatId: watchImChatId.trim() || undefined,
+        contains: watchImContains.trim() || undefined
+      } as WatchTrigger
+    }
+    return { type: 'schedule', cron: watchCron }
+  }
+  const triggerLabel = (t: WatchTrigger): string => {
+    if (t.type === 'schedule') return `定时 ${t.cron}`
+    if (t.type === 'interval') return `每 ${Math.round(t.everyMs / 60_000)} 分钟`
+    if (t.type === 'app') return `打开 ${t.app} 时`
+    if (t.type === 'file') return `文件变更 ${t.path}`
+    if (t.type === 'web') return `网页变化 ${t.url}`
+    if (t.type === 'mcp') return `MCP ${t.tool}（每 ${Math.round((t.everyMs ?? 900000) / 60_000)} 分钟）`
+    if (t.type === 'im') return `IM ${t.chatType === 'private' ? '私聊' : '群聊'}${t.contains ? ` 含「${t.contains}」` : ''}`
+    if (t.type === 'once') return `一次 ${new Date(t.at).toLocaleString()}`
+    return '手动'
+  }
+  const autonomyLabel: Record<WatchAutonomy, string> = {
+    observe: '观察',
+    notify: '通知',
+    act: '执行'
+  }
+  const notificationAskType = (n: AppNotification): 'confirm' | 'question' | undefined =>
+    n.askType ?? (n.callId ? 'confirm' : n.questionId ? 'question' : undefined)
+  const answerNotice = (n: AppNotification, text: string): void => {
+    const answer = text.trim()
+    if (!answer) return
+    void window.zhiliao.notificationAnswer(n.id, answer).then((r) => {
+      refresh()
+      if (!r.ok) flash(r.error ?? '回答失败')
+      else if (r.queued) flash('原任务已结束，已交给关注任务继续处理')
+      else flash('已回答，原任务继续')
+    })
+  }
+  const notificationStatusLabel = (n: AppNotification): string => {
+    if (n.status === 'candidate') return '观察候选'
+    if (n.status === 'snoozed') return '稍后'
+    if (n.status === 'done') return '已完成'
+    if (n.status === 'dismissed') return '已忽略'
+    if (n.status === 'seen') return '已读'
+    return n.priority === 'high' ? '需要你' : '新'
+  }
+  const goalNameOf = (id?: string): string => goals.find((g) => g.id === id)?.name ?? ''
+  const activeNotifications = notifications.filter(
+    (n) =>
+      n.status !== 'candidate' &&
+      n.status !== 'done' &&
+      n.status !== 'dismissed' &&
+      n.status !== 'snoozed'
+  )
+  const notificationRank = (n: AppNotification): number => {
+    if (n.status === 'candidate') return 2
+    if (n.status === 'done' || n.status === 'dismissed') return 3
+    if (n.status === 'snoozed') return 1
+    return 0
+  }
+  const visibleNotifications = notifications
+    .filter((n) => showObserved || n.status !== 'candidate')
+    .sort((a, b) => {
+      const rank = notificationRank(a) - notificationRank(b)
+      if (rank) return rank
+      const priority = (b.priority === 'high' ? 1 : 0) - (a.priority === 'high' ? 1 : 0)
+      if (priority) return priority
+      return b.ts - a.ts
+    })
 
   const setAgent = (p: Partial<Settings['agent']>): void => {
     void patch({ agent: { ...settings.agent, ...p } })
@@ -287,6 +419,9 @@ export function CapabilitySettings({
   }
   const setPetNet = (p: Partial<Settings['petNet']>): void => {
     void patch({ petNet: { ...settings.petNet, ...p } })
+  }
+  const setProactive = (p: Partial<Settings['proactive']>): void => {
+    void patch({ proactive: { ...settings.proactive, ...p } })
   }
 
   const openMcpEditor = (name?: string): void => {
@@ -1440,10 +1575,27 @@ export function CapabilitySettings({
 
       <section className="sec" data-page="automation">
         <h2>主动智能体 · 关注任务</h2>
+        <div className="row-desc">
+          观察只记录候选、不打扰；通知只读并在有需要时提醒；执行可以动手，但每个有副作用的动作都会先问你。
+          任务可由定时、间隔、应用激活、文件变化、网页变化、MCP 只读工具输出、IM 消息或一次性时间触发；重启或睡眠错过的计划只补跑一次。
+          关注任务和从对话里记下的承诺可以挂到下方的长期目标下，每日简报会按目标分组。
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">每日总提醒上限</div>
+            <div className="row-desc">所有关注任务与自动化合计；超出进摘要队列。提问、确认、系统提示与每日简报不计入；0 表示不限制</div>
+          </div>
+          <Num
+            value={settings.proactive.dailyLimit}
+            min={0}
+            max={100}
+            onChange={(v) => setProactive({ dailyLimit: Math.min(100, Math.max(0, v)) })}
+          />
+        </div>
         <div className="row">
           <div className="row-main">
             <div className="row-label">暂停全部关注任务</div>
-            <div className="row-desc">关注任务默认只读，使用已连接的 MCP / 只读文件 / 联网工具；不监控目录</div>
+            <div className="row-desc">暂停后不再触发；恢复时错过的计划会合并成一次补跑</div>
           </div>
           <button
             className="btn btn--ghost btn--sm"
@@ -1452,46 +1604,390 @@ export function CapabilitySettings({
             {pausedAll ? '恢复全部' : '暂停全部'}
           </button>
         </div>
+        <div className="row-actions">
+          <span className="row-label">长期目标 · {goals.length}</span>
+        </div>
         <div className="key-row">
-          <input className="input input--mini" placeholder="名称" value={watchName} onChange={(e) => setWatchName(e.target.value)} />
-          <input className="input" placeholder="自然语言目标，例如：每天 9 点看未读邮件，重要事项告诉我" value={watchGoal} onChange={(e) => setWatchGoal(e.target.value)} />
-          <input className="input input--mini" placeholder="0 9 * * *" value={watchCron} onChange={(e) => setWatchCron(e.target.value)} />
+          <input className="input input--mini" placeholder="目标名称" value={goalName} onChange={(e) => setGoalName(e.target.value)} />
+          <input className="input" placeholder="目标说明（可选）" value={goalDesc} onChange={(e) => setGoalDesc(e.target.value)} />
+          <input className="input input--mini" placeholder="截止时间，如 2026-12-31 18:00" value={goalDeadline} onChange={(e) => setGoalDeadline(e.target.value)} />
           <button
             className="btn btn--primary btn--sm"
-            onClick={() => void window.zhiliao.watchSave({ name: watchName, goal: watchGoal, trigger: { type: 'schedule', cron: watchCron } }).then((r) => { flash(r.ok ? '已保存关注任务' : r.error ?? '失败'); setWatchName(''); setWatchGoal(''); refresh() })}
+            onClick={() => {
+              const trimmed = goalDeadline.trim()
+              const deadline = trimmed ? Date.parse(trimmed) : undefined
+              if (trimmed && !Number.isFinite(deadline)) {
+                flash('截止时间格式不正确')
+                return
+              }
+              void window.zhiliao
+                .goalSave({
+                  name: goalName,
+                  description: goalDesc,
+                  deadline
+                })
+                .then((r) => {
+                  flash(r.ok ? '已保存目标' : r.error ?? '失败')
+                  if (r.ok) {
+                    setGoalName('')
+                    setGoalDesc('')
+                    setGoalDeadline('')
+                    refresh()
+                  }
+                })
+            }}
+          >
+            新建目标
+          </button>
+        </div>
+        {goals.map((g) => {
+          const linked = watches.filter((w) => w.goalId === g.id).length
+          return (
+            <div className="row" key={g.id}>
+              <div className="row-main">
+                <div className="row-label">
+                  {g.name}{' '}
+                  <span className={`pill ${g.status === 'done' ? 'pill--ok' : g.status === 'paused' ? 'pill--warn' : ''}`}>
+                    {g.status === 'active' ? '进行中' : g.status === 'paused' ? '已暂停' : '已完成'}
+                  </span>
+                  {linked ? <span className="pill">{linked} 个关注</span> : null}
+                </div>
+                <div className="row-desc">
+                  {g.description ? `${g.description.slice(0, 140)} · ` : ''}
+                  {g.deadline ? `截止 ${new Date(g.deadline).toLocaleString()}` : '无截止时间'}
+                </div>
+              </div>
+              {g.status === 'active' ? (
+                <>
+                  <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'paused').then(refresh)}>暂停</button>
+                  <button
+                    className="btn btn--primary btn--sm"
+                    onClick={() =>
+                      void window.zhiliao.goalSetStatus(g.id, 'done').then((r) => {
+                        flash(r.ok ? '目标已完成，相关关注任务已暂停' : '失败')
+                        refresh()
+                      })
+                    }
+                  >
+                    完成
+                  </button>
+                </>
+              ) : (
+                <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'active').then(refresh)}>恢复</button>
+              )}
+              <button
+                className="btn btn--danger btn--sm"
+                onClick={() =>
+                  void window.zhiliao.goalDelete(g.id).then(() => {
+                    setWatchGoalId('')
+                    refresh()
+                  })
+                }
+              >
+                删除
+              </button>
+            </div>
+          )
+        })}
+        <div className="key-row">
+          <input className="input input--mini" placeholder="名称" value={watchName} onChange={(e) => setWatchName(e.target.value)} />
+          <input className="input" placeholder="目标：每次运行要检查什么、什么情况才提醒" value={watchGoal} onChange={(e) => setWatchGoal(e.target.value)} />
+          <select className="select" value={watchTriggerType} onChange={(e) => setWatchTriggerType(e.target.value as typeof watchTriggerType)}>
+            <option value="schedule">定时</option>
+            <option value="interval">间隔</option>
+            <option value="app">应用激活</option>
+            <option value="file">文件变更</option>
+            <option value="web">网页变化</option>
+            <option value="mcp">MCP 工具输出</option>
+            <option value="im">IM 消息</option>
+          </select>
+          {watchTriggerType === 'schedule' && (
+            <input className="input input--mini" placeholder="0 9 * * *" value={watchCron} onChange={(e) => setWatchCron(e.target.value)} />
+          )}
+          {watchTriggerType === 'interval' && (
+            <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+          )}
+          {watchTriggerType === 'app' && (
+            <input className="input input--mini" placeholder="应用名，如 Mail" value={watchApp} onChange={(e) => setWatchApp(e.target.value)} />
+          )}
+          {watchTriggerType === 'file' && (
+            <input className="input" placeholder="/路径/到/文件" value={watchFile} onChange={(e) => setWatchFile(e.target.value)} />
+          )}
+          {watchTriggerType === 'web' && (
+            <>
+              <input className="input" placeholder="https://example.com/page" value={watchWebUrl} onChange={(e) => setWatchWebUrl(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'mcp' && (
+            <>
+              <input className="input" placeholder="mcp__server__tool（只读工具）" value={watchMcpTool} onChange={(e) => setWatchMcpTool(e.target.value)} />
+              <input className="input" placeholder='参数 JSON，如 {"limit":5}' value={watchMcpArgs} onChange={(e) => setWatchMcpArgs(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'im' && (
+            <>
+              <select className="select" value={watchImChatType} onChange={(e) => setWatchImChatType(e.target.value as 'group' | 'private')}>
+                <option value="group">群聊</option>
+                <option value="private">私聊</option>
+              </select>
+              <input className="input input--mini" placeholder="渠道 telegram / feishu" value={watchImChannel} onChange={(e) => setWatchImChannel(e.target.value)} />
+              <input className="input input--mini" placeholder="会话 id（可空）" value={watchImChatId} onChange={(e) => setWatchImChatId(e.target.value)} />
+              <input className="input input--mini" placeholder="包含文字（可空）" value={watchImContains} onChange={(e) => setWatchImContains(e.target.value)} />
+            </>
+          )}
+          <select className="select" value={watchGoalId} onChange={(e) => setWatchGoalId(e.target.value)}>
+            <option value="">不归属目标</option>
+            {goals
+              .filter((g) => g.status === 'active')
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
+          <select className="select" value={watchAutonomy} onChange={(e) => setWatchAutonomy(e.target.value as WatchAutonomy)}>
+            <option value="observe">观察</option>
+            <option value="notify">通知</option>
+            <option value="act">执行</option>
+          </select>
+          <input className="input input--mini" placeholder="每天上限" value={watchMaxPerDay} onChange={(e) => setWatchMaxPerDay(e.target.value)} />
+          <button
+            className="btn btn--primary btn--sm"
+            onClick={() => {
+              let trigger: WatchTrigger
+              try {
+                trigger = buildWatchTrigger()
+              } catch (err) {
+                flash(err instanceof Error ? err.message : '触发方式不正确')
+                return
+              }
+              void window.zhiliao
+                .watchSave({
+                  name: watchName,
+                  goal: watchGoal,
+                  trigger,
+                  autonomy: watchAutonomy,
+                  goalId: watchGoalId || undefined,
+                  maxPerDay: watchMaxPerDay ? Number(watchMaxPerDay) : undefined
+                })
+                .then((r) => {
+                  flash(r.ok ? '已保存关注任务' : r.error ?? '失败')
+                  if (r.ok) {
+                    setWatchName('')
+                    setWatchGoal('')
+                    refresh()
+                  }
+                })
+            }}
           >
             新建
           </button>
         </div>
-        {watches.map((w) => (
-          <div className="row" key={w.id}>
-            <div className="row-main">
-              <div className="row-label">
-                {w.name} <span className={`pill ${w.enabled ? 'pill--ok' : ''}`}>{w.enabled ? '启用' : '暂停'}</span>
+        {watches.map((w) => {
+          const autonomy: WatchAutonomy = w.autonomy ?? 'notify'
+          const last = w.runs?.[w.runs.length - 1]
+          return (
+            <div className="row" key={w.id}>
+              <div className="row-main">
+                <div className="row-label">
+                  {w.name}{' '}
+                  <span className={`pill ${w.enabled ? 'pill--ok' : ''}`}>{w.enabled ? '启用' : '暂停'}</span>{' '}
+                  <span className={`pill ${autonomy === 'act' ? 'pill--warn' : ''}`}>{autonomyLabel[autonomy]}</span>
+                  {w.kind === 'commitment' ? <span className="pill pill--warn">承诺</span> : null}
+                  {w.goalId && goalNameOf(w.goalId) ? <span className="pill">{goalNameOf(w.goalId)}</span> : null}
+                  {w.health?.autoPausedAt ? <span className="pill pill--warn">反馈自动暂停</span> : null}
+                </div>
+                <div className="row-desc">
+                  {w.goal.slice(0, 80)} · {triggerLabel(w.trigger)}
+                  {w.nextRunAt ? ` · 下次 ${new Date(w.nextRunAt).toLocaleString()}` : ''}
+                  {w.lastRun ? ` · 上次 ${new Date(w.lastRun.ts).toLocaleString()}` : ''}
+                </div>
+                {last && (
+                  <div className="row-desc">
+                    最近结果：{last.outcome === 'observed' ? '记录候选' : last.outcome === 'notified' ? '已提醒' : last.outcome === 'baseline' ? '建立基线' : last.outcome === 'quiet' ? '无需提醒' : last.outcome === 'paused' ? '被暂停' : '失败'}
+                    {last.summary ? ` · ${last.summary.slice(0, 80)}` : ''}
+                    {w.stats ? ` · 反馈：有用 ${w.stats.useful} / 没用 ${w.stats.notUseful}` : ''}
+                    {w.health?.consecutiveFailures ? ` · 连续失败 ${w.health.consecutiveFailures} 次` : ''}
+                  </div>
+                )}
               </div>
-              <div className="row-desc">
-                {w.goal.slice(0, 80)} · 触发 {w.trigger.type}{w.trigger.cron ? ` ${w.trigger.cron}` : ''}
-                {w.lastRun ? ` · 上次 ${new Date(w.lastRun.ts).toLocaleString()}` : ''}
-              </div>
+              <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchRun(w.id).then((r) => { flash(r.ok ? `运行完成：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'); refresh() })}>立即运行</button>
+              <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchPreview(w.id).then((r) => flash(r.ok ? `试运行：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'))}>试运行</button>
+              <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchToggle(w.id, !w.enabled).then(refresh)}>{w.enabled ? '暂停' : '启用'}</button>
+              <button className="btn btn--danger btn--sm" onClick={() => void window.zhiliao.watchDelete(w.id).then(refresh)}>删除</button>
             </div>
-            <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchRun(w.id).then((r) => { flash(r.ok ? `运行完成：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'); refresh() })}>立即运行</button>
-            <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchPreview(w.id).then((r) => flash(r.ok ? `试运行：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'))}>试运行</button>
-            <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchToggle(w.id, !w.enabled).then(refresh)}>{w.enabled ? '暂停' : '启用'}</button>
-            <button className="btn btn--danger btn--sm" onClick={() => void window.zhiliao.watchDelete(w.id).then(refresh)}>删除</button>
-          </div>
-        ))}
-        {notifications.slice(0, 10).map((n) => (
+          )
+        })}
+        <div className="row-actions">
+          <span className="row-label">需要你决定 · {activeNotifications.length}</span>
+          <button className="btn btn--ghost btn--sm" onClick={() => setShowObserved(!showObserved)}>
+            {showObserved ? '隐藏观察候选' : `显示观察候选（${notifications.filter((n) => n.status === 'candidate').length}）`}
+          </button>
+          <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationsClear().then(refresh)}>清空收件箱</button>
+        </div>
+        {visibleNotifications.slice(0, 20).map((n) => (
           <div className="row" key={n.id}>
             <div className="row-main">
-              <div className="row-label">{n.title}</div>
-              <div className="row-desc">{n.summary?.slice(0, 120)} · {new Date(n.ts).toLocaleString()}</div>
+              <div className="row-label">
+                {n.title}{' '}
+                <span className={`pill ${n.priority === 'high' ? 'pill--warn' : n.status === 'candidate' ? '' : 'pill--ok'}`}>
+                  {notificationStatusLabel(n)}
+                </span>
+                {n.feedback ? <span className="pill">{n.feedback === 'useful' ? '已标记有用' : '已标记没用'}</span> : null}
+              </div>
+              {n.question ? <div className="row-desc"><strong>需要你：</strong>{n.question}</div> : null}
+              {n.summary ? <div className="row-desc">{n.summary.slice(0, 180)}</div> : null}
+              {n.reason ? (
+                <div className="row-desc">
+                  为什么：{n.reason.slice(0, 140)}
+                  {n.evidence ? ` · 依据：${n.evidence.slice(0, 120)}` : ''}
+                </div>
+              ) : null}
+              <div className="row-desc">
+                {new Date(n.ts).toLocaleString()}
+                {n.watchId ? ' · 来自关注任务' : n.source ? ` · ${n.source}` : ''}
+              </div>
+              {n.kind === 'ask' &&
+              n.status !== 'done' &&
+              n.status !== 'dismissed' &&
+              notificationAskType(n) === 'question' ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                  {(n.options ?? []).map((option) => (
+                    <button
+                      key={option}
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => answerNotice(n, option)}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                  {n.allowFreeText !== false ? (
+                    <>
+                      <input
+                        className="input input--mini"
+                        placeholder="回答…"
+                        value={askDrafts[n.id] ?? ''}
+                        onChange={(e) => setAskDrafts({ ...askDrafts, [n.id]: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            answerNotice(n, askDrafts[n.id] ?? '')
+                            setAskDrafts({ ...askDrafts, [n.id]: '' })
+                          }
+                        }}
+                      />
+                      <button
+                        className="btn btn--primary btn--sm"
+                        onClick={() => {
+                          answerNotice(n, askDrafts[n.id] ?? '')
+                          setAskDrafts({ ...askDrafts, [n.id]: '' })
+                        }}
+                      >
+                        回答
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
+            {n.status === 'candidate' ? (
+              <>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => void window.zhiliao.notificationStatus(n.id, 'new').then(() => { refresh(); flash('已转为提醒') })}
+                >
+                  现在提醒
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() =>
+                    void window.zhiliao.notificationFeedback(n.id, 'useful').then(() => { refresh(); flash('已记为有用') })
+                  }
+                >
+                  值得提醒
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() =>
+                    void window.zhiliao.notificationFeedback(n.id, 'not-useful').then((r) => { refresh(); flash(r.autoPaused ? '连续没用，已自动暂停该任务' : '已记为没用') })
+                  }
+                >
+                  不必要
+                </button>
+              </>
+            ) : (
+              <>
+                {n.status === 'snoozed' ? (
+                  <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationStatus(n.id, 'new').then(refresh)}>取消稍后</button>
+                ) : null}
+                {n.kind === 'ask' && n.status !== 'done' && n.status !== 'dismissed' ? (
+                  notificationAskType(n) === 'confirm' && n.callId ? (
+                    <>
+                      <button
+                        className="btn btn--primary btn--sm"
+                        onClick={() =>
+                          void window.zhiliao.notificationConfirm(n.id, true).then((r) => {
+                            refresh()
+                            flash(r.ok ? '已允许，原任务继续' : r.error ?? '原任务已结束')
+                          })
+                        }
+                      >
+                        允许
+                      </button>
+                      <button
+                        className="btn btn--ghost btn--sm"
+                        onClick={() =>
+                          void window.zhiliao.notificationConfirm(n.id, false).then((r) => {
+                            refresh()
+                            flash(r.ok ? '已拒绝' : r.error ?? '原任务已结束')
+                          })
+                        }
+                      >
+                        拒绝
+                      </button>
+                    </>
+                  ) : notificationAskType(n) === 'question' && n.questionId ? (
+                    <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.showPanel()}>
+                      在面板回答
+                    </button>
+                  ) : (
+                    <button className="btn btn--primary btn--sm" onClick={() => void window.zhiliao.showPanel()}>
+                      去处理
+                    </button>
+                  )
+                ) : null}
+                {n.kind !== 'ask' && n.status !== 'done' && n.status !== 'dismissed' && n.status !== 'snoozed' ? (
+                  <>
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => void window.zhiliao.notificationFeedback(n.id, 'useful').then(() => { refresh(); flash('已记为有用') })}
+                    >
+                      有用
+                    </button>
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      onClick={() =>
+                        void window.zhiliao.notificationFeedback(n.id, 'not-useful').then((r) => { refresh(); flash(r.autoPaused ? '连续没用，已自动暂停该任务' : '已记为没用') })
+                      }
+                    >
+                      没用
+                    </button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationStatus(n.id, 'done').then(refresh)}>完成</button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationSnooze(n.id, 4 * 3600_000).then(refresh)}>稍后</button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationStatus(n.id, 'dismissed').then(refresh)}>忽略</button>
+                  </>
+                ) : null}
+                {(n.actions ?? []).map((a) => (
+                  <button key={a.id} className="btn btn--primary btn--sm" onClick={() => void window.zhiliao.notificationAct(n.id, a.id).then((r) => { flash(r.ok ? `已执行：${a.label}` : r.error ?? '失败'); refresh() })}>
+                    {a.label}
+                  </button>
+                ))}
+              </>
+            )}
             <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationDelete(n.id).then(refresh)}>删除</button>
           </div>
         ))}
-        <div className="row-actions">
-          <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationsClear().then(refresh)}>清空收件箱</button>
-        </div>
       </section>
 
       <section className="sec" data-page="integration">

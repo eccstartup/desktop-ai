@@ -252,18 +252,34 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
       {
         name: 'notify_user',
         title: '通知用户',
-        description: '只在发现真正需要用户知道的事情时调用；没有就安静结束。',
+        description:
+          '只在发现真正需要用户知道的事情时调用；没有就安静结束。需要用户决定时用 question 一次问一件具体的事。',
         inputSchema: {
           type: 'object',
           properties: {
             title: { type: 'string' },
             summary: { type: 'string' },
-            reason: { type: 'string' },
+            reason: { type: 'string', description: '为什么这件事值得打扰用户' },
+            evidence: { type: 'string', description: '具体依据（链接、原文片段、数据）' },
+            question: { type: 'string', description: '需要用户决定时，一个具体问题；不需要就省略' },
+            confidence: { type: 'number', description: '0~1，对“值得提醒”的把握' },
             priority: { type: 'string', enum: ['low', 'normal', 'high'] },
             source: { type: 'string' },
             url: { type: 'string' },
             dedupeKey: { type: 'string' },
-            actions: { type: 'array', items: { type: 'object' } }
+            actions: {
+              type: 'array',
+              description: '最多 4 个用户可点击的动作',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  kind: { type: 'string', enum: ['open', 'complete', 'dismiss', 'snooze'] },
+                  url: { type: 'string', description: 'kind=open 时的 http(s) 链接' }
+                },
+                required: ['label', 'kind']
+              }
+            }
           },
           required: ['title']
         },
@@ -272,6 +288,347 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
       },
       async (args, ctx) => {
         const r = await (ctx.hooks as unknown as RuntimeHooks).notify(args as Record<string, unknown>)
+        return { ok: r.ok, content: r.content, error: r.error }
+      }
+    )
+  }
+  if (source === 'chat' || source === 'im') {
+    registry.register(
+      {
+        name: 'manage_watch',
+        title: '管理关注任务',
+        description:
+          '创建、查看、修改、暂停或删除长期关注任务。关注任务会在后台按计划或事件检查，并只在有需要时提醒用户。',
+        guidance:
+          '何时用：用户明确要求持续关注、定期检查、到点提醒，或对话中出现值得后续跟进、但不必现在处理的承诺（例如“过两天再看看”“下周提醒我”）。不要为一次性请求创建。goal 必须自包含：未来每次运行没有当前对话，要写清检查什么、什么情况才提醒、不要什么。MCP 来源只能轮询只读（safe）工具，输出变化时才会触发检查；日历、邮件可以通过 Gmail / Google Calendar 等 MCP 只读工具接入。用户明确要求提醒时用 autonomy=notify；只是你推断值得跟进时用 observe（只记录候选）；只有用户明确授权代为操作并说明范围时才用 act（每个有副作用的动作仍会请求确认）。创建前先 action=list 查重；创建后告诉用户名称、触发方式，以及去哪看提醒。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['list', 'create', 'update', 'pause', 'resume', 'delete'],
+              description: '要执行的操作'
+            },
+            id: { type: 'string', description: 'update/pause/resume/delete/run 时的关注任务 id' },
+            name: { type: 'string', description: '简短名称' },
+            goal: { type: 'string', description: '每次运行要做的事；必须自包含' },
+            trigger: {
+              type: 'object',
+              description:
+                '触发方式：{type:"schedule",cron:"0 9 * * *"}、{type:"interval",everyMs:3600000}、{type:"app",app:"Mail"}、{type:"file",path:"/绝对路径"}、{type:"web",url:"https://…",everyMs:900000}、{type:"mcp",tool:"mcp__server__read_tool",args:{},everyMs:900000}、{type:"im",channelId:"telegram",chatId:"-100…",chatType:"group",contains:"关键词"}、{type:"once",at:毫秒时间戳}、{type:"manual"}'
+            },
+            autonomy: { type: 'string', enum: ['observe', 'notify', 'act'] },
+            kind: { type: 'string', enum: ['watch', 'commitment'] },
+            goalId: { type: 'string', description: '所属长期目标 id；没有就省略' },
+            notify: { type: 'string', enum: ['important-only', 'always', 'digest'] },
+            maxPerDay: { type: 'number', description: '每天最多立即提醒几次；超出进摘要' },
+            allowTools: { type: 'array', items: { type: 'string' } }
+          },
+          required: ['action']
+        },
+        source: 'builtin',
+        risk: 'write',
+        maxOutputChars: 2400
+      },
+      async (args) => {
+        const { watchManager } = await import('../proactive/watches')
+        const action = String(args['action'] ?? '')
+        const summarize = (w: import('../../shared/agent').Watch): string => {
+          const trig =
+            w.trigger.type === 'schedule'
+              ? `cron ${w.trigger.cron}`
+              : w.trigger.type === 'interval'
+                ? `每 ${Math.round((w.trigger.everyMs ?? 0) / 60000)} 分钟`
+                : w.trigger.type === 'app'
+                  ? `应用 ${w.trigger.app} ${w.trigger.event ?? 'activate'}`
+                  : w.trigger.type === 'file'
+                    ? `文件 ${w.trigger.path}`
+                    : w.trigger.type === 'web'
+                      ? `网页 ${w.trigger.url}（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
+                      : w.trigger.type === 'im'
+                        ? `IM ${w.trigger.chatType === 'private' ? '私聊' : '群聊'}${w.trigger.contains ? ` 含「${w.trigger.contains}」` : ''}`
+                        : w.trigger.type === 'mcp'
+                          ? `MCP ${w.trigger.tool}（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
+                          : w.trigger.type === 'once'
+                            ? `一次 ${new Date(w.trigger.at).toLocaleString('zh-CN')}`
+                            : '手动'
+          const state = w.enabled ? '启用' : '暂停'
+          const mode = w.autonomy ?? 'notify'
+          return `- [${w.id}] ${w.name}（${state}，${mode}，${trig}）${w.stats ? ` 有用${w.stats.useful}/没用${w.stats.notUseful}` : ''}`
+        }
+        if (action === 'list') {
+          const list = watchManager.list()
+          return {
+            ok: true,
+            content: list.length ? list.map(summarize).join('\n') : '还没有关注任务'
+          }
+        }
+        if (action === 'create') {
+          const r = watchManager.upsert({
+            name: String(args['name'] ?? ''),
+            goal: String(args['goal'] ?? ''),
+            trigger: args['trigger'] as import('../../shared/agent').WatchTrigger,
+            autonomy: (args['autonomy'] as import('../../shared/agent').WatchAutonomy) ?? 'observe',
+            kind: args['kind'] as import('../../shared/agent').WatchKind | undefined,
+            goalId: args['goalId'] !== undefined ? String(args['goalId']) : undefined,
+            notify: args['notify'] as import('../../shared/agent').Watch['notify'] | undefined,
+            maxPerDay: typeof args['maxPerDay'] === 'number' ? args['maxPerDay'] : undefined,
+            allowTools: Array.isArray(args['allowTools']) ? args['allowTools'].map(String) : undefined
+          })
+          if (!r.ok || !r.watch) return { ok: false, content: '', error: r.error ?? '创建失败' }
+          return { ok: true, content: `已创建关注任务：${summarize(r.watch)}` }
+        }
+        const id = String(args['id'] ?? '')
+        if (!id) return { ok: false, content: '', error: '缺少关注任务 id' }
+        const existing = watchManager.list().find((w) => w.id === id)
+        if (action === 'update') {
+          if (!existing) return { ok: false, content: '', error: '关注任务不存在' }
+          const r = watchManager.upsert({
+            ...existing,
+            id,
+            name: typeof args['name'] === 'string' ? args['name'] : existing.name,
+            goal: typeof args['goal'] === 'string' ? args['goal'] : existing.goal,
+            trigger: (args['trigger'] as import('../../shared/agent').WatchTrigger) ?? existing.trigger,
+            autonomy: (args['autonomy'] as import('../../shared/agent').WatchAutonomy) ?? existing.autonomy,
+            kind: (args['kind'] as import('../../shared/agent').WatchKind) ?? existing.kind,
+            goalId: args['goalId'] !== undefined ? String(args['goalId']) : existing.goalId,
+            notify: (args['notify'] as import('../../shared/agent').Watch['notify']) ?? existing.notify,
+            maxPerDay:
+              typeof args['maxPerDay'] === 'number' ? args['maxPerDay'] : existing.maxPerDay,
+            allowTools: Array.isArray(args['allowTools'])
+              ? args['allowTools'].map(String)
+              : existing.allowTools
+          })
+          if (!r.ok || !r.watch) return { ok: false, content: '', error: r.error ?? '更新失败' }
+          return { ok: true, content: `已更新：${summarize(r.watch)}` }
+        }
+        if (action === 'pause' || action === 'resume') {
+          const r = watchManager.setEnabled(id, action === 'resume')
+          return r.ok
+            ? { ok: true, content: action === 'pause' ? '已暂停' : '已恢复' }
+            : { ok: false, content: '', error: '关注任务不存在' }
+        }
+        if (action === 'delete') {
+          watchManager.delete(id)
+          return { ok: true, content: '已删除' }
+        }
+        return { ok: false, content: '', error: `未知操作：${action}` }
+      }
+    )
+    registry.register(
+      {
+        name: 'manage_goal',
+        title: '管理长期目标',
+        description:
+          '创建、查看、更新、暂停、完成或删除长期目标；关注任务可以用 goalId 挂在目标下，每日简报按目标分组。',
+        guidance:
+          '何时用：用户描述一个跨越多次行动、有明确结果或期限的目标（例如找工作、搬家、准备一次发布、学完一门课）时创建；一次性请求不要建目标。创建后用 manage_watch 的 goalId 把相关关注任务挂上来；完成目标时相关的关注任务会自动暂停。deadline 用 ISO 8601 时间；没有明确期限就省略。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['list', 'create', 'update', 'pause', 'resume', 'complete', 'delete']
+            },
+            id: { type: 'string' },
+            name: { type: 'string' },
+            description: { type: 'string' },
+            deadline: { type: 'string', description: 'ISO 8601 截止时间；清除可用空字符串' }
+          },
+          required: ['action']
+        },
+        source: 'builtin',
+        risk: 'write',
+        maxOutputChars: 2400
+      },
+      async (args) => {
+        const { goalManager } = await import('../proactive/goals')
+        const { watchManager } = await import('../proactive/watches')
+        const action = String(args['action'] ?? '')
+        const parseDeadline = (raw: unknown): number | undefined => {
+          if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+          if (typeof raw === 'string' && raw.trim()) {
+            const n = Date.parse(raw)
+            return Number.isFinite(n) ? n : undefined
+          }
+          return undefined
+        }
+        if (action === 'list') {
+          const watches = watchManager.list()
+          const goals = goalManager.list()
+          if (!goals.length) return { ok: true, content: '还没有长期目标' }
+          return {
+            ok: true,
+            content: goals
+              .map((g) => {
+                const count = watches.filter((w) => w.goalId === g.id).length
+                return `- [${g.id}] ${g.name}（${g.status}，${count} 个关注任务${
+                  g.deadline ? `，截止 ${new Date(g.deadline).toLocaleString('zh-CN')}` : ''
+                }）${g.description ? `：${g.description.slice(0, 80)}` : ''}`
+              })
+              .join('\n')
+          }
+        }
+        const id = String(args['id'] ?? '')
+        if (action === 'create') {
+          const r = goalManager.upsert({
+            name: String(args['name'] ?? ''),
+            description: args['description'] !== undefined ? String(args['description']) : undefined,
+            deadline: parseDeadline(args['deadline'])
+          })
+          if (!r.ok || !r.goal) return { ok: false, content: '', error: r.error ?? '创建失败' }
+          return { ok: true, content: `已创建目标：${r.goal.name}（${r.goal.id}）` }
+        }
+        if (!id) return { ok: false, content: '', error: '缺少目标 id' }
+        const existing = goalManager.get(id)
+        if (!existing) return { ok: false, content: '', error: '目标不存在' }
+        if (action === 'update') {
+          const r = goalManager.upsert({
+            id,
+            name: typeof args['name'] === 'string' && args['name'].trim() ? args['name'] : existing.name,
+            description:
+              args['description'] !== undefined
+                ? String(args['description'])
+                : existing.description,
+            deadline:
+              args['deadline'] !== undefined ? parseDeadline(args['deadline']) ?? null : existing.deadline,
+            status: existing.status
+          })
+          if (!r.ok || !r.goal) return { ok: false, content: '', error: r.error ?? '更新失败' }
+          return { ok: true, content: `已更新目标：${r.goal.name}` }
+        }
+        if (action === 'pause') {
+          goalManager.setStatus(id, 'paused')
+          return { ok: true, content: '已暂停目标' }
+        }
+        if (action === 'resume') {
+          goalManager.setStatus(id, 'active')
+          return { ok: true, content: '已恢复目标' }
+        }
+        if (action === 'complete') {
+          goalManager.setStatus(id, 'done')
+          const paused = watchManager.pauseByGoal(id)
+          return {
+            ok: true,
+            content: `已完成目标${paused ? `，并暂停了 ${paused} 个相关关注任务` : ''}`
+          }
+        }
+        if (action === 'delete') {
+          goalManager.delete(id)
+          watchManager.clearGoal(id)
+          return { ok: true, content: '已删除目标（关注任务保留但不再归属它）' }
+        }
+        return { ok: false, content: '', error: `未知操作：${action}` }
+      }
+    )
+    registry.register(
+      {
+        name: 'record_commitment',
+        title: '记下待跟进承诺',
+        description:
+          '把对话里用户说过但还没做的承诺记下来，到点前检查并提醒用户跟进；默认是观察模式的一次性关注。',
+        guidance:
+          '只在用户表达了延后处理或之后要做的承诺时使用，例如“我回头再看”“下周给你答复”“等我想想，晚点确认”；一次性请求、已经完成的事、你随口提的建议不要记录。尽量从上下文推断截止时间并传 dueAt（ISO 8601）；不确定就省略，默认 24 小时后检查。用户明确要求“到点提醒我”时用 autonomy=notify；只是推断承诺时用默认的 observe。不要在记录后声称已经替用户完成或已联系对方。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            what: { type: 'string', description: '承诺的内容' },
+            dueAt: { type: 'string', description: 'ISO 8601 截止时间；没有就省略' },
+            promisedTo: { type: 'string', description: '向谁承诺（可选）' },
+            goalId: { type: 'string', description: '所属长期目标 id（可选）' },
+            checkBeforeMin: { type: 'number', description: '提前多少分钟检查，默认 30' },
+            autonomy: { type: 'string', enum: ['observe', 'notify'] }
+          },
+          required: ['what']
+        },
+        source: 'builtin',
+        risk: 'write',
+        maxOutputChars: 1200
+      },
+      async (args) => {
+        const { watchManager } = await import('../proactive/watches')
+        const what = String(args['what'] ?? '').trim()
+        if (!what) return { ok: false, content: '', error: '承诺内容不能为空' }
+        const now = Date.now()
+        const parsed = typeof args['dueAt'] === 'string' ? Date.parse(args['dueAt']) : NaN
+        const dueAt = Number.isFinite(parsed) ? parsed : now + 24 * 3600_000
+        const beforeRaw = Number(args['checkBeforeMin'])
+        const before = Number.isFinite(beforeRaw) ? Math.min(24 * 60, Math.max(0, beforeRaw)) : 30
+        const checkAt = Math.max(now + 60_000, dueAt - before * 60_000)
+        const promisedTo = typeof args['promisedTo'] === 'string' ? args['promisedTo'].trim() : ''
+        const goalText = `跟进用户的一个承诺：${what}${promisedTo ? `（对 ${promisedTo}）` : ''}。到检查时间先确认是否已经完成；如果没有完成或不确定，就提醒用户跟进并给出下一步。除非用户明确授权，否则不要替用户发送消息或做承诺。`
+        const r = watchManager.upsert({
+          name: `承诺：${what.slice(0, 60)}`,
+          goal: goalText,
+          trigger: { type: 'once', at: checkAt },
+          kind: 'commitment',
+          dueAt,
+          goalId: typeof args['goalId'] === 'string' ? args['goalId'] : undefined,
+          autonomy: args['autonomy'] === 'notify' ? 'notify' : 'observe',
+          firstRun: 'notify',
+          notify: 'important-only',
+          allowTools: []
+        })
+        if (!r.ok || !r.watch) return { ok: false, content: '', error: r.error ?? '记录失败' }
+        return {
+          ok: true,
+          content: `已记下承诺「${what.slice(0, 60)}」，将在 ${new Date(checkAt).toLocaleString(
+            'zh-CN'
+          )} 检查（截止 ${new Date(dueAt).toLocaleString('zh-CN')}）。这是观察模式：检查时只先记录候选。`
+        }
+      }
+    )
+  }
+  if (source === 'watch') {
+    registry.register(
+      {
+        name: 'list_peer_agents',
+        title: '列出对等智能体',
+        description:
+          '列出当前活跃的对等智能体身份，用于把关注任务发现的工作交接给更合适的身份。',
+        inputSchema: { type: 'object', properties: {}, required: [] },
+        source: 'builtin',
+        risk: 'safe'
+      },
+      async (_args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.listPeerAgents) return { ok: false, content: '', error: '当前任务不支持对等协作' }
+        const r = await h.listPeerAgents()
+        return { ok: r.ok, content: r.content, error: r.error }
+      }
+    )
+    registry.register(
+      {
+        name: 'handoff_task',
+        title: '把后续工作交给对等智能体',
+        description:
+          '把一项有明确目标的后续工作交给另一个活跃智能体；默认后台执行，结果完成后回到注意力收件箱；wait=true 时同步等待结果。首次向某个智能体交接需要用户确认，之后记住这条委托信任。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            to: { type: 'string', description: '目标智能体 id 或名字' },
+            goal: { type: 'string', description: '要交给对方完成的、自包含的目标' },
+            wait: { type: 'boolean', description: '是否同步等待结果；默认不等待' },
+            timeoutMs: { type: 'number', description: '同步等待最长毫秒数（默认 10 分钟）' },
+            delivery: { type: 'string', enum: ['insert', 'queue'] }
+          },
+          required: ['to', 'goal']
+        },
+        source: 'builtin',
+        risk: 'write',
+        timeoutMs: 11 * 60_000,
+        maxOutputChars: 4000
+      },
+      async (args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.delegatePeer) return { ok: false, content: '', error: '当前任务不支持对等协作' }
+        const r = await h.delegatePeer({
+          to: args['to'],
+          goal: args['goal'],
+          async: args['wait'] !== true,
+          ...(typeof args['timeoutMs'] === 'number' ? { timeoutMs: args['timeoutMs'] } : {}),
+          ...(typeof args['delivery'] === 'string' ? { delivery: args['delivery'] } : {})
+        })
         return { ok: r.ok, content: r.content, error: r.error }
       }
     )

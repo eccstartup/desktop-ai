@@ -151,6 +151,11 @@ export interface AgentTask {
   noMemory?: boolean
   suppressNotify?: boolean
   silentDone?: boolean
+  watchId?: string
+  proactiveObserve?: boolean
+  notifyBudget?: number
+  digestOnly?: boolean
+  requireConfirm?: boolean
   deepPlan?: boolean
   nativeTools?: boolean
   quietHours?: { from: string; to: string }
@@ -235,6 +240,16 @@ export interface AgentStartOptions {
   contextWindow?: number
   /** 不注册/不允许 notify_user（试运行、首次基线） */
   suppressNotify?: boolean
+  /** 关注任务：通知记账与反馈归属 */
+  watchId?: string
+  /** 观察模式：notify_user 只记录候选，不打扰用户 */
+  proactiveObserve?: boolean
+  /** 本次运行最多发多少条提醒；超出后转入摘要队列 */
+  notifyBudget?: number
+  /** 提醒直接进入摘要队列，不立即系统通知 */
+  digestOnly?: boolean
+  /** 关注任务的执行模式：写入 / 执行 / 界面动作逐次请求确认 */
+  requireConfirm?: boolean
   /** 深度规划：首轮尝试启用 thinking（模型不支持时自动回退） */
   deepPlan?: boolean
   /** 附加给模型的上下文说明（如上次运行摘要、基线） */
@@ -507,10 +522,58 @@ export interface SubagentResult {
 
 /* ---------------------------- Proactive ---------------------------- */
 
-export interface WatchTrigger {
-  type: 'schedule' | 'interval' | 'manual'
-  cron?: string
-  everyMs?: number
+export type WatchTrigger =
+  | { type: 'schedule'; cron: string }
+  | { type: 'interval'; everyMs: number }
+  | { type: 'manual' }
+  | { type: 'app'; app: string; event?: 'activate' | 'launch' }
+  | { type: 'file'; path: string }
+  | { type: 'web'; url: string; everyMs?: number }
+  | { type: 'mcp'; tool: string; args?: Record<string, unknown>; everyMs?: number }
+  | { type: 'im'; channelId?: string; chatId?: string; chatType?: 'group' | 'private'; contains?: string }
+  | { type: 'once'; at: number }
+
+/** 关注任务的自治级别：观察只记录候选，通知只读，执行可在确认下调用写入工具 */
+export type WatchAutonomy = 'observe' | 'notify' | 'act'
+
+/** watch 是持续关注；commitment 是从对话里记下的、到点要跟进的承诺 */
+export type WatchKind = 'watch' | 'commitment'
+
+/** 长期目标：把零散的关注任务与承诺聚在一起，并在每日简报里分组 */
+export interface ProactiveGoal {
+  id: string
+  name: string
+  description?: string
+  status: 'active' | 'paused' | 'done'
+  deadline?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface WatchRun {
+  ts: number
+  taskId?: string
+  status: 'done' | 'failed' | 'paused' | 'stopped' | 'timeout'
+  outcome: 'baseline' | 'observed' | 'notified' | 'quiet' | 'failed' | 'paused'
+  summary?: string
+  durationMs?: number
+  trigger?: string
+  notifications?: number
+}
+
+export interface WatchHealth {
+  consecutiveFailures: number
+  lastSuccessAt?: number
+  autoPausedAt?: number
+  autoPauseReason?: string
+}
+
+export interface WatchStats {
+  useful: number
+  notUseful: number
+  consecutiveNotUseful: number
+  notifications: number
+  lastFeedbackAt?: number
 }
 
 export interface Watch {
@@ -524,7 +587,31 @@ export interface Watch {
   quietHours?: { from: string; to: string }
   digestAt?: string
   firstRun: 'silent-baseline' | 'notify'
+  /** 缺省按 notify：兼容旧版本创建的任务 */
+  autonomy?: WatchAutonomy
+  /** 缺省 watch；commitment 会从对话中的承诺产生 */
+  kind?: WatchKind
+  /** 所属长期目标 */
+  goalId?: string
+  /** 承诺的截止时间（可选） */
+  dueAt?: number
+  /** 每个自然日最多立即提醒的次数；超出进入摘要队列 */
+  maxPerDay?: number
   lastRun?: { ts: number; ok: boolean; taskId?: string; summary?: string }
+  /** 以下为运行时从调度状态合并的只读字段 */
+  nextRunAt?: number
+  health?: WatchHealth
+  stats?: WatchStats
+  runs?: WatchRun[]
+}
+
+export type NotificationStatus = 'new' | 'seen' | 'done' | 'dismissed' | 'snoozed' | 'candidate'
+
+export interface NotificationAction {
+  id: string
+  label: string
+  kind: 'open' | 'complete' | 'dismiss' | 'snooze'
+  url?: string
 }
 
 export interface AppNotification {
@@ -539,6 +626,29 @@ export interface AppNotification {
   dedupeKey?: string
   kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system'
   read?: boolean
+  /** 新模型使用 status；read 仅为旧数据兼容保留 */
+  status?: NotificationStatus
+  actions?: NotificationAction[]
+  /** 需要用户决定的具体问题（一问一件事） */
+  question?: string
+  /** ask 通知的类型：确认副作用 / 回答任务问题 */
+  askType?: 'confirm' | 'question'
+  questionId?: string
+  callId?: string
+  options?: string[]
+  allowFreeText?: boolean
+  /** 依据：为什么此刻值得打扰用户 */
+  evidence?: string
+  confidence?: number
+  watchId?: string
+  taskId?: string
+  agentId?: string
+  feedback?: 'useful' | 'not-useful'
+  snoozedUntil?: number
+  /** 观察模式下记录的候选，不等于已通知 */
+  observed?: boolean
+  /** 进入摘要队列的原因 */
+  queuedReason?: 'quiet' | 'digest' | 'budget'
 }
 
 /* ---------------------------- Automations ---------------------------- */
