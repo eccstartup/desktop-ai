@@ -303,7 +303,7 @@ function run() {
   if (!front) return JSON.stringify({ ok: false })
   const appEl = $.AXUIElementCreateApplication(front.pid)
   const win = attr(appEl, 'AXFocusedWindow')
-  if (!win) return JSON.stringify({ ok: true, fp: 'no-window', title: '', count: 0, busy: false })
+  if (!win) return JSON.stringify({ ok: true, fp: 'no-window', title: '', count: 0, busy: false, app: front.name })
   const title = unwrap(attr(win, 'AXTitle'))
   let acc = 0
   let count = 0
@@ -319,7 +319,7 @@ function run() {
     for (let i = 0; i < kids.length; i++) walk(kids[i], depth + 1)
   }
   walk(win, 0)
-  return JSON.stringify({ ok: true, fp: String(acc) + ':' + count, title: title, count: count })
+  return JSON.stringify({ ok: true, fp: String(acc) + ':' + count, title: title, count: count, app: front.name })
 }
 run()
 `
@@ -328,6 +328,7 @@ export interface UiFingerprint {
   fp: string
   title: string
   count: number
+  app?: string
 }
 
 /** 界面指纹：标题 + 树形状，用来判断「它是不是还在变」 */
@@ -336,7 +337,7 @@ export async function uiFingerprint(): Promise<UiFingerprint | null> {
     const raw = await runJs(FINGERPRINT_SCRIPT, 4000)
     const parsed = JSON.parse(raw.trim() || '{}') as { ok?: boolean } & UiFingerprint
     if (!parsed.ok) return null
-    return { fp: parsed.fp, title: parsed.title, count: parsed.count }
+    return { fp: parsed.fp, title: parsed.title, count: parsed.count, ...(parsed.app ? { app: parsed.app } : {}) }
   } catch {
     return null
   }

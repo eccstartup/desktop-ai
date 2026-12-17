@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -296,7 +296,7 @@ export interface ZhiliaoApi {
   ): Promise<{ ok: boolean; autoPaused?: boolean; error?: string }>
   notificationStatus(id: string, status: 'done' | 'dismissed' | 'new'): Promise<{ ok: boolean }>
   notificationSnooze(id: string, ms: number): Promise<{ ok: boolean }>
-  notificationAct(id: string, actionId: string): Promise<{ ok: boolean; error?: string }>
+  notificationAct(id: string, actionId: string): Promise<{ ok: boolean; error?: string; taskId?: string; watchId?: string }>
   notificationAnswer(
     id: string,
     text: string
@@ -314,6 +314,15 @@ export interface ZhiliaoApi {
   goalSave(goal: Partial<ProactiveGoal> & { name: string }): Promise<{ ok: boolean; goal?: ProactiveGoal; error?: string }>
   goalSetStatus(id: string, status: ProactiveGoal['status']): Promise<{ ok: boolean }>
   goalDelete(id: string): Promise<{ ok: boolean }>
+  goalReview(id: string, summary: string, progress?: number): Promise<{ ok: boolean; goal?: ProactiveGoal; error?: string }>
+  commitmentsList(): Promise<CommitmentCandidate[]>
+  commitmentConfirm(id: string): Promise<{ ok: boolean; candidate?: CommitmentCandidate; watchId?: string; error?: string }>
+  commitmentReject(id: string): Promise<{ ok: boolean; candidate?: CommitmentCandidate; error?: string }>
+  policyList(): Promise<ProactivePolicyRule[]>
+  policySave(rule: Record<string, unknown>): Promise<{ ok: boolean; rule?: ProactivePolicyRule; error?: string }>
+  policyDelete(id: string): Promise<{ ok: boolean; error?: string }>
+  policyToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
+  proactiveMetrics(days?: number): Promise<ProactiveMetrics>
   automationsList(): Promise<Automation[]>
   automationSave(a: Partial<Automation> & { name: string; goal: string; trigger: Automation['trigger'] }): Promise<{ ok: boolean; automation?: Automation; error?: string }>
   automationDelete(id: string): Promise<{ ok: boolean }>

@@ -1,6 +1,7 @@
 import type { ToolRegistry } from './tools/registry'
 import type { RuntimeHooks } from './hooks'
 import type { Source } from './runtime-types'
+import type { ProactivePolicyRule } from '../../shared/agent'
 
 /**
  * 按任务来源注册额外工具：对等协作、图片发送、后台通知、子代理与子代理消息。
@@ -274,7 +275,7 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
                 type: 'object',
                 properties: {
                   label: { type: 'string' },
-                  kind: { type: 'string', enum: ['open', 'complete', 'dismiss', 'snooze'] },
+                  kind: { type: 'string', enum: ['open', 'complete', 'dismiss', 'snooze', 'act'] },
                   url: { type: 'string', description: 'kind=open 时的 http(s) 链接' }
                 },
                 required: ['label', 'kind']
@@ -292,7 +293,7 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
       }
     )
   }
-  if (source === 'chat' || source === 'im') {
+  if (source === 'chat' || source === 'im' || source === 'notification') {
     registry.register(
       {
         name: 'manage_watch',
@@ -315,7 +316,7 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
             trigger: {
               type: 'object',
               description:
-                '触发方式：{type:"schedule",cron:"0 9 * * *"}、{type:"interval",everyMs:3600000}、{type:"app",app:"Mail"}、{type:"file",path:"/绝对路径"}、{type:"web",url:"https://…",everyMs:900000}、{type:"mcp",tool:"mcp__server__read_tool",args:{},everyMs:900000}、{type:"im",channelId:"telegram",chatId:"-100…",chatType:"group",contains:"关键词"}、{type:"once",at:毫秒时间戳}、{type:"manual"}'
+                '触发方式：{type:"schedule",cron:"0 9 * * *"}、{type:"interval",everyMs:3600000}、{type:"app",app:"Mail"}、{type:"file",path:"/绝对路径"}、{type:"web",url:"https://…",everyMs:900000}、{type:"mcp",tool:"mcp__server__read_tool",args:{},everyMs:900000}、{type:"calendar",calendar:"工作",lookaheadMs:604800000,everyMs:900000}、{type:"mail",mailbox:"INBOX",fromContains:"",subjectContains:"",everyMs:900000}、{type:"clipboard",contains:"关键词",everyMs:10000}、{type:"window",app:"Safari",titleContains:"关键词",everyMs:20000}、{type:"im",channelId:"telegram",chatId:"-100…",chatType:"group",contains:"关键词"}、{type:"once",at:毫秒时间戳}、{type:"manual"}'
             },
             autonomy: { type: 'string', enum: ['observe', 'notify', 'act'] },
             kind: { type: 'string', enum: ['watch', 'commitment'] },
@@ -330,8 +331,9 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         risk: 'write',
         maxOutputChars: 2400
       },
-      async (args) => {
+      async (args, ctx) => {
         const { watchManager } = await import('../proactive/watches')
+        const { policyManager } = await import('../proactive/policy')
         const action = String(args['action'] ?? '')
         const summarize = (w: import('../../shared/agent').Watch): string => {
           const trig =
@@ -343,9 +345,17 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
                   ? `应用 ${w.trigger.app} ${w.trigger.event ?? 'activate'}`
                   : w.trigger.type === 'file'
                     ? `文件 ${w.trigger.path}`
-                    : w.trigger.type === 'web'
-                      ? `网页 ${w.trigger.url}（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
-                      : w.trigger.type === 'im'
+                  : w.trigger.type === 'web'
+                    ? `网页 ${w.trigger.url}（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
+                    : w.trigger.type === 'calendar'
+                      ? `日历${w.trigger.calendar ? ` ${w.trigger.calendar}` : ''}变化（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
+                      : w.trigger.type === 'mail'
+                        ? `邮件${w.trigger.mailbox ? ` ${w.trigger.mailbox}` : ''}到达（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
+                        : w.trigger.type === 'clipboard'
+                          ? `剪贴板变化（每 ${Math.round((w.trigger.everyMs ?? 10000) / 1000)} 秒）`
+                          : w.trigger.type === 'window'
+                            ? `窗口变化 ${w.trigger.app ?? ''}${w.trigger.titleContains ?? ''}`
+                    : w.trigger.type === 'im'
                         ? `IM ${w.trigger.chatType === 'private' ? '私聊' : '群聊'}${w.trigger.contains ? ` 含「${w.trigger.contains}」` : ''}`
                         : w.trigger.type === 'mcp'
                           ? `MCP ${w.trigger.tool}（每 ${Math.round((w.trigger.everyMs ?? 900000) / 60000)} 分钟）`
@@ -364,11 +374,24 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
           }
         }
         if (action === 'create') {
+          const triggerArg = args['trigger'] as import('../../shared/agent').WatchTrigger | undefined
+          const policy = policyManager.resolve({
+            source: ctx.source === 'im' ? 'im' : 'chat',
+            kind: args['kind'] === 'commitment' ? 'commitment' : 'watch',
+            triggerType:
+              triggerArg && typeof triggerArg === 'object'
+                ? (triggerArg.type as import('../../shared/agent').WatchTrigger['type'])
+                : undefined
+          })
+          const inferred = args['autonomy'] === undefined
+          const autonomy =
+            (args['autonomy'] as import('../../shared/agent').WatchAutonomy | undefined) ??
+            (policy.action.autoAccept ? (policy.action.autonomy ?? 'notify') : 'observe')
           const r = watchManager.upsert({
             name: String(args['name'] ?? ''),
             goal: String(args['goal'] ?? ''),
             trigger: args['trigger'] as import('../../shared/agent').WatchTrigger,
-            autonomy: (args['autonomy'] as import('../../shared/agent').WatchAutonomy) ?? 'observe',
+            autonomy,
             kind: args['kind'] as import('../../shared/agent').WatchKind | undefined,
             goalId: args['goalId'] !== undefined ? String(args['goalId']) : undefined,
             notify: args['notify'] as import('../../shared/agent').Watch['notify'] | undefined,
@@ -376,7 +399,12 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
             allowTools: Array.isArray(args['allowTools']) ? args['allowTools'].map(String) : undefined
           })
           if (!r.ok || !r.watch) return { ok: false, content: '', error: r.error ?? '创建失败' }
-          return { ok: true, content: `已创建关注任务：${summarize(r.watch)}` }
+          return {
+            ok: true,
+            content: `已创建关注任务：${summarize(r.watch)}${
+              inferred && policy.action.autoAccept ? '（按主动规则自动接受）' : ''
+            }`
+          }
         }
         const id = String(args['id'] ?? '')
         if (!id) return { ok: false, content: '', error: '缺少关注任务 id' }
@@ -420,7 +448,7 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         name: 'manage_goal',
         title: '管理长期目标',
         description:
-          '创建、查看、更新、暂停、完成或删除长期目标；关注任务可以用 goalId 挂在目标下，每日简报按目标分组。',
+          '创建、查看、更新、暂停、等待、完成、放弃、复盘或删除长期目标；关注任务可以用 goalId 挂在目标下，每日简报按目标分组。',
         guidance:
           '何时用：用户描述一个跨越多次行动、有明确结果或期限的目标（例如找工作、搬家、准备一次发布、学完一门课）时创建；一次性请求不要建目标。创建后用 manage_watch 的 goalId 把相关关注任务挂上来；完成目标时相关的关注任务会自动暂停。deadline 用 ISO 8601 时间；没有明确期限就省略。',
         inputSchema: {
@@ -428,12 +456,25 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
           properties: {
             action: {
               type: 'string',
-              enum: ['list', 'create', 'update', 'pause', 'resume', 'complete', 'delete']
+              enum: [
+                'list',
+                'create',
+                'update',
+                'pause',
+                'resume',
+                'waiting',
+                'complete',
+                'abandon',
+                'review',
+                'delete'
+              ]
             },
             id: { type: 'string' },
             name: { type: 'string' },
             description: { type: 'string' },
-            deadline: { type: 'string', description: 'ISO 8601 截止时间；清除可用空字符串' }
+            deadline: { type: 'string', description: 'ISO 8601 截止时间；清除可用空字符串' },
+            progress: { type: 'number', description: '0~100；不传表示不改' },
+            summary: { type: 'string', description: 'action=review 时的复盘内容' }
           },
           required: ['action']
         },
@@ -492,6 +533,8 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
                 : existing.description,
             deadline:
               args['deadline'] !== undefined ? parseDeadline(args['deadline']) ?? null : existing.deadline,
+            progress:
+              typeof args['progress'] === 'number' ? args['progress'] : existing.progress,
             status: existing.status
           })
           if (!r.ok || !r.goal) return { ok: false, content: '', error: r.error ?? '更新失败' }
@@ -505,12 +548,37 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
           goalManager.setStatus(id, 'active')
           return { ok: true, content: '已恢复目标' }
         }
+        if (action === 'waiting') {
+          goalManager.setStatus(id, 'waiting')
+          return { ok: true, content: '目标已标记为等待中' }
+        }
         if (action === 'complete') {
           goalManager.setStatus(id, 'done')
           const paused = watchManager.pauseByGoal(id)
           return {
             ok: true,
             content: `已完成目标${paused ? `，并暂停了 ${paused} 个相关关注任务` : ''}`
+          }
+        }
+        if (action === 'abandon') {
+          goalManager.setStatus(id, 'abandoned')
+          const paused = watchManager.pauseByGoal(id)
+          return {
+            ok: true,
+            content: `已放弃目标${paused ? `，并暂停了 ${paused} 个相关关注任务` : ''}`
+          }
+        }
+        if (action === 'review') {
+          const summary = String(args['summary'] ?? '').trim()
+          const r = goalManager.addReview(
+            id,
+            summary,
+            typeof args['progress'] === 'number' ? args['progress'] : undefined
+          )
+          if (!r.ok) return { ok: false, content: '', error: r.error ?? '复盘失败' }
+          return {
+            ok: true,
+            content: `已记录复盘${r.goal?.progress !== undefined ? `，当前进度 ${r.goal.progress}%` : ''}`
           }
         }
         if (action === 'delete') {
@@ -526,9 +594,9 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         name: 'record_commitment',
         title: '记下待跟进承诺',
         description:
-          '把对话里用户说过但还没做的承诺记下来，到点前检查并提醒用户跟进；默认是观察模式的一次性关注。',
+          '把对话里用户说过但还没做的承诺记成待确认候选；用户确认后才创建一次性关注任务，到点前检查并提醒用户跟进。',
         guidance:
-          '只在用户表达了延后处理或之后要做的承诺时使用，例如“我回头再看”“下周给你答复”“等我想想，晚点确认”；一次性请求、已经完成的事、你随口提的建议不要记录。尽量从上下文推断截止时间并传 dueAt（ISO 8601）；不确定就省略，默认 24 小时后检查。用户明确要求“到点提醒我”时用 autonomy=notify；只是推断承诺时用默认的 observe。不要在记录后声称已经替用户完成或已联系对方。',
+          '只在用户表达了延后处理或之后要做的承诺时使用，例如“我回头再看”“下周给你答复”“等我想想，晚点确认”；一次性请求、已经完成的事、你随口提的建议不要记录。尽量从上下文推断截止时间并传 dueAt（ISO 8601）；不确定就省略，默认 24 小时后检查。用户明确要求“到点提醒我”时用 autonomy=notify；只是推断承诺时用默认的 observe。不要在记录后声称已经替用户完成、已经创建关注任务或已联系对方；告诉用户这是待确认候选，请在收件箱确认。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -545,8 +613,9 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         risk: 'write',
         maxOutputChars: 1200
       },
-      async (args) => {
-        const { watchManager } = await import('../proactive/watches')
+      async (args, ctx) => {
+        const { commitmentManager } = await import('../proactive/commitments')
+        const { policyManager } = await import('../proactive/policy')
         const what = String(args['what'] ?? '').trim()
         if (!what) return { ok: false, content: '', error: '承诺内容不能为空' }
         const now = Date.now()
@@ -556,26 +625,187 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         const before = Number.isFinite(beforeRaw) ? Math.min(24 * 60, Math.max(0, beforeRaw)) : 30
         const checkAt = Math.max(now + 60_000, dueAt - before * 60_000)
         const promisedTo = typeof args['promisedTo'] === 'string' ? args['promisedTo'].trim() : ''
-        const goalText = `跟进用户的一个承诺：${what}${promisedTo ? `（对 ${promisedTo}）` : ''}。到检查时间先确认是否已经完成；如果没有完成或不确定，就提醒用户跟进并给出下一步。除非用户明确授权，否则不要替用户发送消息或做承诺。`
-        const r = watchManager.upsert({
-          name: `承诺：${what.slice(0, 60)}`,
-          goal: goalText,
-          trigger: { type: 'once', at: checkAt },
-          kind: 'commitment',
-          dueAt,
-          goalId: typeof args['goalId'] === 'string' ? args['goalId'] : undefined,
-          autonomy: args['autonomy'] === 'notify' ? 'notify' : 'observe',
-          firstRun: 'notify',
-          notify: 'important-only',
-          allowTools: []
-        })
-        if (!r.ok || !r.watch) return { ok: false, content: '', error: r.error ?? '记录失败' }
+        const source = ctx.source === 'im' ? 'im' : 'chat'
+        const policy = policyManager.resolve({ source, kind: 'commitment', triggerType: 'once' })
+        const autoAccept = policy.action.autoAccept === true
+        const autonomy: 'observe' | 'notify' =
+          args['autonomy'] === 'notify' || (autoAccept && policy.action.autonomy === 'notify')
+            ? 'notify'
+            : 'observe'
+        const r = commitmentManager.create(
+          {
+            what,
+            promisedTo,
+            dueAt,
+            checkAt,
+            goalId: typeof args['goalId'] === 'string' ? args['goalId'] : undefined,
+            autonomy
+          },
+          { notify: !autoAccept }
+        )
+        if (!r.ok || !r.candidate) return { ok: false, content: '', error: r.error ?? '记录失败' }
+        if (autoAccept) {
+          const confirmed = commitmentManager.confirm(r.candidate.id)
+          if (!confirmed.ok) {
+            return { ok: false, content: '', error: confirmed.error ?? '自动接受承诺失败' }
+          }
+          return {
+            ok: true,
+            content: `已按主动规则自动接受承诺「${what.slice(0, 60)}」，将在 ${new Date(checkAt).toLocaleString(
+              'zh-CN'
+            )} 检查（截止 ${new Date(dueAt).toLocaleString('zh-CN')}）。`
+          }
+        }
         return {
           ok: true,
-          content: `已记下承诺「${what.slice(0, 60)}」，将在 ${new Date(checkAt).toLocaleString(
+          content: `已记下承诺候选「${what.slice(0, 60)}」，计划在 ${new Date(checkAt).toLocaleString(
             'zh-CN'
-          )} 检查（截止 ${new Date(dueAt).toLocaleString('zh-CN')}）。这是观察模式：检查时只先记录候选。`
+          )} 检查（截止 ${new Date(dueAt).toLocaleString('zh-CN')}）。这是待确认候选，还没有创建关注任务；请在注意力收件箱确认或忽略。`
         }
+      }
+    )
+    registry.register(
+      {
+        name: 'manage_commitment',
+        title: '确认或忽略承诺候选',
+        description: '查看待确认的承诺候选；用户明确确认后转为一次性关注任务，用户表示忽略则不再跟踪。',
+        guidance: '只在用户明确说“确认这个承诺”“记下来吧”或“不用管了”时确认 / 忽略；不要替用户确认推断出来的承诺。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['list', 'confirm', 'reject'] },
+            id: { type: 'string', description: '承诺候选 id' }
+          },
+          required: ['action']
+        },
+        source: 'builtin',
+        risk: 'write',
+        maxOutputChars: 1600
+      },
+      async (args) => {
+        const { commitmentManager } = await import('../proactive/commitments')
+        const action = String(args['action'] ?? '')
+        if (action === 'list') {
+          const rows = commitmentManager.list('pending')
+          return {
+            ok: true,
+            content: rows.length
+              ? rows
+                  .map(
+                    (c) =>
+                      `- [${c.id}] ${c.what}（检查 ${new Date(c.checkAt).toLocaleString('zh-CN')}，截止 ${new Date(
+                        c.dueAt
+                      ).toLocaleString('zh-CN')}${c.promisedTo ? `，对 ${c.promisedTo}` : ''}）`
+                  )
+                  .join('\n')
+              : '没有待确认的承诺候选'
+          }
+        }
+        const id = String(args['id'] ?? '')
+        if (!id) return { ok: false, content: '', error: '缺少承诺候选 id' }
+        if (action === 'confirm') {
+          const r = commitmentManager.confirm(id)
+          return r.ok
+            ? { ok: true, content: `已确认承诺，并创建关注任务（${r.watchId ?? ''}）` }
+            : { ok: false, content: '', error: r.error ?? '确认失败' }
+        }
+        if (action === 'reject') {
+          const r = commitmentManager.reject(id)
+          return r.ok
+            ? { ok: true, content: '已忽略这个承诺候选' }
+            : { ok: false, content: '', error: r.error ?? '忽略失败' }
+        }
+        return { ok: false, content: '', error: `未知操作：${action}` }
+      }
+    )
+    registry.register(
+      {
+        name: 'manage_policy',
+        title: '管理主动规则',
+        description:
+          '查看、添加、修改、启停或删除主动规则：规则可以按关注任务、触发方式、来源或身份匹配，决定是否允许触发、是否自动接受承诺、提醒时间、自治级别、每日上限与是否需要审批。',
+        guidance:
+          '只在用户明确要求设定规则时使用，例如“以后周末别提醒我”“工作相关的任务只允许通知”“聊天里推断的承诺自动接受”。规则变更从下一次运行生效，并会通知受影响的任务。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['list', 'upsert', 'delete', 'toggle'] },
+            id: { type: 'string' },
+            name: { type: 'string' },
+            enabled: { type: 'boolean' },
+            priority: { type: 'number' },
+            match: {
+              type: 'object',
+              description:
+                '匹配条件（都可省略）：{watchId, kind:"watch"|"commitment", triggerType, source:"chat"|"im"|"watch"|"automation"|"system", agentId}'
+            },
+            ruleAction: {
+              type: 'object',
+              description:
+                '动作：{allowTrigger, autoAccept, autonomy:"observe"|"notify"|"act", notify:"important-only"|"always"|"digest", maxPerDay, disturbHours:{from,to,days}, requireApproval}'
+            }
+          },
+          required: ['action']
+        },
+        source: 'builtin',
+        risk: 'write',
+        maxOutputChars: 2400
+      },
+      async (args) => {
+        const { policyManager } = await import('../proactive/policy')
+        const action = String(args['action'] ?? '')
+        if (action === 'list') {
+          const rows = policyManager.list()
+          return {
+            ok: true,
+            content: rows.length
+              ? rows
+                  .map(
+                    (r) =>
+                      `- [${r.id}] ${r.name}（${r.enabled ? '启用' : '停用'}，优先级 ${r.priority}）${policyManager.describe(
+                        r
+                      )}`
+                  )
+                  .join('\n')
+              : '还没有主动规则'
+          }
+        }
+        if (action === 'upsert') {
+          const r = policyManager.upsert({
+            id: typeof args['id'] === 'string' ? args['id'] : undefined,
+            name: String(args['name'] ?? ''),
+            enabled: typeof args['enabled'] === 'boolean' ? args['enabled'] : undefined,
+            priority: typeof args['priority'] === 'number' ? args['priority'] : undefined,
+            match:
+              args['match'] && typeof args['match'] === 'object'
+                ? (args['match'] as Partial<ProactivePolicyRule['match']>)
+                : undefined,
+            action:
+              args['ruleAction'] && typeof args['ruleAction'] === 'object'
+                ? (args['ruleAction'] as Partial<ProactivePolicyRule['action']>)
+                : undefined
+          })
+          if (!r.ok || !r.rule) return { ok: false, content: '', error: r.error ?? '保存规则失败' }
+          return {
+            ok: true,
+            content: `已保存规则「${r.rule.name}」${r.affected?.length ? `，影响 ${r.affected.length} 个关注任务` : ''}`
+          }
+        }
+        const id = String(args['id'] ?? '')
+        if (!id) return { ok: false, content: '', error: '缺少规则 id' }
+        if (action === 'delete') {
+          const r = policyManager.delete(id)
+          return r.ok
+            ? { ok: true, content: '已删除规则' }
+            : { ok: false, content: '', error: r.error ?? '删除失败' }
+        }
+        if (action === 'toggle') {
+          const r = policyManager.setEnabled(id, args['enabled'] !== false)
+          return r.ok
+            ? { ok: true, content: args['enabled'] !== false ? '已启用规则' : '已停用规则' }
+            : { ok: false, content: '', error: r.error ?? '更新失败' }
+        }
+        return { ok: false, content: '', error: `未知操作：${action}` }
       }
     )
   }

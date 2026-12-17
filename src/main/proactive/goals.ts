@@ -14,6 +14,7 @@ export interface GoalInput {
   description?: string
   status?: ProactiveGoal['status']
   deadline?: number | null
+  progress?: number | null
 }
 
 function cleanDeadline(value: unknown): number | undefined {
@@ -22,13 +23,32 @@ function cleanDeadline(value: unknown): number | undefined {
   return n
 }
 
+function cleanProgress(value: unknown): number | undefined {
+  const n = typeof value === 'string' ? Number(value) : value
+  if (typeof n !== 'number' || !Number.isFinite(n)) return undefined
+  return Math.round(Math.min(100, Math.max(0, n)))
+}
+
+const GOAL_STATUS_LABEL: Record<ProactiveGoal['status'], string> = {
+  active: '进行中',
+  paused: '已暂停',
+  waiting: '等待中',
+  done: '已完成',
+  abandoned: '已放弃'
+}
+
 export function buildDailyBriefing(input: {
   rows: AppNotification[]
   watches: Watch[]
   goals: ProactiveGoal[]
   now: number
-}): { title: string; summary: string; count: number } | null {
+  groupBy?: 'goal' | 'watch' | 'flat'
+  windowLabel?: string
+  quietWhenEmpty?: boolean
+}): { title: string; summary: string; count: number; quiet?: boolean } | null {
   const { rows, watches, goals, now } = input
+  const groupBy = input.groupBy ?? 'goal'
+  const windowLabel = input.windowLabel?.trim() || '每日简报'
   const watchById = new Map(watches.map((w) => [w.id, w]))
   const goalById = new Map(goals.map((g) => [g.id, g]))
   const sections = new Map<string, string[]>()
@@ -41,7 +61,18 @@ export function buildDailyBriefing(input: {
   for (const row of rows.slice(0, 30)) {
     const watch = row.watchId ? watchById.get(row.watchId) : undefined
     const goal = watch?.goalId ? goalById.get(watch.goalId) : undefined
-    const heading = goal ? `目标：${goal.name}` : watch ? '关注任务' : '其他'
+    const heading =
+      groupBy === 'flat'
+        ? '事项'
+        : groupBy === 'watch'
+          ? watch
+            ? `任务：${watch.name}`
+            : '其他'
+          : goal
+            ? `目标：${goal.name}`
+            : watch
+              ? '关注任务'
+              : '其他'
     const source = watch ? `「${watch.name}」` : ''
     const detail = row.summary ? `：${row.summary.slice(0, 120)}` : ''
     push(heading, `• ${source}${row.title}${detail}`)
@@ -73,8 +104,23 @@ export function buildDailyBriefing(input: {
   }
   if (goalDeadlines.length) sections.set('目标截止', goalDeadlines)
 
-  if (!sections.size) return null
-  const order = ['目标：', '关注任务', '承诺', '目标截止', '其他']
+  if (!sections.size) {
+    if (input.quietWhenEmpty) {
+      return {
+        title: `${windowLabel}（无新事项）`,
+        summary: '目前没有需要汇报的新事项。',
+        count: 0,
+        quiet: true
+      }
+    }
+    return null
+  }
+  const order =
+    groupBy === 'goal'
+      ? ['目标：', '关注任务', '承诺', '目标截止', '其他']
+      : groupBy === 'watch'
+        ? ['任务：', '承诺', '目标截止', '其他']
+        : ['事项', '承诺', '目标截止', '其他']
   const entries = [...sections.entries()].sort((a, b) => {
     const rank = (heading: string): number => {
       const i = order.findIndex((x) => heading.startsWith(x))
@@ -87,7 +133,7 @@ export function buildDailyBriefing(input: {
     .join('\n\n')
     .slice(0, 4000)
   const count = rows.length + commitments.length + goalDeadlines.length
-  return { title: `每日简报（${count} 项）`, summary, count }
+  return { title: `${windowLabel}（${count} 项）`, summary, count }
 }
 
 export class GoalManager {
@@ -100,7 +146,13 @@ export class GoalManager {
   }
 
   list(): ProactiveGoal[] {
-    const statusRank: Record<ProactiveGoal['status'], number> = { active: 0, paused: 1, done: 2 }
+    const statusRank: Record<ProactiveGoal['status'], number> = {
+      active: 0,
+      waiting: 1,
+      paused: 2,
+      done: 3,
+      abandoned: 4
+    }
     return [...(this.store().goals ?? [])].sort(
       (a, b) =>
         statusRank[a.status] - statusRank[b.status] ||
@@ -119,7 +171,7 @@ export class GoalManager {
     const existing = input.id ? this.get(input.id) : null
     if (input.id && !existing) return { ok: false, error: '目标不存在' }
     const status = input.status ?? existing?.status ?? 'active'
-    if (status !== 'active' && status !== 'paused' && status !== 'done') {
+    if (!Object.prototype.hasOwnProperty.call(GOAL_STATUS_LABEL, status)) {
       return { ok: false, error: '目标状态不合法' }
     }
     const now = Date.now()
@@ -137,6 +189,14 @@ export class GoalManager {
           : input.deadline !== undefined
             ? cleanDeadline(input.deadline)
             : existing?.deadline,
+      progress:
+        input.progress === null
+          ? undefined
+          : input.progress !== undefined
+            ? (cleanProgress(input.progress) ?? existing?.progress)
+            : existing?.progress,
+      reviews: existing?.reviews,
+      completedCommitments: existing?.completedCommitments,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
@@ -156,8 +216,84 @@ export class GoalManager {
   setStatus(id: string, status: ProactiveGoal['status']): { ok: boolean } {
     const goal = this.get(id)
     if (!goal) return { ok: false }
-    this.upsert({ id, name: goal.name, status })
+    if (!Object.prototype.hasOwnProperty.call(GOAL_STATUS_LABEL, status)) return { ok: false }
+    const now = Date.now()
+    const next: ProactiveGoal = {
+      ...goal,
+      status,
+      updatedAt: now,
+      ...(status === 'done' ? { progress: 100 } : {})
+    }
+    if (status === 'done' || status === 'abandoned') {
+      next.reviews = [
+        ...(goal.reviews ?? []),
+        {
+          ts: now,
+          summary: status === 'done' ? '目标已完成' : '目标已放弃',
+          progress: next.progress,
+          kind: 'status' as const
+        }
+      ].slice(-50)
+    }
+    this.save({
+      goals: this.list().map((g) => (g.id === id ? next : g))
+    })
     return { ok: true }
+  }
+
+  /** 记录一次目标复盘，并可回写进度 */
+  addReview(id: string, summary: string, progress?: number): { ok: boolean; goal?: ProactiveGoal; error?: string } {
+    const goal = this.get(id)
+    if (!goal) return { ok: false, error: '目标不存在' }
+    const text = summary.trim().slice(0, 2000)
+    if (!text) return { ok: false, error: '复盘内容不能为空' }
+    const now = Date.now()
+    const clean = progress !== undefined ? cleanProgress(progress) : undefined
+    const next: ProactiveGoal = {
+      ...goal,
+      progress: clean ?? goal.progress,
+      reviews: [
+        ...(goal.reviews ?? []),
+        { ts: now, summary: text, progress: clean ?? goal.progress, kind: 'review' as const }
+      ].slice(-50),
+      updatedAt: now
+    }
+    this.save({ goals: this.list().map((g) => (g.id === id ? next : g)) })
+    return { ok: true, goal: next }
+  }
+
+  /** 完成一条挂在目标下的承诺：计数、复盘并尽量回写进度 */
+  recordCommitmentDone(
+    goalId: string | undefined,
+    name: string,
+    pendingCount: number
+  ): { ok: boolean; goal?: ProactiveGoal } {
+    if (!goalId) return { ok: false }
+    const goal = this.get(goalId)
+    if (!goal) return { ok: false }
+    const now = Date.now()
+    const completed = (goal.completedCommitments ?? 0) + 1
+    const pending = Math.max(0, Math.floor(pendingCount))
+    const computed = completed + pending > 0 ? Math.round((completed / (completed + pending)) * 100) : 100
+    const progress =
+      goal.progress === undefined ? computed : Math.max(goal.progress, computed)
+    const next: ProactiveGoal = {
+      ...goal,
+      completedCommitments: completed,
+      progress,
+      reviews: [
+        ...(goal.reviews ?? []),
+        {
+          ts: now,
+          summary: `承诺已完成：${name.replace(/^承诺：/, '').slice(0, 160)}`,
+          progress,
+          kind: 'commitment' as const
+        }
+      ].slice(-50),
+      updatedAt: now
+    }
+    this.save({ goals: this.list().map((g) => (g.id === goalId ? next : g)) })
+    return { ok: true, goal: next }
   }
 
   /** 给关注任务的上下文：目标名 + 描述 + 截止时间 */
@@ -165,9 +301,18 @@ export class GoalManager {
     if (!goalId) return ''
     const goal = this.get(goalId)
     if (!goal) return ''
-    const lines = [`所属目标：${goal.name}（${goal.status === 'done' ? '已完成' : goal.status === 'paused' ? '已暂停' : '进行中'}）`]
+    const lines = [`所属目标：${goal.name}（${GOAL_STATUS_LABEL[goal.status]}）`]
     if (goal.description) lines.push(`目标说明：${goal.description.slice(0, 800)}`)
     if (goal.deadline) lines.push(`目标截止：${new Date(goal.deadline).toLocaleString('zh-CN')}`)
+    if (goal.progress !== undefined) lines.push(`目标进度：${goal.progress}%`)
+    const recent = (goal.reviews ?? []).slice(-3)
+    if (recent.length) {
+      lines.push(
+        `最近复盘：${recent
+          .map((r) => `${new Date(r.ts).toLocaleDateString('zh-CN')} ${r.summary}`)
+          .join('；')}`
+      )
+    }
     return lines.join('\n')
   }
 }

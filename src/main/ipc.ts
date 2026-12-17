@@ -74,6 +74,10 @@ import { webErrorMessage } from './web/provider'
 import { notificationManager } from './proactive/notify'
 import { watchManager } from './proactive/watches'
 import { goalManager, type GoalInput } from './proactive/goals'
+import { commitmentManager } from './proactive/commitments'
+import { policyManager, type PolicyInput } from './proactive/policy'
+import { computeProactiveMetrics } from './proactive/metrics'
+import { startNotificationTask } from './proactive/notification-task'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
@@ -831,9 +835,32 @@ export function registerIpc(): void {
   handle('notifications:snooze', (_e, id: string, ms: number) =>
     notificationManager.snooze(id, Number(ms) || 4 * 3600_000)
   )
-  handle('notifications:act', (_e, id: string, actionId: string) =>
-    notificationManager.act(id, actionId)
-  )
+  handle('notifications:act', async (event, id: string, actionId: string) => {
+    const n = notificationManager.get(id)
+    if (!n) return { ok: false, error: '提醒不存在' }
+    const action = (n.actions ?? []).find((a) => a.id === actionId)
+    if (!action) return { ok: false, error: '动作不存在' }
+    if (action.kind === 'act') {
+      return startNotificationTask(
+        n,
+        agentRuntime,
+        desktopKeyForSender(event.sender) ?? targetDesktopKey()
+      )
+    }
+    if (action.kind === 'confirm-commitment') {
+      const r = n.commitmentId ? commitmentManager.confirm(n.commitmentId) : { ok: false, error: '缺少承诺候选' }
+      return r.ok
+        ? { ok: true, watchId: r.watchId }
+        : { ok: false, error: 'error' in r ? r.error : '确认失败' }
+    }
+    if (action.kind === 'reject-commitment') {
+      const r = n.commitmentId ? commitmentManager.reject(n.commitmentId) : { ok: false, error: '缺少承诺候选' }
+      return r.ok
+        ? { ok: true }
+        : { ok: false, error: 'error' in r ? r.error : '忽略失败' }
+    }
+    return notificationManager.act(id, actionId)
+  })
   handle('notifications:answer', async (_e, id: string, text: string) => {
     const n = notificationManager.get(id)
     if (!n) return { ok: false, error: '提醒不存在' }
@@ -884,9 +911,9 @@ export function registerIpc(): void {
   handle('goals:save', (_e, goal: GoalInput) =>
     goalManager.upsert(goal)
   )
-  handle('goals:status', (_e, id: string, status: 'active' | 'paused' | 'done') => {
+  handle('goals:status', (_e, id: string, status: import('../shared/agent').ProactiveGoal['status']) => {
     const r = goalManager.setStatus(id, status)
-    if (r.ok && status === 'done') watchManager.pauseByGoal(id)
+    if (r.ok && (status === 'done' || status === 'abandoned')) watchManager.pauseByGoal(id)
     return r
   })
   handle('goals:delete', (_e, id: string) => {
@@ -894,6 +921,21 @@ export function registerIpc(): void {
     watchManager.clearGoal(id)
     return { ok: true }
   })
+  handle('goals:review', (_e, id: string, summary: string, progress?: number) =>
+    goalManager.addReview(id, String(summary ?? ''), typeof progress === 'number' ? progress : undefined)
+  )
+  handle('commitments:list', () => commitmentManager.list())
+  handle('commitments:confirm', (_e, id: string) => commitmentManager.confirm(id))
+  handle('commitments:reject', (_e, id: string) => commitmentManager.reject(id))
+  handle('policy:list', () => policyManager.list())
+  handle('policy:save', (_e, rule: PolicyInput) => policyManager.upsert(rule))
+  handle('policy:delete', (_e, id: string) => policyManager.delete(id))
+  handle('policy:toggle', (_e, id: string, enabled: boolean) =>
+    policyManager.setEnabled(id, Boolean(enabled))
+  )
+  handle('proactive:metrics', (_e, days?: number) =>
+    computeProactiveMetrics(Date.now(), Number.isFinite(days) ? Number(days) : 7)
+  )
   handle('automations:list', () => automationManager.list())
   handle(
     'automations:save',

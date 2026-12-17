@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppNotification, Watch } from '../src/shared/agent'
 import { buildDailyBriefing, goalManager } from '../src/main/proactive/goals'
 import { WatchManager } from '../src/main/proactive/watches'
+import { commitmentManager } from '../src/main/proactive/commitments'
 import { ToolRegistry } from '../src/main/agent/tools/registry'
 import { registerExtraTools } from '../src/main/agent/runtime-extra-tools'
 import { dataPath } from '../src/main/store'
@@ -13,6 +14,9 @@ function reset(): void {
     'proactive-goals.json',
     'proactive-watch-state.json',
     'proactive-state.json',
+    'proactive-commitments.json',
+    'proactive-policy.json',
+    'proactive-remote-lease.json',
     'notifications.jsonl'
   ]) {
     fs.rmSync(dataPath(name), { force: true })
@@ -130,7 +134,7 @@ describe('proactive goals', () => {
     expect(wm.list().find((w) => w.id === secondWatch.id)?.enabled).toBe(true)
   })
 
-  it('records a commitment as an observe one-shot watch', async () => {
+  it('records a commitment candidate and only creates a watch after confirmation', async () => {
     const registry = new ToolRegistry()
     registerExtraTools(registry, 'chat')
     const due = Date.now() + 3 * 3600_000
@@ -145,6 +149,11 @@ describe('proactive goals', () => {
       'c1'
     )
     expect(r.ok).toBe(true)
+    const candidate = commitmentManager.list('pending').find((c) => c.what.includes('回复张三'))
+    expect(candidate).toBeTruthy()
+    expect(new WatchManager().list().some((w) => w.kind === 'commitment')).toBe(false)
+    const confirm = commitmentManager.confirm(candidate!.id)
+    expect(confirm.ok).toBe(true)
     const watch = new WatchManager().list().find((w) => w.kind === 'commitment')
     expect(watch).toBeTruthy()
     expect(watch?.autonomy).toBe('observe')

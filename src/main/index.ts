@@ -11,6 +11,7 @@ import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
 import { watchManager } from './proactive/watches'
 import { notificationManager } from './proactive/notify'
+import { remoteTakeover } from './proactive/remote'
 import { channelManager } from './channels/manager'
 import { stageHandleEvent } from './stage'
 import { isAppUrl } from './util'
@@ -80,6 +81,7 @@ if (!locked) {
     void mcpManager.startAll().catch(() => undefined)
     automationManager.start()
     watchManager.start()
+    remoteTakeover.start()
     notificationManager.start()
     void channelManager.start().catch(() => undefined)
     agentRuntime.onEvent((evt) => {
@@ -107,6 +109,7 @@ if (!locked) {
     destroyTray()
     automationManager.stop()
     watchManager.stop()
+    remoteTakeover.stop()
     notificationManager.stop()
     stopSpaceMonitor()
     stopLinesManager()

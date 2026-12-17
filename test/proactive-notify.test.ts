@@ -93,7 +93,7 @@ describe('proactive notification inbox', () => {
         { label: '未知', kind: 'run' }
       ]
     })
-    expect(r.notification?.actions?.map((a) => a.label)).toEqual(['打开', '完成'])
+    expect(r.notification?.actions?.map((a) => a.label)).toEqual(['让他去做', '打开', '完成'])
   })
 
   it('stores feedback and exposes it on the item', () => {

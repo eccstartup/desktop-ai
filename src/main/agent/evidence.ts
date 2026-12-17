@@ -168,7 +168,14 @@ export class EvidenceStore {
           /* ignore broken evidence */
         }
       }
-      return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, Math.max(1, limit))
+      return items
+        .sort(
+          (a, b) =>
+            b.createdAt - a.createdAt ||
+            (b.round ?? 0) - (a.round ?? 0) ||
+            b.id.localeCompare(a.id)
+        )
+        .slice(0, Math.max(1, limit))
     } catch {
       return []
     }

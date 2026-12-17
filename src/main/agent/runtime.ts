@@ -391,6 +391,8 @@ export class AgentRuntime {
           ...(opts.watchId ? { watchId: opts.watchId } : {}),
           ...(opts.proactiveObserve ? { proactiveObserve: true } : {}),
           ...(opts.notifyBudget && opts.notifyBudget > 0 ? { notifyBudget: opts.notifyBudget } : {}),
+          ...(opts.notifyWindow ? { notifyWindow: { ...opts.notifyWindow } } : {}),
+          ...(typeof opts.minConfidence === 'number' ? { minConfidence: opts.minConfidence } : {}),
           ...(opts.digestOnly ? { digestOnly: true } : {}),
           ...(opts.requireConfirm ? { requireConfirm: true } : {}),
           ...(opts.deepPlan ? { deepPlan: true } : {}),
@@ -519,7 +521,7 @@ export class AgentRuntime {
       resume: Boolean(resumeFrom)
     })
 
-    const isBackground = source === 'automation' || source === 'watch'
+    const isBackground = source === 'automation' || source === 'watch' || source === 'notification'
     if (isBackground) {
       const activeBg = this.backgroundByAgent.get(agentId)
       if (activeBg) {
@@ -3278,7 +3280,7 @@ ${text}`
     const questionId = `q_${crypto.randomBytes(4).toString('hex')}`
     const request: AskRequest = { questionId, taskId: state.task.id, question, options, allowFreeText }
     const source = state.opts.source ?? 'chat'
-    const background = source === 'watch' || source === 'automation'
+    const background = source === 'watch' || source === 'automation' || source === 'notification'
     appendTaskEvent(state.task.id, 'awaiting_answer', {
       questionId,
       question,
@@ -3299,7 +3301,7 @@ ${text}`
     if (background) {
       const label = (state.opts.taskLabel ?? state.task.goal).slice(0, 30)
       const n = notificationManager.notify({
-        title: `${source === 'watch' ? '关注任务' : '自动化'}「${label}」需要你回答`,
+        title: `${source === 'watch' ? '关注任务' : source === 'automation' ? '自动化' : '任务'}「${label}」需要你回答`,
         question,
         reason: '任务在等你回答后继续；可以在收件箱直接回答，或打开面板处理。',
         kind: 'ask',
@@ -3438,13 +3440,22 @@ ${text}`
     })
     this.persist(state.task)
     this.trace(state.task.id, { kind: 'confirm-request', tool: spec.name, args: redactArgs(call.args) })
-    const background = state.opts.source === 'watch' || state.opts.source === 'automation'
+    const background =
+      state.opts.source === 'watch' ||
+      state.opts.source === 'automation' ||
+      state.opts.source === 'notification'
     const confirmTimeoutMs = background ? 15 * 60_000 : 5 * 60_000
     // 后台任务停在确认上时，用户面前可能并没有打开的面板；把它变成一条注意力项。
     let confirmNotice: string | null = null
     if (background) {
       const n = notificationManager.notify({
-        title: `${state.opts.source === 'watch' ? '关注任务' : '自动化'}需要你确认`,
+        title: `${
+          state.opts.source === 'watch'
+            ? '关注任务'
+            : state.opts.source === 'automation'
+              ? '自动化'
+              : '任务'
+        }需要你确认`,
         question: `是否允许「${request.title}」？`,
         reason: `这一步会产生副作用（${request.risk}），需要你的明确同意；${Math.round(
           confirmTimeoutMs / 60_000
@@ -3516,6 +3527,8 @@ ${text}`
       watchId: state.opts.watchId,
       taskId: state.task.id,
       agentId: state.task.agentId,
+      notifyWindow: state.opts.notifyWindow ?? state.task.notifyWindow,
+      minConfidence: state.opts.minConfidence ?? state.task.minConfidence,
       maxPerDay: state.opts.notifyBudget,
       digestOnly: state.opts.digestOnly === true,
       observe: state.opts.proactiveObserve === true
@@ -4178,7 +4191,8 @@ ${text}`
     }
     this.releaseUiLease(state.task.id)
     this.updatePeerThreadFromTask(state, status, summary)
-    const wasBackground = source === 'automation' || source === 'watch'
+    const wasBackground =
+      source === 'automation' || source === 'watch' || source === 'notification'
     const wasForeground = source === 'chat' || source === 'im' || source === 'peer'
     appendTaskEvent(state.task.id, 'finish', {
       status,

@@ -141,7 +141,7 @@ export interface AgentTask {
   /** 进程中断时仍未回答/确认的交互；重启后恢复原交互界面，不伪造回答 */
   pendingInteractions?: PendingInteraction[]
   /** 任务来源，恢复时沿用（旧任务缺省按 chat 处理） */
-  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer'
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'notification'
   /** 是否允许自动观察/截图 */
   observe?: boolean
   /** 恢复时必须沿用的执行策略，避免中断后放宽权限或改变任务语义 */
@@ -154,11 +154,15 @@ export interface AgentTask {
   watchId?: string
   proactiveObserve?: boolean
   notifyBudget?: number
+  /** 规则或反馈学习得到的时间窗：窗口外进入摘要队列 */
+  notifyWindow?: ProactiveTimeWindow
+  /** 反馈学习得到的置信度门槛；低于门槛进入摘要队列 */
+  minConfidence?: number
   digestOnly?: boolean
   requireConfirm?: boolean
   deepPlan?: boolean
   nativeTools?: boolean
-  quietHours?: { from: string; to: string }
+  quietHours?: ProactiveTimeWindow
   taskLabel?: string
   role?: string
   avatar?: string
@@ -197,7 +201,7 @@ export interface AskRequest {
 
 export interface AgentStartOptions {
   sessionId?: string
-  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer'
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'notification'
   /** 任务所属身份；不传用主身份（自动化 / 关注 / IM 仍固定用主身份） */
   agentId?: string
   /** 发起桌面；不传时前台任务取当前指针桌面，系统任务记为 system */
@@ -231,7 +235,11 @@ export interface AgentStartOptions {
   /** 随首条用户消息一起交给模型的图片（data URL） */
   imageDataUrl?: string
   /** 关注任务 / 自动化附加的安静时段 */
-  quietHours?: { from: string; to: string }
+  quietHours?: ProactiveTimeWindow
+  /** 规则或反馈学习得到的时间窗：窗口外进入摘要队列 */
+  notifyWindow?: ProactiveTimeWindow
+  /** 反馈学习得到的置信度门槛；低于门槛进入摘要队列 */
+  minConfidence?: number
   /** 运行结束后不自动发完成通知 */
   silentDone?: boolean
   /** 模型协议覆盖（测试/探测用） */
@@ -530,6 +538,16 @@ export type WatchTrigger =
   | { type: 'file'; path: string }
   | { type: 'web'; url: string; everyMs?: number }
   | { type: 'mcp'; tool: string; args?: Record<string, unknown>; everyMs?: number }
+  | { type: 'calendar'; calendar?: string; lookaheadMs?: number; everyMs?: number }
+  | {
+      type: 'mail'
+      mailbox?: string
+      fromContains?: string
+      subjectContains?: string
+      everyMs?: number
+    }
+  | { type: 'clipboard'; contains?: string; everyMs?: number }
+  | { type: 'window'; app?: string; titleContains?: string; everyMs?: number }
   | { type: 'im'; channelId?: string; chatId?: string; chatType?: 'group' | 'private'; contains?: string }
   | { type: 'once'; at: number }
 
@@ -539,12 +557,40 @@ export type WatchAutonomy = 'observe' | 'notify' | 'act'
 /** watch 是持续关注；commitment 是从对话里记下的、到点要跟进的承诺 */
 export type WatchKind = 'watch' | 'commitment'
 
+/** 主动打扰时间窗；days 使用 0=周日 … 6=周六，缺省每天 */
+export interface ProactiveTimeWindow {
+  from: string
+  to: string
+  days?: number[]
+}
+
+/** 从反馈里学到的任务级约束；运行时叠加在显式配置之上 */
+export interface WatchLearned {
+  minConfidence?: number
+  allowedHours?: { from: string; to: string }
+  allowedDays?: number[]
+  maxPerDay?: number
+  updatedAt: number
+  reason?: string
+}
+
+export interface GoalReview {
+  ts: number
+  summary: string
+  progress?: number
+  kind?: 'review' | 'commitment' | 'status'
+}
+
 /** 长期目标：把零散的关注任务与承诺聚在一起，并在每日简报里分组 */
 export interface ProactiveGoal {
   id: string
   name: string
   description?: string
-  status: 'active' | 'paused' | 'done'
+  status: 'active' | 'paused' | 'waiting' | 'done' | 'abandoned'
+  /** 0~100；没有手动设置时，会按承诺完成比例自动回写 */
+  progress?: number
+  reviews?: GoalReview[]
+  completedCommitments?: number
   deadline?: number
   createdAt: number
   updatedAt: number
@@ -559,6 +605,8 @@ export interface WatchRun {
   durationMs?: number
   trigger?: string
   notifications?: number
+  /** 这次运行是不是停机/睡眠后对错过计划的补跑 */
+  catchUp?: boolean
 }
 
 export interface WatchHealth {
@@ -584,7 +632,7 @@ export interface Watch {
   trigger: WatchTrigger
   allowTools: string[]
   notify: 'important-only' | 'always' | 'digest'
-  quietHours?: { from: string; to: string }
+  quietHours?: ProactiveTimeWindow
   digestAt?: string
   firstRun: 'silent-baseline' | 'notify'
   /** 缺省按 notify：兼容旧版本创建的任务 */
@@ -603,6 +651,8 @@ export interface Watch {
   health?: WatchHealth
   stats?: WatchStats
   runs?: WatchRun[]
+  /** 从反馈自动学出的提醒约束 */
+  learned?: WatchLearned
 }
 
 export type NotificationStatus = 'new' | 'seen' | 'done' | 'dismissed' | 'snoozed' | 'candidate'
@@ -610,7 +660,16 @@ export type NotificationStatus = 'new' | 'seen' | 'done' | 'dismissed' | 'snooze
 export interface NotificationAction {
   id: string
   label: string
-  kind: 'open' | 'complete' | 'dismiss' | 'snooze'
+  kind:
+    | 'open'
+    | 'complete'
+    | 'dismiss'
+    | 'snooze'
+    /** 以这条提醒为上下文启动一个智能体任务 */
+    | 'act'
+    /** 承诺候选的确认 / 忽略 */
+    | 'confirm-commitment'
+    | 'reject-commitment'
   url?: string
 }
 
@@ -624,7 +683,7 @@ export interface AppNotification {
   source?: string
   url?: string
   dedupeKey?: string
-  kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system'
+  kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system' | 'commitment'
   read?: boolean
   /** 新模型使用 status；read 仅为旧数据兼容保留 */
   status?: NotificationStatus
@@ -643,12 +702,108 @@ export interface AppNotification {
   watchId?: string
   taskId?: string
   agentId?: string
+  /** 承诺候选 */
+  commitmentId?: string
+  /** 用户点击「让他去做」后启动的任务 */
+  startedTaskId?: string
   feedback?: 'useful' | 'not-useful'
   snoozedUntil?: number
+  /** 用户处理这条提醒（完成 / 忽略 / 反馈）的时间，用于计算从提醒到处理的时长 */
+  resolvedAt?: number
   /** 观察模式下记录的候选，不等于已通知 */
   observed?: boolean
+  /** 只写收件箱、不发系统通知与 IM（安静摘要） */
+  silent?: boolean
   /** 进入摘要队列的原因 */
-  queuedReason?: 'quiet' | 'digest' | 'budget'
+  queuedReason?: 'quiet' | 'digest' | 'budget' | 'window' | 'threshold'
+}
+
+/** 对话里识别出的待确认承诺；用户确认前不会创建关注任务 */
+export interface CommitmentCandidate {
+  id: string
+  what: string
+  promisedTo?: string
+  dueAt: number
+  checkAt: number
+  goalId?: string
+  autonomy: 'observe' | 'notify'
+  status: 'pending' | 'confirmed' | 'rejected'
+  createdAt: number
+  updatedAt: number
+  watchId?: string
+  notificationId?: string
+}
+
+export type ProactivePolicySource = 'chat' | 'im' | 'watch' | 'automation' | 'system'
+
+/**
+ * 可编辑的主动规则：匹配一组关注任务 / 触发来源 / 智能体身份，
+ * 决定是否允许触发、是否自动接受、提醒时间、自治级别与审批要求。
+ */
+export interface ProactivePolicyRule {
+  id: string
+  name: string
+  enabled: boolean
+  priority: number
+  match: {
+    watchId?: string
+    kind?: WatchKind
+    triggerType?: WatchTrigger['type']
+    source?: ProactivePolicySource
+    agentId?: string
+  }
+  action: {
+    /** false 表示禁止匹配到的任务触发 */
+    allowTrigger?: boolean
+    /** 自动接受来自匹配来源的承诺候选与推断任务 */
+    autoAccept?: boolean
+    autonomy?: WatchAutonomy
+    notify?: Watch['notify']
+    maxPerDay?: number
+    /** 允许打扰的时间窗；其他时间进入摘要队列 */
+    disturbHours?: ProactiveTimeWindow
+    /** 有副作用的动作必须逐次确认 */
+    requireApproval?: boolean
+  }
+  updatedAt: number
+}
+
+export interface ProactivePolicyStore {
+  rules: ProactivePolicyRule[]
+  updatedAt: number
+}
+
+export interface WatchMetricRow {
+  watchId: string
+  name: string
+  useful: number
+  notUseful: number
+  autoPaused: boolean
+  immediatePerDay: number
+  queued: number
+}
+
+export interface ProactiveMetrics {
+  since: number
+  days: number
+  notifications: number
+  immediate: number
+  queued: number
+  candidates: number
+  useful: number
+  notUseful: number
+  usefulRate: number
+  dismissed: number
+  done: number
+  ignoreRate: number
+  autoPaused: number
+  watched: number
+  autoPauseRate: number
+  catchUpRuns: number
+  catchUpSuccess: number
+  catchUpSuccessRate: number
+  avgResponseMs?: number
+  perWatch: WatchMetricRow[]
 }
 
 /* ---------------------------- Automations ---------------------------- */

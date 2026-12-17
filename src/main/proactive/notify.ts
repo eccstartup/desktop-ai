@@ -3,7 +3,8 @@ import { Notification, shell } from 'electron'
 import type {
   AppNotification,
   NotificationAction,
-  NotificationStatus
+  NotificationStatus,
+  ProactiveTimeWindow
 } from '../../shared/agent'
 import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from '../store'
 import { getSettings } from '../store'
@@ -28,7 +29,11 @@ export interface NotifyInput {
   url?: string
   dedupeKey?: string
   kind?: AppNotification['kind']
-  quietHours?: { from: string; to: string }
+  quietHours?: ProactiveTimeWindow
+  /** 允许打扰的时间窗；窗口外进入摘要队列 */
+  notifyWindow?: ProactiveTimeWindow
+  /** 低于这个置信度就进入摘要队列 */
+  minConfidence?: number
   actions?: unknown
   /** ask 通知：确认 / 回答，以及回答所需的标识 */
   askType?: 'confirm' | 'question'
@@ -40,12 +45,15 @@ export interface NotifyInput {
   watchId?: string
   taskId?: string
   agentId?: string
+  commitmentId?: string
   /** 每个自然日最多立即提醒的次数；超出进入摘要队列 */
   maxPerDay?: number
   /** 直接进入摘要队列，不立即打扰 */
   digestOnly?: boolean
   /** 观察模式：只记录候选，不打扰用户 */
   observe?: boolean
+  /** 写进收件箱但不发系统通知（安静摘要） */
+  silent?: boolean
 }
 
 export interface NotifyResult {
@@ -63,12 +71,25 @@ function parseClock(hhmm: string): number {
   return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0)
 }
 
-export function inQuietHours(now: Date, quiet?: { from: string; to: string }): boolean {
+export function inQuietHours(now: Date, quiet?: ProactiveTimeWindow): boolean {
   if (!quiet) return false
+  if (Array.isArray(quiet.days) && !quiet.days.includes(now.getDay())) return false
   const cur = now.getHours() * 60 + now.getMinutes()
   const from = parseClock(quiet.from)
   const to = parseClock(quiet.to)
   if (from === to) return false
+  if (from < to) return cur >= from && cur < to
+  return cur >= from || cur < to
+}
+
+/** 是否落在允许打扰的时间窗内；没有配置时永远允许 */
+export function inNotifyWindow(now: Date, window?: ProactiveTimeWindow): boolean {
+  if (!window) return true
+  if (Array.isArray(window.days) && !window.days.includes(now.getDay())) return false
+  const cur = now.getHours() * 60 + now.getMinutes()
+  const from = parseClock(window.from)
+  const to = parseClock(window.to)
+  if (from === to) return true
   if (from < to) return cur >= from && cur < to
   return cur >= from || cur < to
 }
@@ -90,7 +111,17 @@ function sanitizeActions(raw: unknown): NotificationAction[] | undefined {
     const label = String(a['label'] ?? '').trim().slice(0, 40)
     if (!label) continue
     const kind = a['kind']
-    if (kind !== 'open' && kind !== 'complete' && kind !== 'dismiss' && kind !== 'snooze') continue
+    if (
+      kind !== 'open' &&
+      kind !== 'complete' &&
+      kind !== 'dismiss' &&
+      kind !== 'snooze' &&
+      kind !== 'act' &&
+      kind !== 'confirm-commitment' &&
+      kind !== 'reject-commitment'
+    ) {
+      continue
+    }
     let url: string | undefined
     if (kind === 'open') {
       const candidate = String(a['url'] ?? '').trim()
@@ -102,6 +133,28 @@ function sanitizeActions(raw: unknown): NotificationAction[] | undefined {
     out.push({ id, label, kind, ...(url ? { url } : {}) })
   }
   return out.length ? out : undefined
+}
+
+function withActAction(
+  actions: NotificationAction[] | undefined,
+  input: NotifyInput
+): NotificationAction[] | undefined {
+  const kind = input.kind ?? 'watch'
+  if (
+    input.observe ||
+    kind === 'ask' ||
+    kind === 'commitment' ||
+    kind === 'system' ||
+    kind === 'budget' ||
+    input.source === 'digest'
+  ) {
+    return actions
+  }
+  if (actions?.some((a) => a.kind === 'act')) return actions
+  let id = 'act'
+  let suffix = 2
+  while (actions?.some((a) => a.id === id)) id = `act-${suffix++}`
+  return [{ id, label: '让他去做', kind: 'act' as const }, ...(actions ?? [])].slice(0, 4)
 }
 
 export class NotificationManager {
@@ -205,39 +258,40 @@ export class NotificationManager {
     }
     const now = Date.now()
     const observed = input.observe === true
+    const countImmediate = (x: AppNotification): boolean =>
+      x.status !== 'candidate' &&
+      !x.observed &&
+      !x.queuedReason &&
+      x.kind !== 'ask' &&
+      x.kind !== 'system' &&
+      x.kind !== 'budget' &&
+      x.kind !== 'commitment' &&
+      x.source !== 'digest'
     let overBudget = false
     const maxPerDay = Number(input.maxPerDay)
     if (!observed && input.watchId && Number.isFinite(maxPerDay) && maxPerDay > 0) {
       const since = startOfDay(now)
       const sent = readJsonl<AppNotification>('notifications.jsonl').filter(
-        (x) =>
-          x.watchId === input.watchId &&
-          x.status !== 'candidate' &&
-          !x.observed &&
-          x.ts >= since
+        (x) => x.watchId === input.watchId && x.ts >= since && countImmediate(x)
       ).length
       overBudget = sent >= maxPerDay
     }
-    // 全局每日上限：提问、确认、系统提示和简报本身不占额度
+    // 全局每日上限：只有真正立即送达的提醒占额度；提问、确认、系统提示、承诺候选和简报都不占
     let overGlobal = false
     const globalLimit = Number(settings.proactive.dailyLimit)
     if (
       !observed &&
       input.kind !== 'ask' &&
       input.kind !== 'system' &&
+      input.kind !== 'budget' &&
+      input.kind !== 'commitment' &&
       input.source !== 'digest' &&
       Number.isFinite(globalLimit) &&
       globalLimit > 0
     ) {
       const since = startOfDay(now)
       const sent = readJsonl<AppNotification>('notifications.jsonl').filter(
-        (x) =>
-          x.ts >= since &&
-          x.status !== 'candidate' &&
-          !x.observed &&
-          x.kind !== 'ask' &&
-          x.kind !== 'system' &&
-          x.source !== 'digest'
+        (x) => x.ts >= since && countImmediate(x)
       ).length
       overGlobal = sent >= globalLimit
     }
@@ -245,7 +299,21 @@ export class NotificationManager {
       new Date(now),
       input.quietHours ?? (settings.proactive.enabled ? settings.proactive.quietHours : undefined)
     )
-    const toDigest = !observed && (quiet || input.digestOnly === true || overBudget || overGlobal)
+    const outsideWindow =
+      !observed && Boolean(input.notifyWindow) && !inNotifyWindow(new Date(now), input.notifyWindow)
+    const belowThreshold =
+      !observed &&
+      typeof input.minConfidence === 'number' &&
+      input.minConfidence > 0 &&
+      (typeof input.confidence !== 'number' || input.confidence < input.minConfidence)
+    const toDigest =
+      !observed &&
+      (quiet ||
+        outsideWindow ||
+        belowThreshold ||
+        input.digestOnly === true ||
+        overBudget ||
+        overGlobal)
     const n: AppNotification = {
       id: `n_${crypto.randomBytes(4).toString('hex')}`,
       ts: now,
@@ -272,17 +340,23 @@ export class NotificationManager {
       kind: input.kind ?? 'watch',
       read: false,
       status: observed ? 'candidate' : 'new',
-      actions: sanitizeActions(input.actions),
+      actions: withActAction(sanitizeActions(input.actions), input),
       watchId: input.watchId,
       taskId: input.taskId,
       agentId: input.agentId,
+      commitmentId: input.commitmentId,
+      silent: input.silent || undefined,
       observed: observed || undefined,
       queuedReason: toDigest
         ? overBudget || overGlobal
           ? 'budget'
           : input.digestOnly
             ? 'digest'
-            : 'quiet'
+            : belowThreshold
+              ? 'threshold'
+              : outsideWindow
+                ? 'window'
+                : 'quiet'
         : undefined
     }
     try {
@@ -305,7 +379,7 @@ export class NotificationManager {
       return { ok: true, queued: true, notification: n, reason: n.queuedReason }
     }
     this.saveState(state)
-    this.systemNotify(n)
+    if (!input.silent) this.systemNotify(n)
     this.emitNew(n, false)
     return { ok: true, notification: n }
   }
@@ -356,18 +430,26 @@ export class NotificationManager {
         status: 'new',
         observed: false,
         read: false,
-        queuedReason: undefined
+        queuedReason: undefined,
+        resolvedAt: undefined
       })
       if (!promoted) return { ok: false }
       this.systemNotify(promoted)
       this.emitNew(promoted, false)
       return { ok: true }
     }
-    this.update(id, {
-      status,
-      read: true,
-      ...(status === 'new' ? { read: false, snoozedUntil: undefined, queuedReason: undefined } : {})
-    })
+    this.update(
+      id,
+      status === 'new'
+        ? {
+            status,
+            read: false,
+            snoozedUntil: undefined,
+            queuedReason: undefined,
+            resolvedAt: undefined
+          }
+        : { status, read: true, resolvedAt: n.resolvedAt ?? Date.now() }
+    )
     try {
       refreshTray()
     } catch {
@@ -404,7 +486,11 @@ export class NotificationManager {
   feedback(id: string, value: 'useful' | 'not-useful'): { ok: boolean; notification?: AppNotification; error?: string } {
     const n = this.find(id)
     if (!n) return { ok: false, error: '提醒不存在' }
-    const updated = this.update(id, { feedback: value, read: true })
+    const updated = this.update(id, {
+      feedback: value,
+      read: true,
+      resolvedAt: n.resolvedAt ?? Date.now()
+    })
     if (!updated) return { ok: false, error: '提醒不存在' }
     return { ok: true, notification: updated }
   }
@@ -429,7 +515,14 @@ export class NotificationManager {
         return this.dismiss(id)
       case 'snooze':
         return this.snooze(id, 4 * 3600_000)
+      default:
+        return { ok: false, error: '这个动作需要主进程处理' }
     }
+  }
+
+  /** 供关联模块回写提醒上的来源 / 任务指针，不改标题和时间 */
+  patch(id: string, patch: Partial<AppNotification>): AppNotification | null {
+    return this.update(id, patch)
   }
 
   /** 稍后提醒到期后重新回到待办；不改写原通知，保持同一条记录的连续性 */

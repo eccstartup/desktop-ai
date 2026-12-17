@@ -1,4 +1,4 @@
-import type { MaterialCitation, TaskVerification } from './agent'
+import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
 
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
@@ -127,12 +127,30 @@ export interface ContextSettings {
 
 export interface ProactiveSettings {
   enabled: boolean
-  quietHours: { from: string; to: string }
+  quietHours: ProactiveTimeWindow
   digestAt: string
+  /** 可选的多个简报时间窗（晨报 / 晚报）；为空时沿用 digestAt */
+  digestWindows?: Array<{
+    at: string
+    label?: string
+    groupBy?: 'goal' | 'watch' | 'flat'
+  }>
+  /** 默认分组规则 */
+  digestGroupBy?: 'goal' | 'watch' | 'flat'
+  /** 没有新事项时：跳过，或发一条不打扰的安静摘要 */
+  digestWhenEmpty?: 'skip' | 'quiet'
   notifySystem: boolean
   notifyInbox: boolean
   /** 所有关注任务/自动化合计的每日立即提醒上限；0 表示不限制。提问/确认/系统提示不计入 */
   dailyLimit: number
+  /** 跨设备接管：本地休眠时把任务快照交给云端执行器，恢复后回收结果，本地状态始终为权威 */
+  remote?: {
+    enabled: boolean
+    endpoint?: string
+    token?: string
+    notifyViaIm?: boolean
+    leaseMs?: number
+  }
 }
 
 export interface PetNetSettings {

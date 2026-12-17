@@ -387,12 +387,20 @@ export class ChannelManager {
     }
   }
 
+  /** 向所有已配对聊天发送一条本地系统通告（例如跨设备接管通知） */
+  broadcastText(text: string): void {
+    if (!text.trim() || !getSettings().im.enabled) return
+    this.broadcast('task', { text })
+  }
+
   private async routeNotification(n: {
     title: string
     summary?: string
     reason?: string
     kind?: string
+    silent?: boolean
   }): Promise<void> {
+    if (n.silent) return
     const kind: 'watch' | 'task' | 'budget' | 'ask' =
       n.kind === 'watch' ? 'watch' : n.kind === 'budget' ? 'budget' : n.kind === 'ask' ? 'ask' : 'task'
     // 提问/确认已经通过 agent:ask / agent:confirm-request 的 IM 交互卡片发送，避免重复打扰

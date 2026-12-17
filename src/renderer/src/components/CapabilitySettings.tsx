@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
-import type { AgentTask, AppNotification, Automation, MaterialMeta, MaterialSearchHit, MemoryRecord, ProactiveGoal, ReviewCandidate, SkillCandidate, SkillMeta, Watch, WatchAutonomy, WatchTrigger } from '../../../shared/agent'
+import type { AgentTask, AppNotification, Automation, CommitmentCandidate, MaterialMeta, MaterialSearchHit, MemoryRecord, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, Watch, WatchAutonomy, WatchTrigger } from '../../../shared/agent'
 import { EvidenceHistory } from './EvidenceHistory'
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
@@ -221,7 +221,7 @@ export function CapabilitySettings({
   const [watchName, setWatchName] = useState('')
   const [watchGoal, setWatchGoal] = useState('')
   const [watchCron, setWatchCron] = useState('0 9 * * *')
-  const [watchTriggerType, setWatchTriggerType] = useState<'schedule' | 'interval' | 'app' | 'file' | 'web' | 'mcp' | 'im'>('schedule')
+  const [watchTriggerType, setWatchTriggerType] = useState<'schedule' | 'interval' | 'app' | 'file' | 'web' | 'mcp' | 'calendar' | 'mail' | 'clipboard' | 'window' | 'im' | 'once' | 'manual'>('schedule')
   const [watchEveryMin, setWatchEveryMin] = useState('60')
   const [watchApp, setWatchApp] = useState('')
   const [watchFile, setWatchFile] = useState('')
@@ -239,6 +239,27 @@ export function CapabilitySettings({
   const [goalDesc, setGoalDesc] = useState('')
   const [goalDeadline, setGoalDeadline] = useState('')
   const [showObserved, setShowObserved] = useState(false)
+  const [commitments, setCommitments] = useState<CommitmentCandidate[]>([])
+  const [policies, setPolicies] = useState<ProactivePolicyRule[]>([])
+  const [metrics, setMetrics] = useState<ProactiveMetrics | null>(null)
+  const [metricsDays, setMetricsDays] = useState(7)
+  const [policyEditingId, setPolicyEditingId] = useState<string | null>(null)
+  const [goalReviewId, setGoalReviewId] = useState<string | null>(null)
+  const [goalReviewText, setGoalReviewText] = useState('')
+  const [goalReviewProgress, setGoalReviewProgress] = useState('')
+  const [policyDraft, setPolicyDraft] = useState('')
+  const [watchOnceAt, setWatchOnceAt] = useState(() => {
+    const d = new Date(Date.now() + 24 * 3600_000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  })
+  const [watchCalendarName, setWatchCalendarName] = useState('')
+  const [watchMailMailbox, setWatchMailMailbox] = useState('')
+  const [watchMailFrom, setWatchMailFrom] = useState('')
+  const [watchMailSubject, setWatchMailSubject] = useState('')
+  const [watchClipboardContains, setWatchClipboardContains] = useState('')
+  const [watchWindowApp, setWatchWindowApp] = useState('')
+  const [watchWindowTitle, setWatchWindowTitle] = useState('')
   const [askDrafts, setAskDrafts] = useState<Record<string, string>>({})
   const [autoName, setAutoName] = useState('')
   const [autoGoal, setAutoGoal] = useState('')
@@ -273,7 +294,10 @@ export function CapabilitySettings({
     void window.zhiliao.watchesPaused().then(setPausedAll).catch(() => undefined)
     void window.zhiliao.notificationsList().then((n) => setNotifications(n as typeof notifications)).catch(() => undefined)
     void window.zhiliao.channelsList().then((c) => setChannels(c as typeof channels)).catch(() => undefined)
-  }, [])
+    void window.zhiliao.commitmentsList().then(setCommitments).catch(() => undefined)
+    void window.zhiliao.policyList().then(setPolicies).catch(() => undefined)
+    void window.zhiliao.proactiveMetrics(metricsDays).then(setMetrics).catch(() => undefined)
+  }, [metricsDays])
 
   useEffect(() => {
     refresh()
@@ -328,6 +352,43 @@ export function CapabilitySettings({
         everyMs: Math.max(5, Number(watchEveryMin) || 15) * 60_000
       }
     }
+    if (watchTriggerType === 'calendar') {
+      return {
+        type: 'calendar',
+        ...(watchCalendarName.trim() ? { calendar: watchCalendarName.trim() } : {}),
+        everyMs: Math.max(5, Number(watchEveryMin) || 15) * 60_000
+      }
+    }
+    if (watchTriggerType === 'mail') {
+      return {
+        type: 'mail',
+        ...(watchMailMailbox.trim() ? { mailbox: watchMailMailbox.trim() } : {}),
+        ...(watchMailFrom.trim() ? { fromContains: watchMailFrom.trim() } : {}),
+        ...(watchMailSubject.trim() ? { subjectContains: watchMailSubject.trim() } : {}),
+        everyMs: Math.max(5, Number(watchEveryMin) || 15) * 60_000
+      }
+    }
+    if (watchTriggerType === 'clipboard') {
+      return {
+        type: 'clipboard',
+        ...(watchClipboardContains.trim() ? { contains: watchClipboardContains.trim() } : {}),
+        everyMs: Math.max(1, Number(watchEveryMin) || 1) * 60_000
+      }
+    }
+    if (watchTriggerType === 'window') {
+      return {
+        type: 'window',
+        ...(watchWindowApp.trim() ? { app: watchWindowApp.trim() } : {}),
+        ...(watchWindowTitle.trim() ? { titleContains: watchWindowTitle.trim() } : {}),
+        everyMs: Math.max(1, Number(watchEveryMin) || 1) * 60_000
+      }
+    }
+    if (watchTriggerType === 'once') {
+      const at = Date.parse(watchOnceAt)
+      if (!Number.isFinite(at)) throw new Error('一次性时间格式不正确')
+      return { type: 'once', at }
+    }
+    if (watchTriggerType === 'manual') return { type: 'manual' }
     if (watchTriggerType === 'im') {
       return {
         type: 'im',
@@ -346,6 +407,10 @@ export function CapabilitySettings({
     if (t.type === 'file') return `文件变更 ${t.path}`
     if (t.type === 'web') return `网页变化 ${t.url}`
     if (t.type === 'mcp') return `MCP ${t.tool}（每 ${Math.round((t.everyMs ?? 900000) / 60_000)} 分钟）`
+    if (t.type === 'calendar') return `日历${t.calendar ? ` ${t.calendar}` : ''}变化（每 ${Math.round((t.everyMs ?? 900000) / 60_000)} 分钟）`
+    if (t.type === 'mail') return `邮件${t.mailbox ? ` ${t.mailbox}` : ''}到达（每 ${Math.round((t.everyMs ?? 900000) / 60_000)} 分钟）`
+    if (t.type === 'clipboard') return `剪贴板变化（每 ${Math.max(1, Math.round((t.everyMs ?? 10_000) / 60_000))} 分钟）`
+    if (t.type === 'window') return `窗口变化 ${t.app ?? ''}${t.titleContains ? `「${t.titleContains}」` : ''}`
     if (t.type === 'im') return `IM ${t.chatType === 'private' ? '私聊' : '群聊'}${t.contains ? ` 含「${t.contains}」` : ''}`
     if (t.type === 'once') return `一次 ${new Date(t.at).toLocaleString()}`
     return '手动'
@@ -354,6 +419,75 @@ export function CapabilitySettings({
     observe: '观察',
     notify: '通知',
     act: '执行'
+  }
+  const goalStatusLabel: Record<ProactiveGoal['status'], string> = {
+    active: '进行中',
+    paused: '已暂停',
+    waiting: '等待中',
+    done: '已完成',
+    abandoned: '已放弃'
+  }
+  const runOutcomeLabel = (outcome: string): string =>
+    outcome === 'observed'
+      ? '记录候选'
+      : outcome === 'notified'
+        ? '已提醒'
+        : outcome === 'baseline'
+          ? '建立基线'
+          : outcome === 'quiet'
+            ? '无需提醒'
+            : outcome === 'paused'
+              ? '被暂停'
+              : '失败'
+  const POLICY_TEMPLATE = {
+    name: '新规则',
+    enabled: true,
+    priority: 10,
+    match: {},
+    action: { autonomy: 'notify' }
+  }
+  const newPolicyDraft = (): void => {
+    setPolicyEditingId(null)
+    setPolicyDraft(JSON.stringify(POLICY_TEMPLATE, null, 2))
+  }
+  const editPolicyDraft = (rule: ProactivePolicyRule): void => {
+    setPolicyEditingId(rule.id)
+    setPolicyDraft(
+      JSON.stringify(
+        {
+          name: rule.name,
+          enabled: rule.enabled,
+          priority: rule.priority,
+          match: rule.match,
+          action: rule.action
+        },
+        null,
+        2
+      )
+    )
+  }
+  const savePolicyDraft = (): void => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(policyDraft)
+    } catch {
+      flash('规则 JSON 格式不正确')
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      flash('规则必须是一个 JSON 对象')
+      return
+    }
+    const input = parsed as Record<string, unknown>
+    if (policyEditingId) input['id'] = policyEditingId
+    void window.zhiliao.policySave(input).then((r) => {
+      flash(r.ok ? '已保存主动规则' : r.error ?? '保存失败')
+      if (r.ok) {
+        setPolicyEditingId(null)
+        setPolicyDraft('')
+        refresh()
+      }
+    })
   }
   const notificationAskType = (n: AppNotification): 'confirm' | 'question' | undefined =>
     n.askType ?? (n.callId ? 'confirm' : n.questionId ? 'question' : undefined)
@@ -422,6 +556,22 @@ export function CapabilitySettings({
   }
   const setProactive = (p: Partial<Settings['proactive']>): void => {
     void patch({ proactive: { ...settings.proactive, ...p } })
+  }
+  const proactiveRemote = settings.proactive.remote ?? {
+    enabled: false,
+    endpoint: '',
+    token: '',
+    notifyViaIm: false,
+    leaseMs: 10 * 60_000
+  }
+  const digestWindows = settings.proactive.digestWindows ?? []
+  const addDigestWindow = (): void => {
+    setProactive({
+      digestWindows: [
+        ...digestWindows,
+        { at: '18:00', label: digestWindows.length ? '晚报' : '晨报', groupBy: 'goal' }
+      ]
+    })
   }
 
   const openMcpEditor = (name?: string): void => {
@@ -1203,6 +1353,170 @@ export function CapabilitySettings({
         ))}
       </section>
 
+      <section className="sec" data-page="automation">
+        <h2>待确认承诺 · {commitments.filter((c) => c.status === 'pending').length}</h2>
+        <div className="row-desc">
+          对话里推断出的承诺先进入候选，确认后才创建一次性关注任务；忽略不会在后台跟踪。
+        </div>
+        {commitments.filter((c) => c.status === 'pending').length === 0 ? (
+          <div className="row-desc">没有待确认的承诺。用户说“我回头再看”“下周给你答复”时会出现。</div>
+        ) : (
+          commitments
+            .filter((c) => c.status === 'pending')
+            .map((c) => (
+              <div className="row" key={c.id}>
+                <div className="row-main">
+                  <div className="row-label">{c.what}</div>
+                  <div className="row-desc">
+                    {c.promisedTo ? `对 ${c.promisedTo} · ` : ''}
+                    检查 {new Date(c.checkAt).toLocaleString()} · 截止 {new Date(c.dueAt).toLocaleString()} ·
+                    {c.autonomy === 'notify' ? ' 到点提醒' : ' 到点先记录候选'}
+                  </div>
+                </div>
+                <button
+                  className="btn btn--primary btn--sm"
+                  onClick={() =>
+                    void window.zhiliao.commitmentConfirm(c.id).then((r) => {
+                      flash(r.ok ? '已确认承诺并创建关注任务' : r.error ?? '确认失败')
+                      refresh()
+                    })
+                  }
+                >
+                  确认转为关注
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() =>
+                    void window.zhiliao.commitmentReject(c.id).then((r) => {
+                      flash(r.ok ? '已忽略承诺候选' : r.error ?? '失败')
+                      refresh()
+                    })
+                  }
+                >
+                  忽略
+                </button>
+              </div>
+            ))
+        )}
+      </section>
+
+      <section className="sec" data-page="automation">
+        <h2>主动规则 · {policies.length}</h2>
+        <div className="row-desc">
+          规则按优先级从高到低匹配任务 / 触发方式 / 来源 / 身份，可禁止触发、自动接受推断承诺、设置自治级别、提醒方式、每日上限、可打扰时间窗和审批要求；规则变更会通知受影响的任务。
+        </div>
+        <div className="row-actions">
+          <button className="btn btn--ghost btn--sm" onClick={newPolicyDraft}>
+            新建规则
+          </button>
+          {policyDraft ? (
+            <>
+              <button className="btn btn--primary btn--sm" onClick={savePolicyDraft}>
+                {policyEditingId ? '保存修改' : '保存规则'}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  setPolicyEditingId(null)
+                  setPolicyDraft('')
+                }}
+              >
+                取消
+              </button>
+            </>
+          ) : null}
+        </div>
+        {policyDraft ? (
+          <textarea
+            className="input"
+            rows={9}
+            value={policyDraft}
+            onChange={(e) => setPolicyDraft(e.target.value)}
+            placeholder='{"name":"周末不打扰","enabled":true,"priority":10,"match":{"triggerType":"interval"},"action":{"disturbHours":{"from":"09:00","to":"18:00","days":[1,2,3,4,5]}}}'
+          />
+        ) : null}
+        {policies.length === 0 ? (
+          <div className="row-desc">还没有规则。没有规则时所有任务按自身配置运行。</div>
+        ) : (
+          policies.map((r) => (
+            <div className="row" key={r.id}>
+              <div className="row-main">
+                <div className="row-label">
+                  {r.name}{' '}
+                  <span className={`pill ${r.enabled ? 'pill--ok' : ''}`}>{r.enabled ? '启用' : '停用'}</span>
+                  <span className="pill">优先级 {r.priority}</span>
+                </div>
+                <div className="row-desc">
+                  匹配 {JSON.stringify(r.match)} · 动作 {JSON.stringify(r.action)}
+                </div>
+              </div>
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => void window.zhiliao.policyToggle(r.id, !r.enabled).then(refresh)}
+              >
+                {r.enabled ? '停用' : '启用'}
+              </button>
+              <button className="btn btn--ghost btn--sm" onClick={() => editPolicyDraft(r)}>
+                编辑
+              </button>
+              <button
+                className="btn btn--danger btn--sm"
+                onClick={() =>
+                  void window.zhiliao.policyDelete(r.id).then((res) => {
+                    flash(res.ok ? '已删除规则' : res.error ?? '失败')
+                    refresh()
+                  })
+                }
+              >
+                删除
+              </button>
+            </div>
+          ))
+        )}
+      </section>
+
+      <section className="sec" data-page="automation">
+        <h2>主动指标</h2>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">统计范围</div>
+            <div className="row-desc">有用率、忽略率、自动暂停率、补跑成功率、提醒到处理的时长与每个任务的每日打扰次数</div>
+          </div>
+          <select
+            className="select"
+            value={metricsDays}
+            onChange={(e) => setMetricsDays(Number(e.target.value))}
+          >
+            <option value={7}>最近 7 天</option>
+            <option value={30}>最近 30 天</option>
+            <option value={90}>最近 90 天</option>
+          </select>
+        </div>
+        {metrics ? (
+          <>
+            <div className="row-desc">
+              提醒 {metrics.notifications} 条（立即 {metrics.immediate} / 摘要 {metrics.queued} / 候选{' '}
+              {metrics.candidates}）· 有用 {metrics.useful} / 没用 {metrics.notUseful}（有用率{' '}
+              {Math.round(metrics.usefulRate * 100)}%）· 忽略 {metrics.dismissed}（忽略率{' '}
+              {Math.round(metrics.ignoreRate * 100)}%）· 自动暂停 {metrics.autoPaused}/{metrics.watched}（
+              {Math.round(metrics.autoPauseRate * 100)}%）· 补跑 {metrics.catchUpSuccess}/{metrics.catchUpRuns}（
+              {Math.round(metrics.catchUpSuccessRate * 100)}%）
+              {metrics.avgResponseMs !== undefined
+                ? ` · 平均处理 ${Math.round(metrics.avgResponseMs / 1000)} 秒`
+                : ''}
+            </div>
+            {metrics.perWatch.map((m) => (
+              <div className="row-desc" key={m.watchId}>
+                {m.name}：有用 {m.useful} / 没用 {m.notUseful} · 平均每日立即提醒{' '}
+                {m.immediatePerDay} 次 · 进摘要 {m.queued} · {m.autoPaused ? '已自动暂停' : '运行中'}
+              </div>
+            ))}
+          </>
+        ) : (
+          <div className="row-desc">正在汇总指标…</div>
+        )}
+      </section>
+
       <section className="sec" data-page="integration">
         <h2>能力包</h2>
         <div className="row">
@@ -1577,9 +1891,182 @@ export function CapabilitySettings({
         <h2>主动智能体 · 关注任务</h2>
         <div className="row-desc">
           观察只记录候选、不打扰；通知只读并在有需要时提醒；执行可以动手，但每个有副作用的动作都会先问你。
-          任务可由定时、间隔、应用激活、文件变化、网页变化、MCP 只读工具输出、IM 消息或一次性时间触发；重启或睡眠错过的计划只补跑一次。
-          关注任务和从对话里记下的承诺可以挂到下方的长期目标下，每日简报会按目标分组。
+          任务可由定时、间隔、应用激活、文件变化、网页变化、MCP 只读工具输出、日历、邮件、剪贴板、当前窗口标题、IM 消息或一次性时间触发；重启或睡眠错过的计划只补跑一次。
+          关注任务和从对话里记下的承诺可以挂到长期目标下；每条提醒都可以「让他去做」，带原始依据启动任务。反馈会学习提醒时间窗与置信度门槛。
         </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">主动智能体总开关</div>
+            <div className="row-desc">关闭后不再触发关注任务与摘要；注意力收件箱保留</div>
+          </div>
+          <Toggle
+            value={settings.proactive.enabled}
+            onChange={(v) => setProactive({ enabled: v })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">安静时段</div>
+            <div className="row-desc">安静时段内的提醒进入摘要队列；时间窗外的规则 / 学习约束同样进入摘要</div>
+          </div>
+          <input
+            className="input input--mini"
+            type="time"
+            placeholder="22:00"
+            value={settings.proactive.quietHours.from}
+            onChange={(e) =>
+              setProactive({ quietHours: { ...settings.proactive.quietHours, from: e.target.value } })
+            }
+          />
+          <span>—</span>
+          <input
+            className="input input--mini"
+            type="time"
+            placeholder="08:00"
+            value={settings.proactive.quietHours.to}
+            onChange={(e) =>
+              setProactive({ quietHours: { ...settings.proactive.quietHours, to: e.target.value } })
+            }
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">每日简报</div>
+            <div className="row-desc">没有配置晨报 / 晚报窗口时，每天按这个时间发送一次；按目标、任务或平铺分组</div>
+          </div>
+          <input
+            className="input input--mini"
+            type="time"
+            placeholder="09:00"
+            value={settings.proactive.digestAt}
+            onChange={(e) => setProactive({ digestAt: e.target.value })}
+          />
+          <select
+            className="select"
+            value={settings.proactive.digestGroupBy ?? 'goal'}
+            onChange={(e) =>
+              setProactive({
+                digestGroupBy: e.target.value as 'goal' | 'watch' | 'flat'
+              })
+            }
+          >
+            <option value="goal">按目标分组</option>
+            <option value="watch">按任务分组</option>
+            <option value="flat">平铺</option>
+          </select>
+          <select
+            className="select"
+            value={settings.proactive.digestWhenEmpty ?? 'skip'}
+            onChange={(e) =>
+              setProactive({
+                digestWhenEmpty: e.target.value as 'skip' | 'quiet'
+              })
+            }
+          >
+            <option value="skip">没有事项时跳过</option>
+            <option value="quiet">没有事项时发安静摘要</option>
+          </select>
+        </div>
+        <div className="row-actions">
+          <span className="row-label">晨报 / 晚报窗口 · {digestWindows.length}</span>
+          <button className="btn btn--ghost btn--sm" onClick={addDigestWindow}>
+            添加窗口
+          </button>
+        </div>
+        {digestWindows.map((w, index) => (
+          <div className="key-row" key={index}>
+            <input
+              className="input input--mini"
+              type="time"
+              placeholder="08:00"
+              value={w.at}
+              onChange={(e) => {
+                const next = [...digestWindows]
+                next[index] = { ...w, at: e.target.value }
+                setProactive({ digestWindows: next })
+              }}
+            />
+            <input
+              className="input"
+              placeholder="名称，如 晨报"
+              value={w.label ?? ''}
+              onChange={(e) => {
+                const next = [...digestWindows]
+                next[index] = { ...w, label: e.target.value }
+                setProactive({ digestWindows: next })
+              }}
+            />
+            <select
+              className="select"
+              value={w.groupBy ?? 'goal'}
+              onChange={(e) => {
+                const next = [...digestWindows]
+                next[index] = {
+                  ...w,
+                  groupBy: e.target.value as 'goal' | 'watch' | 'flat'
+                }
+                setProactive({ digestWindows: next })
+              }}
+            >
+              <option value="goal">按目标</option>
+              <option value="watch">按任务</option>
+              <option value="flat">平铺</option>
+            </select>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => setProactive({ digestWindows: digestWindows.filter((_, i) => i !== index) })}
+            >
+              移除
+            </button>
+          </div>
+        ))}
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">跨设备接管</div>
+            <div className="row-desc">
+              休眠 / 锁屏前把关注任务快照交给云端执行器，恢复时回收结果。端点接收 JSON 指令（takeover / reclaim）；本地状态始终是权威。
+            </div>
+          </div>
+          <Toggle
+            value={proactiveRemote.enabled}
+            onChange={(v) => setProactive({ remote: { ...proactiveRemote, enabled: v } })}
+          />
+        </div>
+        {proactiveRemote.enabled ? (
+          <>
+            <div className="key-row">
+              <input
+                className="input"
+                placeholder="云端执行器端点 https://…"
+                value={proactiveRemote.endpoint ?? ''}
+                onChange={(e) =>
+                  setProactive({ remote: { ...proactiveRemote, endpoint: e.target.value } })
+                }
+              />
+              <input
+                className="input input--mini"
+                type="password"
+                placeholder="Bearer Token（可选）"
+                value={proactiveRemote.token ?? ''}
+                onChange={(e) =>
+                  setProactive({ remote: { ...proactiveRemote, token: e.target.value } })
+                }
+              />
+              <label className="row-desc">
+                <input
+                  type="checkbox"
+                  checked={proactiveRemote.notifyViaIm === true}
+                  onChange={(e) =>
+                    setProactive({
+                      remote: { ...proactiveRemote, notifyViaIm: e.target.checked }
+                    })
+                  }
+                />{' '}
+                通过 IM 通告
+              </label>
+            </div>
+          </>
+        ) : null}
         <div className="row">
           <div className="row-main">
             <div className="row-label">每日总提醒上限</div>
@@ -1647,19 +2134,96 @@ export function CapabilitySettings({
               <div className="row-main">
                 <div className="row-label">
                   {g.name}{' '}
-                  <span className={`pill ${g.status === 'done' ? 'pill--ok' : g.status === 'paused' ? 'pill--warn' : ''}`}>
-                    {g.status === 'active' ? '进行中' : g.status === 'paused' ? '已暂停' : '已完成'}
+                  <span className={`pill ${g.status === 'done' ? 'pill--ok' : g.status === 'paused' || g.status === 'abandoned' || g.status === 'waiting' ? 'pill--warn' : ''}`}>
+                    {goalStatusLabel[g.status]}
                   </span>
+                  {g.progress !== undefined ? <span className="pill">{g.progress}%</span> : null}
                   {linked ? <span className="pill">{linked} 个关注</span> : null}
                 </div>
                 <div className="row-desc">
                   {g.description ? `${g.description.slice(0, 140)} · ` : ''}
                   {g.deadline ? `截止 ${new Date(g.deadline).toLocaleString()}` : '无截止时间'}
                 </div>
+                {(g.reviews ?? []).length ? (
+                  <div className="row-desc">
+                    最近复盘：
+                    {(g.reviews ?? [])
+                      .slice(-2)
+                      .map((r) => `${new Date(r.ts).toLocaleDateString()} ${r.summary}`)
+                      .join('；')}
+                  </div>
+                ) : null}
+                {goalReviewId === g.id ? (
+                  <div className="key-row">
+                    <input
+                      className="input"
+                      placeholder="复盘：进展、阻碍、下一步"
+                      value={goalReviewText}
+                      onChange={(e) => setGoalReviewText(e.target.value)}
+                    />
+                    <input
+                      className="input input--mini"
+                      type="number"
+                      min={0}
+                      max={100}
+                      placeholder="进度 0~100"
+                      value={goalReviewProgress}
+                      onChange={(e) => setGoalReviewProgress(e.target.value)}
+                    />
+                    <button
+                      className="btn btn--primary btn--sm"
+                      onClick={() => {
+                        const text = goalReviewText.trim()
+                        if (!text) {
+                          flash('复盘内容不能为空')
+                          return
+                        }
+                        const progress = goalReviewProgress.trim()
+                          ? Number(goalReviewProgress)
+                          : undefined
+                        void window.zhiliao
+                          .goalReview(
+                            g.id,
+                            text,
+                            progress !== undefined && Number.isFinite(progress) ? progress : undefined
+                          )
+                          .then((r) => {
+                            flash(r.ok ? '已记录复盘' : r.error ?? '失败')
+                            if (r.ok) {
+                              setGoalReviewId(null)
+                              setGoalReviewText('')
+                              setGoalReviewProgress('')
+                            }
+                            refresh()
+                          })
+                      }}
+                    >
+                      保存复盘
+                    </button>
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        setGoalReviewId(null)
+                        setGoalReviewText('')
+                        setGoalReviewProgress('')
+                      }}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : null}
               </div>
+              {g.status === 'paused' || g.status === 'waiting' ? (
+                <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'active').then(refresh)}>恢复</button>
+              ) : null}
               {g.status === 'active' ? (
                 <>
+                  <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'waiting').then(refresh)}>等待</button>
                   <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'paused').then(refresh)}>暂停</button>
+                </>
+              ) : null}
+              {g.status !== 'done' && g.status !== 'abandoned' ? (
+                <>
                   <button
                     className="btn btn--primary btn--sm"
                     onClick={() =>
@@ -1671,10 +2235,31 @@ export function CapabilitySettings({
                   >
                     完成
                   </button>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() =>
+                      void window.zhiliao.goalSetStatus(g.id, 'abandoned').then((r) => {
+                        flash(r.ok ? '目标已放弃，相关关注任务已暂停' : '失败')
+                        refresh()
+                      })
+                    }
+                  >
+                    放弃
+                  </button>
                 </>
               ) : (
-                <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'active').then(refresh)}>恢复</button>
+                <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.goalSetStatus(g.id, 'active').then(refresh)}>重新开始</button>
               )}
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  setGoalReviewId(g.id)
+                  setGoalReviewText('')
+                  setGoalReviewProgress('')
+                }}
+              >
+                复盘
+              </button>
               <button
                 className="btn btn--danger btn--sm"
                 onClick={() =>
@@ -1692,14 +2277,31 @@ export function CapabilitySettings({
         <div className="key-row">
           <input className="input input--mini" placeholder="名称" value={watchName} onChange={(e) => setWatchName(e.target.value)} />
           <input className="input" placeholder="目标：每次运行要检查什么、什么情况才提醒" value={watchGoal} onChange={(e) => setWatchGoal(e.target.value)} />
-          <select className="select" value={watchTriggerType} onChange={(e) => setWatchTriggerType(e.target.value as typeof watchTriggerType)}>
+          <select
+            className="select"
+            value={watchTriggerType}
+            onChange={(e) => {
+              const next = e.target.value as typeof watchTriggerType
+              setWatchTriggerType(next)
+              if (next === 'clipboard' || next === 'window') setWatchEveryMin('1')
+              else if (next === 'web' || next === 'mcp' || next === 'calendar' || next === 'mail') {
+                setWatchEveryMin('15')
+              }
+            }}
+          >
             <option value="schedule">定时</option>
             <option value="interval">间隔</option>
             <option value="app">应用激活</option>
             <option value="file">文件变更</option>
             <option value="web">网页变化</option>
             <option value="mcp">MCP 工具输出</option>
+            <option value="calendar">日历变化</option>
+            <option value="mail">邮件到达</option>
+            <option value="clipboard">剪贴板变化</option>
+            <option value="window">窗口标题变化</option>
             <option value="im">IM 消息</option>
+            <option value="once">一次时间点</option>
+            <option value="manual">手动</option>
           </select>
           {watchTriggerType === 'schedule' && (
             <input className="input input--mini" placeholder="0 9 * * *" value={watchCron} onChange={(e) => setWatchCron(e.target.value)} />
@@ -1726,6 +2328,44 @@ export function CapabilitySettings({
               <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
             </>
           )}
+          {watchTriggerType === 'calendar' && (
+            <>
+              <input className="input input--mini" placeholder="日历名称（可空=全部）" value={watchCalendarName} onChange={(e) => setWatchCalendarName(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'mail' && (
+            <>
+              <input className="input input--mini" placeholder="邮箱文件夹（可空=全部）" value={watchMailMailbox} onChange={(e) => setWatchMailMailbox(e.target.value)} />
+              <input className="input" placeholder="发件人包含（可空）" value={watchMailFrom} onChange={(e) => setWatchMailFrom(e.target.value)} />
+              <input className="input" placeholder="主题包含（可空）" value={watchMailSubject} onChange={(e) => setWatchMailSubject(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'clipboard' && (
+            <>
+              <input className="input" placeholder="包含文字（可空）" value={watchClipboardContains} onChange={(e) => setWatchClipboardContains(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'window' && (
+            <>
+              <input className="input input--mini" placeholder="应用名（可空）" value={watchWindowApp} onChange={(e) => setWatchWindowApp(e.target.value)} />
+              <input className="input" placeholder="标题包含（可空）" value={watchWindowTitle} onChange={(e) => setWatchWindowTitle(e.target.value)} />
+              <input className="input input--mini" placeholder="分钟" value={watchEveryMin} onChange={(e) => setWatchEveryMin(e.target.value)} />
+            </>
+          )}
+          {watchTriggerType === 'once' && (
+            <input
+              className="input"
+              type="datetime-local"
+              value={watchOnceAt}
+              onChange={(e) => setWatchOnceAt(e.target.value)}
+            />
+          )}
+          {watchTriggerType === 'manual' && (
+            <span className="row-desc">只在「立即运行」时运行</span>
+          )}
           {watchTriggerType === 'im' && (
             <>
               <select className="select" value={watchImChatType} onChange={(e) => setWatchImChatType(e.target.value as 'group' | 'private')}>
@@ -1740,7 +2380,7 @@ export function CapabilitySettings({
           <select className="select" value={watchGoalId} onChange={(e) => setWatchGoalId(e.target.value)}>
             <option value="">不归属目标</option>
             {goals
-              .filter((g) => g.status === 'active')
+              .filter((g) => g.status === 'active' || g.status === 'waiting')
               .map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -1806,12 +2446,42 @@ export function CapabilitySettings({
                 </div>
                 {last && (
                   <div className="row-desc">
-                    最近结果：{last.outcome === 'observed' ? '记录候选' : last.outcome === 'notified' ? '已提醒' : last.outcome === 'baseline' ? '建立基线' : last.outcome === 'quiet' ? '无需提醒' : last.outcome === 'paused' ? '被暂停' : '失败'}
+                    最近结果：{runOutcomeLabel(last.outcome)}
                     {last.summary ? ` · ${last.summary.slice(0, 80)}` : ''}
                     {w.stats ? ` · 反馈：有用 ${w.stats.useful} / 没用 ${w.stats.notUseful}` : ''}
                     {w.health?.consecutiveFailures ? ` · 连续失败 ${w.health.consecutiveFailures} 次` : ''}
                   </div>
                 )}
+                {w.learned ? (
+                  <div className="row-desc">
+                    反馈学习：
+                    {w.learned.minConfidence !== undefined
+                      ? ` 置信度≥${w.learned.minConfidence}；`
+                      : ''}
+                    {w.learned.allowedHours
+                      ? ` 时间窗 ${w.learned.allowedHours.from}-${w.learned.allowedHours.to}；`
+                      : ''}
+                    {w.learned.allowedDays
+                      ? ` 周 ${w.learned.allowedDays.join('、')}；`
+                      : ''}
+                    {w.learned.maxPerDay ? ` 每日上限 ${w.learned.maxPerDay}` : ''}
+                  </div>
+                ) : null}
+                {w.runs?.length ? (
+                  <details>
+                    <summary className="row-desc">最近 {w.runs.length} 次运行</summary>
+                    {w.runs
+                      .slice()
+                      .reverse()
+                      .map((r, i) => (
+                        <div className="row-desc" key={`${r.ts}-${i}`}>
+                          {new Date(r.ts).toLocaleString()} · {runOutcomeLabel(r.outcome)}
+                          {r.catchUp ? ' · 补跑' : ''}
+                          {r.summary ? ` · ${r.summary.slice(0, 120)}` : ''}
+                        </div>
+                      ))}
+                  </details>
+                ) : null}
               </div>
               <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchRun(w.id).then((r) => { flash(r.ok ? `运行完成：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'); refresh() })}>立即运行</button>
               <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.watchPreview(w.id).then((r) => flash(r.ok ? `试运行：${(r.summary ?? '').slice(0, 80)}` : r.error ?? '失败'))}>试运行</button>

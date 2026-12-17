@@ -157,6 +157,10 @@ export const systemPreferences = {
   getMediaAccessStatus: () => 'granted'
 }
 
+export const powerMonitor = {
+  on: () => undefined
+}
+
 export const Tray = class {
   setToolTip(): void {
     /* ignore */
@@ -191,6 +195,7 @@ export default {
   ipcMain,
   dialog,
   systemPreferences,
+  powerMonitor,
   Tray,
   Menu,
   nativeImage

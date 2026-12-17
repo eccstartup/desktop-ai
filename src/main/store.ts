@@ -88,9 +88,19 @@ const DEFAULTS: Settings = {
     enabled: true,
     quietHours: { from: '22:00', to: '08:00' },
     digestAt: '09:00',
+    digestWindows: [],
+    digestGroupBy: 'goal',
+    digestWhenEmpty: 'skip',
     notifySystem: true,
     notifyInbox: true,
-    dailyLimit: 20
+    dailyLimit: 20,
+    remote: {
+      enabled: false,
+      endpoint: '',
+      token: '',
+      notifyViaIm: false,
+      leaseMs: 10 * 60_000
+    }
   },
   petNet: {
     enabled: true,
