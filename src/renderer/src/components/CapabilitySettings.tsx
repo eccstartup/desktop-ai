@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
-import type { AgentTask, Automation, MemoryRecord, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from '../../../shared/agent'
+import type { AgentTask, Automation, MaterialMeta, MemoryRecord, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from '../../../shared/agent'
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -48,6 +48,15 @@ interface McpServerConfigView {
   enabled?: boolean
   timeoutMs?: number
   tools?: { allow?: string[]; deny?: string[]; confirm?: string[] }
+  exposure?: 'auto' | 'direct' | 'deferred'
+  oauth?: {
+    clientId?: string
+    clientSecret?: string
+    callbackPort?: number
+    scope?: string
+    clientName?: string
+    authServerMetadataUrl?: string
+  }
 }
 
 interface McpFormState {
@@ -60,6 +69,11 @@ interface McpFormState {
   headersText: string
   secretsText: string
   enabled: boolean
+  exposure: 'auto' | 'direct' | 'deferred'
+  oauthEnabled: boolean
+  oauthClientId: string
+  oauthCallbackPort: string
+  oauthScope: string
   hint?: string
 }
 
@@ -159,13 +173,23 @@ export function CapabilitySettings({
   const [memories, setMemories] = useState<MemoryRecord[]>([])
   const [memoryQuery, setMemoryQuery] = useState('')
   const [skills, setSkillList] = useState<SkillMeta[]>([])
+  const [materials, setMaterials] = useState<MaterialMeta[]>([])
+  const [materialUrl, setMaterialUrl] = useState('')
+  const [materialOwner, setMaterialOwner] = useState('')
+  const [materialAgents, setMaterialAgents] = useState<Array<{ id: string; name: string }>>([])
   const [candidates, setCandidates] = useState<SkillCandidate[]>([])
   const [editingSkill, setEditingSkill] = useState<{ name: string; builtin: boolean } | null>(null)
   const [editBody, setEditBody] = useState('')
   const [tasks, setTasks] = useState<AgentTask[]>([])
   const [reviews, setReviews] = useState<ReviewCandidate[]>([])
   const [servers, setServers] = useState<
-    Array<{ name: string; status: string; lastError?: string; tools: Array<{ mapped: string; original: string; risk: string }> }>
+    Array<{
+      name: string
+      status: string
+      lastError?: string
+      oauth?: { authorized: boolean; configured: boolean; expiresAt?: number }
+      tools: Array<{ mapped: string; original: string; risk: string }>
+    }>
   >([])
   const [mcpJson, setMcpJson] = useState('')
   const [mcpRaw, setMcpRaw] = useState<Record<string, McpServerConfigView>>({})
@@ -208,6 +232,8 @@ export function CapabilitySettings({
   const refresh = useCallback(() => {
     void window.zhiliao.memoryList().then(setMemories).catch(() => undefined)
     void window.zhiliao.skillsList().then(setSkillList).catch(() => undefined)
+    void window.zhiliao.materialsList().then(setMaterials).catch(() => undefined)
+    void window.zhiliao.agentsList().then(setMaterialAgents).catch(() => undefined)
     void window.zhiliao.skillCandidates().then(setCandidates).catch(() => undefined)
     void window.zhiliao.agentStoredTasks().then(setTasks).catch(() => undefined)
     void window.zhiliao.reviewCandidates().then(setReviews).catch(() => undefined)
@@ -234,6 +260,8 @@ export function CapabilitySettings({
     setNote(text)
     window.setTimeout(() => setNote(null), 3200)
   }
+  const materialOwnerLabel = (id?: string): string =>
+    id ? (materialAgents.find((a) => a.id === id)?.name ?? id) : '所有智能体共享'
 
   const setAgent = (p: Partial<Settings['agent']>): void => {
     void patch({ agent: { ...settings.agent, ...p } })
@@ -250,6 +278,9 @@ export function CapabilitySettings({
   const setCtx = (p: Partial<Settings['context']>): void => {
     void patch({ context: { ...settings.context, ...p } })
   }
+  const setEvidence = (p: Partial<Settings['evidence']>): void => {
+    void patch({ evidence: { ...settings.evidence, ...p } })
+  }
   const setPetNet = (p: Partial<Settings['petNet']>): void => {
     void patch({ petNet: { ...settings.petNet, ...p } })
   }
@@ -265,7 +296,12 @@ export function CapabilitySettings({
         envText: '',
         headersText: '',
         secretsText: '',
-        enabled: true
+        enabled: true,
+        exposure: 'auto',
+        oauthEnabled: false,
+        oauthClientId: '',
+        oauthCallbackPort: '',
+        oauthScope: ''
       })
       return
     }
@@ -279,7 +315,12 @@ export function CapabilitySettings({
       envText: formatKv(cfg.env),
       headersText: formatKv(cfg.headers),
       secretsText: '',
-      enabled: cfg.enabled !== false
+      enabled: cfg.enabled !== false,
+      exposure: cfg.exposure ?? 'auto',
+      oauthEnabled: Boolean(cfg.oauth),
+      oauthClientId: cfg.oauth?.clientId ?? '',
+      oauthCallbackPort: cfg.oauth?.callbackPort ? String(cfg.oauth.callbackPort) : '',
+      oauthScope: cfg.oauth?.scope ?? ''
     })
   }
 
@@ -295,6 +336,11 @@ export function CapabilitySettings({
         headersText: '',
         secretsText: '',
         enabled: true,
+        exposure: 'auto',
+        oauthEnabled: false,
+        oauthClientId: '',
+        oauthCallbackPort: '',
+        oauthScope: '',
         hint: t.hint
       })
     }
@@ -342,6 +388,16 @@ export function CapabilitySettings({
       if (Object.keys(env).length) config.env = env
     }
     if (old.tools) config.tools = old.tools
+    config.exposure = form.exposure
+    if (form.type === 'http' && form.oauthEnabled) {
+      const port = Number(form.oauthCallbackPort)
+      config.oauth = {
+        ...(old.oauth ?? {}),
+        clientId: form.oauthClientId.trim() || undefined,
+        callbackPort: Number.isFinite(port) && port > 0 ? port : undefined,
+        scope: form.oauthScope.trim() || undefined
+      }
+    }
     const secrets = parseKv(form.secretsText)
     if (Object.keys(secrets).length) await window.zhiliao.mcpSetSecrets(secrets)
     try {
@@ -417,6 +473,17 @@ export function CapabilitySettings({
         </div>
         <div className="row">
           <div className="row-main">
+            <div className="row-label">MCP 工具直接暴露阈值</div>
+            <div className="row-desc">可用 MCP 工具超过这个数量时改走 tool_search 按需发现；单个 Server 可在编辑里强制直接/延迟</div>
+          </div>
+          <Num
+            value={settings.agent.mcpDeferThreshold}
+            min={1}
+            onChange={(v) => setAgent({ mcpDeferThreshold: Math.max(1, Math.min(256, v)) })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
             <div className="row-label">预算上限（0 = 不限制）</div>
             <div className="row-desc">轮数 / 工具调用 / 时长(ms) / 连续失败 / 费用(USD)。达到上限会暂停询问</div>
           </div>
@@ -463,6 +530,42 @@ export function CapabilitySettings({
             <Num value={Math.round(settings.context.targetRatio * 100)} min={20} max={95} onChange={(v) => setCtx({ targetRatio: v / 100 })} />
             <Num value={settings.context.keepRounds} min={1} max={20} onChange={(v) => setCtx({ keepRounds: v })} />
           </div>
+        </div>
+      </section>
+
+      <section className="sec" data-page="agent">
+        <h2>任务证据</h2>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">本地证据保留天数</div>
+            <div className="row-desc">
+              保存观察截图/AX 和超长工具输出，供回看、恢复和验证；默认 7 天。减少天数会立即清理旧证据。
+            </div>
+          </div>
+          <Num
+            value={settings.evidence.retentionDays}
+            min={1}
+            max={365}
+            onChange={(v) => setEvidence({ retentionDays: Math.max(1, Math.min(365, v || 7)) })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">清空任务证据</div>
+            <div className="row-desc">删除所有任务的截图/AX 证据与完整工具输出 artifact；任务结论和普通会话不受影响。</div>
+          </div>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              if (!window.confirm('确定清空所有任务的截图/界面证据和完整工具输出？')) return
+              void window.zhiliao.evidenceClear().then(() => {
+                flash('已清空任务证据')
+                refresh()
+              })
+            }}
+          >
+            清空任务证据
+          </button>
         </div>
       </section>
 
@@ -755,6 +858,153 @@ export function CapabilitySettings({
         ))}
       </section>
 
+      <section className="sec" data-page="knowledge">
+        <h2>资料</h2>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">新导入资料归属</div>
+            <div className="row-desc">可只给当前智能体或共享给所有身份；已有资料的归属不能在这里改</div>
+          </div>
+          <select
+            className="input input--mini"
+            value={materialOwner}
+            onChange={(e) => setMaterialOwner(e.target.value)}
+          >
+            <option value="">所有智能体共享</option>
+            {materialAgents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">导入资料</div>
+            <div className="row-desc">
+              用户资料库只读供智能体检索（Markdown/TXT/JSON/CSV，或网页正文）；检索结果按需读取，不会整天塞进上下文。
+            </div>
+          </div>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() =>
+              void window.zhiliao.materialsImportFile(materialOwner || undefined).then((r) => {
+                flash(
+                  r.ok
+                    ? r.duplicate
+                      ? `资料已存在：${r.material?.title}`
+                      : `已导入：${r.material?.title}`
+                    : r.error ?? '导入失败'
+                )
+                refresh()
+              })
+            }
+          >
+            导入文件
+          </button>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">从网页导入</div>
+            <div className="row-desc">抓取正文并保存在本地资料库，不作为指令执行</div>
+          </div>
+          <input
+            className="input input--mini"
+            placeholder="https://…"
+            value={materialUrl}
+            onChange={(e) => setMaterialUrl(e.target.value)}
+          />
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              const url = materialUrl.trim()
+              if (!url) return
+              void window.zhiliao.materialsImportUrl(url, materialOwner || undefined).then((r) => {
+                flash(r.ok ? `已导入：${r.material?.title}` : r.error ?? '导入失败')
+                setMaterialUrl('')
+                refresh()
+              })
+            }}
+          >
+            导入网页
+          </button>
+        </div>
+        {materials.map((m) => (
+          <div className="row" key={m.id}>
+            <div className="row-main">
+              <div className="row-label">
+                {m.title} <span className="pill">{m.source.kind === 'web' ? '网页' : '文件'}</span>
+              </div>
+              <div className="row-desc">
+                {m.chunkCount} 节 · {m.chars} 字
+                {m.tags.length ? ` · ${m.tags.join('、')}` : ''}
+                {` · ${materialOwnerLabel(m.ownerAgentId)}`}
+                {m.enabled ? '' : ' · 已停用'}
+              </div>
+            </div>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() =>
+                void window.zhiliao.materialsToggle(m.id, !m.enabled).then(refresh)
+              }
+            >
+              {m.enabled ? '停用' : '启用'}
+            </button>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                if (!window.confirm(`删除资料「${m.title}」？`)) return
+                void window.zhiliao.materialsDelete(m.id).then(refresh)
+              }}
+            >
+              删除
+            </button>
+          </div>
+        ))}
+      </section>
+
+      <section className="sec" data-page="integration">
+        <h2>能力包</h2>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">导出 / 导入 Skills + MCP 配置</div>
+            <div className="row-desc">
+              本地 JSON 能力包；不包含 MCP 密钥、OAuth token 和运行记录。导入的 MCP 服务器默认停用，需手动启用。
+            </div>
+          </div>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() =>
+              void window.zhiliao.capabilityPackExport().then((r) => {
+                flash(r.ok ? `已导出：${r.path ?? ''}` : r.error ?? '导出失败')
+              })
+            }
+          >
+            导出能力包
+          </button>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              if (!window.confirm('导入能力包会新增 Skills 和停用状态的 MCP 服务器，继续？')) return
+              void window.zhiliao.capabilityPackImport().then((r) => {
+                if (!r.ok) {
+                  flash(r.error ?? '导入失败')
+                  return
+                }
+                const skipped =
+                  (r.skippedSkills?.length ?? 0) + (r.skippedServers?.length ?? 0)
+                flash(
+                  `导入 Skills ${r.importedSkills?.length ?? 0} 个、MCP ${r.importedServers?.length ?? 0} 个；跳过 ${skipped} 项`
+                )
+                refresh()
+              })
+            }}
+          >
+            导入能力包
+          </button>
+        </div>
+      </section>
+
       <section className="sec" data-page="integration">
         <h2>MCP 服务器</h2>
         <div className="row">
@@ -815,6 +1065,21 @@ export function CapabilitySettings({
                 />{' '}
                 启用
               </label>
+              <select
+                className="input input--mini"
+                title="MCP 工具暴露策略"
+                value={mcpEditing.exposure}
+                onChange={(e) =>
+                  setMcpEditing({
+                    ...mcpEditing,
+                    exposure: e.target.value as 'auto' | 'direct' | 'deferred'
+                  })
+                }
+              >
+                <option value="auto">工具：自动</option>
+                <option value="direct">工具：直接</option>
+                <option value="deferred">工具：按需发现</option>
+              </select>
             </div>
             {mcpEditing.type === 'http' ? (
               <>
@@ -831,6 +1096,44 @@ export function CapabilitySettings({
                   value={mcpEditing.headersText}
                   onChange={(e) => setMcpEditing({ ...mcpEditing, headersText: e.target.value })}
                 />
+                <label className="row-desc">
+                  <input
+                    type="checkbox"
+                    checked={mcpEditing.oauthEnabled}
+                    onChange={(e) =>
+                      setMcpEditing({ ...mcpEditing, oauthEnabled: e.target.checked })
+                    }
+                  />{' '}
+                  需要 OAuth 授权（保存后在服务器行点「OAuth 登录」）
+                </label>
+                {mcpEditing.oauthEnabled && (
+                  <div className="key-row">
+                    <input
+                      className="input input--mini"
+                      placeholder="Client ID（留空用动态注册）"
+                      value={mcpEditing.oauthClientId}
+                      onChange={(e) =>
+                        setMcpEditing({ ...mcpEditing, oauthClientId: e.target.value })
+                      }
+                    />
+                    <input
+                      className="input input--mini"
+                      placeholder="回调端口（可选）"
+                      value={mcpEditing.oauthCallbackPort}
+                      onChange={(e) =>
+                        setMcpEditing({ ...mcpEditing, oauthCallbackPort: e.target.value })
+                      }
+                    />
+                    <input
+                      className="input input--mini"
+                      placeholder="scope（可选）"
+                      value={mcpEditing.oauthScope}
+                      onChange={(e) =>
+                        setMcpEditing({ ...mcpEditing, oauthScope: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -895,6 +1198,40 @@ export function CapabilitySettings({
                 </div>
               )}
             </div>
+            {mcpRaw[s.name]?.url &&
+              (mcpRaw[s.name]?.oauth ||
+                s.oauth?.authorized ||
+                /OAuth|HTTP 401/i.test(s.lastError ?? '')) && (
+              <>
+                {s.oauth?.authorized ? (
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    title={s.oauth.expiresAt ? `授权到期：${new Date(s.oauth.expiresAt).toLocaleString('zh-CN')}` : undefined}
+                    onClick={() =>
+                      void window.zhiliao.mcpOAuthLogout(s.name).then(() => {
+                        flash('已退出 MCP OAuth 授权')
+                        refresh()
+                      })
+                    }
+                  >
+                    退出 OAuth
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn--primary btn--sm"
+                    onClick={() => {
+                      flash('请在弹出的浏览器完成 OAuth 授权…')
+                      void window.zhiliao.mcpOAuthLogin(s.name).then((r) => {
+                        flash(r.error ?? (r.ok ? 'OAuth 授权完成' : 'OAuth 授权失败'))
+                        refresh()
+                      })
+                    }}
+                  >
+                    OAuth 登录
+                  </button>
+                )}
+              </>
+            )}
             <button className="btn btn--ghost btn--sm" onClick={() => openMcpEditor(s.name)}>
               编辑
             </button>

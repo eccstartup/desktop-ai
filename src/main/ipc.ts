@@ -57,6 +57,8 @@ import { getPet } from './windows'
 import { clamp } from './util'
 import { isAppUrl } from './util'
 import { agentRuntime } from './agent/runtime'
+import { materialManager } from './materials/manager'
+import { exportCapabilityPack, importCapabilityPack, parseCapabilityPackFile } from './packages/manager'
 import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
 import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
@@ -355,6 +357,11 @@ export function registerIpc(): void {
       if (next.showTray) createTray()
       else destroyTray()
     }
+    if (
+      next.evidence?.retentionDays !== before.evidence?.retentionDays
+    ) {
+      agentRuntime.pruneEvidence(next.evidence.retentionDays)
+    }
     if (JSON.stringify(next.petNet) !== JSON.stringify(before.petNet)) applyStageSettings()
     notifySettings()
     return next
@@ -444,6 +451,16 @@ export function registerIpc(): void {
     return res
   })
   handle('agent:stop', (_e, taskId: string) => agentRuntime.stopTask(taskId))
+  handle('agent:pause', (_e, taskId: string) => agentRuntime.pauseTask(taskId))
+  handle(
+    'agent:steer',
+    (_e, taskId: string, text: string, mode?: 'steer' | 'followup') =>
+      agentRuntime.steerTask(taskId, text, mode ?? 'steer')
+  )
+  handle('agent:takeover', (event) => {
+    const desktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
+    return agentRuntime.takeOverDesktop(desktopKey)
+  })
   handle('agent:answer', (_e, questionId: string, text: string) =>
     agentRuntime.answer(questionId, text)
   )
@@ -483,6 +500,16 @@ export function registerIpc(): void {
   handle('agent:rollback', (_e, taskId: string) => agentRuntime.rollback(taskId))
   handle('agent:resume', (_e, taskId: string) => agentRuntime.resumeTask(taskId))
   handle('agent:exportTask', (_e, taskId: string) => agentRuntime.exportTask(taskId))
+  handle('agent:evidence', (event, taskId: string, evidenceId: string) => {
+    const task = agentRuntime.getTask(taskId)
+    if (!task) return { ok: false, error: '任务不存在' }
+    const agentId = agentIdForSender(event.sender)
+    if (agentId && (task.agentId ?? MAIN_AGENT_ID) !== agentId) {
+      return { ok: false, error: '无权查看这个任务的证据' }
+    }
+    return agentRuntime.getEvidence(taskId, evidenceId)
+  })
+  handle('evidence:clear', () => agentRuntime.clearEvidence())
   handle('agent:stopAll', async () => {
     const stopped = agentRuntime.stopAll()
     return { ok: true, stopped }
@@ -626,6 +653,49 @@ export function registerIpc(): void {
     return r
   })
   handle('skills:dismissCandidate', (_e, id: string) => dismissCandidate(id))
+  handle('materials:list', () => materialManager.list())
+  handle('materials:importFile', async (_e, ownerAgentId?: string) => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [
+        { name: '文本资料', extensions: ['md', 'markdown', 'txt', 'text', 'json', 'csv', 'log'] }
+      ]
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
+    return materialManager.importFile(picked.filePaths[0], { ownerAgentId })
+  })
+  handle('materials:importUrl', (_e, url: string, ownerAgentId?: string) =>
+    materialManager.importUrl(url, { ownerAgentId })
+  )
+  handle('materials:delete', (_e, id: string) => materialManager.delete(id))
+  handle('materials:toggle', (_e, id: string, enabled: boolean) =>
+    materialManager.setEnabled(id, enabled)
+  )
+  handle('pack:export', async () => {
+    const picked = await dialog.showSaveDialog({
+      defaultPath: 'zhiliao-capability-pack.json',
+      filters: [{ name: '知了能力包', extensions: ['json'] }]
+    })
+    if (picked.canceled || !picked.filePath) return { ok: false, error: '已取消' }
+    const exported = exportCapabilityPack()
+    if (!exported.ok || !exported.pack) return { ok: false, error: exported.error ?? '导出失败' }
+    try {
+      fs.writeFileSync(picked.filePath, JSON.stringify(exported.pack, null, 2), 'utf8')
+      return { ok: true, path: picked.filePath }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  handle('pack:import', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: '知了能力包', extensions: ['json'] }]
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
+    const parsed = parseCapabilityPackFile(picked.filePaths[0])
+    if (!parsed.ok) return { ok: false, error: parsed.error }
+    return importCapabilityPack(parsed.pack)
+  })
 
   handle('review:candidates', () => listReviewCandidates())
   handle('review:acceptCandidate', (_e, id: string) => {
@@ -637,6 +707,8 @@ export function registerIpc(): void {
 
   handle('mcp:list', () => mcpManager.list())
   handle('mcp:test', (_e, name: string) => mcpManager.test(name))
+  handle('mcp:oauthLogin', (_e, name: string) => mcpManager.oauthLogin(name))
+  handle('mcp:oauthLogout', (_e, name: string) => mcpManager.oauthLogout(name))
   handle('mcp:reload', () => {
     mcpManager.reload()
     return { ok: true }

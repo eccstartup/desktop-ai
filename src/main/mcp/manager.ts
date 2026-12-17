@@ -3,13 +3,16 @@ import type { ToolRisk, ToolSpec } from '../../shared/agent'
 import { emitAll } from '../windows'
 import { readDataJson, readSecretMap, writeDataJson, writeSecretMap } from '../store'
 import { McpClient, type McpServerConfig, type McpToolInfo } from './client'
+import { mcpOAuth, type McpOAuthStatus } from './oauth'
 
 export type McpStatus = 'disabled' | 'connecting' | 'ready' | 'error'
+const MAX_MCP_TOOLS = 256
 
 export interface McpServerState {
   name: string
   status: McpStatus
   lastError?: string
+  oauth?: McpOAuthStatus
   tools: Array<{ original: string; mapped: string; description: string; risk: ToolRisk }>
 }
 
@@ -119,7 +122,21 @@ export class McpManager {
           ...raw,
           args: raw.args?.map((a) => interpolate(String(a), secrets)),
           env: expandMap(raw.env, secrets),
-          headers: expandMap(raw.headers, secrets)
+          headers: expandMap(raw.headers, secrets),
+          ...(raw.oauth
+            ? {
+                oauth: {
+                  ...raw.oauth,
+                  ...(raw.oauth.clientId
+                    ? { clientId: interpolate(raw.oauth.clientId, secrets) }
+                    : {}),
+                  ...(raw.oauth.clientSecret
+                    ? { clientSecret: interpolate(raw.oauth.clientSecret, secrets) }
+                    : {}),
+                  ...(raw.oauth.scope ? { scope: interpolate(raw.oauth.scope, secrets) } : {})
+                }
+              }
+            : {})
         },
         client: null,
         status: raw.enabled === false ? 'disabled' : 'disabled',
@@ -146,6 +163,7 @@ export class McpManager {
       name,
       status: rt.config.enabled === false ? 'disabled' : rt.status,
       lastError: rt.lastError,
+      oauth: mcpOAuth.status(name, rt.config),
       tools: rt.tools.map((t) => ({
         original: t.name,
         mapped: mapToolName(name, t.name),
@@ -209,7 +227,16 @@ export class McpManager {
     }
     if (rt.status === 'ready' && rt.client && !rt.client.isClosed() && !force) return
     await rt.client?.close()
-    const client = new McpClient(rt.config)
+    const http = rt.config.type === 'http' || Boolean(rt.config.url && !rt.config.command)
+    const oauthStatus = mcpOAuth.status(name, rt.config)
+    const auth =
+      http && (rt.config.oauth || oauthStatus.authorized)
+        ? {
+            token: () => mcpOAuth.getToken(name, rt.config),
+            refresh: () => mcpOAuth.refresh(name, rt.config)
+          }
+        : undefined
+    const client = new McpClient(rt.config, auth)
     rt.client = client
     client.onClose = () => {
       if (rt.status !== 'ready') return
@@ -250,6 +277,7 @@ export class McpManager {
         return
       } catch (err) {
         lastErr = err
+        if (err instanceof Error && /OAuth|HTTP 401/i.test(err.message)) break
       }
     }
     rt.status = 'error'
@@ -266,6 +294,44 @@ export class McpManager {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  async oauthLogin(name: string): Promise<{ ok: boolean; error?: string }> {
+    this.load()
+    const rt = this.servers.get(name)
+    if (!rt) return { ok: false, error: '没有这个 MCP 服务器' }
+    let res: { ok: boolean; error?: string; authUrl?: string }
+    try {
+      res = await mcpOAuth.authorize(name, rt.config)
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    if (!res.ok) return { ok: false, error: res.error }
+    try {
+      await this.connect(name, true)
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: true,
+        error: `授权成功，但连接失败：${err instanceof Error ? err.message : String(err)}`
+      }
+    }
+  }
+
+  oauthLogout(name: string): { ok: boolean } {
+    this.load()
+    mcpOAuth.logout(name)
+    const rt = this.servers.get(name)
+    if (rt?.client) {
+      void rt.client.close()
+      rt.client = null
+    }
+    if (rt) {
+      rt.status = rt.config.enabled === false ? 'disabled' : 'error'
+      rt.lastError = '需要 OAuth 登录'
+      this.emitChange()
+    }
+    return { ok: true }
   }
 
   private toolAllowed(name: string, tool: McpToolInfo): boolean {
@@ -298,7 +364,7 @@ export class McpManager {
       for (const info of rt.tools) {
         if (!this.toolAllowed(name, info)) continue
         const mapped = mapToolName(name, info.name)
-        if (seen.has(mapped) || count >= 64) continue
+        if (seen.has(mapped) || count >= MAX_MCP_TOOLS) continue
         seen.add(mapped)
         const risk = inferRisk(info)
         const confirmList = rt.config.tools?.confirm ?? []
@@ -319,7 +385,7 @@ export class McpManager {
         out.push({ spec, server: name, original: info.name })
         count++
       }
-      if (count < 64) {
+      if (count < MAX_MCP_TOOLS) {
         for (const res of [
           { original: '__list_resources', name: 'list_resources', desc: '列出该 MCP Server 提供的 resources' },
           { original: '__read_resource', name: 'read_resource', desc: '读取一个 MCP resource（参数 uri）' }

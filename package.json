@@ -16,6 +16,7 @@
     "notarize": "bash scripts/notarize.sh",
     "icon": "env -u ELECTRON_RUN_AS_NODE electron scripts/icon-main.cjs --no-sandbox",
     "test": "vitest run",
+    "eval": "vitest run test/runtime-control.test.ts test/runtime-verification.test.ts test/runtime-resume.test.ts test/runtime-environment.test.ts test/evidence.test.ts test/mcp-discovery.test.ts test/mcp-oauth.test.ts test/mcp-client-oauth.test.ts test/materials.test.ts test/materials-runtime.test.ts test/capability-pack.test.ts test/prompt-capabilities.test.ts",
     "helper": "bash scripts/build-desktop-helper.sh",
     "predev": "bash scripts/build-desktop-helper.sh",
     "prebuild": "bash scripts/build-desktop-helper.sh"

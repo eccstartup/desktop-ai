@@ -225,6 +225,36 @@
 
 内置工具名（部分）：`observe`、`click`、`press`、`type`、`key`、`scroll`、`shell`、`fs_read`、`fs_write`、`fs_search`、`web_search`、`web_fetch`、`memory_search`、`memory_write`、`spawn_subagent`、`load_skill`、`mcp_config`、`ask_user`、`finish` 等。
 
+### MCP 服务器与 OAuth
+
+MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` 下。除了 `command/args/env`、`url/headers` 和 `tools` 过滤，还可以配置：
+
+```json
+{
+  "mcpServers": {
+    "remote-docs": {
+      "type": "http",
+      "url": "https://docs.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${secret:remote_docs_token}" },
+      "exposure": "auto",
+      "oauth": {
+        "clientId": "",
+        "clientSecret": "${secret:mcp_oauth_secret}",
+        "callbackPort": 8765,
+        "scope": "mcp:read",
+        "authServerMetadataUrl": ""
+      }
+    }
+  }
+}
+```
+
+- `exposure`：`auto` 按工具总数决定是否按需发现；`direct` 始终直接声明给模型；`deferred` 只通过 `tool_search` 发现。
+- `oauth`：客户端支持 protected resource metadata、authorization server metadata、动态客户端注册和 PKCE。`clientId` 留空时尝试动态注册；`callbackPort` 留空时用临时本地端口；`authServerMetadataUrl` 可用于跳过自动发现。
+- 授权：设置 → MCP 服务器里点「OAuth 登录」，或在聊天里让知了用 `mcp_config` 的 `oauth_login`；`oauth_logout` 会清除该服务器的 token。
+- token 加密保存在 `mcp-oauth.bin`，不会写进 `mcp.json`；`${secret:名字}` 引用的密钥仍保存在 `mcp-secrets.bin`。
+- MCP 工具很多时会自动通过 `tool_search` 按需暴露；桌面动作、文件、观察等内置工具始终直接可用。
+
 ---
 
 ## 四、运行参数

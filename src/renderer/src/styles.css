@@ -416,6 +416,12 @@ kbd {
   border-color: rgba(255, 178, 87, 0.4);
 }
 
+.chip--on {
+  color: var(--accent);
+  border-color: rgba(255, 178, 87, 0.5);
+  background: rgba(255, 178, 87, 0.14);
+}
+
 .msg {
   display: flex;
   flex-direction: column;
@@ -453,6 +459,19 @@ kbd {
   font-size: 10.5px;
   color: var(--muted);
   padding-right: 2px;
+}
+
+.verification--verified {
+  color: var(--ok);
+}
+
+.verification--failed {
+  color: var(--danger);
+}
+
+.verification--unverified,
+.verification--unknown {
+  color: var(--warn);
 }
 
 .msg--bot {

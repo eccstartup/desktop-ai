@@ -22,6 +22,11 @@ export interface McpToolCallResult {
   isError?: boolean
 }
 
+export interface McpAuthProvider {
+  token(): Promise<string | undefined>
+  refresh(): Promise<string | undefined>
+}
+
 export interface McpServerConfig {
   type?: 'stdio' | 'http'
   command?: string
@@ -31,6 +36,17 @@ export interface McpServerConfig {
   headers?: Record<string, string>
   enabled?: boolean
   tools?: { allow?: string[]; deny?: string[]; confirm?: string[] }
+  /** 工具暴露策略：auto 按总数阈值；direct 始终直接声明；deferred 通过 tool_search 发现 */
+  exposure?: 'auto' | 'direct' | 'deferred'
+  /** 远程 MCP 的 OAuth 配置 */
+  oauth?: {
+    clientId?: string
+    clientSecret?: string
+    callbackPort?: number
+    scope?: string
+    clientName?: string
+    authServerMetadataUrl?: string
+  }
   timeoutMs?: number
 }
 
@@ -74,7 +90,10 @@ export class McpClient {
     return this.closed
   }
 
-  constructor(private config: McpServerConfig) {}
+  constructor(
+    private config: McpServerConfig,
+    private auth?: McpAuthProvider
+  ) {}
 
   private isHttp(): boolean {
     return this.config.type === 'http' || Boolean(this.config.url && !this.config.command)
@@ -174,19 +193,43 @@ export class McpClient {
 
   private async writeLine(payload: unknown): Promise<void> {
     if (this.isHttp()) {
-      const res = await fetch(this.config.url ?? '', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
-          ...(this.config.headers ?? {})
-        },
-        body: JSON.stringify(payload)
+      const body = JSON.stringify(payload)
+      const buildHeaders = (token?: string): Record<string, string> => ({
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
+        ...(this.config.headers ?? {}),
+        ...(token && !this.config.headers?.['Authorization'] && !this.config.headers?.['authorization']
+          ? { Authorization: `Bearer ${token}` }
+          : {})
       })
+      let token = this.auth ? await this.auth.token().catch(() => undefined) : undefined
+      let res = await fetch(this.config.url ?? '', {
+        method: 'POST',
+        headers: buildHeaders(token),
+        body
+      })
+      if (res.status === 401 && this.auth) {
+        await res.text().catch(() => '')
+        const refreshed = await this.auth.refresh().catch(() => undefined)
+        if (refreshed) {
+          token = refreshed
+          res = await fetch(this.config.url ?? '', {
+            method: 'POST',
+            headers: buildHeaders(token),
+            body
+          })
+        }
+      }
       const sid = res.headers.get('mcp-session-id')
       if (sid) this.sessionId = sid
-      if (!res.ok) throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 200)
+        if (res.status === 401) {
+          throw new Error(`MCP 需要 OAuth 授权（HTTP 401）${detail ? `：${detail}` : ''}`)
+        }
+        throw new Error(`MCP HTTP ${res.status}: ${detail}`)
+      }
       const text = await res.text()
       if (!text.trim()) return
       const data = text.startsWith('event:') || text.startsWith('data:')

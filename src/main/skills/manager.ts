@@ -93,6 +93,26 @@ function listScripts(dir: string): string[] {
   return out
 }
 
+function listResources(dir: string): string[] {
+  const out: string[] = []
+  for (const folder of ['references', 'assets']) {
+    const root = path.join(dir, folder)
+    try {
+      const walk = (d: string, prefix: string): void => {
+        for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+          if (entry.isDirectory()) walk(path.join(d, entry.name), rel)
+          else if (entry.isFile()) out.push(`${folder}/${rel}`)
+        }
+      }
+      if (fs.existsSync(root)) walk(root, '')
+    } catch {
+      /* ignore */
+    }
+  }
+  return out
+}
+
 function hasSymlink(dir: string): boolean {
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -149,6 +169,7 @@ export class SkillManager {
           if (!s) continue
           if (s.name !== entry.name) continue
           s.scripts = listScripts(dir)
+          s.resources = listResources(dir)
           out.set(s.name, s)
         } catch {
           /* skip invalid */
@@ -278,18 +299,35 @@ export class SkillManager {
   readReference(name: string, ref: string): { ok: boolean; content?: string; error?: string } {
     const skill = this.get(name)
     if (!skill?.dir) return { ok: false, error: '没有这个用户 Skill 或没有目录' }
-    const target = path.resolve(skill.dir, 'references', ref)
-    const root = path.resolve(skill.dir, 'references')
-    if (!target.startsWith(root + path.sep)) return { ok: false, error: '路径越界' }
+    return this.readResource(name, `references/${ref}`)
+  }
+
+  /** 读取 Skill 目录内的 references/ 或 assets/ 只读附件 */
+  readResource(name: string, rel: string): { ok: boolean; content?: string; error?: string } {
+    const skill = this.get(name)
+    if (!skill?.dir) return { ok: false, error: '没有这个用户 Skill 或没有目录' }
+    const clean = (rel ?? '').replace(/\\/g, '/').replace(/^\/+/, '')
+    if (!clean.startsWith('references/') && !clean.startsWith('assets/')) {
+      return { ok: false, error: '只允许读取 references/ 或 assets/ 下的附件' }
+    }
+    const skillRoot = path.resolve(skill.dir)
+    const bucket = clean.split('/')[0]
+    const bucketRoot = path.resolve(skillRoot, bucket)
+    const target = path.resolve(skillRoot, clean)
+    if (!target.startsWith(bucketRoot + path.sep)) return { ok: false, error: '路径越界' }
     try {
-      const realSkill = fs.realpathSync(skill.dir)
-      const realRoot = fs.realpathSync(root)
-      if (realRoot !== path.join(realSkill, 'references')) return { ok: false, error: '路径越界' }
+      const realSkill = fs.realpathSync(skillRoot)
+      const realBucket = fs.realpathSync(bucketRoot)
+      if (!realBucket.startsWith(realSkill + path.sep)) return { ok: false, error: '路径越界' }
       const realTarget = fs.realpathSync(target)
-      if (!realTarget.startsWith(realRoot + path.sep)) return { ok: false, error: '路径越界' }
-      return { ok: true, content: fs.readFileSync(realTarget, 'utf8').slice(0, 16_000) }
+      if (!realTarget.startsWith(realBucket + path.sep)) return { ok: false, error: '路径越界' }
+      const stat = fs.statSync(realTarget)
+      if (!stat.isFile()) return { ok: false, error: '附件不是文件' }
+      if (stat.size > 1024 * 1024) return { ok: false, error: '附件超过 1MB，请直接用文件工具读取' }
+      const content = fs.readFileSync(realTarget, 'utf8')
+      return { ok: true, content: content.slice(0, 16_000) }
     } catch {
-      return { ok: false, error: '读取失败' }
+      return { ok: false, error: '读取失败（文件不存在、不是文本或路径越界）' }
     }
   }
 

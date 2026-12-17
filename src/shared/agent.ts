@@ -69,11 +69,43 @@ export interface Observation {
   treeText: string
   note?: string
   hasImage: boolean
+  evidenceId?: string
+  observedAt?: number
 }
 
 export type AgentTaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'stopped'
 
+export interface VerificationCheckInput {
+  type:
+    | 'file_exists'
+    | 'file_not_exists'
+    | 'file_contains'
+    | 'file_not_contains'
+    | 'screen_text'
+    | 'screen_not_text'
+    | 'screen_regex'
+    | 'app'
+    | 'window_title'
+  path?: string
+  text?: string
+}
+
+export interface VerificationCheckResult {
+  type: VerificationCheckInput['type']
+  ok: boolean
+  detail?: string
+}
+
+export interface TaskVerification {
+  status: 'verified' | 'unverified' | 'failed' | 'unknown'
+  checkedAt: number
+  checks: VerificationCheckResult[]
+  summary?: string
+}
+
 export interface AgentTask {
+  /** 任务/检查点格式版本，供后续迁移 */
+  schemaVersion?: number
   id: string
   sessionId: string
   goal: string
@@ -98,6 +130,32 @@ export interface AgentTask {
   parentTaskId?: string
   /** 对等消息 / 委托线程 */
   threadId?: string
+  /** 完成时的结果验证；没有验证时为 unverified */
+  verification?: TaskVerification
+  /** 进程中断后待恢复；恢复成功后清除 */
+  interrupted?: boolean
+  /** 最近一次观察证据 id，便于任务卡/历史回看最后画面 */
+  lastEvidenceId?: string
+  /** 任务来源，恢复时沿用（旧任务缺省按 chat 处理） */
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer'
+  /** 是否允许自动观察/截图 */
+  observe?: boolean
+  /** 恢复时必须沿用的执行策略，避免中断后放宽权限或改变任务语义 */
+  allowTools?: string[]
+  denyTools?: string[]
+  readOnly?: boolean
+  noMemory?: boolean
+  suppressNotify?: boolean
+  silentDone?: boolean
+  deepPlan?: boolean
+  nativeTools?: boolean
+  quietHours?: { from: string; to: string }
+  taskLabel?: string
+  role?: string
+  avatar?: string
+  subagentId?: string
+  maxMessages?: number
+  delivery?: 'insert' | 'queue'
 }
 
 export interface AgentUsage {
@@ -239,6 +297,8 @@ export interface SkillMeta {
 export interface Skill extends SkillMeta {
   body: string
   scripts: string[]
+  /** references/ 与 assets/ 下的随附文件（相对技能目录，只读按需读取） */
+  resources?: string[]
 }
 
 export interface ReviewCandidate {
@@ -249,6 +309,42 @@ export interface ReviewCandidate {
   evidence?: string
   kind: 'failure' | 'critic'
   createdAt: number
+}
+
+export interface MaterialSource {
+  kind: 'file' | 'web' | 'text'
+  path?: string
+  url?: string
+}
+
+export interface MaterialChunk {
+  id: string
+  ordinal: number
+  heading?: string
+  text: string
+}
+
+export interface MaterialMeta {
+  id: string
+  title: string
+  source: MaterialSource
+  ownerAgentId?: string
+  tags: string[]
+  enabled: boolean
+  contentHash: string
+  chars: number
+  chunkCount: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MaterialSearchHit {
+  materialId: string
+  chunkId: string
+  title: string
+  heading?: string
+  snippet: string
+  score: number
 }
 
 export interface SkillCandidate {

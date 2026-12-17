@@ -61,10 +61,30 @@ export class ToolRegistry {
   private tools = new Map<string, Registered>()
   private readonly defaultTimeoutMs: number
   private readonly defaultMaxOutputChars: number
+  private readonly spillOutput?: (input: {
+    taskId: string
+    callId: string
+    spec: ToolSpec
+    text: string
+    maxChars: number
+  }) => { content: string; artifactId?: string } | null
 
-  constructor(opts: { defaultTimeoutMs?: number; defaultMaxOutputChars?: number } = {}) {
+  constructor(
+    opts: {
+      defaultTimeoutMs?: number
+      defaultMaxOutputChars?: number
+      spillOutput?: (input: {
+        taskId: string
+        callId: string
+        spec: ToolSpec
+        text: string
+        maxChars: number
+      }) => { content: string; artifactId?: string } | null
+    } = {}
+  ) {
     this.defaultTimeoutMs = opts.defaultTimeoutMs ?? 60_000
     this.defaultMaxOutputChars = opts.defaultMaxOutputChars ?? 4000
+    this.spillOutput = opts.spillOutput
   }
 
   register(spec: ToolSpec, handler: ToolHandler): void {
@@ -128,14 +148,34 @@ export class ToolRegistry {
         })
       ])
       const out = raced as ToolOutput
+      const maxChars = reg.spec.maxOutputChars ?? this.defaultMaxOutputChars
+      const raw = out.content ?? ''
+      let content = raw
+      let artifactId: string | undefined
+      if (raw.length > maxChars && this.spillOutput) {
+        const spilled = this.spillOutput({
+          taskId: ctx.taskId,
+          callId,
+          spec: reg.spec,
+          text: raw,
+          maxChars
+        })
+        if (spilled) {
+          content = spilled.content
+          artifactId = spilled.artifactId
+        }
+      }
+      if (!this.spillOutput || (raw.length > maxChars && !artifactId)) {
+        content = clampOutput(reg.spec, raw, this.defaultMaxOutputChars)
+      }
       const result: ToolResult = {
         callId,
         ok: out.ok,
-        content: clampOutput(reg.spec, out.content ?? '', this.defaultMaxOutputChars),
+        content,
         output: out.output,
         image: out.image,
         verified: out.verified,
-        meta: out.meta,
+        meta: artifactId ? { ...(out.meta ?? {}), artifactId } : out.meta,
         error: out.error
       }
       return result

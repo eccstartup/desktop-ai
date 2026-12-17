@@ -1,4 +1,5 @@
 import type { ScreenMap } from '../../shared/types'
+import type { TaskVerification, VerificationCheckInput } from '../../shared/agent'
 
 export interface ScreenSnapshot {
   token: string
@@ -8,6 +9,7 @@ export interface ScreenSnapshot {
   title?: string
   dataUrl: string
   nodes: Array<{ id: number; role: string; title: string; value: string; actions: string[] }>
+  evidenceId?: string
 }
 
 export interface RuntimeHooks {
@@ -28,7 +30,11 @@ export interface RuntimeHooks {
     args: Record<string, unknown>
   ): Promise<{ ok: boolean; content: string; output?: string; error?: string; verified?: boolean }>
   updatePlan(steps: Array<Record<string, unknown>>, explanation?: string): void
-  finish(summary: string, evidence?: string): void
+  finish(
+    summary: string,
+    evidence?: string,
+    checks?: VerificationCheckInput[]
+  ): Promise<{ ok: boolean; content: string; verification?: TaskVerification; error?: string }>
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
   notify(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   getLatestScreen(): ScreenSnapshot | null
@@ -41,6 +47,30 @@ export interface RuntimeHooks {
   forgetMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   loadSkill(name: string): Promise<{ ok: boolean; content: string; error?: string }>
   runSkillScript(skill: string, script: string, args?: string[]): Promise<{ ok: boolean; content: string; error?: string }>
+  readSkillFile?(
+    skill: string,
+    file: string
+  ): Promise<{ ok: boolean; content: string; error?: string }>
+  recallObservation?(
+    evidenceId: string,
+    region?: { x: number; y: number; width: number; height: number },
+    scale?: number
+  ): Promise<{ ok: boolean; content: string; image?: string; error?: string }>
+  readArtifact?(
+    artifactId: string,
+    offset?: number,
+    maxChars?: number
+  ): Promise<{ ok: boolean; content: string; error?: string }>
+  listMaterials?(query?: string): Promise<{ ok: boolean; content: string; error?: string }>
+  searchMaterials?(
+    query: string,
+    limit?: number
+  ): Promise<{ ok: boolean; content: string; error?: string }>
+  readMaterial?(
+    materialId: string,
+    chunkId?: string,
+    maxChars?: number
+  ): Promise<{ ok: boolean; content: string; error?: string }>
   webSearch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   webFetch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   fsOp(tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>

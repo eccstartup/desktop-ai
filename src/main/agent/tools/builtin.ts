@@ -1,5 +1,6 @@
 import type { ToolRegistry, ToolContext } from './registry'
 import type { RuntimeHooks } from '../hooks'
+import type { VerificationCheckInput } from '../../../shared/agent'
 
 function hooks(ctx: ToolContext): RuntimeHooks {
   return ctx.hooks as unknown as RuntimeHooks
@@ -262,21 +263,66 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
     {
       name: 'finish',
       title: '完成任务',
-      description: '声明任务完成并给出结论与验证依据。',
+      description:
+        '声明任务完成并给出结论与验证依据。可传 checks 让运行时用文件/界面状态核对是否真的完成；核对失败时需要继续修复。',
       inputSchema: {
         type: 'object',
         properties: {
           summary: { type: 'string' },
-          evidence: { type: 'string' }
+          evidence: { type: 'string' },
+          checks: {
+            type: 'array',
+            description:
+              '可验证的完成条件。支持 file_exists、file_not_exists、file_contains、file_not_contains、screen_text、screen_not_text、screen_regex、app、window_title。',
+            items: {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  enum: [
+                    'file_exists',
+                    'file_not_exists',
+                    'file_contains',
+                    'file_not_contains',
+                    'screen_text',
+                    'screen_not_text',
+                    'screen_regex',
+                    'app',
+                    'window_title'
+                  ]
+                },
+                path: { type: 'string' },
+                text: { type: 'string' }
+              },
+              required: ['type']
+            }
+          }
         },
         required: ['summary']
       },
       source: 'builtin',
-      risk: 'safe'
+      risk: 'safe',
+      guidance:
+        '收尾时尽量给出可验证的 checks（文件是否存在/包含文本、前台应用、窗口标题、界面文字），让运行时用当前观察核对；简单闲聊或无法机检的结果可以省略，系统会标记为未验证。'
     },
     async (args, ctx) => {
-      hooks(ctx).finish(String(args['summary'] ?? ''), args['evidence'] ? String(args['evidence']) : undefined)
-      return { ok: true, content: '已记录任务结论' }
+      const checks = Array.isArray(args['checks'])
+        ? (args['checks'] as Array<Record<string, unknown>>).map((c): VerificationCheckInput => ({
+            type: String(c['type'] ?? '') as VerificationCheckInput['type'],
+            path: typeof c['path'] === 'string' ? c['path'] : undefined,
+            text: typeof c['text'] === 'string' ? c['text'] : undefined
+          }))
+        : undefined
+      const r = await hooks(ctx).finish(
+        String(args['summary'] ?? ''),
+        args['evidence'] ? String(args['evidence']) : undefined,
+        checks
+      )
+      if (!r.ok) return { ok: false, content: '', error: r.error }
+      return {
+        ok: true,
+        content: `${r.content}${r.verification?.summary ? `（${r.verification.summary}）` : ''}`
+      }
     }
   )
 
@@ -306,6 +352,90 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
         args['allowFreeText'] !== false
       )
       return { ok: true, content: `用户回答：${answer}` }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'recall_observation',
+      title: '回看旧观察',
+      description:
+        '按 evidenceId 回看之前保存的界面观察（截图、AX 窗口信息）。用于比较界面前后变化或核对历史证据；动作之前仍需重新 observe。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          evidenceId: { type: 'string' },
+          region: {
+            type: 'object',
+            properties: {
+              x: { type: 'number' },
+              y: { type: 'number' },
+              width: { type: 'number' },
+              height: { type: 'number' }
+            }
+          },
+          scale: { type: 'number' }
+        },
+        required: ['evidenceId']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      maxOutputChars: 6000
+    },
+    async (args, ctx) => {
+      const hk = hooks(ctx)
+      if (!hk.recallObservation) return { ok: false, content: '', error: '当前任务不支持回看观察' }
+      const rawRegion = args['region'] as Record<string, unknown> | undefined
+      const region =
+        rawRegion &&
+        typeof rawRegion['x'] === 'number' &&
+        typeof rawRegion['y'] === 'number' &&
+        typeof rawRegion['width'] === 'number' &&
+        typeof rawRegion['height'] === 'number'
+          ? {
+              x: rawRegion['x'] as number,
+              y: rawRegion['y'] as number,
+              width: rawRegion['width'] as number,
+              height: rawRegion['height'] as number
+            }
+          : undefined
+      const r = await hk.recallObservation(
+        String(args['evidenceId'] ?? ''),
+        region,
+        typeof args['scale'] === 'number' ? (args['scale'] as number) : undefined
+      )
+      return { ok: r.ok, content: r.content, image: r.image, error: r.error }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'read_artifact',
+      title: '读取完整工具输出',
+      description:
+        '读取被截断工具输出的完整 artifact。artifact 属于当前任务；用 offset 分页读取，不要假设未读部分不存在。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          artifactId: { type: 'string' },
+          offset: { type: 'number' },
+          maxChars: { type: 'number' }
+        },
+        required: ['artifactId']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      maxOutputChars: 10_000
+    },
+    async (args, ctx) => {
+      const hk = hooks(ctx)
+      if (!hk.readArtifact) return { ok: false, content: '', error: '当前任务不支持读取 artifact' }
+      const r = await hk.readArtifact(
+        String(args['artifactId'] ?? ''),
+        typeof args['offset'] === 'number' ? (args['offset'] as number) : undefined,
+        typeof args['maxChars'] === 'number' ? (args['maxChars'] as number) : undefined
+      )
+      return { ok: r.ok, content: r.content, error: r.error }
     }
   )
 }

@@ -1,3 +1,5 @@
+import type { TaskVerification } from './agent'
+
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
 export type ChatRole = 'user' | 'assistant'
@@ -64,6 +66,8 @@ export interface AgentSettings {
   autoMemory: boolean
   /** 轨迹记录 */
   trace: boolean
+  /** MCP 工具直接声明给模型的最大数量；超过后未显式配置的 Server 改走 tool_search */
+  mcpDeferThreshold: number
   /** 保留最近轮数（上下文压缩用） */
   keepRounds: number
   /** 在截图上叠加可点控件编号（Set-of-mark） */
@@ -102,6 +106,11 @@ export interface WebSettings {
   /** 每任务 web_search 上限（web_fetch 不计入） */
   perTaskSearchLimit: number
   confirmMode: 'auto' | 'ask'
+}
+
+export interface EvidenceSettings {
+  /** 本地观察证据/工具输出 artifact 的保留天数；默认 7 天，范围 1–365 */
+  retentionDays: number
 }
 
 export interface ContextSettings {
@@ -206,6 +215,7 @@ export interface Settings {
   skills: SkillSettings
   web: WebSettings
   context: ContextSettings
+  evidence: EvidenceSettings
   proactive: ProactiveSettings
   petNet: PetNetSettings
   im: ImSettings
@@ -273,6 +283,11 @@ export interface StoredTurn {
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
   /** 联网回答的来源（可点击） */
   sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
+  /** Agent 任务的完成条件验证 */
+  verification?: TaskVerification
+  /** 对应 Agent 任务与最后一条视觉证据，用于历史回看 */
+  taskId?: string
+  evidenceId?: string
 }
 
 export interface ChatSession {

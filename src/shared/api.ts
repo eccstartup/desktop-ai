@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MaterialMeta, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -46,10 +46,11 @@ export type AppEvent =
   | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
   | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
   | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
-  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[] }
-  | { type: 'agent:stopped'; taskId: string }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; returnedMessages?: string[] }
+  | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
+  | { type: 'agent:steered'; taskId: string; text: string; mode: 'steer' | 'followup' }
   | { type: 'agent:ui-lease'; taskId: string; agentId: string; desktopKey: string }
   | { type: 'agent:ui-revoked'; taskId: string; desktopKey: string }
   | { type: 'agent:ui-waiting'; taskId: string; agentId: string; agentName: string; reason?: string }
@@ -167,6 +168,9 @@ export interface ZhiliaoApi {
   /* ---------------- Agent Runtime ---------------- */
   agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
   agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
+  agentPause(taskId: string): Promise<{ ok: boolean; error?: string }>
+  agentSteer(taskId: string, text: string, mode?: 'steer' | 'followup'): Promise<{ ok: boolean; error?: string }>
+  agentTakeover(): Promise<{ ok: boolean; paused: string[]; error?: string }>
   agentAnswer(questionId: string, text: string): Promise<{ ok: boolean }>
   agentConfirm(
     callId: string,
@@ -185,6 +189,11 @@ export interface ZhiliaoApi {
   agentResume(taskId: string): Promise<{ taskId: string; error?: string }>
   agentStopAll(): Promise<{ ok: boolean; stopped: string[] }>
   agentExportTask(taskId: string): Promise<{ ok: boolean; json?: string; markdown?: string; error?: string }>
+  agentEvidence(
+    taskId: string,
+    evidenceId: string
+  ): Promise<{ ok: boolean; image?: string; app?: string; title?: string; createdAt?: number; error?: string }>
+  evidenceClear(): Promise<{ ok: boolean }>
   /* ---------------- 身份 / 环境 / 显示状态 / 对等协作 ---------------- */
   agentWindowContext(): Promise<WindowContext>
   agentsList(): Promise<AgentIdentity[]>
@@ -237,6 +246,20 @@ export interface ZhiliaoApi {
   skillCandidates(): Promise<SkillCandidate[]>
   skillAcceptCandidate(id: string): Promise<{ ok: boolean; name?: string; error?: string }>
   skillDismissCandidate(id: string): Promise<{ ok: boolean }>
+  materialsList(): Promise<MaterialMeta[]>
+  materialsImportFile(ownerAgentId?: string): Promise<{ ok: boolean; material?: MaterialMeta; duplicate?: boolean; error?: string }>
+  materialsImportUrl(url: string, ownerAgentId?: string): Promise<{ ok: boolean; material?: MaterialMeta; duplicate?: boolean; error?: string }>
+  materialsDelete(id: string): Promise<{ ok: boolean; error?: string }>
+  materialsToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
+  capabilityPackExport(): Promise<{ ok: boolean; path?: string; error?: string }>
+  capabilityPackImport(): Promise<{
+    ok: boolean
+    importedSkills?: string[]
+    skippedSkills?: string[]
+    importedServers?: string[]
+    skippedServers?: string[]
+    error?: string
+  }>
   reviewCandidates(): Promise<ReviewCandidate[]>
   reviewAcceptCandidate(id: string): Promise<{ ok: boolean; recordId?: string; error?: string }>
   reviewDismissCandidate(id: string): Promise<{ ok: boolean }>
@@ -246,6 +269,8 @@ export interface ZhiliaoApi {
   mcpRemoveServer(name: string): Promise<{ ok: boolean }>
   mcpOpenConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
   mcpTest(name: string): Promise<{ ok: boolean; error?: string; tools?: number }>
+  mcpOAuthLogin(name: string): Promise<{ ok: boolean; error?: string }>
+  mcpOAuthLogout(name: string): Promise<{ ok: boolean }>
   mcpReload(): Promise<{ ok: boolean }>
   mcpSetEnabled(name: string, enabled: boolean): Promise<{ ok: boolean }>
   mcpSetTools(name: string, tools: { allow?: string[]; deny?: string[]; confirm?: string[] }): Promise<{ ok: boolean }>

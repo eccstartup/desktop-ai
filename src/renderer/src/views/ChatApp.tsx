@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
-import type { AgentTask, AskRequest, ConfirmRequest, PlanStep } from '../../../shared/agent'
+import type { AgentTask, AskRequest, ConfirmRequest, PlanStep, TaskVerification } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { Mascot } from '../components/Mascot'
@@ -199,6 +199,11 @@ interface Msg {
   artifacts?: string[]
   /** Agent 回复附带的图片 */
   images?: string[]
+  /** 完成条件验证结果 */
+  verification?: TaskVerification
+  /** 最后一条观察证据，可点开查看当时画面 */
+  evidenceId?: string
+  evidenceImage?: string
 }
 
 function msgsFromStored(turns: StoredTurn[]): Msg[] {
@@ -209,7 +214,9 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     error: t.error,
     fromVoice: t.fromVoice,
     usage: t.usage,
-    sources: t.sources
+    sources: t.sources,
+    verification: t.verification,
+    evidenceId: t.evidenceId
   }))
 }
 
@@ -224,7 +231,9 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       fromVoice: m.fromVoice,
       hasImage: Boolean(m.image),
       usage: m.usage,
-      sources: m.sources
+      sources: m.sources,
+      verification: m.verification,
+      evidenceId: m.evidenceId
     }))
 }
 
@@ -287,6 +296,8 @@ export function ChatApp() {
   const [capturing, setCapturing] = useState(false)
   const [autoMode, setAutoMode] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
+  const [autoPaused, setAutoPaused] = useState(false)
+  const [followUpNext, setFollowUpNext] = useState(false)
   const [tempChat, setTempChat] = useState(false)
   const [agentDeep, setAgentDeep] = useState(false)
   const agentTaskRef = useRef<string | null>(null)
@@ -340,6 +351,23 @@ export function ChatApp() {
   const showToast = useCallback(
     (text: string, kind = 'info', timeout?: number) => setToast({ text, kind, timeout }),
     []
+  )
+
+  const loadEvidenceImage = useCallback(
+    (messageId: string, taskId: string, evidenceId: string) => {
+      void window.zhiliao.agentEvidence(taskId, evidenceId).then((r) => {
+        if (!r.ok || !r.image) {
+          showToast(r.error ?? '这条画面证据已不可用', 'info', 2600)
+          return
+        }
+        setTurns((list) =>
+          list.map((m) =>
+            m.id === messageId ? { ...m, evidenceImage: r.image } : m
+          )
+        )
+      })
+    },
+    [showToast]
   )
 
   const setPhase = useCallback((p: CallPhase) => {
@@ -883,6 +911,7 @@ export function ChatApp() {
           const taskId = evt.taskId
           agentTaskRef.current = taskId
           setAutoRunning(true)
+          setAutoPaused(false)
           setTurns((prev) =>
             prev.some((m) => m.id === taskId)
               ? prev
@@ -894,6 +923,31 @@ export function ChatApp() {
           )
           break
         }
+        case 'agent:paused':
+          if (agentTaskRef.current === evt.taskId) {
+            if (evt.reason === 'user') {
+              setAutoRunning(false)
+              setAutoPaused(true)
+            }
+          }
+          break
+        case 'agent:resumed':
+          if (agentTaskRef.current === evt.taskId) {
+            setAutoRunning(true)
+            setAutoPaused(false)
+          }
+          break
+        case 'agent:steered':
+          if (agentTaskRef.current === evt.taskId) {
+            showToastRef.current(
+              evt.mode === 'followup'
+                ? '已排到当前任务之后'
+                : '已加入引导，下一个安全边界生效',
+              'info',
+              2200
+            )
+          }
+          break
         case 'agent:round':
           break
         case 'agent:message-delta':
@@ -1024,7 +1078,9 @@ export function ChatApp() {
                     usage: evt.usage as Msg['usage'],
                     sources: evt.sources,
                     artifacts: evt.artifacts,
-                    images: evt.images
+                    images: evt.images,
+                    verification: evt.verification,
+                    evidenceId: evt.evidenceId
                   }
                 : m
             )
@@ -1035,16 +1091,28 @@ export function ChatApp() {
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {
+            if (evt.returnedMessages?.length && evt.status !== 'stopped') {
+              const returned = evt.returnedMessages
+              setInput((prev) => [prev.trim(), ...returned].filter(Boolean).join('\n'))
+            }
             agentTaskRef.current = null
             setAutoRunning(false)
+            setAutoPaused(false)
+            setFollowUpNext(false)
           }
           break
         case 'agent:stopped':
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {
+            if (evt.returnedMessages?.length) {
+              const returned = evt.returnedMessages
+              setInput((prev) => [prev.trim(), ...returned].filter(Boolean).join('\n'))
+            }
             agentTaskRef.current = null
             setAutoRunning(false)
+            setAutoPaused(false)
+            setFollowUpNext(false)
           }
           break
         default:
@@ -1099,12 +1167,13 @@ export function ChatApp() {
     [autoMode, ACTION_HINT, CAPABILITY_HINT]
   )
 
-  /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，最多 50 步 / 10 轮 */
+  /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，预算可配置 */
   /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
   const runAuto = useCallback(
     async (goal: string, priorHistory?: ChatArgs['history']) => {
       autoStopRef.current = false
       setAutoRunning(true)
+      setAutoPaused(false)
       const res = await window.zhiliao.agentStart(goal, {
         source: 'chat',
         sessionId,
@@ -1125,6 +1194,21 @@ export function ChatApp() {
   const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
+    if (agentTaskRef.current && (autoRunning || autoPaused)) {
+      if (img) {
+        showToast('任务执行中暂不支持追加图片作为引导；请先停止或等任务结束', 'warn')
+        return
+      }
+      if (!text) return
+      const mode = followUpNext ? 'followup' : 'steer'
+      const r = await window.zhiliao.agentSteer(agentTaskRef.current, text, mode)
+      if (!r.ok) showToast(r.error ?? '引导发送失败', 'warn')
+      else {
+        setInput('')
+        setFollowUpNext(false)
+      }
+      return
+    }
     if (img) {
       sendWithImage()
       return
@@ -1155,7 +1239,7 @@ export function ChatApp() {
     })
     setInput('')
     setImage(null)
-  }, [answerMode, image, input, runAuto, shouldUseAgent, startChat])
+  }, [answerMode, autoPaused, autoRunning, followUpNext, image, input, runAuto, shouldUseAgent, startChat, showToast])
 
   const sendWithImage = useCallback(
     (preset?: string) => {
@@ -1909,6 +1993,24 @@ export function ChatApp() {
         {bot && agentPlanCard(bot)}
         {bot && agentToolTimeline(bot)}
         {bot?.compaction && <div className="msg-note">{bot.compaction}</div>}
+        {bot?.verification && (
+          <div className={`msg-note verification verification--${bot.verification.status}`}>
+            验证：{bot.verification.summary ?? bot.verification.status}
+          </div>
+        )}
+        {bot?.evidenceId && (
+          <div className="msg-note">
+            <button
+              className="link"
+              onClick={() => loadEvidenceImage(bot.id, bot.id, bot.evidenceId!)}
+            >
+              查看最后画面
+            </button>
+          </div>
+        )}
+        {bot?.evidenceImage && (
+          <img className="msg-image" src={bot.evidenceImage} alt="任务最后画面" />
+        )}
       </div>
 
       {image && (
@@ -2130,6 +2232,32 @@ export function ChatApp() {
               {m.artifacts?.length ? (
                 <div className="msg-note">产物：{m.artifacts.join(' · ')}</div>
               ) : null}
+              {m.verification && (
+                <div className={`msg-note verification verification--${m.verification.status}`}>
+                  验证：
+                  {m.verification.status === 'verified'
+                    ? '已验证'
+                    : m.verification.status === 'failed'
+                      ? '验证失败'
+                      : m.verification.status === 'unknown'
+                        ? '验证未知'
+                        : '完成但未验证'}
+                  {m.verification.summary ? ` · ${m.verification.summary}` : ''}
+                </div>
+              )}
+              {m.evidenceId && (
+                <div className="msg-note">
+                  <button
+                    className="link"
+                    onClick={() => loadEvidenceImage(m.id, m.id, m.evidenceId!)}
+                  >
+                    查看最后画面
+                  </button>
+                </div>
+              )}
+              {m.evidenceImage && (
+                <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
+              )}
 
               {!m.pending && (m.text || m.error) && (
                 <div className="msg-actions">
@@ -2254,7 +2382,7 @@ export function ChatApp() {
               className={`icon-btn ${autoMode ? 'icon-btn--on' : ''}`}
               title={
                 autoMode
-                  ? '自动模式已开：你说目标，它自己拆步骤、连续执行（最多 50 步）'
+                  ? '自动模式已开：你说目标，它自己拆步骤、连续执行（预算可配置）'
                   : '开自动模式：说一句目标，它自己拆解步骤并连续执行'
               }
               onClick={() => setAutoMode((v) => !v)}
@@ -2275,9 +2403,68 @@ export function ChatApp() {
             >
               深度
             </button>
+            {(autoRunning || autoPaused) && (
+              <>
+                {autoRunning ? (
+                  <button
+                    className="chip"
+                    title="在当前动作和结果结束时暂停，释放鼠标键盘"
+                    onClick={() => {
+                      const id = agentTaskRef.current
+                      if (id) {
+                        void window.zhiliao.agentPause(id).then((r) => {
+                          if (!r.ok) showToast(r.error ?? '暂停失败', 'warn')
+                        })
+                      }
+                    }}
+                  >
+                    暂停
+                  </button>
+                ) : (
+                  <button
+                    className="chip"
+                    title="重新观察当前界面后继续任务"
+                    onClick={() => {
+                      const id = agentTaskRef.current
+                      if (id) {
+                        void window.zhiliao.agentResume(id).then((r) => {
+                          if (r.error) showToast(r.error, 'warn')
+                        })
+                      }
+                    }}
+                  >
+                    继续
+                  </button>
+                )}
+                <button
+                  className="chip"
+                  title="接管当前桌面：暂停正在使用鼠标键盘的任务"
+                  onClick={() => {
+                    void window.zhiliao.agentTakeover().then((r) => {
+                      if (r.error) showToast(r.error, 'info', 2400)
+                    })
+                  }}
+                >
+                  接管
+                </button>
+                {autoRunning && (
+                  <button
+                    className={`chip ${followUpNext ? 'chip--on' : ''}`}
+                    title="打开后，下一条输入会排到当前任务完成之后"
+                    onClick={() => setFollowUpNext((v) => !v)}
+                  >
+                    后续
+                  </button>
+                )}
+              </>
+            )}
             <span className="composer-hint">
-              {autoRunning
-                ? '自动执行中…（点右边停止）'
+              {autoPaused
+                ? '已暂停：输入后按 Enter 作为引导，点继续恢复执行'
+                : autoRunning
+                ? followUpNext
+                  ? '自动执行中：下一条输入会排到任务后…'
+                  : '自动执行中：Enter 引导当前任务，右侧可停止'
                 : autoMode
                   ? '自动模式：说一句目标，它自己拆步骤并连续执行'
                   : MODES.find((m) => m.key === answerMode)?.hint}
@@ -2289,10 +2476,10 @@ export function ChatApp() {
             </button>
           ) : (
             <button
-              className={`send ${autoRunning ? 'send--stop' : ''}`}
-              disabled={!canSend && !autoRunning}
+              className={`send ${autoRunning || autoPaused ? 'send--stop' : ''}`}
+              disabled={!canSend && !autoRunning && !autoPaused}
               onClick={() => {
-                if (autoRunning) {
+                if (autoRunning || autoPaused) {
                   autoStopRef.current = true
                   if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
                   else setAutoRunning(false)
@@ -2301,9 +2488,9 @@ export function ChatApp() {
                 if (image) sendWithImage()
                 else void sendTyped()
               }}
-              title={autoRunning ? '停止' : '发送'}
+              title={autoRunning || autoPaused ? '停止' : '发送'}
             >
-              {autoRunning ? <StopIcon size={18} /> : <SendIcon size={18} />}
+              {autoRunning || autoPaused ? <StopIcon size={18} /> : <SendIcon size={18} />}
             </button>
           )}
         </div>

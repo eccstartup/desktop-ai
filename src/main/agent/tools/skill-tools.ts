@@ -52,4 +52,30 @@ export function registerSkillTools(registry: ToolRegistry): void {
       return { ok: r.ok, content: r.content, error: r.error }
     }
   )
+
+  registry.register(
+    {
+      name: 'read_skill_file',
+      title: '读取 Skill 附件',
+      description:
+        '按需读取 Skill 随附的 references/ 或 assets/ 文本附件，不必把整份参考资料塞进上下文。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          skill: { type: 'string' },
+          file: { type: 'string', description: '技能内的相对路径，例如 references/format.md' }
+        },
+        required: ['skill', 'file']
+      },
+      source: 'skill',
+      risk: 'safe',
+      maxOutputChars: 16_000
+    },
+    async (args, ctx) => {
+      const hk = h(ctx)
+      if (!hk.readSkillFile) return { ok: false, content: '', error: '当前任务不支持读取 Skill 附件' }
+      const r = await hk.readSkillFile(String(args['skill'] ?? ''), String(args['file'] ?? ''))
+      return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
 }

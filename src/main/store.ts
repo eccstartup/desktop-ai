@@ -45,6 +45,7 @@ const DEFAULTS: Settings = {
     stepWebSearches: 20,
     autoMemory: true,
     trace: true,
+    mcpDeferThreshold: 24,
     keepRounds: 6,
     setOfMark: false,
     ocrFallback: false,
@@ -79,6 +80,9 @@ const DEFAULTS: Settings = {
     compactThreshold: 200_000,
     targetRatio: 0.6,
     keepRounds: 6
+  },
+  evidence: {
+    retentionDays: 7
   },
   proactive: {
     enabled: true,

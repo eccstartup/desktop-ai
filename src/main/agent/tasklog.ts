@@ -1,0 +1,112 @@
+import { appendJsonl, dataPath } from '../store'
+import fs from 'node:fs'
+import { redactArgs } from './audit'
+
+export type TaskEventType =
+  | 'task_created'
+  | 'user_steer'
+  | 'user_followup'
+  | 'plan'
+  | 'model_turn'
+  | 'tool_intent'
+  | 'tool_result'
+  | 'tool_search'
+  | 'observation'
+  | 'awaiting_confirm'
+  | 'awaiting_answer'
+  | 'user_answer'
+  | 'user_confirm'
+  | 'paused'
+  | 'resumed'
+  | 'interrupted'
+  | 'compact'
+  | 'finish'
+  | 'verification'
+
+export interface TaskEvent {
+  schemaVersion?: number
+  id: string
+  ts: number
+  type: TaskEventType
+  [key: string]: unknown
+}
+
+function safeTask(taskId: string): string {
+  return /^[A-Za-z0-9_.-]+$/.test(taskId) ? taskId : taskId.replace(/[^A-Za-z0-9_.-]/g, '_')
+}
+
+function newEventId(): string {
+  return `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+export function appendTaskEvent(
+  taskId: string,
+  type: TaskEventType,
+  payload: Record<string, unknown> = {}
+): void {
+  const safe = redactArgs(payload) as Record<string, unknown>
+  const event: TaskEvent = { schemaVersion: 1, id: newEventId(), ts: Date.now(), type, ...safe }
+  appendJsonl(`events/${safeTask(taskId)}.jsonl`, [event])
+}
+
+export function readTaskEvents(taskId: string, limit = 2000): TaskEvent[] {
+  try {
+    const file = dataPath(`events/${safeTask(taskId)}.jsonl`)
+    if (!fs.existsSync(file)) return []
+    return fs
+      .readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        try {
+          return JSON.parse(line) as TaskEvent
+        } catch {
+          return null
+        }
+      })
+      .filter((e): e is TaskEvent => Boolean(e))
+      .slice(-Math.max(1, limit))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 找出“已经写下执行意图，但没有写下结果”的工具调用。
+ * 这些调用在崩溃恢复时不能盲目重跑；UI / network / exec / write 尤其危险。
+ */
+export function unresolvedToolIntents(taskId: string): TaskEvent[] {
+  const events = readTaskEvents(taskId)
+  const results = new Set<string>()
+  for (const e of events) {
+    if (e.type === 'tool_result' && typeof e['callId'] === 'string') results.add(e['callId'])
+  }
+  return events.filter(
+    (e) =>
+      e.type === 'tool_intent' &&
+      typeof e['callId'] === 'string' &&
+      !results.has(e['callId']) &&
+      ['ui', 'write', 'exec', 'network'].includes(String(e['risk'] ?? ''))
+  )
+}
+
+/**
+ * 找出进程中断时仍未被回答/确认的交互。
+ * 重启后不伪造用户回答，只提示模型重新询问；UI 若还在恢复任务，应显式说明。
+ */
+export function unresolvedInteractions(taskId: string): TaskEvent[] {
+  const events = readTaskEvents(taskId)
+  const pending = new Map<string, TaskEvent>()
+  for (const e of events) {
+    if (e.type === 'awaiting_answer' && typeof e['questionId'] === 'string') {
+      pending.set(`q:${e['questionId']}`, e)
+    } else if (e.type === 'awaiting_confirm' && typeof e['callId'] === 'string') {
+      pending.set(`c:${e['callId']}`, e)
+    } else if (e.type === 'user_answer' && typeof e['questionId'] === 'string') {
+      pending.delete(`q:${e['questionId']}`)
+    } else if (e.type === 'user_confirm' && typeof e['callId'] === 'string') {
+      pending.delete(`c:${e['callId']}`)
+    }
+  }
+  return [...pending.values()]
+}
