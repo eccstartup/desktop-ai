@@ -125,7 +125,8 @@ Electron 主进程
 | `events/<id>.jsonl` | 任务事件：用户引导、计划、模型轮次、工具意图/结果、暂停/恢复、验证 |
 | `evidence/<id>/` | 本地视觉证据：截图、AX 文本/节点、窗口信息；默认保留 7 天 |
 | `artifacts/<id>/` | 被截断的超长工具输出全文，供 `read_artifact` 分段读取 |
-| `materials/<id>.json` | 用户资料库：正文、按标题切块的片段、来源、归属智能体 |
+| `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
+| `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
 
 不用系统钥匙串：ad-hoc / 自签名应用每次重打包都会触发「想要访问钥匙串」的系统弹窗，很烦。
@@ -136,12 +137,13 @@ Electron 主进程
 - 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。
 - 工具执行前先写 `tool_intent`，执行后写 `tool_result`。恢复时只重试只读/可重复动作；UI、写入、网络和发送类结果未知时不自动重放。
 - 重启后 `recoverInterruptedTasks` 把遗留的 running/queued 任务标为 paused + interrupted；用户点恢复才继续。
+- 重启时仍未回答/确认的交互会把原来的提问/确认卡片重新显示出来；用户给出真实回答或决定后任务才继续，不伪造回答。
 - 上下文压缩后追加由运行时生成的「任务状态卡」，不依赖摘要模型保留当前窗口、产物、未决事项和观察证据；旧截图通过 `recall_observation` 按需取回。
 - `finish` 可带 `checks`（文件、窗口、应用、界面文本等）；检查失败会回到模型修正，通过/未验证/失败写入任务和完成事件。
 - 任务检查点保存 source、allowTools/denyTools、readOnly、noMemory 等执行策略；恢复不会放宽原任务权限。
 - 界面类 `checks` 会先重新 observe，再验证；不会用旧截图声称当前界面已通过。
 - `evidence.retentionDays` 可在设置里改（1–365 天），变更会立即清理旧证据；设置里还能一键清空任务证据和 artifact。
-- 用户资料库只读接入 `list_materials` / `search_materials` / `read_material`；文件导入拒绝符号链接，网页通过现有 fetch 文档接口保存正文。
+- 用户资料库只读接入 `list_materials` / `search_materials` / `read_material`；文件导入拒绝符号链接，网页通过现有 fetch 文档接口保存正文。检索结果绑定快照并用任务内 `M1` 引用登记，回答引用以可点击卡片展示，旧引用仍指向旧快照并提示过期。
 - MCP 支持 OAuth 发现（protected resource + authorization server metadata）、动态客户端注册、PKCE、回调、token 加密保存和 refresh；也支持 `oauth_login` / `oauth_logout` 工具。
 - Skills 的 `references/`、`assets/` 通过 `read_skill_file` 按需读取；MCP server 可配置 `exposure: auto|direct|deferred`，工具发现受 allowTools / readOnly 过滤。
 
@@ -171,7 +173,7 @@ TypeSafe 的 System One 决策模型，只输出带概率的判断：
 ## 十、已知技术债
 
 1. 多显示器只处理光标所在那块
-2. 历史默认只保存最后一条观察的证据引用，截图需在任务卡点「查看最后画面」查看（受 7 天证据保留期限制）
+2. 历史截图与 AX 证据按本地保留期清理（默认 7 天）；会话只保存最后观察引用和结构化资料引用，证据清理后无法回看原图
 3. 执行后没有撤销，只有「执行前确认 + 执行后复核」
 4. 气泡尺寸固定，长答案要滚动
 5. overlay 与 settings 的 UI 复用同一套 CSS，改动时注意别互相影响

@@ -1,0 +1,96 @@
+import type {
+  AgentStartOptions,
+  AgentTask,
+  AskRequest,
+  ConfirmRequest,
+  PendingInteraction
+} from '../../shared/agent'
+import type {
+  PeerDelivery,
+  ResolvedAgentEnvironment
+} from '../../shared/agents'
+import type { ContextManager } from './context'
+import type { ScreenSnapshot } from './hooks'
+import type { ToolRegistry } from './tools/registry'
+import type { MaterialCitationRegistry } from '../materials/citations'
+
+export type Source = AgentStartOptions['source']
+
+export interface SourceRef {
+  id: number
+  title: string
+  url: string
+  date?: string
+  siteName?: string
+}
+
+export interface PendingAsk {
+  request: AskRequest
+  resolve: (text: string) => void
+  timer?: NodeJS.Timeout
+}
+
+export interface PendingConfirm {
+  request: ConfirmRequest
+  resolve: (allow: boolean) => void
+  timer?: NodeJS.Timeout
+}
+
+export interface LiveTask {
+  task: AgentTask
+  abort: AbortController
+  opts: AgentStartOptions
+  env: ResolvedAgentEnvironment
+  registry: ToolRegistry
+  context: ContextManager
+  screen: ScreenSnapshot | null
+  sources: Map<number, SourceRef>
+  pendingAsks: Map<string, PendingAsk>
+  pendingConfirms: Map<string, PendingConfirm>
+  budgetWaiters: Map<string, { resolve: (d: import('../../shared/agent').BudgetDecision) => void }>
+  pendingPeerDeliveries: Map<string, { resolve: (delivery: PeerDelivery) => void; timer: NodeJS.Timeout }>
+  pendingUiChoices: Map<string, { resolve: (desktopKey: string | null) => void; timer: NodeJS.Timeout }>
+  finish?: { summary: string; evidence?: string }
+  consecutiveFailures: number
+  lastSignature: string
+  repeatCount: number
+  startedAt: number
+  finalSummary?: string
+  finalStatus?: AgentTask['status']
+  messagesSent: number
+  peerMessages: Array<{ from: string; fromName: string; kind: string; text: string; ts: number }>
+  artifacts: string[]
+  /** 本次任务要随回复发给用户的图片（data URL） */
+  images: string[]
+  lastObservationLines: string[]
+  pauseRequested: boolean
+  manualPaused: boolean
+  steerQueue: string[]
+  followUpQueue: string[]
+  lastObservationAt?: number
+  lastObservationText?: string
+  lastEvidenceId?: string
+  needsReobserve: boolean
+  returnedMessages?: string[]
+  /** 资料引用登记表；不随上下文压缩清空 */
+  citations: MaterialCitationRegistry
+  /** 恢复任务时待重新显示给用户的交互；用户回答/确认后才继续模型循环 */
+  pendingRestore: PendingInteraction[]
+  /** 恢复的确认经用户允许后，对同一工具+参数的一次性放行（仍需重新 observe） */
+  approvedCalls: Set<string>
+}
+
+export interface TaskCompletion {
+  status: AgentTask['status']
+  summary: string
+  error?: string
+}
+
+export interface UiAccess {
+  ok: boolean
+  desktopKey?: string
+  error?: string
+  retryable?: boolean
+  needsChoice?: boolean
+  options?: Array<{ desktopKey: string; label: string }>
+}

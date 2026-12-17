@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
-import type { AgentTask, AskRequest, ConfirmRequest, PlanStep, TaskVerification } from '../../../shared/agent'
+import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
+import { CitationCards } from '../components/CitationCards'
+import { EvidenceHistory } from '../components/EvidenceHistory'
 import {
   CloseIcon,
   ExpandIcon,
@@ -204,6 +206,10 @@ interface Msg {
   /** 最后一条观察证据，可点开查看当时画面 */
   evidenceId?: string
   evidenceImage?: string
+  /** Agent 任务 id（用于打开完整视觉历史） */
+  taskId?: string
+  /** 资料引用的定版快照、定位与摘录 */
+  citations?: MaterialCitation[]
 }
 
 function msgsFromStored(turns: StoredTurn[]): Msg[] {
@@ -216,7 +222,9 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     usage: t.usage,
     sources: t.sources,
     verification: t.verification,
-    evidenceId: t.evidenceId
+    evidenceId: t.evidenceId,
+    taskId: t.taskId,
+    citations: t.citations
   }))
 }
 
@@ -233,7 +241,9 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       usage: m.usage,
       sources: m.sources,
       verification: m.verification,
-      evidenceId: m.evidenceId
+      evidenceId: m.evidenceId,
+      taskId: m.taskId ?? (m.role === 'assistant' && m.id.startsWith('task_') ? m.id : undefined),
+      citations: m.citations
     }))
 }
 
@@ -315,6 +325,7 @@ export function ChatApp() {
     taskId: string
     request: ConfirmRequest
   } | null>(null)
+  const [historyTask, setHistoryTask] = useState<{ taskId: string; evidenceId?: string } | null>(null)
   const [peerDelivery, setPeerDelivery] = useState<{
     taskId: string
     requestId: string
@@ -407,6 +418,24 @@ export function ChatApp() {
     })
     return off
   }, [])
+
+  // 窗口打开 / 重连时，把主进程里仍在等待用户回答或确认的卡片恢复出来
+  useEffect(() => {
+    let alive = true
+    void window.zhiliao
+      .agentPending()
+      .then((r) => {
+        if (!alive) return
+        if (r.asks[0]) setAgentAsk({ taskId: r.asks[0].taskId, request: r.asks[0] })
+        if (r.confirms[0]) {
+          setAgentConfirm({ taskId: r.confirms[0].taskId, request: r.confirms[0] })
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [agent?.id])
 
   // 同一身份的各桌面宠物共享当前会话：新开浮层时恢复上次使用的会话
   useEffect(() => {
@@ -918,7 +947,7 @@ export function ChatApp() {
               : [
                   ...prev,
                   { id: `${taskId}-q`, role: 'user', text: evt.goal },
-                  { id: taskId, role: 'assistant', text: '', pending: true }
+                  { id: taskId, role: 'assistant', text: '', pending: true, taskId }
                 ]
           )
           break
@@ -1080,7 +1109,9 @@ export function ChatApp() {
                     artifacts: evt.artifacts,
                     images: evt.images,
                     verification: evt.verification,
-                    evidenceId: evt.evidenceId
+                    evidenceId: evt.evidenceId,
+                    taskId: evt.taskId,
+                    citations: evt.citations
                   }
                 : m
             )
@@ -1998,19 +2029,37 @@ export function ChatApp() {
             验证：{bot.verification.summary ?? bot.verification.status}
           </div>
         )}
-        {bot?.evidenceId && (
+        {bot && (bot.evidenceId || bot.taskId) && (
           <div className="msg-note">
-            <button
-              className="link"
-              onClick={() => loadEvidenceImage(bot.id, bot.id, bot.evidenceId!)}
-            >
-              查看最后画面
-            </button>
+            {bot.evidenceId && (
+              <button
+                className="link"
+                onClick={() =>
+                  loadEvidenceImage(bot.id, bot.taskId ?? bot.id, bot.evidenceId!)
+                }
+              >
+                查看最后画面
+              </button>
+            )}
+            {(bot.taskId ?? (bot.id.startsWith('task_') ? bot.id : '')) && (
+              <button
+                className="link"
+                onClick={() =>
+                  setHistoryTask({
+                    taskId: bot.taskId ?? bot.id,
+                    evidenceId: bot.evidenceId
+                  })
+                }
+              >
+                视觉历史
+              </button>
+            )}
           </div>
         )}
         {bot?.evidenceImage && (
           <img className="msg-image" src={bot.evidenceImage} alt="任务最后画面" />
         )}
+        {bot?.citations?.length ? <CitationCards citations={bot.citations} /> : null}
       </div>
 
       {image && (
@@ -2249,15 +2298,36 @@ export function ChatApp() {
                 <div className="msg-note">
                   <button
                     className="link"
-                    onClick={() => loadEvidenceImage(m.id, m.id, m.evidenceId!)}
+                    onClick={() => loadEvidenceImage(m.id, m.taskId ?? m.id, m.evidenceId!)}
                   >
                     查看最后画面
+                  </button>
+                  {(m.taskId ?? (m.id.startsWith('task_') ? m.id : '')) && (
+                    <button
+                      className="link"
+                      onClick={() =>
+                        setHistoryTask({ taskId: m.taskId ?? m.id, evidenceId: m.evidenceId })
+                      }
+                    >
+                      视觉历史
+                    </button>
+                  )}
+                </div>
+              )}
+              {!m.evidenceId && m.taskId && (
+                <div className="msg-note">
+                  <button
+                    className="link"
+                    onClick={() => setHistoryTask({ taskId: m.taskId! })}
+                  >
+                    视觉历史
                   </button>
                 </div>
               )}
               {m.evidenceImage && (
                 <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
               )}
+              {m.citations?.length ? <CitationCards citations={m.citations} /> : null}
 
               {!m.pending && (m.text || m.error) && (
                 <div className="msg-actions">
@@ -2571,6 +2641,13 @@ export function ChatApp() {
       {agentCards()}
       {isCall && renderCall()}
       {historyOpen && renderHistory()}
+      {historyTask && (
+        <EvidenceHistory
+          taskId={historyTask.taskId}
+          initialEvidenceId={historyTask.evidenceId}
+          onClose={() => setHistoryTask(null)}
+        />
+      )}
       {toast && (
         <div className="toast" data-kind={toast.kind}>
           {toast.text}

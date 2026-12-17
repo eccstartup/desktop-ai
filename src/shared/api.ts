@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, MaterialMeta, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AskRequest, Automation, ChannelConfig, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -46,7 +46,7 @@ export type AppEvent =
   | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
   | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
   | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
-  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; returnedMessages?: string[] }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[] }
   | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
@@ -185,6 +185,7 @@ export interface ZhiliaoApi {
   agentTasks(): Promise<AgentTask[]>
   agentStoredTasks(): Promise<AgentTask[]>
   agentTaskGet(id: string): Promise<AgentTask | null>
+  agentPending(): Promise<{ asks: AskRequest[]; confirms: ConfirmRequest[] }>
   agentRollback(taskId: string): Promise<{ ok: boolean; restored: number; error?: string }>
   agentResume(taskId: string): Promise<{ taskId: string; error?: string }>
   agentStopAll(): Promise<{ ok: boolean; stopped: string[] }>
@@ -192,7 +193,8 @@ export interface ZhiliaoApi {
   agentEvidence(
     taskId: string,
     evidenceId: string
-  ): Promise<{ ok: boolean; image?: string; app?: string; title?: string; createdAt?: number; error?: string }>
+  ): Promise<{ ok: boolean; image?: string; app?: string; title?: string; createdAt?: number; treeText?: string; round?: number; hasImage?: boolean; error?: string }>
+  agentEvidenceList(taskId: string): Promise<{ ok: boolean; items?: EvidenceSummary[]; error?: string }>
   evidenceClear(): Promise<{ ok: boolean }>
   /* ---------------- 身份 / 环境 / 显示状态 / 对等协作 ---------------- */
   agentWindowContext(): Promise<WindowContext>
@@ -249,6 +251,10 @@ export interface ZhiliaoApi {
   materialsList(): Promise<MaterialMeta[]>
   materialsImportFile(ownerAgentId?: string): Promise<{ ok: boolean; material?: MaterialMeta; duplicate?: boolean; error?: string }>
   materialsImportUrl(url: string, ownerAgentId?: string): Promise<{ ok: boolean; material?: MaterialMeta; duplicate?: boolean; error?: string }>
+  materialsRefresh(id: string): Promise<{ ok: boolean; material?: MaterialMeta; changed?: boolean; snapshotId?: string; error?: string }>
+  materialsSearch(query: string): Promise<{ ok: boolean; hits?: MaterialSearchHit[]; error?: string }>
+  materialsCitation(citation: MaterialCitation): Promise<MaterialCitationDetail>
+  materialsReveal(id: string): Promise<{ ok: boolean; error?: string }>
   materialsDelete(id: string): Promise<{ ok: boolean; error?: string }>
   materialsToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
   capabilityPackExport(): Promise<{ ok: boolean; path?: string; error?: string }>

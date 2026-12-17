@@ -67,9 +67,10 @@ export interface RuntimeHooks {
     limit?: number
   ): Promise<{ ok: boolean; content: string; error?: string }>
   readMaterial?(
-    materialId: string,
+    materialIdOrRef: string,
     chunkId?: string,
-    maxChars?: number
+    maxChars?: number,
+    offset?: number
   ): Promise<{ ok: boolean; content: string; error?: string }>
   webSearch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   webFetch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>

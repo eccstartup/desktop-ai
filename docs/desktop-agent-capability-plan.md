@@ -1,6 +1,6 @@
 # 桌面视觉智能体能力补全计划：向 Pi 学可迁移的部分
 
-> 状态：W0–W5 基础版与第二轮可离线能力已实施（2026-12-17）；真实 macOS live 评测和真机验收未做
+> 状态：W0–W5 基础版与后续离线能力已实施（2026-12-17）；真实 macOS live 评测和真机验收未做
 >
 > 日期：2026-12-17
 >
@@ -620,4 +620,12 @@ src/main/agent/tools/         # read_artifact / recall_observation / tool_search
 - **证据设置**：`evidence.retentionDays` 可在设置里修改并立即清理，新增一键清空证据/artifact；事件日志与上下文检查点均做脱敏。
 - **测试**：新增材料、能力包、MCP OAuth、MCP 客户端刷新、提示词能力、恢复策略、证据/交互事件等测试；`npm test` 与 `npm run eval` 覆盖。
 
-仍未做：真实 macOS live 评测（本轮按约定跳过真机/虚拟机）；runtime.ts 的进一步拆分；完整视觉观察浏览器；资料库的版本快照/原文定位/可点击引用卡。
+### 第三轮补齐（2026-12-17）
+
+- **待问答/待确认恢复**：任务 JSON 与事件日志保存完整请求；重启后恢复同一任务时，会用原来的 `questionId` / `callId` 重新显示原来的提问或确认卡片，等用户真实回答后才继续模型循环，不伪造回答、不自动重放副作用。窗口重连时也会通过 `agentPending` 恢复仍在等待的卡片。
+- **完整视觉历史浏览器**：`agentEvidenceList` 列出任务所有观察帧（时间、应用、窗口、轮次、是否带图、AX 预览），界面按帧浏览器查看截图与 AX，并标注“历史证据，不是当前界面”；聊天任务卡与设置的任务检查点都可进入，证据过期/清理时明确提示。
+- **资料版本与引用**：资料库改为「清单 + 不可变快照」，刷新内容变化追加快照并前移 latest；`search_materials` 返回快照、章节路径、字符区间与稳定引用 `M1`；任务内 `CitationRegistry` 随压缩/恢复保留，回答里的 `[资料 M1]` 校验后以可点击卡片展示；旧引用仍打开旧快照并提示已更新，可切到最新版本或定位原文件/网页。设置页增加刷新、检索测试与版本数。
+- **runtime.ts 拆分**：新增 `runtime-types` / `runtime-utils` / `runtime-extra-tools` / `runtime-materials` / `runtime-evidence` / `runtime-web` / `runtime-prompt` / `runtime-state-card` / `runtime-resume` / `runtime-interactions`，把类型、工具注册、资料与证据钩子、联网钩子、系统提示、状态卡、恢复清洗和待交互恢复从主循环中拆出；主循环与队列/对等协作语义不变。
+- `npm run typecheck`、`npm test`、`npm run build` 均通过。
+
+仍未做：真实 macOS live 评测（按约定跳过真机/虚拟机）；资料库 PDF/MCP resource、版本列表与资料包（本地版本快照、原文定位和可点击引用卡已补齐）。

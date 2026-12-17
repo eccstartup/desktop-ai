@@ -1,4 +1,4 @@
-import type { TaskVerification } from './agent'
+import type { MaterialCitation, TaskVerification } from './agent'
 
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
@@ -288,6 +288,8 @@ export interface StoredTurn {
   /** 对应 Agent 任务与最后一条视觉证据，用于历史回看 */
   taskId?: string
   evidenceId?: string
+  /** 本次回答引用的资料（定版快照 + 定位 + 摘录），点击可核对旧版本 */
+  citations?: MaterialCitation[]
 }
 
 export interface ChatSession {

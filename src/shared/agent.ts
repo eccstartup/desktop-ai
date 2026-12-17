@@ -136,6 +136,10 @@ export interface AgentTask {
   interrupted?: boolean
   /** 最近一次观察证据 id，便于任务卡/历史回看最后画面 */
   lastEvidenceId?: string
+  /** 本任务登记过的资料引用（ref 在任务内稳定；压缩/恢复后仍保留） */
+  citations?: MaterialCitation[]
+  /** 进程中断时仍未回答/确认的交互；重启后恢复原交互界面，不伪造回答 */
+  pendingInteractions?: PendingInteraction[]
   /** 任务来源，恢复时沿用（旧任务缺省按 chat 处理） */
   source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer'
   /** 是否允许自动观察/截图 */
@@ -320,8 +324,29 @@ export interface MaterialSource {
 export interface MaterialChunk {
   id: string
   ordinal: number
+  /** 该块所属的不可变快照 */
+  snapshotId?: string
+  /** 标题路径（从一级标题到当前章节） */
+  headingPath?: string[]
+  /** 块在归一化快照正文中的字符区间，用于原文定位 */
+  charStart?: number
+  charEnd?: number
   heading?: string
   text: string
+}
+
+/** 资料的不可变版本；刷新产生新快照，旧引用仍指向旧快照。 */
+export interface MaterialSnapshot {
+  id: string
+  materialId: string
+  contentHash: string
+  createdAt: number
+  sourceUpdatedAt?: number
+  extractor: string
+  extractorVersion: number
+  chars: number
+  chunkCount: number
+  metadata?: { title?: string; pages?: number }
 }
 
 export interface MaterialMeta {
@@ -334,17 +359,93 @@ export interface MaterialMeta {
   contentHash: string
   chars: number
   chunkCount: number
+  /** 最新快照；旧快照仍可通过 citation 的 snapshotId 核对 */
+  latestSnapshotId?: string
+  snapshotCount?: number
+  status?: 'ready' | 'failed' | 'stale'
   createdAt: number
   updatedAt: number
 }
 
 export interface MaterialSearchHit {
   materialId: string
+  snapshotId?: string
   chunkId: string
   title: string
   heading?: string
+  headingPath?: string[]
+  charStart?: number
+  charEnd?: number
   snippet: string
   score: number
+  source?: MaterialSource
+  snapshotCreatedAt?: number
+}
+
+/** 任务内的结构化资料引用；卡片的 excerpt 是引用当时的摘录。 */
+export interface MaterialCitation {
+  ref: string
+  materialId: string
+  snapshotId: string
+  title: string
+  source: MaterialSource
+  chunkId?: string
+  heading?: string
+  headingPath?: string[]
+  charStart?: number
+  charEnd?: number
+  excerpt: string
+  checkedAt: number
+  snapshotCreatedAt?: number
+}
+
+export type MaterialCitationState = 'current' | 'outdated' | 'missing' | 'disabled'
+
+export interface MaterialCitationStatus {
+  state: MaterialCitationState
+  materialExists: boolean
+  snapshotExists: boolean
+  latestSnapshotId?: string
+  latestCreatedAt?: number
+  currentTitle?: string
+  snapshotCreatedAt?: number
+}
+
+export interface MaterialCitationDetail {
+  ok: boolean
+  status?: MaterialCitationStatus
+  text?: string
+  snapshotId?: string
+  snapshotCreatedAt?: number
+  source?: MaterialSource
+  error?: string
+}
+
+/** 进程中断时仍等待用户回答/确认的交互，重启恢复时按这个形状重新显示。 */
+export interface PendingInteraction {
+  kind: 'ask' | 'confirm'
+  /** ask 用 questionId；confirm 用 callId */
+  id: string
+  createdAt: number
+  question?: string
+  options?: string[]
+  allowFreeText?: boolean
+  tool?: string
+  title?: string
+  source?: ToolSource
+  risk?: ToolRisk
+  args?: unknown
+}
+
+export interface EvidenceSummary {
+  id: string
+  taskId: string
+  createdAt: number
+  app?: string
+  title?: string
+  round?: number
+  hasImage: boolean
+  treePreview?: string
 }
 
 export interface SkillCandidate {

@@ -2662,3 +2662,284 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   pointer-events: none;
   overflow: visible;
 }
+
+/* ---------------- 视觉历史浏览器 ---------------- */
+.evidence-modal,
+.citation-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 9, 12, 0.62);
+  backdrop-filter: blur(4px);
+}
+.evidence-dialog,
+.citation-dialog {
+  width: min(1040px, 96vw);
+  max-height: min(780px, 92vh);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #17181d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  overflow: hidden;
+}
+.citation-dialog {
+  width: min(760px, 96vw);
+  max-height: min(720px, 92vh);
+  overflow-y: auto;
+}
+.evidence-head,
+.citation-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.evidence-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+.evidence-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-word;
+}
+.evidence-body {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+.evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.evidence-item {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  cursor: pointer;
+}
+.evidence-item:hover,
+.evidence-item--on {
+  border-color: rgba(121, 178, 255, 0.55);
+  background: rgba(121, 178, 255, 0.1);
+}
+.evidence-item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.evidence-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.evidence-item-meta {
+  font-size: 10px;
+  color: var(--muted);
+}
+.evidence-item-preview {
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.evidence-view {
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.evidence-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.evidence-view-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.evidence-frame-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.evidence-image {
+  width: 100%;
+  height: auto;
+  max-height: 48vh;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0e0f12;
+}
+.evidence-tree {
+  margin: 0;
+  padding: 10px;
+  max-height: 22vh;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+}
+.evidence-note,
+.citation-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.evidence-empty {
+  padding: 18px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------- 资料引用卡片 ---------------- */
+.citation-block {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.025);
+}
+.citation-head {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.citation-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.citation-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  cursor: pointer;
+}
+.citation-card:hover {
+  border-color: rgba(121, 178, 255, 0.55);
+  background: rgba(121, 178, 255, 0.09);
+}
+.citation-ref {
+  font-size: 11px;
+  font-weight: 650;
+  color: #9ec2ff;
+  white-space: nowrap;
+}
+.citation-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+.citation-place {
+  font-size: 10px;
+  color: var(--muted);
+}
+.citation-pill--outdated {
+  background: rgba(230, 170, 60, 0.18);
+  color: #f0c674;
+}
+.citation-pill--missing,
+.citation-pill--disabled {
+  background: rgba(230, 90, 90, 0.16);
+  color: #f08f8f;
+}
+.citation-state {
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+}
+.citation-state--outdated {
+  background: rgba(230, 170, 60, 0.12);
+  color: #f0c674;
+}
+.citation-state--missing,
+.citation-state--disabled {
+  background: rgba(230, 90, 90, 0.12);
+  color: #f08f8f;
+}
+.citation-excerpt pre {
+  margin: 4px 0 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.citation-source {
+  word-break: break-all;
+}
+.citation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------------- 资料检索测试 ---------------- */
+.material-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.material-hit {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.025);
+}
+.material-source {
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

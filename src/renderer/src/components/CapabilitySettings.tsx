@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
-import type { AgentTask, Automation, MaterialMeta, MemoryRecord, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from '../../../shared/agent'
+import type { AgentTask, Automation, MaterialMeta, MaterialSearchHit, MemoryRecord, ReviewCandidate, SkillCandidate, SkillMeta, Watch } from '../../../shared/agent'
+import { EvidenceHistory } from './EvidenceHistory'
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -177,6 +178,9 @@ export function CapabilitySettings({
   const [materialUrl, setMaterialUrl] = useState('')
   const [materialOwner, setMaterialOwner] = useState('')
   const [materialAgents, setMaterialAgents] = useState<Array<{ id: string; name: string }>>([])
+  const [materialQuery, setMaterialQuery] = useState('')
+  const [materialHits, setMaterialHits] = useState<MaterialSearchHit[]>([])
+  const [taskHistory, setTaskHistory] = useState<{ taskId: string; evidenceId?: string } | null>(null)
   const [candidates, setCandidates] = useState<SkillCandidate[]>([])
   const [editingSkill, setEditingSkill] = useState<{ name: string; builtin: boolean } | null>(null)
   const [editBody, setEditBody] = useState('')
@@ -929,19 +933,120 @@ export function CapabilitySettings({
             导入网页
           </button>
         </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">检索测试</div>
+            <div className="row-desc">
+              输入问题查看命中章节、快照与字符定位；资料更新后新检索用最新版本，旧引用仍指向旧快照
+            </div>
+          </div>
+          <input
+            className="input input--mini"
+            placeholder="例如：付款条件"
+            value={materialQuery}
+            onChange={(e) => setMaterialQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !e.nativeEvent.isComposing) return
+              const q = materialQuery.trim()
+              if (!q) return
+              void window.zhiliao.materialsSearch(q).then((r) => {
+                if (!r.ok) flash(r.error ?? '检索失败')
+                setMaterialHits(r.hits ?? [])
+              })
+            }}
+          />
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              const q = materialQuery.trim()
+              if (!q) return
+              void window.zhiliao.materialsSearch(q).then((r) => {
+                if (!r.ok) flash(r.error ?? '检索失败')
+                setMaterialHits(r.hits ?? [])
+              })
+            }}
+          >
+            测试检索
+          </button>
+        </div>
+        {materialHits.length > 0 && (
+          <div className="material-hits">
+            {materialHits.map((h) => (
+              <div className="material-hit" key={`${h.materialId}:${h.chunkId}`}>
+                <div className="row-label">
+                  {h.title}
+                  {h.heading ? ` · ${h.headingPath?.join(' › ') ?? h.heading}` : ''}
+                  <span className="pill">
+                    快照 {h.snapshotId ?? '—'}
+                    {h.charStart !== undefined ? ` · 字符 ${h.charStart}–${h.charEnd ?? h.charStart}` : ''}
+                  </span>
+                </div>
+                <div className="row-desc">{h.snippet.slice(0, 220)}</div>
+              </div>
+            ))}
+          </div>
+        )}
         {materials.map((m) => (
           <div className="row" key={m.id}>
             <div className="row-main">
               <div className="row-label">
-                {m.title} <span className="pill">{m.source.kind === 'web' ? '网页' : '文件'}</span>
+                {m.title}{' '}
+                <span className="pill">
+                  {m.source.kind === 'web' ? '网页' : m.source.kind === 'file' ? '文件' : '粘贴文本'}
+                </span>
+                {(m.snapshotCount ?? 1) > 1 && (
+                  <span className="pill pill--warn">版本 {m.snapshotCount ?? 1}</span>
+                )}
               </div>
               <div className="row-desc">
                 {m.chunkCount} 节 · {m.chars} 字
                 {m.tags.length ? ` · ${m.tags.join('、')}` : ''}
                 {` · ${materialOwnerLabel(m.ownerAgentId)}`}
+                {` · 最新快照 ${m.latestSnapshotId ?? '—'}`}
+                {` · 更新于 ${new Date(m.updatedAt).toLocaleString('zh-CN')}`}
                 {m.enabled ? '' : ' · 已停用'}
+                {m.source.kind === 'file' && m.source.path ? (
+                  <div className="material-source" title={m.source.path}>
+                    原文：{m.source.path}
+                  </div>
+                ) : m.source.kind === 'web' && m.source.url ? (
+                  <div className="material-source" title={m.source.url}>
+                    原文：{m.source.url}
+                  </div>
+                ) : null}
               </div>
             </div>
+            {m.source.kind !== 'text' && (
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  void window.zhiliao.materialsRefresh(m.id).then((r) => {
+                    flash(
+                      r.ok
+                        ? r.changed
+                          ? `已生成新快照：${r.material?.title}`
+                          : '来源内容未变化，沿用当前快照'
+                        : r.error ?? '刷新失败'
+                    )
+                    refresh()
+                  })
+                }}
+              >
+                刷新
+              </button>
+            )}
+            {(m.source.kind === 'file' || m.source.kind === 'web') && (
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  void window.zhiliao.materialsReveal(m.id).then((r) => {
+                    if (!r.ok) flash(r.error ?? '无法定位原文')
+                  })
+                }}
+              >
+                {m.source.kind === 'web' ? '打开原网页' : '定位原文'}
+              </button>
+            )}
             <button
               className="btn btn--ghost btn--sm"
               onClick={() =>
@@ -1756,6 +1861,16 @@ export function CapabilitySettings({
                 恢复
               </button>
             )}
+            {t.lastEvidenceId && (
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() =>
+                  setTaskHistory({ taskId: t.id, evidenceId: t.lastEvidenceId })
+                }
+              >
+                视觉历史
+              </button>
+            )}
             {(t.artifacts?.length ?? 0) > 0 && (
               <button
                 className="btn btn--ghost btn--sm"
@@ -1797,6 +1912,13 @@ export function CapabilitySettings({
         ))}
       </section>
 
+      {taskHistory && (
+        <EvidenceHistory
+          taskId={taskHistory.taskId}
+          initialEvidenceId={taskHistory.evidenceId}
+          onClose={() => setTaskHistory(null)}
+        />
+      )}
     </>
   )
 }

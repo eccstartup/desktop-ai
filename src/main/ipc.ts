@@ -509,6 +509,18 @@ export function registerIpc(): void {
     }
     return agentRuntime.getEvidence(taskId, evidenceId)
   })
+  handle('agent:evidenceList', (event, taskId: string) => {
+    const task = agentRuntime.getTask(taskId)
+    if (!task) return { ok: false, error: '任务不存在' }
+    const agentId = agentIdForSender(event.sender)
+    if (agentId && (task.agentId ?? MAIN_AGENT_ID) !== agentId) {
+      return { ok: false, error: '无权查看这个任务的视觉历史' }
+    }
+    return agentRuntime.listEvidence(taskId)
+  })
+  handle('agent:pending', (event) =>
+    agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
+  )
   handle('evidence:clear', () => agentRuntime.clearEvidence())
   handle('agent:stopAll', async () => {
     const stopped = agentRuntime.stopAll()
@@ -671,6 +683,40 @@ export function registerIpc(): void {
   handle('materials:toggle', (_e, id: string, enabled: boolean) =>
     materialManager.setEnabled(id, enabled)
   )
+  handle('materials:refresh', (_e, id: string) => materialManager.refresh(id))
+  handle('materials:search', (_event, query: string) => {
+    return {
+      ok: true,
+      hits: materialManager.search(String(query ?? ''), { limit: 10 })
+    }
+  })
+  handle('materials:citation', (event, citation) => {
+    if (!citation || typeof citation !== 'object') return { ok: false, error: '引用数据无效' }
+    const agentId = agentIdForSender(event.sender)
+    return materialManager.citationDetail(citation, { agentId: agentId ?? undefined })
+  })
+  handle('materials:reveal', async (_e, id: string) => {
+    const meta = materialManager.get(id)
+    if (!meta) return { ok: false, error: '资料不存在' }
+    if (meta.source.kind === 'file' && meta.source.path) {
+      if (!fs.existsSync(meta.source.path)) return { ok: false, error: '原文件已不存在，位置可能已变化' }
+      shell.showItemInFolder(meta.source.path)
+      return { ok: true }
+    }
+    if (meta.source.kind === 'web' && meta.source.url) {
+      try {
+        const u = new URL(meta.source.url)
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          return { ok: false, error: '只支持打开 http/https 来源' }
+        }
+        await shell.openExternal(meta.source.url)
+        return { ok: true }
+      } catch {
+        return { ok: false, error: '来源 URL 无效' }
+      }
+    }
+    return { ok: false, error: '这份资料没有原文件或网址位置' }
+  })
   handle('pack:export', async () => {
     const picked = await dialog.showSaveDialog({
       defaultPath: 'zhiliao-capability-pack.json',

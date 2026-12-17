@@ -33,6 +33,18 @@ describe('evidence and artifacts', () => {
     expect(read.record?.app).toBe('Safari')
     expect(read.record?.treeText).toContain('测试页面')
     expect(read.image).toBe(PNG_1X1)
+    const second = evidenceStore.recordObservation({
+      taskId,
+      app: 'Finder',
+      title: '第二帧',
+      treeText: 'AXWindow "第二帧"',
+      dataUrl: PNG_1X1,
+      round: 2
+    })
+    const list = evidenceStore.listObservations(taskId)
+    expect(list.map((i) => i.id)).toEqual([second.id, record.id])
+    expect(list[0].title).toBe('第二帧')
+    expect(list[0].hasImage).toBe(true)
   })
 
   it('spills long tool output to an artifact instead of losing the tail', async () => {

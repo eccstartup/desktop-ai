@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { dataPath } from '../store'
+import type { EvidenceSummary } from '../../shared/agent'
 
 export interface EvidenceInput {
   taskId: string
@@ -140,6 +141,36 @@ export class EvidenceStore {
       return { ok: true, record, image }
     } catch {
       return { ok: false, error: '证据不存在或已清理' }
+    }
+  }
+
+  /** 列出一个任务保存过的观察证据（不读取图片内容），供视觉历史浏览器选择。 */
+  listObservations(taskId: string, limit = 200): EvidenceSummary[] {
+    const dir = this.taskDir(taskId)
+    try {
+      const items: EvidenceSummary[] = []
+      for (const file of fs.readdirSync(dir)) {
+        if (!file.endsWith('.json')) continue
+        try {
+          const record = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as EvidenceRecord
+          if (!record?.id || record.taskId !== taskId) continue
+          items.push({
+            id: record.id,
+            taskId: record.taskId,
+            createdAt: record.createdAt,
+            ...(record.app ? { app: record.app } : {}),
+            ...(record.title ? { title: record.title } : {}),
+            ...(record.round !== undefined ? { round: record.round } : {}),
+            hasImage: Boolean(record.hasImage),
+            treePreview: (record.treeText ?? '').replace(/\s+/g, ' ').slice(0, 180)
+          })
+        } catch {
+          /* ignore broken evidence */
+        }
+      }
+      return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, Math.max(1, limit))
+    } catch {
+      return []
     }
   }
 
