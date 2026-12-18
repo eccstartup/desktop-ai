@@ -30,6 +30,8 @@ export interface ResolvedModel {
   reasoningEffort: string
   capabilities: { vision: boolean; tools: boolean; thinking: boolean }
   temperature: number
+  /** 判断模型的请求协议：typesafe = System One 专用 /v1/systemone；chat = OpenAI 兼容 Chat Completions */
+  judgeProtocol: 'typesafe' | 'chat'
 }
 
 export interface ResolvedService {
@@ -155,9 +157,14 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
   const provider = providerFor(config, providerId)
   const profile = provider.models.find((m) => m.id === modelId) ?? syntheticProfile(modelId)
   const connection = resolveProviderConnection(provider)
+  const judgeProtocol: ResolvedModel['judgeProtocol'] =
+    provider.paths?.judge || providerId === 'typesafe' ? 'typesafe' : 'chat'
   const chatPath =
     role === 'judge'
-      ? provider.paths?.judge || '/v1/systemone'
+      ? provider.paths?.judge ||
+        (judgeProtocol === 'chat'
+          ? provider.paths?.chat || '/chat/completions'
+          : '/v1/systemone')
       : provider.paths?.chat || '/chat/completions'
   return {
     role,
@@ -175,6 +182,7 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
     requiresApiKey: connection.requiresApiKey,
     omitTemperature: profile.omitTemperature === true,
     reasoningEffort: provider.reasoningEffort || 'medium',
+    judgeProtocol,
     capabilities: {
       vision: profile.vision === true,
       tools: profile.tools !== false,

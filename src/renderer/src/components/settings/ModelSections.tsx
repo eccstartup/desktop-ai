@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Settings } from '../../../../shared/types'
 import type {
   ConfigInfo,
   GlobalConfig,
   IdentityConfig,
   ModelRoleKey,
+  ProviderConfig,
   ProviderKeyStatus
 } from '../../../../shared/config'
+import { PROVIDER_PRESETS } from '../../../../shared/providerPresets'
+import type { SettingsSectionId } from '../../../../shared/settings-registry'
 import { ProviderWizard } from '../ProviderWizard'
 import { Toggle } from './controls'
 
@@ -443,19 +446,57 @@ export function ModelKeysSettings({
 export function JevSettings({
   settings,
   patch,
-  onNote
+  onNote,
+  onNavigate
 }: {
   settings: Settings
   patch: (p: Partial<Settings>) => Promise<void> | void
   onNote: (text: string) => void
+  onNavigate?: (section: SettingsSectionId) => void
 }) {
   const [jevKey, setJevKeyInput] = useState('')
   const [hasJev, setHasJev] = useState(false)
   const [testing, setTesting] = useState(false)
+  const [info, setInfo] = useState<ConfigInfo | null>(null)
+  const [providerId, setProviderId] = useState('typesafe')
+  const [modelId, setModelId] = useState(settings.jevModel || 'jev-latest')
+  const [judgeSaving, setJudgeSaving] = useState(false)
+  const [providerKey, setProviderKeyInput] = useState('')
+  const [quickProvider, setQuickProvider] = useState('')
+  const initialized = useRef(false)
+
+  const loadInfo = useCallback(
+    async (init = false): Promise<void> => {
+      const next = await window.zhiliao.configInfo()
+      setInfo(next)
+      if (init && !initialized.current) {
+        initialized.current = true
+        const ref =
+          next.config.models.roles.judge || `typesafe/${settings.jevModel || 'jev-latest'}`
+        const slash = ref.indexOf('/')
+        const provider = slash >= 0 ? ref.slice(0, slash) : ref
+        const model = slash >= 0 ? ref.slice(slash + 1) : ''
+        setProviderId(provider || 'typesafe')
+        setModelId(
+          model ||
+            (provider === 'typesafe'
+              ? settings.jevModel || 'jev-latest'
+              : next.config.models.providers[provider]?.models[0]?.id ?? '')
+        )
+      }
+    },
+    [settings.jevModel]
+  )
 
   useEffect(() => {
     void window.zhiliao.hasJevKey().then(setHasJev).catch(() => undefined)
-  }, [])
+    void loadInfo(true).catch(() => undefined)
+    const onFocus = (): void => {
+      void loadInfo(false).catch(() => undefined)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [loadInfo])
 
   const saveJevKey = async (): Promise<void> => {
     const key = jevKey.trim()
@@ -469,19 +510,125 @@ export function JevSettings({
     onNote('Jev Key 已保存')
   }
 
+  const saveProviderKey = async (): Promise<void> => {
+    const key = providerKey.trim()
+    if (!key) {
+      onNote('先粘贴一个 Key')
+      return
+    }
+    const res = await window.zhiliao.setProviderKey(providerId, key)
+    if (!res.ok) {
+      onNote(res.error ?? '保存失败')
+      return
+    }
+    setProviderKeyInput('')
+    await loadInfo(false)
+    onNote(`${info?.config.models.providers[providerId]?.name ?? providerId} 的 Key 已保存`)
+  }
+
+  const applyJudge = async (provider: string, model: string): Promise<void> => {
+    const trimmed = model.trim()
+    if (!trimmed) {
+      onNote('先选择或填写判断模型')
+      return
+    }
+    setJudgeSaving(true)
+    try {
+      const res = await window.zhiliao.saveConfig({
+        models: { roles: { judge: `${provider}/${trimmed}` } }
+      })
+      if (!res.ok) {
+        onNote(res.error ?? '保存失败')
+        return
+      }
+      if (provider === 'typesafe') await patch({ jevModel: trimmed })
+      await loadInfo(false)
+      onNote(`判断模型已切换为 ${provider}/${trimmed}`)
+    } finally {
+      setJudgeSaving(false)
+    }
+  }
+
+  const changeProvider = (nextProvider: string): void => {
+    setProviderId(nextProvider)
+    setProviderKeyInput('')
+    const provider = info?.config.models.providers[nextProvider]
+    const nextModel =
+      nextProvider === 'typesafe'
+        ? settings.jevModel || 'jev-latest'
+        : provider?.models[0]?.id ?? ''
+    setModelId(nextModel)
+    if (nextModel) void applyJudge(nextProvider, nextModel)
+  }
+
+  const addPreset = async (): Promise<void> => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === quickProvider)
+    const firstModel = preset?.models[0]?.id
+    if (!preset || !firstModel) {
+      onNote('先选择一个提供商')
+      return
+    }
+    const provider: ProviderConfig = {
+      id: preset.id,
+      name: preset.name,
+      baseUrl: preset.baseUrl,
+      apiKeyRef: `provider:${preset.id}`,
+      auth: preset.auth ?? 'bearer',
+      ...(preset.thinkingStyle ? { thinkingStyle: preset.thinkingStyle } : {}),
+      ...(preset.reasoningEffort ? { reasoningEffort: preset.reasoningEffort } : {}),
+      ...(preset.extraBody ? { extraBody: preset.extraBody } : {}),
+      models: preset.models.map((m) => ({ ...m }))
+    }
+    setJudgeSaving(true)
+    try {
+      const res = await window.zhiliao.saveConfig({
+        models: {
+          providers: { [preset.id]: provider },
+          roles: { judge: `${preset.id}/${firstModel}` }
+        }
+      })
+      if (!res.ok) {
+        onNote(res.error ?? '添加失败')
+        return
+      }
+      setQuickProvider('')
+      setProviderId(preset.id)
+      setModelId(firstModel)
+      await loadInfo(false)
+      onNote(`已添加 ${preset.name}，并设为判断模型`)
+    } finally {
+      setJudgeSaving(false)
+    }
+  }
+
   const testJev = async (): Promise<void> => {
     setTesting(true)
     try {
       const r = await window.zhiliao.jevTest()
       onNote(
         r.ok
-          ? `Jev 通了（这次用了 ${r.tokens ?? 0} 个输入 token）`
-          : `Jev 没通：${r.error ?? '未知'}`
+          ? `判断模型通了（这次用了 ${r.tokens ?? 0} 个 token）`
+          : `判断模型没通：${r.error ?? '未知'}`
       )
     } finally {
       setTesting(false)
     }
   }
+
+  const providers = info
+    ? Object.values(info.config.models.providers).sort((a, b) => {
+        if (a.id === 'typesafe') return -1
+        if (b.id === 'typesafe') return 1
+        return a.id.localeCompare(b.id)
+      })
+    : []
+  const currentProvider = info?.config.models.providers[providerId]
+  const currentStatus = info?.providerKeys.find((s) => s.provider === providerId)
+  const availablePresets = info
+    ? PROVIDER_PRESETS.filter(
+        (p) => p.models.length > 0 && !info.config.models.providers[p.id]
+      )
+    : []
 
   return (
     <section className="sec">
@@ -489,47 +636,187 @@ export function JevSettings({
       <div className="row">
         <div className="row-main">
           <div className="row-label">
-            用 Jev 判断「做完了吗」（TypeSafe 官方）
+            用判断模型判断「做完了吗 / 界面状态」
             <span className={`pill ${settings.jevEnabled ? 'pill--ok' : 'pill--warn'}`}>
               {settings.jevEnabled ? '已开' : '关'}
             </span>
           </div>
           <div className="row-desc">
-            Jev 是 TypeSafe 的 System One 决策模型：只对文本下判断、不生成文字。知了每轮把「界面元素 +
-            已做动作」喂给它，判断目标完成没有、页面是否还在加载。官方文档明确不支持图片输入。
+            TypeSafe Jev 用 System One 专用协议（只下判断、不生成文字）；也可以换成 DeepSeek、OpenAI、
+            Claude、Gemini 等任意 Chat 模型，由模型只返回 JSON 判断。知了每轮把「界面元素 +
+            已做动作」喂给它；官方 Jev 不支持图片输入。
           </div>
         </div>
         <Toggle value={settings.jevEnabled} onChange={(v) => void patch({ jevEnabled: v })} />
       </div>
-      <div className="key-row">
-        <input
-          className="input"
-          type="password"
-          placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（typesafe.ai 控制台创建）'}
-          value={jevKey}
-          onChange={(e) => setJevKeyInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void saveJevKey()
-          }}
-        />
-        <button className="btn btn--primary" onClick={() => void saveJevKey()}>
-          保存
-        </button>
-        <button className="btn btn--ghost" disabled={testing} onClick={() => void testJev()}>
-          {testing ? '测试中…' : '测试'}
-        </button>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">判断提供商</div>
+          <div className="row-desc">
+            TypeSafe Jev 走 System One 专用协议；其他提供商走 OpenAI 兼容 Chat 接口，返回的判断
+            JSON 会解析成同一套结果。选择后会写入模型角色「判断模型（Jev）」。
+          </div>
+        </div>
+        <select
+          className="select"
+          value={providerId}
+          disabled={!info || judgeSaving}
+          onChange={(e) => changeProvider(e.target.value)}
+        >
+          {providers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.id === 'typesafe'
+                ? 'TypeSafe Jev（专用协议）'
+                : `${p.name ?? p.id}${p.id === 'deepseek' ? '（复用主 Key）' : ''}`}
+            </option>
+          ))}
+        </select>
       </div>
-      <div className="key-row">
-        <input
-          className="input"
-          value={settings.jevBaseUrl}
-          onChange={(e) => void patch({ jevBaseUrl: e.target.value })}
-          placeholder="https://api.typesafe.ai"
-        />
-        <span className="row-desc" style={{ whiteSpace: 'nowrap' }}>
-          官方端点
-        </span>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">判断模型</div>
+          <div className="row-desc">
+            {providerId === 'typesafe'
+              ? 'TypeSafe 的模型名，默认 jev-latest；改完按回车或离开输入框保存'
+              : currentProvider?.models.length
+                ? '从该供应商的模型清单里选择'
+                : '该供应商没有声明模型，手动填写模型 id'}
+          </div>
+        </div>
+        {providerId !== 'typesafe' && (currentProvider?.models.length ?? 0) > 0 ? (
+          <select
+            className="select"
+            value={modelId}
+            disabled={judgeSaving}
+            onChange={(e) => {
+              setModelId(e.target.value)
+              void applyJudge(providerId, e.target.value)
+            }}
+          >
+            {(currentProvider?.models ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name ?? m.id}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className="input input--mini"
+            value={modelId}
+            disabled={judgeSaving}
+            placeholder={providerId === 'typesafe' ? 'jev-latest' : '模型 id'}
+            onChange={(e) => setModelId(e.target.value)}
+            onBlur={() => {
+              if (modelId.trim()) void applyJudge(providerId, modelId)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void applyJudge(providerId, modelId)
+            }}
+          />
+        )}
       </div>
+      {providerId === 'typesafe' ? (
+        <>
+          <div className="key-row">
+            <input
+              className="input"
+              type="password"
+              placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（typesafe.ai 控制台创建）'}
+              value={jevKey}
+              onChange={(e) => setJevKeyInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveJevKey()
+              }}
+            />
+            <button className="btn btn--primary" onClick={() => void saveJevKey()}>
+              保存
+            </button>
+          </div>
+          <div className="key-row">
+            <input
+              className="input"
+              value={settings.jevBaseUrl}
+              onChange={(e) => void patch({ jevBaseUrl: e.target.value })}
+              placeholder="https://api.typesafe.ai"
+            />
+            <span className="row-desc" style={{ whiteSpace: 'nowrap' }}>
+              官方端点
+            </span>
+          </div>
+        </>
+      ) : currentStatus?.managedBy === 'provider' ? (
+        <div className="key-row">
+          <input
+            className="input"
+            type="password"
+            placeholder={
+              currentStatus.hasKey ? '已保存，粘贴新的可覆盖' : '粘贴该供应商的 API Key'
+            }
+            value={providerKey}
+            onChange={(e) => setProviderKeyInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void saveProviderKey()
+            }}
+          />
+          <button className="btn btn--primary" onClick={() => void saveProviderKey()}>
+            保存
+          </button>
+        </div>
+      ) : (
+        <div className="row-desc">
+          密钥来源：{currentStatus ? keyRefLabel(currentStatus) : '未找到该供应商的配置'}
+          {currentStatus && !currentStatus.requiresKey ? '' : '。需要时可在「模型与密钥」里配置。'}
+        </div>
+      )}
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">测试判断模型</div>
+          <div className="row-desc">发一句简单判断给当前选中的提供商，确认 Key、端点与模型可用</div>
+        </div>
+        <div className="row-actions">
+          <button className="btn btn--ghost" disabled={testing} onClick={() => void testJev()}>
+            {testing ? '测试中…' : '测试'}
+          </button>
+          {providerId !== 'typesafe' && currentStatus?.managedBy === 'provider' && onNavigate ? (
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => onNavigate('models/keys')}
+            >
+              去模型与密钥
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {availablePresets.length > 0 ? (
+        <details className="set-advanced">
+          <summary>添加更多判断提供商</summary>
+          <p className="row-desc">
+            从内置预设添加一个供应商（会写入 config.json 并设为判断模型），随后在上面填 Key。
+            也可以到「模型与密钥」里添加自定义供应商。
+          </p>
+          <div className="key-row">
+            <select
+              className="select"
+              value={quickProvider}
+              onChange={(e) => setQuickProvider(e.target.value)}
+            >
+              <option value="">选择提供商…</option>
+              {availablePresets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {p.description}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn btn--primary btn--sm"
+              disabled={!quickProvider || judgeSaving}
+              onClick={() => void addPreset()}
+            >
+              添加并设为判断模型
+            </button>
+          </div>
+        </details>
+      ) : null}
     </section>
   )
 }

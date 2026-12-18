@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本：**0.11.3**（设置重构与软件更新）。新版本说明见 [0.11.3 发布说明](docs/release-notes-v0.11.3.md)。
+当前版本：**0.11.4**（判断模型多提供商与设置图标修正）。新版本说明见 [0.11.4 发布说明](docs/release-notes-v0.11.4.md)。
 
 知了不是另一个需要你复制粘贴的聊天窗口。它常驻在 macOS 桌面顶端：选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、点它一下或者直接开口，它就在你正在用的应用里回答问题。需要动手时，它也能通过无障碍树、鼠标键盘、文件系统和终端去点按钮、填表单、整理文件、跑命令——写入和删除前有备份，高风险操作有确认和硬边界。
 
@@ -197,7 +197,7 @@
 
 - 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、SiliconFlow、Groq、xAI、Mistral、Ollama、LM Studio 等预设，自动填 Base URL 和常用模型，也可以直接从接口拉取模型列表
 - 换成任意 OpenAI 兼容模型：在 `config.json` 的 `models.providers` 里加供应商，把 `models.roles` 指过去；`apiKey` 可直接写在文件里，也可用设置页保存加密 Key 或环境变量
-- 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / Jev / 语音 / 联网各自独立
+- 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 OpenAI 兼容模型）/ 语音 / 联网各自独立
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
 
@@ -262,6 +262,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.11.4 发布说明](docs/release-notes-v0.11.4.md)
 - [0.11.3 发布说明](docs/release-notes-v0.11.3.md)
 - [0.11.2 发布说明](docs/release-notes-v0.11.2.md)
 - [0.11.1 发布说明](docs/release-notes-v0.11.1.md)

@@ -12,7 +12,7 @@ import {
   type SettingsSectionId,
   type SettingsTarget
 } from '../../../shared/settings-registry'
-import { Mascot } from '../components/Mascot'
+import appIcon from '../assets/app-icon.png'
 import {
   AnswerSettings,
   DesktopSettings,
@@ -211,7 +211,7 @@ export function SettingsApp() {
       case 'models/keys':
         return <ModelKeysSettings onNote={flash} settings={settings!} patch={patch} />
       case 'models/jev':
-        return <JevSettings {...common} />
+        return <JevSettings {...common} onNavigate={selectSection} />
       case 'agents/usage':
         return (
           <AgentUsageSettings settings={settings!} onPatch={patch} onNote={flash} />
@@ -279,8 +279,8 @@ export function SettingsApp() {
       <div className="settings-shell">
         <aside className="settings-sidebar" aria-label="设置分类">
           <div className="settings-brand">
-            <div className="set-orb">
-              <Mascot size={32} />
+            <div className="settings-brand-logo">
+              <img src={appIcon} alt="知了" />
             </div>
             <div>
               <h1>知了</h1>

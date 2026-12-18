@@ -3376,6 +3376,22 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   height: 34px;
 }
 
+.settings-brand-logo {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.settings-brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .settings-brand h1 {
   margin: 0;
   font-size: 15px;

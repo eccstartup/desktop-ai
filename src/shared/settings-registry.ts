@@ -117,8 +117,20 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'models/jev',
     group: 'models',
     label: '自动判断（Jev）',
-    description: 'Jev 判断开关、Key 与端点。',
-    aliases: ['jev', '判断', 'typesafe', '自动判断']
+    description: '判断开关、提供商与模型、Key 与端点。',
+    aliases: [
+      'jev',
+      '判断',
+      'typesafe',
+      '自动判断',
+      '判断模型',
+      'openai',
+      'claude',
+      'anthropic',
+      'gemini',
+      'deepseek',
+      '提供商'
+    ]
   },
   {
     id: 'agents/usage',

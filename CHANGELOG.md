@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.11.4（判断模型多提供商与设置图标修正）
+
+- 设置页左上角 logo 改为应用图标「小美」（三花猫），不再使用旧的知了吉祥物；与关于页 / 应用图标保持一致
+- 自动判断（Jev）支持选择判断提供商与模型：保留 TypeSafe Jev 的 System One 专用协议，同时支持任意 OpenAI 兼容 Chat 模型（DeepSeek、OpenAI、Claude、Gemini、Kimi、智谱、千问、OpenRouter 等）
+- 判断层新增 Chat 协议：把 `noul` / `choice` 问题转成只返回 JSON 的提示词，解析模型输出（支持代码块包裹）并归一化为同一套 `answers` 结果；保留 TypeSafe 请求格式与 token 统计
+- 设置「模型与判断 → 自动判断（Jev）」可以直接选择已配置的供应商与模型，或从内置预设一键添加提供商并设为判断模型；支持在页面内保存该供应商的 Key、测试判断模型与跳转模型与密钥
+- 判断角色 `models.roles.judge` 与自动判断页联动；选择 TypeSafe 时同步 `jevModel`，非 TypeSafe 供应商使用 Chat Completions 路径
+- 新增判断层测试覆盖 TypeSafe 默认协议、Chat 协议与 JSON 解析、错误提示、缺少 Key；`npm test`（51 个文件 / 209 个测试）、`npm run typecheck`、`npm run build` 通过
+
 ## 0.11.3（设置重构与软件更新）
 
 - 设置窗口重构为「左侧 7 个分类 + 右侧子页」：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据；窗口加宽到 840px，头部与导航固定，内容区独立滚动

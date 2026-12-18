@@ -25,7 +25,7 @@
 | `plan` | 任务首轮规划 | 留空时跟随旧版 `planModel` 或 `agent` |
 | `summary` | 上下文压缩摘要 | 留空时跟随旧版 `summaryModel` 或 `agent` |
 | `review` | 子代理复核 | 留空时跟随旧版 `reviewModel` 或 `agent` |
-| `judge` | Jev「做完了吗 / 还在加载吗」 | TypeSafe Jev |
+| `judge` | 判断「做完了吗 / 还在加载吗」 | TypeSafe Jev（也可填任意 OpenAI 兼容模型，如 `deepseek/deepseek-flash`） |
 | `asr` | 语音识别（按供应商） | `deepseek` |
 | `tts` | 语音合成（按供应商） | `deepseek` |
 | `search` | 联网搜索（按供应商） | `deepseek` |
@@ -282,6 +282,7 @@ MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` �
 
 - 默认值就是旧版行为，不配置也能正常启动和使用。
 - 旧字段继续兼容：主 API Key、`baseUrl`、`model`、`planModel` / `summaryModel` / `reviewModel`、Jev 设置会作为默认值写入首次生成的配置。
+- `judge` 角色默认是 `typesafe/<jevModel>`，使用 System One 专用协议；把它改成其他供应商的 `provider/model`（例如 `deepseek/deepseek-flash`）后，判断层会改用 OpenAI 兼容 Chat Completions 并要求模型只返回 JSON 判断。
 - `config.json` 写错时保存会被拒绝；如果是手动改坏了文件，应用不会覆盖它，修好 JSON 后重新读取即可。
 - 配置文件里可以写 `apiKey`，这是明文；不想把 Key 放进文件时，请用 `apiKeyRef`（`main` / `jev` / `provider:<id>` / `env:NAME`）。
 - 自定义工具命令和 Skill 脚本拥有当前用户权限，只使用自己信任的内容。
