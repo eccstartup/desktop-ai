@@ -405,3 +405,23 @@ export interface DesktopPlatform {
 5. Windows v1 稳定后把 `feat/windows` 合入 `main`；此后新功能只在 `main` 上开发，通过平台层区分实现，不再维护长期分支。
 
 如果之后确认全程只有一个人开发、macOS 期间不需要发版，也可以省掉长期分支、直接在 `main` 上按平台守卫提交；但按当前 `main` 的发布节奏，`feat/windows` 更稳。
+
+---
+
+## 十、实现状态（feat/windows）
+
+已落地的基础设施与桌面能力：
+
+- 跨平台打包入口 `scripts/package.mjs`、原生构建入口 `scripts/build-native.mjs`、Windows 图标 `build/icon.ico` / `build/tray-icon.ico`、`electron-builder.win.yml`、GitHub Actions（macOS / Windows）。
+- 平台能力层 `src/main/platform/`、`platform:info` IPC、Windows 快捷键默认值、ASCII 产品身份 `Zhiliao`、数据目录 `%APPDATA%\Zhiliao`、Windows 标题栏/托盘/权限/文案适配。
+- C# helper（`native/win/`，13 条命令，PROTOCOL.md；已用一个临时 .NET Framework 4.8 / C# 5 项目在 macOS 上编译通过），Node 侧 JSON Lines 客户端、UIA / 输入 / 应用切换 / 取词 / 自动执行接入。
+- Windows 系统 OCR（Windows.Media.Ocr，PowerShell WinRT）与 SAPI 朗读、DPAPI 保护 `device.key`、PowerShell 命令封装、`where.exe`/`.cmd` MCP、技能脚本分派、Windows 危险命令、文件搜索兜底。
+- 多智能体按显示器 fallback、全局一致模式、原生日历/邮件在 Windows 上禁用并给出明确提示。
+
+仍需在 Windows 真机/CI 验证或收尾：
+
+- 实际运行 Electron 应用（窗口/托盘/通知/快捷键冲突）、helper 的 UIA/SendInput/激活行为、混合 DPI。
+- NSIS 安装/覆盖升级/卸载、`dist:win` 产物、helper 的 in-box `csc.exe` 构建（macOS 上的 .NET 编译检查不能替代这一项）。
+- Windows.Media.Ocr 与 SAPI 的 PowerShell 链路、麦克风权限、`app.launch` 的 Start Menu 匹配。
+- GDI 抓屏兜底尚未实现（当前用 desktopCapturer）。
+- Windows 版尚未做真机验收和发布；未签名发布是既定决策。
