@@ -2,6 +2,7 @@ import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession,
 import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
+import type { PlatformInfo } from './platform'
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
 import type {
   AgentEnvironmentUpdate,
@@ -140,6 +141,7 @@ export interface ZhiliaoApi {
   sessionDelete(id: string): Promise<{ ok: boolean }>
   sessionClear(): Promise<{ ok: boolean }>
   appVersion(): Promise<string>
+  platformInfo(): Promise<PlatformInfo>
   openSettings(target?: SettingsTarget): Promise<{ ok: boolean }>
   settingsTakeOpenTarget(): Promise<SettingsTarget | null>
   openInbox(): Promise<{ ok: boolean }>

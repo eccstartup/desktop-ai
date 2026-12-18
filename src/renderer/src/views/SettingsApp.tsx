@@ -13,6 +13,7 @@ import {
   type SettingsTarget
 } from '../../../shared/settings-registry'
 import appIcon from '../assets/app-icon.png'
+import { fallbackPlatform, usePlatformInfo } from '../hooks/usePlatform'
 import {
   AnswerSettings,
   DesktopSettings,
@@ -64,6 +65,8 @@ function initialTarget(): SettingsTarget {
 }
 
 export function SettingsApp() {
+  const platformInfo = usePlatformInfo()
+  const isWindows = (platformInfo?.platform ?? fallbackPlatform()) === 'windows'
   const [settings, setSettings] = useState<Settings | null>(null)
   const [appVersion, setAppVersion] = useState('')
   const [target, setTarget] = useState<SettingsTarget>(initialTarget)
@@ -275,12 +278,12 @@ export function SettingsApp() {
 
   return (
     <div className="settings" data-settings-section={target.section}>
-      <div className="settings-drag" />
+      {!isWindows && <div className="settings-drag" />}
       <div className="settings-shell">
         <aside className="settings-sidebar" aria-label="设置分类">
           <div className="settings-brand">
             <div className="settings-brand-logo">
-              <img src={appIcon} alt="知了" />
+              <img src={appIcon} alt={platformInfo?.productName ?? '知了'} />
             </div>
             <div>
               <h1>知了</h1>

@@ -1,0 +1,30 @@
+# Windows 构建配置：继承 electron-builder.yml 的公共字段，但产品名和安装包名用 ASCII。
+extends: ./electron-builder.yml
+productName: Zhiliao
+artifactName: zhiliao-${version}-win-${arch}.${ext}
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  executableName: Zhiliao
+  requestedExecutionLevel: asInvoker
+  extraResources:
+    - from: native/bin/zhiliao-win-helper.exe
+      to: zhiliao-win-helper.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Zhiliao
+  uninstallDisplayName: Zhiliao
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerLanguages:
+    - zh_CN
+  language: '2052'
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico

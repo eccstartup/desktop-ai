@@ -23,7 +23,7 @@
 - 与 macOS 版同形态：桌面宠物、气泡/面板、设置、托盘、全局快捷键、开机自启。
 - 划词提问、框选识图、看屏幕、语音对话（ASR 不变）、模型与配置体系全部可用。
 - 桌面执行闭环可用：读前台窗口 → 抓屏 + 界面树 → 模型规划 → 鼠标/键盘/窗口操作 → 复核结果。
-- **多智能体与 macOS 版保持同一套能力**：单智能体 / 多智能体（按桌面分别调出）/ 多智能体（所有桌面一致）三种使用方式、身份与独立 context/环境、委托协作、显示/隐藏即停、按桌面保存布局都保留。Windows 没有 Space，「桌面」这个维度映射为显示器（见 4.7）。
+- **多智能体与 macOS 版保持同一套能力**：单智能体 / 多智能体（按桌面分别调出）/ 多智能体（所有桌面一致）三种使用方式、身份与独立 context/环境、委托协作、显示/隐藏即停、按桌面保存布局都保留。Windows 没有 Space，「按桌面分别调出」映射为「按显示器分别调出」；「所有桌面一致」在 Windows 上是「全局一致」，仍是一组全局窗口（不复制到每块显示器，见 4.7）。
 - 单智能体与多智能体的身份/委托/记忆/资料/技能/MCP/IM 渠道/关注任务可用；多显示器可用。
 - 产品身份全部用 ASCII：产品名 `Zhiliao`、可执行文件 `Zhiliao.exe`、安装目录 `%LOCALAPPDATA%\Programs\Zhiliao`、开始菜单快捷方式 `Zhiliao`、数据目录 `%APPDATA%\Zhiliao`；安装器和应用内文案仍是中文。
 - 打包为 per-user NSIS 安装包；应用内更新识别 `.exe`，下载后由用户运行覆盖安装即可；不签名。
@@ -72,7 +72,7 @@
 | 鼠标键盘合成 | `input.ts`：CGEvent | Win32 `SendInput`（鼠标、滚轮、Unicode 文本、组合键） | 是 |
 | 前台应用 / 窗口标题 | `agent.ts`：`lsappinfo`、AX `AXFocusedWindow` + `AXTitle` | `GetForegroundWindow` + `GetWindowText` + 进程名；监听用现有 2 秒轮询或 `SetWinEventHook` | 是 |
 | 启动 / 切换应用 | `agent.ts`：`open location`、AppleScript `activate`、`lsappinfo` | Win32 `SetForegroundWindow`（处理前台锁定）→ 枚举 `AppsFolder` / 开始菜单 / 进程；`ShellExecute` 打开 URL 与应用 | 是 |
-| 多桌面 | `agents/desktop-space.ts` + `space-window.mm`，`CGS*` 私有 API | 不接虚拟桌面；桌面键用显示器 ID；多智能体三种使用方式全部保留（按显示器分别调出 / 所有显示器一致） | 是（显示器级） |
+| 多桌面 | `agents/desktop-space.ts` + `space-window.mm`，`CGS*` 私有 API | 不接虚拟桌面；桌面键用显示器 ID；多智能体三种使用方式全部保留（按显示器分别调出 / 全局一致） | 是（显示器级） |
 | 语音朗读 | `tts.ts`：`/usr/bin/say`、`afplay` | helper 调 SAPI（`System.Speech`）朗读；DeepSeek 返回的 WAV 用 `SoundPlayer` 或渲染层 `Audio` 播放，保留「说话时监听打断」 | 是 |
 | 语音识别 | HTTP ASR，前端录音 | 无改动；只处理麦克风权限弹窗与诊断 | 是 |
 | 系统能力源 | `proactive/sources.ts`：AppleScript 日历/邮件 | v1 隐藏 calendar / mail 触发；Outlook / Graph 留给后续 | 否 |
@@ -185,7 +185,7 @@ export interface DesktopPlatform {
 | `src/main/shortcuts.ts`、`tray.ts` | 平台默认快捷键、注册失败展示、托盘菜单与图标、菜单项文案 |
 | `src/main/selection.ts`、`ax.ts`、`input.ts`、`agent.ts` | 改为经平台层调用；保留 macOS 实现；前台追踪、应用解析/启动、执行动作统一走接口 |
 | `src/main/ocr.ts`、`tts.ts`、`permissions.ts`、`actions.ts` | 平台实现 + 能力判断；错误与提示文案按平台区分 |
-| `src/main/agents/*`、`desktop-space.ts`、`space-window.ts` | 不使用 Space helper，桌面键改由显示器提供；多智能体的按显示器模式 / 所有显示器一致模式与 macOS 版的模式切换、布局持久化、显示隐藏逻辑保持一致 |
+| `src/main/agents/*`、`desktop-space.ts`、`space-window.ts` | 不使用 Space helper，桌面键改由显示器提供；多智能体的按显示器模式 / 全局一致模式与 macOS 版的模式切换、布局持久化、显示隐藏逻辑保持一致 |
 | `src/main/agent/environment.ts` | 选择平台环境 |
 | `src/main/agent/tools/fs-tools.ts`、`skills/manager.ts`、`mcp/client.ts`、`agent.ts` 的 shell 步骤 | 命令执行、文件搜索、命令解析走平台封装 |
 | `src/main/agent/policy.ts`、`runtime-prompt.ts`、`prompts.ts` | Windows 危险命令；给模型注入平台说明（PowerShell、路径、界面树语义、键位） |
@@ -269,7 +269,7 @@ export interface DesktopPlatform {
 | --- | --- | --- |
 | 单智能体（默认） | 单智能体（默认） | 只有知了一个全局宠物窗口；显示 / 隐藏同步，宠物在哪个显示器就在哪个显示器 |
 | 多智能体（按桌面分别调出） | 多智能体（按显示器分别调出） | 每个显示器可以调出不同身份，同一显示器也可以同时多只宠物；布局按显示器保存 |
-| 多智能体（所有桌面一致） | 多智能体（所有显示器一致） | 每个显示器显示同一组身份；显示 / 隐藏与当前身份在所有显示器同步；首次切换时沿用当前可见身份的并集 |
+| 多智能体（所有桌面一致） | 多智能体（全局一致） | 仍然是一组全局窗口（和 macOS 一样，一个身份一个窗口，不按显示器复制）；显示 / 隐藏与当前身份全局同步；首次切换时沿用当前可见身份的并集 |
 
 - 实现上复用现有 `PresenceManager` 的 `single` / `multi` / `multi-sync` 状态机与持久化，只换桌面键的来源：Windows 由 `display:<displayId>` 提供，不再接入 macOS 的 Space 拓扑。窗口仍按 `(agentId, desktopKey)` 创建和管理；身份、独立 context/环境、委托协作、隐藏即停、布局恢复等逻辑不变。
 - 单智能体模式保持「一个全局宠物窗口」，不能为了覆盖多显示器而在每块屏复制一只；多智能体模式按显示器生成窗口。需要专项验证：多显示器下切换当前身份、隐藏某个显示器上的身份、窗口拖到另一显示器后归属更新、模式切换时布局迁移。
@@ -295,7 +295,7 @@ export interface DesktopPlatform {
 ### 4.10 用户可见的文案与键位
 
 - 产品名：Windows 上的安装包、`Zhiliao.exe`、开始菜单、安装目录、数据目录、关于页标题、设置窗口标题（`Zhiliao · 设置`）、系统通知里指代产品的地方用 `Zhiliao`；助手身份仍叫「知了」，应用内中文文案不改。macOS 保持现状。
-- 多智能体设置页在 Windows 上把「按桌面分别调出」写成「按显示器分别调出」、「所有桌面一致」写成「所有显示器一致」，并注明「宠物只在当前虚拟桌面可见，切换虚拟桌面不会跟随」；模式切换、身份列表、隐藏即停等交互与 macOS 版一致。
+- 多智能体设置页在 Windows 上把「按桌面分别调出」写成「按显示器分别调出」、「所有桌面一致」写成「全局一致」，并注明「宠物只在当前虚拟桌面可见，切换虚拟桌面不会跟随」；模式切换、身份列表、隐藏即停等交互与 macOS 版一致。
 - README 开头、package.json 的 `description`、权限说明、首次启动引导、截图失败提示（现在直接写 `~/Applications/知了.app` 和系统设置路径）都要按平台分支。
 - 快捷键默认值与提示：Windows 上用 `Ctrl` 系；`Alt+Space` 在 Windows 上是系统窗口菜单，不能作为默认。建议的起点是 `Ctrl+Alt+Space`（划词）等，但要以干净 Windows 上实际注册结果为准，并提供「快捷键被占用」的可视化反馈；`Cmd+N` 提示改为 `Ctrl+N`。
 - 托盘菜单去掉 macOS 的 `About/Services/Hide` 角色结构；退出项走 Windows 习惯。
@@ -347,7 +347,7 @@ export interface DesktopPlatform {
 | 权限 | 普通用户；UAC 管理员目标（应明确失败）；麦克风被系统禁用（应提示去设置） |
 | 输入 | 英文键盘；中文输入法（取词与文本输入）；组合键；长文本剪贴板粘贴 |
 | 应用 | 记事本、资源管理器、Chrome/Edge、VS Code、微信/办公软件（尽量覆盖 UIA 弱应用）；独占全屏应用（明确不支持覆盖） |
-| 场景 | 划词、框选、看屏幕、语音对话、点击/输入/滚动/切换应用、取消与中断、截图期间隐藏自身、多智能体三种模式（单智能体 / 按显示器分别调出 / 所有显示器一致）、虚拟桌面切换（宠物不跟随）、托盘、通知、自启、覆盖升级、卸载保留数据 |
+| 场景 | 划词、框选、看屏幕、语音对话、点击/输入/滚动/切换应用、取消与中断、截图期间隐藏自身、多智能体三种模式（单智能体 / 按显示器分别调出 / 全局一致）、虚拟桌面切换（宠物不跟随）、托盘、通知、自启、覆盖升级、卸载保留数据 |
 
 ### 性能目标
 
@@ -365,7 +365,7 @@ export interface DesktopPlatform {
 | `SetForegroundWindow` 前台锁定 | 切应用失败、点击落到错误窗口 | 切换后强制校验；失败即停；自动化测试覆盖 |
 | DPI/多屏坐标 | 点偏、截图裁剪错位 | 统一物理像素契约；平台层转换；混合 DPI 单元与手工测试 |
 | Windows Defender / SmartScreen 误报或拦截（不签名已确定） | 首次下载/运行被拦或显示未知发布者，用户可能放弃 | 下载页和 README 写清「更多信息 → 仍要运行」，公布 SHA-256；安装器路径、文件名保持稳定，减少误报写法；如实说明自动化能力 |
-| 用户按 macOS 的「桌面」理解 Windows 多智能体 | 以为切虚拟桌面宠物还跟着 | Windows 设置页把模式写成「按显示器 / 所有显示器一致」，并在切换模式和首次引导里注明只在当前虚拟桌面可见 |
+| 用户按 macOS 的「桌面」理解 Windows 多智能体 | 以为切虚拟桌面宠物还跟着 | Windows 设置页把模式写成「按显示器 / 全局一致」，并在切换模式和首次引导里注明只在当前虚拟桌面可见 |
 | 剪贴板历史与格式还原 | 用户剪贴板被污染/格式丢失 | 优先 UIA 取词；只在必要时模拟复制；文档说明限制 |
 | PowerShell/编码/进程树清理 | 命令输出乱码、超时挂起 | `-EncodedCommand`、UTF-8 输出、杀进程树、Windows 专属测试 |
 | 技能生态以 shell 脚本为主 | 现有技能在 Windows 不可用 | 明确能力矩阵，支持 `.ps1`/`.cmd`/Node 脚本；逐步迁移常用技能 |
@@ -385,7 +385,7 @@ export interface DesktopPlatform {
 | OCR | 只用 `Windows.Media.Ocr`，不打包 OCR 引擎；仅在界面树为空时兜底；截图提取文字/翻译/表格走主模型视觉，Jev 负责判断而不是 OCR |
 | 更新 | 下载 `.exe` 安装包 → 运行覆盖安装；保留数据；不做静默自动升级 |
 | 产品名 | `Zhiliao` / `zhiliao`，安装/开始菜单/可执行文件/数据目录全 ASCII；界面中文与助手身份「知了」保留 |
-| 多智能体 | 单智能体、多智能体（按显示器分别调出）、多智能体（所有显示器一致）三种方式全部保留，行为与 macOS 版对齐；仅去掉虚拟桌面维度 |
+| 多智能体 | 单智能体、多智能体（按显示器分别调出）、多智能体（全局一致）三种方式全部保留，行为与 macOS 版对齐；仅去掉虚拟桌面维度 |
 | 字体/键位/权限 | Windows 用 `Ctrl` 系快捷键；权限只保留麦克风；无「改完权限要重启」 |
 
 ---

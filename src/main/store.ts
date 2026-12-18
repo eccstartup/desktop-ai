@@ -1,9 +1,10 @@
-import { app } from 'electron'
+import { app, safeStorage } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, Usage } from '../shared/types'
 import { MAIN_AGENT_ID } from '../shared/agents'
+import { IS_WINDOWS } from './platform'
 
 const DEFAULTS: Settings = {
   mode: 'explain',
@@ -357,6 +358,33 @@ const DEVICE_KEY = 'device.key'
  * 「想要访问钥匙串」系统弹窗。
  */
 function deviceKey(): Buffer {
+  if (IS_WINDOWS) {
+    try {
+      const buf = fs.readFileSync(file(DEVICE_KEY))
+      if (buf.length === 32) return buf
+      const text = buf.toString('utf8').trim()
+      if (text.startsWith('dpapi:') && safeStorage.isEncryptionAvailable()) {
+        const plain = safeStorage.decryptString(Buffer.from(text.slice(6), 'base64'))
+        const key = Buffer.from(plain, 'base64')
+        if (key.length === 32) return key
+      }
+    } catch {
+      /* 没有或损坏，下面重新生成 */
+    }
+    const key = crypto.randomBytes(32)
+    try {
+      fs.mkdirSync(dir(), { recursive: true })
+      if (safeStorage.isEncryptionAvailable()) {
+        const encrypted = safeStorage.encryptString(key.toString('base64'))
+        fs.writeFileSync(file(DEVICE_KEY), `dpapi:${encrypted.toString('base64')}`, { mode: 0o600 })
+      } else {
+        fs.writeFileSync(file(DEVICE_KEY), key, { mode: 0o600 })
+      }
+    } catch {
+      /* ignore */
+    }
+    return key
+  }
   try {
     const buf = fs.readFileSync(file(DEVICE_KEY))
     if (buf.length === 32) return buf

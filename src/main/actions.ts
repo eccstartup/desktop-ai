@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { systemPreferences } from 'electron'
 import { getSettings } from './store'
+import { IS_MAC, PLATFORM_INFO } from './platform'
 import { resolveModelRole } from './config/models'
 import { accessibilityTrusted, readSelection } from './selection'
 import { ScreenPermissionError, captureRegion } from './screenshot'
@@ -57,7 +58,7 @@ export async function askFromSelection(): Promise<void> {
     showChat('bubble')
     emitChat({
       type: 'toast',
-      text: '没读到选中的文字。先选中一段再按 ⌥Space，或者把内容复制到剪贴板',
+      text: `没读到选中的文字。先选中一段再按 ${IS_MAC ? '⌥Space' : PLATFORM_INFO.shortcuts.ask}，或者把内容复制到剪贴板`,
       kind: 'warn'
     })
     return
@@ -75,7 +76,7 @@ export async function askFromSelection(): Promise<void> {
     }
   })
 
-  if (selection.via === 'clipboard' || !trusted) {
+  if (IS_MAC && (selection.via === 'clipboard' || !trusted)) {
     emitChat({
       type: 'toast',
       text: '这次读的是剪贴板。想「选中即问」，去 系统设置 → 隐私与安全性 → 辅助功能 勾上知了',
@@ -112,7 +113,7 @@ export async function askFromScreen(): Promise<void> {
   } catch (err) {
     restore()
     if (err instanceof ScreenPermissionError) {
-      const status = systemPreferences.getMediaAccessStatus('screen')
+      const status = IS_MAC ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
       try {
         fs.appendFileSync(
           path.join(app.getPath('userData'), 'screen-diag.log'),
@@ -124,7 +125,9 @@ export async function askFromScreen(): Promise<void> {
       showChat('bubble')
       emitChat({
         type: 'toast',
-        text: `抓屏失败（${err.detail}，系统状态 ${status}）。去 系统设置 → 隐私与安全性 → 屏幕录制，把「知了」用 − 删掉，再把 ~/Applications/知了.app 拖进去加回来，然后重启知了`,
+        text: IS_MAC
+          ? `抓屏失败（${err.detail}，系统状态 ${status}）。去 系统设置 → 隐私与安全性 → 屏幕录制，把「知了」用 − 删掉，再把 ~/Applications/知了.app 拖进去加回来，然后重启知了`
+          : `抓屏失败（${err.detail}）。确认屏幕未锁定后重试；如果仍然失败，可以在设置里运行「屏幕自检」查看详情`,
         kind: 'warn',
         timeout: 14000
       })

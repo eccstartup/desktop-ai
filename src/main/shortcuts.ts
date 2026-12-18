@@ -1,4 +1,5 @@
 import { globalShortcut } from 'electron'
+import { PLATFORM_INFO } from './platform'
 
 export interface ShortcutMap {
   ask: string
@@ -10,15 +11,7 @@ export interface ShortcutMap {
   menu: string
 }
 
-export const SHORTCUTS: ShortcutMap = {
-  ask: 'Alt+Space',
-  vision: 'Alt+Shift+Space',
-  voice: 'Alt+V',
-  panel: 'Alt+Z',
-  screen: 'Alt+A',
-  stop: 'Alt+Shift+Escape',
-  menu: 'Alt+Shift+M'
-}
+export const SHORTCUTS: ShortcutMap = { ...PLATFORM_INFO.shortcuts }
 
 export interface ShortcutHandlers {
   ask: () => void

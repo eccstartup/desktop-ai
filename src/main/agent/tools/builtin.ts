@@ -17,7 +17,7 @@ const ACTIONS: Array<{
   {
     name: 'press',
     title: '点击控件',
-    description: '按无障碍元素 id 点击/按下控件。',
+    description: '按界面元素 id 点击/按下控件。',
     properties: { id: { type: 'number', description: '观察结果里的元素 id' }, note: { type: 'string' } },
     required: ['id'],
     risk: 'ui'
@@ -25,7 +25,7 @@ const ACTIONS: Array<{
   {
     name: 'set_value',
     title: '填写控件',
-    description: '按无障碍元素 id 设置输入值。',
+    description: '按界面元素 id 设置输入值。',
     properties: {
       id: { type: 'number' },
       text: { type: 'string' },
@@ -37,7 +37,7 @@ const ACTIONS: Array<{
   {
     name: 'focus',
     title: '聚焦控件',
-    description: '按无障碍元素 id 聚焦。',
+    description: '按界面元素 id 聚焦。',
     properties: { id: { type: 'number' }, note: { type: 'string' } },
     required: ['id'],
     risk: 'ui'
@@ -175,7 +175,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
     {
       name: 'observe',
       title: '观察屏幕',
-      description: '抓取当前屏幕截图 + 无障碍树快照，返回元素 id 列表与当前前台应用。',
+      description: '抓取当前屏幕截图 + 界面树快照，返回元素 id 列表与当前前台应用。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -360,7 +360,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       name: 'recall_observation',
       title: '回看旧观察',
       description:
-        '按 evidenceId 回看之前保存的界面观察（截图、AX 窗口信息）。用于比较界面前后变化或核对历史证据；动作之前仍需重新 observe。',
+        '按 evidenceId 回看之前保存的界面观察（截图、窗口信息）。用于比较界面前后变化或核对历史证据；动作之前仍需重新 observe。',
       inputSchema: {
         type: 'object',
         properties: {

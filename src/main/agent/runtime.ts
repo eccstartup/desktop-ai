@@ -44,6 +44,7 @@ import { mcpManager } from '../mcp/manager'
 import type { McpServerConfig } from '../mcp/client'
 import { auditTool, redactArgs, redactText } from './audit'
 import { riskNeedsConfirm, isDangerousCommand } from './policy'
+import { IS_WINDOWS } from '../platform'
 import { notificationManager } from '../proactive/notify'
 import { cropImage, markImage, type MarkLabel } from './visual'
 import { ocrDataUrl } from '../ocr'
@@ -474,7 +475,7 @@ export class AgentRuntime {
         : ''
       context.messages.push({
         role: 'system',
-        content: `# 从任务检查点继续\n任务已恢复，旧的 UI 坐标与 AX 元素 id 已失效；下一次界面动作前必须重新 observe。${unsafeNote}${pendingNote}`
+        content: `# 从任务检查点继续\n任务已恢复，旧的 UI 坐标与界面元素 id 已失效；下一次界面动作前必须重新 observe。${unsafeNote}${pendingNote}`
       })
     }
     const state: LiveTask = {
@@ -1673,7 +1674,7 @@ export class AgentRuntime {
           const access = await this.obtainUiAccess(state)
           if (!access.ok) return { ok: false, content: '', error: access.error ?? '当前没有 UI 执行资格' }
           const shot = await this.environment.capture(access.desktopKey)
-          if (!shot) return { ok: false, content: '', error: '抓不到屏幕，请确认「屏幕录制」权限' }
+          if (!shot) return { ok: false, content: '', error: IS_WINDOWS ? '抓不到屏幕，确认屏幕未锁定后重试' : '抓不到屏幕，请确认「屏幕录制」权限' }
           image = shot.dataUrl
         } else if (input.path) {
           const p = input.path.startsWith('~')
@@ -2942,7 +2943,7 @@ ${text}`
     }
   ): Promise<{ ok: boolean; content: string; image?: string; output?: string; error?: string }> {
     const shot = await this.environment.capture(state.task.uiDesktopKey)
-    if (!shot) return { ok: false, content: '', error: '抓不到屏幕，请确认「屏幕录制」权限' }
+    if (!shot) return { ok: false, content: '', error: IS_WINDOWS ? '抓不到屏幕，确认屏幕未锁定后重试' : '抓不到屏幕，请确认「屏幕录制」权限' }
     const map = {
       pixelWidth: shot.pixelWidth,
       pixelHeight: shot.pixelHeight,
@@ -2989,8 +2990,8 @@ ${text}`
     let content = `前台应用：${shot.app ?? '未知'}${shot.title ? ` · 窗口：${shot.title}` : ''}${diffNote}\n界面元素（能对上就用 id 操作，否则用相对坐标；@后是元素在屏幕上的位置）：\n${tree}`
     if (!shot.nodes.length && settings.agent.ocrFallback) {
       const ocr = await ocrDataUrl(shot.dataUrl)
-      if (ocr.ok && ocr.text.trim()) content += `\n（AX 没有读到元素，以下为系统 OCR 文本，仅供参考）\n${ocr.text.slice(0, 4000)}`
-      else if (!ocr.ok) content += `\n（AX 不可用，OCR 也失败：${ocr.error ?? '未知'}）`
+      if (ocr.ok && ocr.text.trim()) content += `\n（界面树没有读到元素，以下为系统 OCR 文本，仅供参考）\n${ocr.text.slice(0, 4000)}`
+      else if (!ocr.ok) content += `\n（界面树不可用，OCR 也失败：${ocr.error ?? '未知'}）`
     }
     const evidence = evidenceStore.recordObservation({
       taskId: state.task.id,

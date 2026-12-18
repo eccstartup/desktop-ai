@@ -5,8 +5,27 @@ import type { Settings } from '../../shared/types'
 const DANGEROUS =
   /(^|[\s;&|/])(sudo|doas|mkfs|shutdown|reboot|halt|poweroff)\b|rm\s+(?:-[^\s]+\s+)+(\/(\s|$)|~(\/(\s|$))?)|rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(\/(\s|$)|~(\/(\s|$))?)|--no-preserve-root|dd\s+if=|git\s+push\s+--force|git\s+push\s+-f\b|:\(\)\s*\{|find\s+\/(?:\s|$)[^;&|]*-delete\b|>\s*\/dev\/(disk|sda)/i
 
+/** Windows 上的破坏性命令（PowerShell / cmd）。黑名单只是兜底，主要依赖确认与边界。 */
+const DANGEROUS_WINDOWS = new RegExp(
+  [
+    String.raw`(^|[\s;&|])format(?:\.com)?\s+[a-z]:`,
+    String.raw`(^|[\s;&|])diskpart(?:\.exe)?(?:\s|$|/)`,
+    String.raw`(^|[\s;&|])bcdedit(?:\.exe)?(?:\s|$)`,
+    String.raw`\bRemove-Item\b[^\r\n]*(?:-Recurse[^\r\n]*-Force|-Force[^\r\n]*-Recurse)[^\r\n]*\b[a-z]:\\`,
+    String.raw`\bRemove-Item\b[^\r\n]*(?:-Recurse[^\r\n]*-Force|-Force[^\r\n]*-Recurse)[^\r\n]*\s(?:\\|~|\$HOME)(?:\s|$|["'])`,
+    String.raw`\b(?:rd|rmdir|del|erase)\b[^\r\n]*\/s[^\r\n]*\/q[^\r\n]*\s+[a-z]:\\`,
+    String.raw`\breg(?:\.exe)?\s+delete\b[^\r\n]*\b(?:HKLM|HKEY_LOCAL_MACHINE)\b`,
+    String.raw`\bvssadmin\b[^\r\n]*\bdelete\b`,
+    String.raw`\bcipher\b[^\r\n]*\/w\b`,
+    String.raw`\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\r\n|]*\|\s*(?:iex|Invoke-Expression)\b`,
+    String.raw`\biex\s*\(`,
+    String.raw`\b(?:Restart-Computer|Stop-Computer)\b`
+  ].join('|'),
+  'i'
+)
+
 export function isDangerousCommand(command: string): boolean {
-  return DANGEROUS.test(command)
+  return DANGEROUS.test(command) || DANGEROUS_WINDOWS.test(command)
 }
 
 export function riskNeedsConfirm(

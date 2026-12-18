@@ -1,5 +1,13 @@
-import { clipboard, systemPreferences } from 'electron'
+import { systemPreferences } from 'electron'
 import { execFile } from 'node:child_process'
+import { IS_MAC, IS_WINDOWS } from './platform'
+import {
+  readClipboardText as readTextSafe,
+  restoreClipboard,
+  snapshotClipboard,
+  waitForClipboardChange
+} from './clipboard-utils'
+import { readSelectionWindows } from './platform/win/selection'
 
 /**
  * 读选区有三条路，从「不打扰剪贴板」到「兜底」：
@@ -52,46 +60,8 @@ $.CGEventPost($.kCGHIDEventTap, up)
 'ok'
 `
 
-interface Snapshot {
-  items: Electron.ClipboardItem[]
-  text: string
-}
-
-async function readTextSafe(): Promise<string> {
-  try {
-    return (await clipboard.readText()) ?? ''
-  } catch {
-    return ''
-  }
-}
-
-async function snapshotClipboard(): Promise<Snapshot> {
-  let items: Electron.ClipboardItem[] = []
-  try {
-    items = await clipboard.read()
-  } catch {
-    items = []
-  }
-  return { items, text: await readTextSafe() }
-}
-
-async function restoreClipboard(snap: Snapshot): Promise<void> {
-  try {
-    if (snap.items.length) {
-      await clipboard.write(snap.items)
-      return
-    }
-  } catch {
-    /* 回落成纯文本 */
-  }
-  try {
-    await clipboard.writeText(snap.text)
-  } catch {
-    /* ignore */
-  }
-}
-
 export function accessibilityTrusted(prompt = false): boolean {
+  if (!IS_MAC) return true
   try {
     return systemPreferences.isTrustedAccessibilityClient(prompt)
   } catch {
@@ -145,24 +115,20 @@ async function sendCopyKeystroke(): Promise<'cgevent' | 'applescript' | 'none'> 
   }
 }
 
-async function waitForClipboardChange(before: string, ms: number): Promise<string | null> {
-  const start = Date.now()
-  while (Date.now() - start < ms) {
-    const now = await readTextSafe()
-    if (now && now !== before) return now
-    await new Promise((r) => setTimeout(r, 40))
-  }
-  // 没变化就返回 null：不能把旧剪贴板内容当成刚复制的选区
-  return null
-}
-
-export type SelectionVia = 'ax' | 'cgevent' | 'applescript' | 'clipboard' | 'none'
+export type SelectionVia = 'ax' | 'cgevent' | 'applescript' | 'uia' | 'sendinput' | 'clipboard' | 'none'
 
 export async function readSelection(): Promise<{
   text: string
   via: SelectionVia
   appName?: string
 }> {
+  if (IS_WINDOWS) {
+    return readSelectionWindows()
+  }
+  if (!IS_MAC) {
+    const text = await readTextSafe()
+    return text.trim() ? { text: text.trim(), via: 'clipboard' } : { text: '', via: 'none' }
+  }
   const trusted = accessibilityTrusted(false)
 
   if (trusted) {

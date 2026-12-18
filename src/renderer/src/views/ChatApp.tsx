@@ -7,6 +7,7 @@ import type { AgentIdentity } from '../../../shared/agents'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
+import { platformText } from '../lib/platformText'
 import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
 import { BriefingView } from '../components/BriefingView'
@@ -2133,10 +2134,14 @@ export function ChatApp() {
               <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
-          <button className="icon-btn" title="看我的屏幕（⌥A）" onClick={() => void lookAtScreen()}>
+          <button
+            className="icon-btn"
+            title={platformText('看我的屏幕（⌥A）', '看我的屏幕（Alt+A）')}
+            onClick={() => void lookAtScreen()}
+          >
             <EyeIcon />
           </button>
-          <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
+          <button className="icon-btn" title={platformText('新对话（⌘N）', '新对话（Ctrl+N）')} onClick={newSession}>
             <NewChatIcon />
           </button>
           <button
@@ -2177,7 +2182,9 @@ export function ChatApp() {
             </div>
           ) : null
         ) : (
-          <div className="bubble-empty">选中一段文字按 ⌥Space，或者点左耳截图</div>
+          <div className="bubble-empty">
+            {platformText('选中一段文字按 ⌥Space，或者点左耳截图', '选中一段文字按 Ctrl+Alt+Space，或者点左耳截图')}
+          </div>
         )}
         {bot?.error && (
           <div className="err">
@@ -2385,7 +2392,7 @@ export function ChatApp() {
           <button className="icon-btn" title="历史对话" onClick={() => void openHistory()}>
             <HistoryIcon />
           </button>
-          <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
+          <button className="icon-btn" title={platformText('新对话（⌘N）', '新对话（Ctrl+N）')} onClick={newSession}>
             <NewChatIcon />
           </button>
           <button className="icon-btn" title="设置" onClick={() => void window.zhiliao.openSettings()}>
@@ -2423,13 +2430,13 @@ export function ChatApp() {
             <div className="empty-title">想弄明白什么？</div>
             <ul className="hints">
               <li>
-                <kbd>⌥ Space</kbd> 选中文字，直接问
+                <kbd>{platformText('⌥ Space', 'Ctrl+Alt+Space')}</kbd> 选中文字，直接问
               </li>
               <li>
-                <kbd>⌥ ⇧ Space</kbd> 框住屏幕上的内容
+                <kbd>{platformText('⌥ ⇧ Space', 'Ctrl+Alt+Shift+Space')}</kbd> 框住屏幕上的内容
               </li>
               <li>
-                <kbd>⌥ V</kbd> 打电话，边聊边听
+                <kbd>{platformText('⌥ V', 'Alt+V')}</kbd> 打电话，边聊边听
               </li>
             </ul>
             <div className="chips">
@@ -2673,12 +2680,16 @@ export function ChatApp() {
           <div className="left">
             <button
               className={`icon-btn ${recorder.recording ? 'icon-btn--rec' : ''}`}
-              title="语音提问 ⌥V"
+              title={platformText('语音提问 ⌥V', '语音提问 Alt+V')}
               onClick={() => void toggleRecording()}
             >
               <MicIcon />
             </button>
-            <button className="icon-btn" title="框选屏幕 ⌥⇧Space" onClick={() => void window.zhiliao.capture()}>
+            <button
+              className="icon-btn"
+              title={platformText('框选屏幕 ⌥⇧Space', '框选屏幕 Ctrl+Alt+Shift+Space')}
+              onClick={() => void window.zhiliao.capture()}
+            >
               <FrameIcon />
             </button>
             <button

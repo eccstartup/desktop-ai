@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { VoiceInfo } from '../shared/types'
+import { IS_WINDOWS } from './platform'
 
 export interface SpeakOptions {
   engine: 'say' | 'deepseek'
@@ -41,12 +42,50 @@ export function stripMarkdown(md: string): string {
     .trim()
 }
 
-/** 用 macOS 自带 say 朗读 */
+function powershellArgs(script: string): string[] {
+  return [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64')
+  ]
+}
+
+function windowsRate(rate: number): number {
+  // say 的 rate 是词/分钟；SAPI 的 Rate 是 -10..10，以 150 词/分钟为 0 近似换算
+  return Math.max(-10, Math.min(10, Math.round((rate - 150) / 15)))
+}
+
+/** 用系统语音朗读（macOS: say；Windows: SAPI / System.Speech） */
 function playSay(text: string, voice: string, rate: number): Promise<void> {
   return new Promise<void>((resolve) => {
-    const child = spawn('/usr/bin/say', ['-v', voice, '-r', String(Math.round(rate))], {
-      stdio: ['pipe', 'ignore', 'ignore']
-    })
+    let child: ChildProcess
+    if (IS_WINDOWS) {
+      const voiceB64 = Buffer.from(voice || '', 'utf8').toString('base64')
+      const textB64 = Buffer.from(text, 'utf8').toString('base64')
+      const script = [
+        'Add-Type -AssemblyName System.Speech',
+        '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+        `$s.Rate = ${windowsRate(rate)}`,
+        `$voice = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${voiceB64}'))`,
+        '$picked = $false',
+        'if ($voice) { try { $s.SelectVoice($voice); $picked = $true } catch { } }',
+        'if (-not $picked) { try { $zh = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like \'zh*\' } | Select-Object -First 1; if ($zh) { $s.SelectVoice($zh.VoiceInfo.Name) } } catch { } }',
+        `$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${textB64}'))`,
+        '$s.Speak($text)'
+      ].join('; ')
+      child = spawn('powershell.exe', powershellArgs(script), {
+        stdio: 'ignore',
+        windowsHide: true
+      })
+    } else {
+      child = spawn('/usr/bin/say', ['-v', voice, '-r', String(Math.round(rate))], {
+        stdio: ['pipe', 'ignore', 'ignore']
+      })
+    }
     current = child
     const finish = (): void => {
       if (current === child) current = null
@@ -55,8 +94,10 @@ function playSay(text: string, voice: string, rate: number): Promise<void> {
     child.on('close', finish)
     child.on('error', finish)
     try {
-      child.stdin?.write(text)
-      child.stdin?.end()
+      if (!IS_WINDOWS) {
+        child.stdin?.write(text)
+        child.stdin?.end()
+      }
     } catch {
       finish()
     }
@@ -96,7 +137,14 @@ async function playDeepseek(text: string, opts: SpeakOptions): Promise<void> {
   const file = path.join(os.tmpdir(), `zhiliao-tts-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`)
   fs.writeFileSync(file, buffer)
   await new Promise<void>((resolve) => {
-    const child = spawn('/usr/bin/afplay', [file], { stdio: 'ignore' })
+    let child: ChildProcess
+    if (IS_WINDOWS) {
+      const fileB64 = Buffer.from(file, 'utf8').toString('base64')
+      const script = `Add-Type -AssemblyName System; $p = New-Object System.Media.SoundPlayer ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${fileB64}'))); $p.PlaySync()`
+      child = spawn('powershell.exe', powershellArgs(script), { stdio: 'ignore', windowsHide: true })
+    } else {
+      child = spawn('/usr/bin/afplay', [file], { stdio: 'ignore' })
+    }
     current = child
     const clean = (): void => {
       if (current === child) current = null
@@ -159,6 +207,48 @@ export function isSpeaking(): boolean {
 }
 
 export function listVoices(): Promise<VoiceInfo[]> {
+  if (IS_WINDOWS) {
+    return new Promise((resolve) => {
+      const script = [
+        'Add-Type -AssemblyName System.Speech',
+        '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+        '$out = @()',
+        'foreach ($v in $s.GetInstalledVoices()) { $i = $v.VoiceInfo; $out += @{ name = $i.Name; locale = $i.Culture.Name; sample = $i.Description } }',
+        'ConvertTo-Json -InputObject @($out) -Compress'
+      ].join('; ')
+      execFile(
+        'powershell.exe',
+        powershellArgs(script),
+        { maxBuffer: 4 << 20, timeout: 8000, windowsHide: true },
+        (err, stdout) => {
+          if (err || !stdout) return resolve([])
+          try {
+            const parsed = JSON.parse(stdout.trim() || '[]') as
+              | VoiceInfo
+              | VoiceInfo[]
+              | null
+            const rows = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : [])
+              .filter((v) => v && typeof v.name === 'string')
+              .map((v) => ({
+                name: String(v.name),
+                locale: String(v.locale ?? ''),
+                sample: String(v.sample ?? '')
+              }))
+            const weight = (v: VoiceInfo): number => {
+              if (v.locale.toLowerCase().startsWith('zh-cn') || v.locale.startsWith('zh_CN')) return 0
+              if (v.locale.toLowerCase().startsWith('zh')) return 1
+              if (v.locale.toLowerCase().startsWith('en-us')) return 2
+              return 3
+            }
+            rows.sort((a, b) => weight(a) - weight(b) || a.name.localeCompare(b.name))
+            resolve(rows)
+          } catch {
+            resolve([])
+          }
+        }
+      )
+    })
+  }
   return new Promise((resolve) => {
     execFile('/usr/bin/say', ['-v', '?'], { maxBuffer: 4 << 20, timeout: 5000 }, (err, stdout) => {
       if (err || !stdout) return resolve([])

@@ -1,6 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import path from 'node:path'
+import fs from 'node:fs'
+import { IS_WINDOWS } from '../platform'
 
 export interface McpToolInfo {
   name: string
@@ -53,7 +56,33 @@ export interface McpServerConfig {
 const execFileAsync = promisify(execFile)
 
 async function resolveCommand(cmd: string): Promise<string> {
-  if (cmd.includes('/')) return cmd
+  if (!cmd) return cmd
+  if (path.isAbsolute(cmd) || cmd.includes('/') || cmd.includes('\\')) return cmd
+  if (IS_WINDOWS) {
+    try {
+      const out = await execFileAsync('where.exe', [cmd], { timeout: 3000 })
+      const found = out.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line && fsExists(line))
+      if (found) return found
+    } catch {
+      /* 下面用常见目录兜底 */
+    }
+    const dirs = [
+      process.env['APPDATA'] ? path.join(process.env['APPDATA'], 'npm') : '',
+      process.env['LOCALAPPDATA'] ? path.join(process.env['LOCALAPPDATA'], 'Programs') : '',
+      process.env['ProgramFiles'] || '',
+      process.env['SystemRoot'] ? path.join(process.env['SystemRoot'], 'System32') : ''
+    ].filter(Boolean)
+    for (const dir of dirs) {
+      for (const ext of ['.exe', '.cmd', '.bat', '']) {
+        const candidate = path.join(dir, `${cmd}${ext}`)
+        if (fsExists(candidate)) return candidate
+      }
+    }
+    return cmd
+  }
   try {
     const out = await execFileAsync('/bin/zsh', ['-lc', `command -v ${JSON.stringify(cmd)}`], {
       timeout: 3000
@@ -74,6 +103,14 @@ async function resolveCommand(cmd: string): Promise<string> {
     }
   }
   return cmd
+}
+
+function fsExists(file: string): boolean {
+  try {
+    return fs.existsSync(file)
+  } catch {
+    return false
+  }
 }
 
 export class McpClient {
@@ -127,10 +164,20 @@ export class McpClient {
     const command = await resolveCommand(this.config.command ?? '')
     if (!command) throw new Error('MCP 服务器缺少 command')
     const env = { ...process.env, ...(this.config.env ?? {}) }
-    const child = spawn(command, this.config.args ?? [], {
-      env,
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
+    const args = this.config.args ?? []
+    // Windows 上 .cmd / .bat 不能直接被 spawn，交给 cmd.exe 解释；参数来自用户自己的 MCP 配置。
+    const child =
+      IS_WINDOWS && /\.(cmd|bat)$/i.test(command)
+        ? spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/s', '/c', command, ...args], {
+            env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true
+          })
+        : spawn(command, args, {
+            env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true
+          })
     this.child = child
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => this.onData(chunk))

@@ -37,6 +37,7 @@ import { deletePeerThreadsForAgent, deletePeerTrustsForAgent, maybePrunePeerHist
 import { targetDesktopKey } from './desktop'
 import { getSpaceTopology, onSpaceTopologyChange, refreshSpaceTopology, startSpaceMonitor } from './desktop-space'
 import { isSpaceWindowBindingAvailable } from './space-window'
+import { IS_MAC } from '../platform'
 
 const changeListeners = new Set<() => void>()
 let listenersRegistered = false
@@ -115,10 +116,10 @@ export function initializeAgentCoordination(): void {
   if (isMultiAgentMode(presenceManager.mode)) seedDefaultAgents()
   startSpaceMonitor()
   maybePrunePeerHistory()
-  if (!getSpaceTopology()) {
+  if (IS_MAC && !getSpaceTopology()) {
     console.warn('[知了] 桌面 Space helper 不可用，暂时按显示器区分桌面（不会丢失显示状态）')
   }
-  if (isSpaceWindowBindingAvailable()) {
+  if (IS_MAC && isSpaceWindowBindingAvailable()) {
     console.log('[知了] 逐 Space 窗口绑定已启用')
   }
   refreshScreenDesktops()

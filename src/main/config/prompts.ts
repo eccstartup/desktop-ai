@@ -9,6 +9,9 @@ import {
   DEFAULT_VISION_PROMPT
 } from './defaults'
 import { getConfig } from './index'
+import { IS_WINDOWS } from '../platform'
+
+const WINDOWS_AGENT_HINT = `当前是 Windows 平台：命令行默认是 PowerShell（路径用反斜杠、盘符如 C:\\，不要用 osascript / open -a / mdfind）；界面元素来自 UI Automation，快捷键用 Ctrl/Alt/Win；以管理员身份运行的目标窗口无法操作，遇到这种失败就如实说明。`
 
 export interface PromptSet {
   name: string
@@ -45,7 +48,7 @@ function withExtra(prompt: string, extra: string): string {
 export function getPromptSetForIdentity(id: IdentityConfig): PromptSet {
   const name = id.name.trim() || '知了'
   const userName = id.userName.trim() || '用户'
-  const platform = id.platform.trim() || 'macOS'
+  const platform = id.platform.trim() || (IS_WINDOWS ? 'Windows 11' : 'macOS')
   const vars = { name, userName, platform }
   const extra = renderTemplate(id.extraInstructions ?? '', vars)
   const agentRaw = id.agentPrompt.trim() || DEFAULT_AGENT_PROMPT
@@ -72,7 +75,7 @@ export function getPromptSetForIdentity(id: IdentityConfig): PromptSet {
     userName,
     platform,
     extraInstructions: extra,
-    agentPrompt: withExtra(renderTemplate(agentRaw, vars), extra),
+    agentPrompt: withExtra(renderTemplate(agentRaw, vars), extra) + (IS_WINDOWS ? `\n\n${WINDOWS_AGENT_HINT}` : ''),
     basePrompt: withExtra(renderTemplate(baseRaw, vars), extra),
     modes,
     visionPrompt: renderTemplate(visionRaw, vars),

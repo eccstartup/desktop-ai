@@ -79,11 +79,19 @@ function pickAsset(assets: GitHubAsset[] | undefined): UpdateAsset | undefined {
     }))
   if (!list.length) return undefined
   const arch = process.arch === 'arm64' ? 'arm64' : process.arch
-  const dmgArm = list.find((a) => /\.dmg$/i.test(a.name) && new RegExp(arch, 'i').test(a.name))
-  const dmg = list.find((a) => /\.dmg$/i.test(a.name))
-  const zipArm = list.find((a) => /\.zip$/i.test(a.name) && new RegExp(arch, 'i').test(a.name))
-  const zip = list.find((a) => /\.zip$/i.test(a.name))
-  return dmgArm ?? dmg ?? zipArm ?? zip ?? list[0]
+  if (process.platform === 'win32') {
+    const exeArch = list.find((a) => /\.exe$/i.test(a.name) && new RegExp(arch, 'i').test(a.name))
+    const exe = list.find((a) => /\.exe$/i.test(a.name))
+    return exeArch ?? exe
+  }
+  if (process.platform === 'darwin') {
+    const dmgArm = list.find((a) => /\.dmg$/i.test(a.name) && new RegExp(arch, 'i').test(a.name))
+    const dmg = list.find((a) => /\.dmg$/i.test(a.name))
+    const zipArm = list.find((a) => /\.zip$/i.test(a.name) && new RegExp(arch, 'i').test(a.name))
+    const zip = list.find((a) => /\.zip$/i.test(a.name))
+    return dmgArm ?? dmg ?? zipArm ?? zip ?? list[0]
+  }
+  return list[0]
 }
 
 async function fetchLatestRelease(): Promise<{ release: GitHubRelease; result: UpdateCheckResult }> {
@@ -169,7 +177,7 @@ function preferredDownloadDir(): string {
 
 function safeAssetName(name: string): string {
   const base = path.basename(name).replace(/[^\w.\-+]/g, '_')
-  return base || 'zhiliao-update.dmg'
+  return base || (process.platform === 'win32' ? 'zhiliao-update.exe' : 'zhiliao-update.dmg')
 }
 
 function fileDigest(file: string): Promise<string> {
@@ -301,7 +309,7 @@ export async function downloadUpdate(
   }
 }
 
-/** 打开已下载的安装包（DMG 会挂载到 Finder；把知了拖进「应用程序」覆盖后重启）。 */
+/** 打开已下载的安装包（macOS 是 DMG，Windows 是 NSIS 安装程序）。 */
 export function openDownloadedUpdate(filePath: string): { ok: boolean; error?: string } {
   if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: '安装包不存在，请重新下载' }
   const resolved = path.resolve(filePath)
@@ -315,9 +323,11 @@ export function openDownloadedUpdate(filePath: string): { ok: boolean; error?: s
 export async function openLatestDownloadedUpdate(): Promise<{ ok: boolean; path?: string; error?: string }> {
   const dir = preferredDownloadDir()
   if (!fs.existsSync(dir)) return { ok: false, error: '还没有下载安装包' }
+  const installers =
+    process.platform === 'win32' ? /\.exe$/i : /\.(dmg|zip)$/i
   const files = fs
     .readdirSync(dir)
-    .filter((f) => /\.(dmg|zip)$/i.test(f) && !f.endsWith('.download'))
+    .filter((f) => installers.test(f) && !f.endsWith('.download'))
     .map((f) => path.join(dir, f))
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
   const latest = files[0]

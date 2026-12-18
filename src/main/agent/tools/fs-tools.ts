@@ -2,12 +2,44 @@ import { clipboard } from 'electron'
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { ToolRegistry } from './registry'
 import { dataDir, readDataJson, writeDataJson } from '../../store'
+import { IS_WINDOWS } from '../../platform'
+import { runShellCommand } from '../../platform/shell'
+import { foregroundInfo } from '../../platform/win/apps'
 
 const execFileAsync = promisify(execFile)
+
+async function searchWindowsUserDirs(
+  query: string,
+  wantContent: boolean,
+  limit: number
+): Promise<string[]> {
+  const needle = query.replace(/'/g, "''")
+  const match = wantContent
+    ? '$files | Where-Object { $_.Length -lt 524288 -and (Select-String -LiteralPath $_.FullName -SimpleMatch -Pattern $needle -Quiet -ErrorAction SilentlyContinue) }'
+    : '$files | Where-Object { $_.Name.ToLowerInvariant().Contains($needle) }'
+  const script = `
+$needle = '${needle}'.ToLowerInvariant()
+$roots = @(
+  (Join-Path $env:USERPROFILE 'Desktop'),
+  (Join-Path $env:USERPROFILE 'Documents'),
+  (Join-Path $env:USERPROFILE 'Downloads')
+)
+if ($env:OneDrive) { $roots += $env:OneDrive }
+$files = Get-ChildItem -Path $roots -Recurse -File -Depth 4 -ErrorAction SilentlyContinue
+${match} | Select-Object -First ${limit} -ExpandProperty FullName
+`
+  const { stdout } = await runShellCommand(script, { timeoutMs: 15_000, maxBuffer: 4 * 1024 * 1024 })
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, limit)
+}
 
 interface BackupEntry {
   path: string
@@ -31,10 +63,31 @@ function saveManifest(taskId: string, m: Manifest): void {
 
 const PROTECTED = ['/System', '/usr', '/bin', '/sbin', '/private/etc', '/Library/System', '/dev', '/proc']
 
+function samePathPrefix(abs: string, prefix: string): boolean {
+  const a = IS_WINDOWS ? abs.toLowerCase() : abs
+  const p = IS_WINDOWS ? path.resolve(prefix).toLowerCase() : path.resolve(prefix)
+  return a === p || a.startsWith(p + path.sep)
+}
+
 export function assertWritablePath(p: string): string | null {
   const abs = path.resolve(p)
-  if (abs === '/' || abs === path.resolve(process.env.HOME ?? '/nonexistent')) {
+  const home = path.resolve(os.homedir())
+  if (abs === '/' || abs === home) {
     return '不能直接修改根目录或 home 目录'
+  }
+  if (IS_WINDOWS) {
+    if (abs.toLowerCase() === path.parse(abs).root.toLowerCase()) {
+      return '不能直接修改磁盘根目录'
+    }
+    const protectedWin = [
+      process.env['SystemRoot'],
+      process.env['ProgramFiles'],
+      process.env['ProgramFiles(x86)'],
+      process.env['ProgramData']
+    ].filter((v): v is string => Boolean(v))
+    for (const prefix of protectedWin) {
+      if (samePathPrefix(abs, prefix)) return `受系统保护的路径不允许写入：${abs}`
+    }
   }
   for (const prefix of PROTECTED) {
     if (abs === prefix || abs.startsWith(prefix + '/')) return `受系统保护的路径不允许写入：${abs}`
@@ -128,11 +181,11 @@ interface FsToolOptions {
 
 function resolveDir(p: string, root?: string): string {
   const raw = p?.trim()
-  const home = process.env.HOME ?? dataDir()
+  const home = os.homedir() || dataDir()
   const base = root?.trim() ? root : home
   if (!raw) return base
-  if (raw === '~') return process.env.HOME ?? dataDir()
-  if (raw.startsWith('~/')) return path.join(process.env.HOME ?? dataDir(), raw.slice(2))
+  if (raw === '~') return home
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(home, raw.slice(2))
   return path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw)
 }
 
@@ -276,7 +329,9 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
     {
       name: 'fs_search',
       title: '搜索文件',
-      description: '按文件名/内容搜索文件（使用 Spotlight，必要时目录遍历）。只在用户请求时按需调用，不做后台监控。',
+      description: IS_WINDOWS
+        ? '按文件名/内容搜索文件（未指定目录时搜索桌面/文档/下载/OneDrive，必要时目录遍历）。只在用户请求时按需调用，不做后台监控。'
+        : '按文件名/内容搜索文件（使用 Spotlight，必要时目录遍历）。只在用户请求时按需调用，不做后台监控。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -307,7 +362,9 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       const results: string[] = []
       try {
         const wantContent = args['content'] === true || args['content'] === 'true'
-        if (!root) {
+        if (!root && IS_WINDOWS) {
+          for (const hit of await searchWindowsUserDirs(query, wantContent, limit)) results.push(hit)
+        } else if (!root) {
           const expr = wantContent
             ? `kMDItemTextContent == "*${spotlightEscape(query)}*"cd`
             : `kMDItemFSName == "*${spotlightEscape(query)}*"cd`
@@ -519,6 +576,17 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       risk: 'safe'
     },
     async () => {
+      if (IS_WINDOWS) {
+        try {
+          const fg = await foregroundInfo()
+          return {
+            ok: true,
+            content: `前台应用：${fg.app || '未知'}${fg.title ? ` · 窗口：${fg.title}` : ''}`
+          }
+        } catch {
+          return { ok: true, content: '前台应用：未知' }
+        }
+      }
       try {
         const script = `ObjC.import('Cocoa')
 const front = $.NSWorkspace.sharedWorkspace.frontmostApplication

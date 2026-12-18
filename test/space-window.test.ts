@@ -16,6 +16,7 @@ function fakeWindow(): BrowserWindow {
 
 describe('per-Space window binding', () => {
   afterEach(() => setSpaceWindowAddonForTests(null))
+  const itMac = process.platform === 'darwin' ? it : it.skip
 
   it('moves a window to the Space id only for space:<id> desktop keys', () => {
     const moved: number[] = []
@@ -36,7 +37,7 @@ describe('per-Space window binding', () => {
     expect(moved).toHaveLength(1)
   })
 
-  it('falls back to pinning all Spaces when the addon is missing or throws', () => {
+  itMac('falls back to pinning all Spaces when the addon is missing or throws', () => {
     const pinned: boolean[] = []
     const win = {
       isDestroyed: () => false,
@@ -60,7 +61,7 @@ describe('per-Space window binding', () => {
     expect(pinned).toEqual([true])
   })
 
-  it('binds space keys instead of pinning, and still pins display fallback keys', () => {
+  itMac('binds space keys instead of pinning, and still pins display fallback keys', () => {
     const pinned: boolean[] = []
     const bound: number[] = []
     setSpaceWindowAddonForTests({

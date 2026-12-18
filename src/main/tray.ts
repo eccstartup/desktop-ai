@@ -12,6 +12,8 @@ import {
   type AgentIdentity,
   type AgentUsageMode
 } from '../shared/agents'
+import { SHORTCUTS } from './shortcuts'
+import { IS_MAC, IS_WINDOWS, PLATFORM_INFO } from './platform'
 import { listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
 import { targetDesktopKey } from './agents/desktop'
@@ -27,6 +29,13 @@ import {
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
+
+const DESKTOP = PLATFORM_INFO.desktopUnit === 'space' ? '桌面' : '显示器'
+
+function usageModeLabel(mode: AgentUsageMode): string {
+  if (mode === 'multi-sync' && !IS_MAC) return '多智能体（全局一致）'
+  return AGENT_USAGE_MODE_LABELS[mode]
+}
 
 function money(usd: number): string {
   return `¥${(usd * 7.2).toFixed(usd * 7.2 < 1 ? 3 : 2)}`
@@ -56,7 +65,7 @@ function buildMenu(): Menu {
         defaultId: 1,
         cancelId: 1,
         title: '切换智能体使用方式',
-        message: `切换到${AGENT_USAGE_MODE_LABELS[targetMode]}模式`,
+        message: `切换到${usageModeLabel(targetMode)}模式`,
         detail: `这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${stopped.map(nameOf).join('、')}\n\n身份定义、context、环境和各模式的显示布局都会保留；已停止的工作不会自动恢复。`
       })
       if (res.response !== 0) return
@@ -89,11 +98,11 @@ function buildMenu(): Menu {
         ? '全局显示 / 隐藏'
         : syncVisibility
           ? visible
-            ? '在所有桌面隐藏'
-            : '在所有桌面显示'
+            ? `在所有${DESKTOP}隐藏`
+            : `在所有${DESKTOP}显示`
           : visible
-            ? '从当前桌面隐藏'
-            : '在当前桌面显示'
+            ? `从当前${DESKTOP}隐藏`
+            : `在当前${DESKTOP}显示`
     const toggle = (): void => {
       if (visible) {
         if (syncVisibility) void hideAgentEverywhere(agent.id)
@@ -113,7 +122,7 @@ function buildMenu(): Menu {
             },
             { type: 'separator' as const },
             {
-              label: '在所有桌面隐藏',
+              label: `在所有${DESKTOP}隐藏`,
               click: () => void hideAgentEverywhere(agent.id)
             }
           ]
@@ -151,13 +160,13 @@ function buildMenu(): Menu {
               click: () => void confirmSwitchMode('single')
             },
             {
-              label: '多智能体（按桌面分别调出）',
+              label: `多智能体（按${DESKTOP}分别调出）`,
               type: 'radio',
               checked: mode === 'multi',
               click: () => void confirmSwitchMode('multi')
             },
             {
-              label: AGENT_USAGE_MODE_LABELS['multi-sync'],
+              label: usageModeLabel('multi-sync'),
               type: 'radio',
               checked: mode === 'multi-sync',
               click: () => void confirmSwitchMode('multi-sync')
@@ -171,34 +180,38 @@ function buildMenu(): Menu {
       ]
     },
     {
-      label: '停止当前桌面工作',
-      accelerator: 'Alt+Shift+Escape',
+      label: `停止当前${DESKTOP}工作`,
+      accelerator: SHORTCUTS.stop,
       click: () => void stopCurrentDesktop()
     },
     { type: 'separator' },
-    { label: '打开面板', accelerator: 'Alt+Z', click: () => togglePanel() },
+    { label: '打开面板', accelerator: SHORTCUTS.panel, click: () => togglePanel() },
     { label: '对话气泡', click: () => showChat('bubble') },
     { type: 'separator' },
-    { label: '划词提问', accelerator: 'Alt+Space', click: () => void askFromSelection() },
-    { label: '框选提问', accelerator: 'Alt+Shift+Space', click: () => void askFromScreen() },
-    { label: '看屏幕（给建议/操作）', accelerator: 'Alt+A', click: () => triggerLookAtScreen() },
-    { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
+    { label: '划词提问', accelerator: SHORTCUTS.ask, click: () => void askFromSelection() },
+    { label: '框选提问', accelerator: SHORTCUTS.vision, click: () => void askFromScreen() },
+    { label: '看屏幕（给建议/操作）', accelerator: SHORTCUTS.screen, click: () => triggerLookAtScreen() },
+    { label: '语音通话', accelerator: SHORTCUTS.voice, click: () => toggleVoice() },
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
     { label: `任务收件箱 · ${unread} 条未读`, click: () => openInbox() },
-    { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
-    { label: '关于知了', click: () => openAbout() },
+    { label: '设置…', accelerator: 'CommandOrControl+,', click: () => openSettings() },
+    { label: `关于 ${PLATFORM_INFO.productName}`, click: () => openAbout() },
     { type: 'separator' },
-    { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }
+    { label: `退出 ${PLATFORM_INFO.productName}`, accelerator: 'CommandOrControl+Q', click: () => app.quit() }
   ])
 }
 
 export function createTray(): Tray {
   if (tray) return tray
   tray = new Tray(currentTrayIcon())
-  tray.setToolTip('知了 · 划词问 AI')
+  tray.setToolTip(`${PLATFORM_INFO.productName} · 划词问 AI`)
   tray.setContextMenu(buildMenu())
+  if (IS_WINDOWS) {
+    // Windows 托盘左键切换面板，右键由 setContextMenu 处理
+    tray.on('click', () => togglePanel())
+  }
   registerTrayIconTarget((image) => {
     if (tray && !tray.isDestroyed()) tray.setImage(image)
   })

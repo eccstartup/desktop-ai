@@ -4,9 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="$(ls -d dist/mac-arm64/*.app 2>/dev/null | head -1 || true)"
+APP="$(ls -d dist/mac*/*.app 2>/dev/null | head -1 || true)"
 if [ -z "${APP}" ]; then
-  echo "没找到 dist/mac-arm64 下的 .app，先跑 npm run pack"
+  echo "没找到 dist/mac* 下的 .app，先跑 npm run pack"
   exit 1
 fi
 

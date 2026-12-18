@@ -10,6 +10,7 @@ import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from 
 import { getSettings } from '../store'
 import { emitAll, openBriefing, showChat } from '../windows'
 import { refreshTray } from '../tray'
+import { IS_MAC } from '../platform'
 
 interface ProactiveState {
   notified?: Record<string, number>
@@ -218,7 +219,7 @@ export class NotificationManager {
     try {
       if (!Notification.isSupported()) return
       const sys = new Notification({
-        title: '知了提醒',
+        title: IS_MAC ? '知了提醒' : 'Zhiliao 提醒',
         body: `${n.title}${n.summary ? `\n${n.summary.slice(0, 200)}` : ''}`,
         silent: false
       })

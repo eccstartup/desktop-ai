@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import type { ShotResult } from '../shared/types'
 import { preloadPath, rendererUrl } from './util'
 import { hardenWebContents } from './security'
+import { IS_MAC } from './platform'
 
 const execFileAsync = promisify(execFile)
 const SCREENCAPTURE = '/usr/sbin/screencapture'
@@ -54,6 +55,9 @@ export async function grabDisplay(display: Electron.Display): Promise<Grabbed | 
   } catch {
     /* 换 screencapture */
   }
+
+  // macOS 还有系统 screencapture 兜底；Windows 目前只用 desktopCapturer（后续由 helper 的 GDI 抓屏兜底）。
+  if (!IS_MAC) return null
 
   let tmpDir: string | null = null
   try {
@@ -117,7 +121,7 @@ export async function captureRegion(): Promise<ShotResult | null> {
     grabbed = await grabDisplay(display)
   }
   if (!grabbed) {
-    throw new ScreenPermissionError('两种抓屏方式都失败了')
+    throw new ScreenPermissionError(IS_MAC ? '两种抓屏方式都失败了' : '抓屏失败')
   }
   const shot = grabbed
   const image = shot.dataUrl
@@ -147,7 +151,9 @@ export async function captureRegion(): Promise<ShotResult | null> {
   })
 
   win.setAlwaysOnTop(true, 'screen-saver')
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  if (IS_MAC) {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  }
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') cancelOverlay()
   })
@@ -218,13 +224,19 @@ export async function diagScreen(): Promise<{
   size: string
   method: string
 }> {
-  const status = systemPreferences.getMediaAccessStatus('screen')
+  const status = IS_MAC ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
   const display = screen.getPrimaryDisplay()
   const grabbed = await grabDisplay(display)
   return {
     status,
     ok: Boolean(grabbed),
     size: grabbed ? `${grabbed.pixelWidth}×${grabbed.pixelHeight}` : '—',
-    method: grabbed ? (grabbed.how === 'electron' ? 'Electron' : 'screencapture') : '都没成功'
+    method: grabbed
+      ? grabbed.how === 'electron'
+        ? 'Electron'
+        : IS_MAC
+          ? 'screencapture'
+          : '系统抓屏'
+      : '都没成功'
   }
 }

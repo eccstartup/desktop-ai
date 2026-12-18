@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AGENT_USAGE_MODE_LABELS,
+  agentUsageModeLabel,
   isMultiAgentMode,
   type AgentEnvironmentUpdate,
   type AgentIdentity,
@@ -16,6 +16,7 @@ import { PetAvatar, avatarLabel } from '../Avatar'
 import { RecordsDrawer } from './RecordsDrawer'
 import { DrawerPager, DrawerSearch } from './controls'
 import { IdentityPromptSettings } from './ModelSections'
+import { fallbackDesktopUnit, usePlatformInfo } from '../../hooks/usePlatform'
 
 const ACTIVE_THREAD_STATUSES = ['queued', 'running', 'pending-confirm', 'waiting-user']
 
@@ -121,6 +122,10 @@ export function AgentUsageSettings({
   const [newName, setNewName] = useState('')
   const [cloneFrom, setCloneFrom] = useState('')
   const [busy, setBusy] = useState(false)
+  const platform = usePlatformInfo()
+  const desktopUnit = platform?.desktopUnit ?? fallbackDesktopUnit()
+  const DESKTOP = desktopUnit === 'space' ? '桌面' : '显示器'
+  const modeLabel = (target: AgentUsageMode): string => agentUsageModeLabel(target, desktopUnit)
 
   const refresh = useCallback(async () => {
     const [list, p] = await Promise.all([window.zhiliao.agentsList(), window.zhiliao.presenceGet()])
@@ -174,7 +179,7 @@ export function AgentUsageSettings({
       const names = stopped.map((id) => agents.find((a) => a.id === id)?.name ?? id).join('、')
       if (
         !window.confirm(
-          `切换到${AGENT_USAGE_MODE_LABELS[next]}模式后，这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${names}\n\n身份定义、context、环境和各模式的显示布局都会保留，已停止的工作不会自动恢复。继续？`
+          `切换到${modeLabel(next)}模式后，这些身份在新模式下不可见 / 不可用，它们当前的工作会停止：\n${names}\n\n身份定义、context、环境和各模式的显示布局都会保留，已停止的工作不会自动恢复。继续？`
         )
       ) {
         return
@@ -186,7 +191,7 @@ export function AgentUsageSettings({
       if (!res.ok) onNote(res.error ?? '切换失败')
       else {
         await refresh()
-        onNote(`已切换到${AGENT_USAGE_MODE_LABELS[next]}模式，恢复了该模式上次的布局`)
+        onNote(`已切换到${modeLabel(next)}模式，恢复了该模式上次的布局`)
       }
     } finally {
       setBusy(false)
@@ -318,7 +323,7 @@ export function AgentUsageSettings({
     if (!res.ok) onNote(res.error ?? '隐藏失败')
     else {
       await refresh()
-      onNote(global ? `已在所有桌面隐藏「${agent.name}」` : `已在当前桌面隐藏「${agent.name}」`)
+      onNote(global ? `已在所有${DESKTOP}隐藏「${agent.name}」` : `已在当前${DESKTOP}隐藏「${agent.name}」`)
     }
   }
 
@@ -330,7 +335,7 @@ export function AgentUsageSettings({
     if (!res.ok) onNote(res.error ?? '显示失败')
     else {
       await refresh()
-      onNote(`${syncedMode ? '已在所有桌面显示' : '已在当前桌面显示'}「${agent.name}」`)
+      onNote(`${syncedMode ? `已在所有${DESKTOP}显示` : `已在当前${DESKTOP}显示`}「${agent.name}」`)
     }
   }
 
@@ -339,8 +344,9 @@ export function AgentUsageSettings({
       <section className="sec">
         <h2>智能体使用方式</h2>
         <p className="row-desc">
-          单智能体模式只有知了，显示 / 隐藏同步到所有桌面；多智能体模式可以让多个完整身份按桌面分别调出 /
-          隐藏，也可以选「所有桌面一致」让每个桌面显示同一组身份。每个身份都有独立的 context 与环境；隐藏会停止相关工作。
+          {desktopUnit === 'space'
+            ? `单智能体模式只有知了，显示 / 隐藏同步到所有${DESKTOP}；多智能体模式可以让多个完整身份按${DESKTOP}分别调出 / 隐藏，也可以选「所有${DESKTOP}一致」让每个${DESKTOP}显示同一组身份。每个身份都有独立的 context 与环境；隐藏会停止相关工作。`
+            : '单智能体模式只有知了，显示 / 隐藏全局同步；多智能体模式可以让多个完整身份按显示器分别调出 / 隐藏，也可以选「全局一致」共享同一组身份和显示状态。每个身份都有独立的 context 与环境；隐藏会停止相关工作。'}
         </p>
         <div className="agent-modes">
           <button
@@ -349,28 +355,33 @@ export function AgentUsageSettings({
             onClick={() => void switchMode('single')}
           >
             <strong>单智能体（默认）</strong>
-            <span>只用知了；它的显示 / 隐藏在所有桌面同步</span>
+            <span>只用知了；它的显示 / 隐藏在所有{DESKTOP}同步</span>
           </button>
           <button
             className={`agent-mode ${mode === 'multi' ? 'agent-mode--on' : ''}`}
             disabled={busy}
             onClick={() => void switchMode('multi')}
           >
-            <strong>多智能体（按桌面分别调出）</strong>
-            <span>所有身份可按桌面分别调出；每个桌面可以同时多只宠物</span>
+            <strong>多智能体（按{DESKTOP}分别调出）</strong>
+            <span>所有身份可按{DESKTOP}分别调出；每个{DESKTOP}可以同时多只宠物</span>
           </button>
           <button
             className={`agent-mode ${mode === 'multi-sync' ? 'agent-mode--on' : ''}`}
             disabled={busy}
             onClick={() => void switchMode('multi-sync')}
           >
-            <strong>多智能体（所有桌面一致）</strong>
-            <span>每个桌面显示同一组身份；显示 / 隐藏和当前宠物同步到所有桌面</span>
+            <strong>{desktopUnit === 'space' ? `多智能体（所有${DESKTOP}一致）` : '多智能体（全局一致）'}</strong>
+            <span>
+              {desktopUnit === 'space'
+                ? `每个${DESKTOP}显示同一组身份；显示 / 隐藏和当前宠物同步到所有${DESKTOP}`
+                : '所有显示器共享同一组身份和显示状态；宠物拖到哪块屏就显示在哪块屏'}
+            </span>
           </button>
         </div>
         <p className="row-desc">
           切换模式会恢复该模式上次保存的布局；只有在新模式下不可见 / 不可用的身份会停止当前工作，已停止的工作不会自动恢复。
-          「所有桌面一致」首次进入时会沿用当前各桌面正在显示的身份并集。
+          {desktopUnit === 'space' ? `「所有${DESKTOP}一致」首次进入时会沿用当前各${DESKTOP}正在显示的身份并集。` : '「全局一致」首次进入时会沿用当前各显示器正在显示的身份并集。'}
+          {desktopUnit === 'display' ? ' 宠物只在当前虚拟桌面可见，切换虚拟桌面不会跟随。' : ''}
         </p>
         <label className="agent-checks">
           <input
@@ -446,14 +457,14 @@ export function AgentUsageSettings({
                     disabled={busy}
                     onClick={() => void show(agent)}
                   >
-                    在所有桌面显示
+                    在所有{DESKTOP}显示
                   </button>
                   <button
                     className="btn btn--ghost btn--sm"
                     disabled={busy}
                     onClick={() => void hide(agent, true)}
                   >
-                    在所有桌面隐藏
+                    在所有{DESKTOP}隐藏
                   </button>
                 </>
               ) : (
@@ -463,14 +474,14 @@ export function AgentUsageSettings({
                     disabled={busy}
                     onClick={() => void show(agent)}
                   >
-                    在当前桌面显示
+                    在当前{DESKTOP}显示
                   </button>
                   <button
                     className="btn btn--ghost btn--sm"
                     disabled={busy}
                     onClick={() => void hide(agent, false)}
                   >
-                    在当前桌面隐藏
+                    在当前{DESKTOP}隐藏
                   </button>
                   {mode === 'multi' && (
                     <button
@@ -478,7 +489,7 @@ export function AgentUsageSettings({
                       disabled={busy}
                       onClick={() => void hide(agent, true)}
                     >
-                      在所有桌面隐藏
+                      在所有{DESKTOP}隐藏
                     </button>
                   )}
                 </>
@@ -533,7 +544,9 @@ export function AgentUsageSettings({
                       }
                     >
                       <option value="">跟随全局</option>
-                      <option value="say">macOS 系统语音</option>
+                      <option value="say">
+                        {desktopUnit === 'space' ? 'macOS 系统语音' : 'Windows 系统语音'}
+                      </option>
                       <option value="deepseek">DeepSeek 语音</option>
                     </select>
                   </label>
@@ -664,6 +677,8 @@ export function AgentCollabSettings({
   const [cleanupDays, setCleanupDays] = useState(30)
   const [threadPage, setThreadPage] = useState(0)
   const [trustPage, setTrustPage] = useState(0)
+  const platform = usePlatformInfo()
+  const DESKTOP = (platform?.desktopUnit ?? fallbackDesktopUnit()) === 'space' ? '桌面' : '显示器'
 
   const refresh = useCallback(async () => {
     const [list, peerThreads, peerTrusts] = await Promise.all([
@@ -848,7 +863,7 @@ export function AgentCollabSettings({
               <DrawerSearch
                 value={threadQuery}
                 onChange={setThreadQuery}
-                placeholder="搜索身份、消息内容、桌面或状态"
+                placeholder={`搜索身份、消息内容、${DESKTOP}或状态`}
               />
               <select
                 className="select"
@@ -901,8 +916,8 @@ export function AgentCollabSettings({
                         <span className="pill">{thread.delivery === 'queue' ? '排队' : '插进来'}</span>
                       </div>
                       <div className="row-desc">
-                        来源桌面：{thread.originDesktopKey}
-                        {thread.uiDesktopKey ? ` · UI 桌面：${thread.uiDesktopKey}` : ''} ·{' '}
+                        来源{DESKTOP}：{thread.originDesktopKey}
+                        {thread.uiDesktopKey ? ` · UI ${DESKTOP}：${thread.uiDesktopKey}` : ''} ·{' '}
                         {thread.messages.length} 条消息
                       </div>
                     </div>

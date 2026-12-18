@@ -44,6 +44,7 @@ const api: ZhiliaoApi = {
   sessionDelete: (id) => ipcRenderer.invoke('sessions:delete', id),
   sessionClear: () => ipcRenderer.invoke('sessions:clear'),
   appVersion: () => ipcRenderer.invoke('app:version'),
+  platformInfo: () => ipcRenderer.invoke('platform:info'),
   openSettings: (target) => ipcRenderer.invoke('app:openSettings', target),
   settingsTakeOpenTarget: () => ipcRenderer.invoke('settings:takeOpenTarget'),
   openInbox: () => ipcRenderer.invoke('app:openInbox'),

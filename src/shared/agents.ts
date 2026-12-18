@@ -18,6 +18,17 @@ export const AGENT_USAGE_MODE_LABELS: Record<AgentUsageMode, string> = {
   'multi-sync': '多智能体（所有桌面一致）'
 }
 
+/** Windows 没有 Space；全局同步模式在 Windows 上叫「全局一致」（不复制到每块显示器） */
+export function agentUsageModeLabel(
+  mode: AgentUsageMode,
+  desktopUnit: 'space' | 'display' = 'space'
+): string {
+  if (mode === 'multi-sync' && desktopUnit === 'display') {
+    return '多智能体（全局一致）'
+  }
+  return AGENT_USAGE_MODE_LABELS[mode]
+}
+
 export function isAgentUsageMode(value: unknown): value is AgentUsageMode {
   return value === 'single' || value === 'multi' || value === 'multi-sync'
 }

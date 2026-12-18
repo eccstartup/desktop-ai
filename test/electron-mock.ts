@@ -16,12 +16,17 @@ export const app = {
   focus: () => undefined,
   whenReady: () => Promise.resolve(),
   requestSingleInstanceLock: () => true,
-  setActivationPolicy: () => undefined
+  setActivationPolicy: () => undefined,
+  getAppPath: () => process.cwd(),
+  setPath: () => undefined,
+  setAppUserModelId: () => undefined
 }
 
 export const clipboard = {
   readText: async () => '',
-  writeText: async () => undefined
+  writeText: async () => undefined,
+  read: async () => [],
+  write: async () => undefined
 }
 
 export const Notification = class {
@@ -55,7 +60,20 @@ export const screen = {
     workArea: { x: 0, y: 0, width: 1440, height: 900 },
     size: { width: 1440, height: 900 }
   }),
-  getCursorScreenPoint: () => ({ x: 0, y: 0 })
+  getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+  getAllDisplays: () => [
+    {
+      id: 0,
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      workArea: { x: 0, y: 0, width: 1440, height: 900 },
+      size: { width: 1440, height: 900 },
+      scaleFactor: 1
+    }
+  ],
+  screenToDipRect: (_win: unknown, rect: { x: number; y: number; width: number; height: number }) => rect,
+  dipToScreenRect: (_win: unknown, rect: { x: number; y: number; width: number; height: number }) => rect,
+  screenToDipPoint: (point: { x: number; y: number }) => point,
+  dipToScreenPoint: (point: { x: number; y: number }) => point
 }
 
 let nextWebContentsId = 1
@@ -165,6 +183,12 @@ export const dialog = {
 export const systemPreferences = {
   isTrustedAccessibilityClient: () => true,
   getMediaAccessStatus: () => 'granted'
+}
+
+export const safeStorage = {
+  isEncryptionAvailable: () => false,
+  encryptString: (text: string) => Buffer.from(text, 'utf8'),
+  decryptString: (buffer: Buffer) => buffer.toString('utf8')
 }
 
 export const powerMonitor = {

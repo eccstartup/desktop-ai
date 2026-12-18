@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { AnswerMode, Settings, VoiceInfo } from '../../../../shared/types'
 import { Toggle } from './controls'
+import { WINDOWS_SHORTCUTS } from '../../../../shared/platform'
+import { fallbackDesktopUnit, fallbackPlatform, usePlatformInfo } from '../../hooks/usePlatform'
 
 interface BaseProps {
   settings: Settings
@@ -14,9 +16,11 @@ const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
 ]
 
 export function DesktopSettings({ settings, patch }: BaseProps) {
+  const platform = usePlatformInfo()
+  const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
   return (
     <section className="sec">
-      <h2>桌面与菜单栏</h2>
+      <h2>{isWindows ? '桌面与托盘' : '桌面与菜单栏'}</h2>
       <div className="row">
         <div className="row-main">
           <div className="row-label">置顶强度</div>
@@ -55,8 +59,8 @@ export function DesktopSettings({ settings, patch }: BaseProps) {
       </div>
       <div className="row">
         <div className="row-main">
-          <div className="row-label">菜单栏图标</div>
-          <div className="row-desc">显示后可以从菜单栏快速提问</div>
+          <div className="row-label">{isWindows ? '托盘图标' : '菜单栏图标'}</div>
+          <div className="row-desc">{isWindows ? '显示后可以从托盘快速提问' : '显示后可以从菜单栏快速提问'}</div>
         </div>
         <Toggle value={settings.showTray} onChange={(v) => void patch({ showTray: v })} />
       </div>
@@ -86,6 +90,8 @@ export function AnswerSettings({ settings, patch }: BaseProps) {
 
 export function VoiceSettings({ settings, patch }: BaseProps) {
   const [voices, setVoices] = useState<VoiceInfo[]>([])
+  const platform = usePlatformInfo()
+  const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
 
   useEffect(() => {
     let alive = true
@@ -126,7 +132,9 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
           <div className="row-label">朗读引擎</div>
           <div className="row-desc">
             {settings.ttsEngine === 'say'
-              ? 'macOS 自带语音：免费、离线'
+              ? isWindows
+                ? 'Windows 系统语音：免费、离线'
+                : 'macOS 自带语音：免费、离线'
               : 'DeepSeek 语音：更像真人，约 ¥0.3/千字'}
           </div>
         </div>
@@ -135,7 +143,7 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
           value={settings.ttsEngine}
           onChange={(e) => void patch({ ttsEngine: e.target.value as Settings['ttsEngine'] })}
         >
-          <option value="say">macOS 系统语音（免费）</option>
+          <option value="say">{isWindows ? 'Windows 系统语音（免费）' : 'macOS 系统语音（免费）'}</option>
           <option value="deepseek">DeepSeek（更自然）</option>
         </select>
       </div>
@@ -153,6 +161,9 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
               value={settings.voice}
               onChange={(e) => void patch({ voice: e.target.value })}
             >
+              {settings.voice && !voiceOptions.some((v) => v.name === settings.voice) ? (
+                <option value={settings.voice}>{settings.voice} · 未安装（用系统默认）</option>
+              ) : null}
               {voiceOptions.map((v) => (
                 <option key={`${v.name}-${v.locale}`} value={v.name}>
                   {v.name} · {v.locale}
@@ -197,7 +208,9 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
       <div className="row">
         <div className="row-main">
           <div className="row-label">语音提问后自动朗读</div>
-          <div className="row-desc">用 ⌥V 问的问题，回答会自动读出来</div>
+          <div className="row-desc">
+            用 {isWindows ? (platform?.shortcuts.voice ?? WINDOWS_SHORTCUTS.voice) : '⌥V'} 问的问题，回答会自动读出来
+          </div>
         </div>
         <Toggle value={settings.autoRead} onChange={(v) => void patch({ autoRead: v })} />
       </div>
@@ -205,7 +218,7 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
   )
 }
 
-const SHORTCUTS: Array<[string, string]> = [
+const MAC_SHORTCUT_ROWS: Array<[string, string]> = [
   ['⌥ Space', '划词 / 剪贴板提问'],
   ['⌥ ⇧ Space', '框选屏幕提问'],
   ['⌥ A', '看屏幕（给建议 / 操作计划）'],
@@ -219,11 +232,36 @@ const SHORTCUTS: Array<[string, string]> = [
 ]
 
 export function ShortcutsSettings() {
+  const platform = usePlatformInfo()
+  const desktopUnit = platform?.desktopUnit ?? fallbackDesktopUnit()
+  const DESKTOP = desktopUnit === 'space' ? '桌面' : '显示器'
+  const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
+  const rows: Array<[string, string]> = isWindows
+    ? [
+        [platform?.shortcuts.ask ?? WINDOWS_SHORTCUTS.ask, '划词 / 剪贴板提问'],
+        [platform?.shortcuts.vision ?? WINDOWS_SHORTCUTS.vision, '框选屏幕提问'],
+        [platform?.shortcuts.screen ?? WINDOWS_SHORTCUTS.screen, '看屏幕（给建议 / 操作计划）'],
+        [platform?.shortcuts.voice ?? WINDOWS_SHORTCUTS.voice, '开始 / 结束语音'],
+        [platform?.shortcuts.panel ?? WINDOWS_SHORTCUTS.panel, '展开 / 收起面板'],
+        [platform?.shortcuts.stop ?? WINDOWS_SHORTCUTS.stop, `停止当前${DESKTOP}工作`],
+        [platform?.shortcuts.menu ?? WINDOWS_SHORTCUTS.menu, `在指针所在${DESKTOP}打开智能体菜单`],
+        ['Esc', '收起面板 / 取消框选'],
+        ['Enter', '发送'],
+        ['Shift+Enter', '换行']
+      ]
+    : MAC_SHORTCUT_ROWS.map(([key, desc]) => [
+        key,
+        desc === '停止当前桌面工作'
+          ? `停止当前${DESKTOP}工作`
+          : desc === '在指针所在桌面打开智能体菜单'
+            ? `在指针所在${DESKTOP}打开智能体菜单`
+            : desc
+      ])
   return (
     <section className="sec">
       <h2>快捷键</h2>
       <div className="keys">
-        {SHORTCUTS.map(([k, d]) => (
+        {rows.map(([k, d]) => (
           <div className="krow" key={k}>
             <kbd>{k}</kbd>
             <span>{d}</span>

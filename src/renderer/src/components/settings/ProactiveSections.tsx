@@ -18,6 +18,7 @@ import {
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
 import { RecordsDrawer } from './RecordsDrawer'
 import { DrawerSearch, Num, Toggle } from './controls'
+import { fallbackPlatform, usePlatformInfo } from '../../hooks/usePlatform'
 
 interface ProactiveProps {
   settings: Settings
@@ -455,6 +456,19 @@ function runOutcomeLabel(outcome: string): string {
 
 export function WatchesSettings({ settings, patch, onNote }: ProactiveProps) {
   const [watches, setWatches] = useState<Watch[]>([])
+  const platform = usePlatformInfo()
+  const triggerTypes = useMemo(() => {
+    if (platform) {
+      return TRIGGER_TYPES.filter(
+        (t) =>
+          (t.value !== 'calendar' || platform.capabilities.nativeCalendar) &&
+          (t.value !== 'mail' || platform.capabilities.nativeMail)
+      )
+    }
+    return fallbackPlatform() === 'windows'
+      ? TRIGGER_TYPES.filter((t) => t.value !== 'calendar' && t.value !== 'mail')
+      : TRIGGER_TYPES
+  }, [platform])
   const [goals, setGoals] = useState<ProactiveGoal[]>([])
   const [pausedAll, setPausedAll] = useState(false)
   const [runDrawerOpen, setRunDrawerOpen] = useState(false)
@@ -806,7 +820,7 @@ export function WatchesSettings({ settings, patch, onNote }: ProactiveProps) {
               }
             }}
           >
-            {TRIGGER_TYPES.map((t) => (
+            {triggerTypes.map((t) => (
               <option key={t.value} value={t.value}>
                 {t.label}
               </option>

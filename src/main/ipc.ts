@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -30,7 +30,9 @@ import { transcribe } from './asr'
 import { listVoices, speak, stopSpeaking } from './tts'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
-import { diagnoseSelection } from './selection'
+import { accessibilityTrusted, diagnoseSelection } from './selection'
+import { getPlatformInfo, IS_WINDOWS } from './platform'
+import { setAutoLaunch } from './platform/autostart'
 import { captureForAgent, diagAutomation, runAgentSteps } from './agent'
 import { isJevReady, judgeRound, jevDecide } from './judge'
 import {
@@ -371,7 +373,7 @@ export function registerIpc(): void {
     delete safePatch['baseUrl']
     const next = setSettings(safePatch as never)
     if (next.openAtLogin !== before.openAtLogin) {
-      app.setLoginItemSettings({ openAtLogin: next.openAtLogin })
+      setAutoLaunch(next.openAtLogin)
     }
     if (next.topLevel !== before.topLevel) applyTopLevel()
     if (next.orbSize !== before.orbSize) applyOrbSize()
@@ -742,7 +744,7 @@ export function registerIpc(): void {
   handle('pack:export', async () => {
     const picked = await dialog.showSaveDialog({
       defaultPath: 'zhiliao-capability-pack.json',
-      filters: [{ name: '知了能力包', extensions: ['json'] }]
+      filters: [{ name: `${getPlatformInfo().productName} 能力包`, extensions: ['json'] }]
     })
     if (picked.canceled || !picked.filePath) return { ok: false, error: '已取消' }
     const exported = exportCapabilityPack()
@@ -757,7 +759,7 @@ export function registerIpc(): void {
   handle('pack:import', async () => {
     const picked = await dialog.showOpenDialog({
       properties: ['openFile'],
-      filters: [{ name: '知了能力包', extensions: ['json'] }]
+      filters: [{ name: `${getPlatformInfo().productName} 能力包`, extensions: ['json'] }]
     })
     if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
     const parsed = parseCapabilityPackFile(picked.filePaths[0])
@@ -1090,11 +1092,7 @@ export function registerIpc(): void {
   )
   handle('perms:requestMic', () => requestMicrophone())
   handle('perms:requestAccessibility', () => {
-    try {
-      return systemPreferences.isTrustedAccessibilityClient(true)
-    } catch {
-      return false
-    }
+    return accessibilityTrusted(true)
   })
   handle('clipboard:write', async (_e, text: string) => {
     await clipboard.writeText(text ?? '')
@@ -1147,8 +1145,17 @@ export function registerIpc(): void {
     }
     return downloadUpdate(onProgress)
   })
-  handle('update:install', () => openLatestDownloadedUpdate())
+  handle('update:install', async () => {
+    const res = await openLatestDownloadedUpdate()
+    if (res.ok && IS_WINDOWS) {
+      // 先让安装程序启动，再退出应用，避免 NSIS 检测到应用占用
+      const timer = setTimeout(() => app.quit(), 800)
+      timer.unref?.()
+    }
+    return res
+  })
   handle('app:version', () => app.getVersion())
+  handle('platform:info', () => getPlatformInfo())
   handle('app:relaunch', () => {
     app.relaunch()
     app.exit(0)

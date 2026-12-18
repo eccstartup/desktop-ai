@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Settings } from '../../../../shared/types'
 import { Num, Toggle } from './controls'
+import { fallbackPlatform, usePlatformInfo } from '../../hooks/usePlatform'
 
 interface RuntimeProps {
   settings: Settings
@@ -9,6 +10,8 @@ interface RuntimeProps {
 }
 
 export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
+  const platform = usePlatformInfo()
+  const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
   const setAgent = (p: Partial<Settings['agent']>): void => {
     void patch({ agent: { ...settings.agent, ...p } })
   }
@@ -47,7 +50,9 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
         <div className="row">
           <div className="row-main">
             <div className="row-label">OCR 兜底</div>
-            <div className="row-desc">AX 读不到时用系统 Vision OCR</div>
+            <div className="row-desc">
+              {isWindows ? 'UIA 读不到时用 Windows 系统 OCR' : 'AX 读不到时用系统 Vision OCR'}
+            </div>
           </div>
           <Toggle
             value={settings.agent.ocrFallback}

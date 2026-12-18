@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import type { Skill, SkillMeta } from '../../shared/agent'
 import { dataDir, readDataJson, writeDataJson } from '../store'
 import { BUILTIN_SKILLS } from './builtin'
+import { IS_WINDOWS } from '../platform'
 
 const execFileAsync = promisify(execFile)
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -362,13 +363,68 @@ export class SkillManager {
       return { ok: false, output: '', error: '脚本不存在' }
     }
     // 环境变量白名单：不传 API Key 等凭据
-    const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: process.env['HOME'], LANG: process.env['LANG'], TMPDIR: process.env['TMPDIR'] }
+    const env: NodeJS.ProcessEnv = IS_WINDOWS
+      ? {
+          PATH: process.env['PATH'],
+          PATHEXT: process.env['PATHEXT'],
+          SystemRoot: process.env['SystemRoot'],
+          SystemDrive: process.env['SystemDrive'],
+          ComSpec: process.env['ComSpec'],
+          TEMP: process.env['TEMP'],
+          TMP: process.env['TMP'],
+          USERPROFILE: process.env['USERPROFILE'],
+          HOMEDRIVE: process.env['HOMEDRIVE'],
+          HOMEPATH: process.env['HOMEPATH'],
+          APPDATA: process.env['APPDATA'],
+          LOCALAPPDATA: process.env['LOCALAPPDATA'],
+          LANG: process.env['LANG']
+        }
+      : {
+          PATH: process.env['PATH'],
+          HOME: process.env['HOME'],
+          LANG: process.env['LANG'],
+          TMPDIR: process.env['TMPDIR']
+        }
     try {
       const stat = fs.statSync(realScript)
-      const executable = Boolean(stat.mode & 0o111)
-      const res = executable
-        ? await execFileAsync(realScript, args, { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
-        : await execFileAsync('/bin/zsh', [realScript, ...args], { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
+      let res: { stdout?: string; stderr?: string }
+      if (IS_WINDOWS) {
+        const ext = path.extname(realScript).toLowerCase()
+        if (ext === '.ps1') {
+          res = await execFileAsync(
+            'powershell.exe',
+            ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', realScript, ...args],
+            { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env, windowsHide: true }
+          )
+        } else if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+          res = await execFileAsync(process.execPath, [realScript, ...args], {
+            cwd: skill.dir,
+            timeout: timeoutMs,
+            maxBuffer: 2 * 1024 * 1024,
+            env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+            windowsHide: true
+          })
+        } else if (ext === '.exe') {
+          res = await execFileAsync(realScript, args, {
+            cwd: skill.dir,
+            timeout: timeoutMs,
+            maxBuffer: 2 * 1024 * 1024,
+            env,
+            windowsHide: true
+          })
+        } else {
+          return {
+            ok: false,
+            output: '',
+            error: `Windows 技能脚本目前支持 .ps1 / .js / .exe；${ext || '无扩展名'} 脚本请改写后再用`
+          }
+        }
+      } else {
+        const executable = Boolean(stat.mode & 0o111)
+        res = executable
+          ? await execFileAsync(realScript, args, { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
+          : await execFileAsync('/bin/zsh', [realScript, ...args], { cwd: skill.dir, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env })
+      }
       return { ok: true, output: `${res.stdout ?? ''}${res.stderr ?? ''}`.trim().slice(0, 8000) }
     } catch (err) {
       const e = err as { stdout?: string; stderr?: string; message?: string; killed?: boolean }

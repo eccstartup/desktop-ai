@@ -1,4 +1,5 @@
-import { app, session } from 'electron'
+import { app, Menu, session } from 'electron'
+import path from 'node:path'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { startForegroundTracker } from './agent'
 import { registerIpc } from './ipc'
@@ -20,8 +21,20 @@ import { ensureConfigFile } from './config'
 import { initializeAgentCoordination, onAgentStateChange, stopCurrentDesktop } from './agents/coordinator'
 import { stopSpaceMonitor } from './agents/desktop-space'
 import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './lines'
+import { IS_MAC, IS_WINDOWS } from './platform'
+import { stopWindowsHelper } from './platform/win/helper'
+import { setAutoLaunch } from './platform/autostart'
 
-app.setName('知了')
+app.setName(IS_WINDOWS ? 'Zhiliao' : '知了')
+if (IS_WINDOWS) {
+  try {
+    // 显式固定数据目录，产品改名 / 系统显示名变化都不影响已有配置
+    app.setPath('userData', path.join(app.getPath('appData'), 'Zhiliao'))
+  } catch {
+    /* ignore */
+  }
+  app.setAppUserModelId('com.eccstartup.zhiliao')
+}
 
 function hardenPermissions(): void {
   const ses = session.defaultSession
@@ -47,7 +60,8 @@ if (!locked) {
   })
 
   void app.whenReady().then(() => {
-    app.setActivationPolicy('accessory')
+    if (IS_MAC) app.setActivationPolicy('accessory')
+    if (IS_WINDOWS) Menu.setApplicationMenu(null)
     hardenPermissions()
     try {
       ensureConfigFile()
@@ -76,7 +90,7 @@ if (!locked) {
     const failed = Object.entries(registered).filter(([, ok]) => !ok)
     if (failed.length) console.warn('[知了] 这些快捷键被别的应用占用了：', failed.map(([k]) => k).join(', '))
 
-    app.setLoginItemSettings({ openAtLogin: settings.openAtLogin })
+    setAutoLaunch(settings.openAtLogin)
 
     // 后台能力：MCP 懒连接、自动化 / 关注任务调度、IM 渠道
     void mcpManager.startAll().catch(() => undefined)
@@ -122,6 +136,7 @@ if (!locked) {
     remoteTakeover.stop()
     notificationManager.stop()
     stopSpaceMonitor()
+    stopWindowsHelper()
     stopLinesManager()
     void channelManager.stop()
   })

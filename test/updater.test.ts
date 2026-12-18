@@ -12,6 +12,11 @@ function release(version: string, extra: Record<string, unknown> = {}) {
     published_at: '2026-12-18T00:00:00Z',
     assets: [
       {
+        name: `zhiliao-${version}-win-x64.exe`,
+        size: 2345,
+        browser_download_url: `https://github.com/eccstartup/desktop-ai/releases/download/v${version}/zhiliao-${version}-win-x64.exe`
+      },
+      {
         name: `zhiliao-${version}-arm64.dmg`,
         size: 1234,
         browser_download_url: `https://github.com/eccstartup/desktop-ai/releases/download/v${version}/zhiliao-${version}-arm64.dmg`
@@ -51,7 +56,9 @@ describe('update check', () => {
     expect(result.currentVersion).toBe('0.11.3')
     expect(result.latestVersion).toBe('0.11.4')
     expect(result.hasUpdate).toBe(true)
-    expect(result.asset?.name).toBe('zhiliao-0.11.4-arm64.dmg')
+    expect(result.asset?.name).toBe(
+      process.platform === 'win32' ? 'zhiliao-0.11.4-win-x64.exe' : 'zhiliao-0.11.4-arm64.dmg'
+    )
     expect(result.releaseUrl).toContain('v0.11.4')
     expect(result.notes).toBe('更新说明 0.11.4')
   })
@@ -84,11 +91,11 @@ describe('update download', () => {
     const content = Buffer.from('fake dmg payload')
     const digest = crypto.createHash('sha256').update(content).digest('hex')
     const releaseInfo = release('9.9.9')
-    releaseInfo.assets[0] = {
-      ...releaseInfo.assets[0],
+    releaseInfo.assets = releaseInfo.assets.map((asset) => ({
+      ...asset,
       size: content.length,
       digest: `sha256:${digest}`
-    } as (typeof releaseInfo.assets)[0]
+    })) as typeof releaseInfo.assets
     const fetchMock = vi.fn(async (input: string | URL) => {
       if (String(input).includes('/releases/latest')) {
         return new Response(JSON.stringify(releaseInfo), { status: 200 })

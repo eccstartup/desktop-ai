@@ -29,7 +29,7 @@ function reset(): void {
   for (const name of files) fs.rmSync(dataPath(name), { force: true })
 }
 
-describe('native calendar / mail sources', () => {
+describe.skipIf(process.platform !== 'darwin')('native calendar / mail sources', () => {
   beforeEach(reset)
   afterEach(() => {
     vi.useRealTimers()

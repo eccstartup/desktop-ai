@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { parseSpaceDesktopKey } from './desktop-space'
+import { IS_MAC } from '../platform'
 
 export interface SpaceWindowAddon {
   available(): boolean
@@ -40,6 +41,8 @@ function candidatePaths(): string[] {
 }
 
 function loadAddon(): SpaceWindowAddon | null {
+  // 非 macOS 不加载原生 addon；允许测试注入假实现
+  if (!IS_MAC) return addon
   if (attempted) return addon
   attempted = true
   const file = candidatePaths().find((candidate) => {

@@ -19,6 +19,8 @@ import { agentRuntime } from '../agent/runtime'
 import { onForegroundChange } from '../agent'
 import { MAIN_AGENT_ID } from '../../shared/agents'
 import { uiFingerprint } from '../ax'
+import { IS_WINDOWS, getPlatformInfo } from '../platform'
+import { fingerprintWindowsUi } from '../platform/win/uia'
 import { nextCronTime, validateCron } from '../automation/cron'
 import { notificationManager } from './notify'
 import { goalManager } from './goals'
@@ -431,6 +433,9 @@ export class WatchManager {
       return { trigger: { type: 'mcp', tool, ...(args ? { args } : {}), everyMs } }
     }
     if (type === 'calendar') {
+      if (!getPlatformInfo().capabilities.nativeCalendar) {
+        return { error: 'Windows 版暂不支持原生日历来源；可以用 Gmail / Google Calendar 等 MCP 工具代替' }
+      }
       const calendar = String(t['calendar'] ?? '').trim().slice(0, 120)
       const raw = Number(t['everyMs'])
       const everyMs =
@@ -445,6 +450,9 @@ export class WatchManager {
       }
     }
     if (type === 'mail') {
+      if (!getPlatformInfo().capabilities.nativeMail) {
+        return { error: 'Windows 版暂不支持原生邮件来源；可以用邮件相关 MCP 工具代替' }
+      }
       const mailbox = String(t['mailbox'] ?? '').trim().slice(0, 80)
       const fromContains = String(t['fromContains'] ?? '').trim().slice(0, 120)
       const subjectContains = String(t['subjectContains'] ?? '').trim().slice(0, 160)
@@ -1196,8 +1204,20 @@ export class WatchManager {
       const latest = this.configs().find((w) => w.id === id)
       if (!latest || !latest.enabled || latest.trigger.type !== 'window') return
       const trigger = latest.trigger
-      const fp = await uiFingerprint()
-      if (!fp || !fp.title) throw new Error('无法读取当前窗口标题（需要辅助功能权限）')
+      let fp: { fp: string; title: string; count: number; app?: string } | null = null
+      if (IS_WINDOWS) {
+        try {
+          const result = await fingerprintWindowsUi()
+          fp = result.ok ? { fp: result.fp, title: result.title, count: result.count, app: result.app } : null
+        } catch {
+          fp = null
+        }
+      } else {
+        fp = await uiFingerprint()
+      }
+      if (!fp || !fp.title) {
+        throw new Error(IS_WINDOWS ? '无法读取当前窗口标题' : '无法读取当前窗口标题（需要辅助功能权限）')
+      }
       const appName = fp.app ?? ''
       const sig = `${appName}|${fp.title}`
       const store = this.store()

@@ -22,6 +22,7 @@ import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agent
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
+import { IS_MAC, PLATFORM_INFO } from './platform'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -355,12 +356,20 @@ function pinToAllSpaces(win: BrowserWindow): void {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
 }
 
+/** macOS 用无标题栏 + 红绿灯位置；Windows 先用系统标题栏，避免和页面自己的拖拽区打架 */
+function titleBarOptions(): Partial<Electron.BrowserWindowConstructorOptions> {
+  return IS_MAC
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 16 } }
+    : {}
+}
+
 /**
  * 多智能体模式下每个宠物 / 浮层属于具体 Space：优先真正绑定到该 Space；
  * 单智能体模式的全局窗口或无法绑定时，继续固定到所有 Space 并按活动 Space 显示 / 隐藏。
  */
 export function applyWindowSpacePolicy(win: BrowserWindow, desktopKey?: string): void {
   if (!win || win.isDestroyed()) return
+  if (!IS_MAC) return
   if (process.env['ZHILIAO_SPACE_DEBUG'] === '1') {
     console.log('[知了] 窗口 Space 策略', { desktopKey })
   }
@@ -997,10 +1006,9 @@ export function openSettings(target?: SettingsTarget): void {
     height: 820,
     minWidth: 720,
     minHeight: 600,
-    title: '知了 · 设置',
+    title: IS_MAC ? '知了 · 设置' : `${PLATFORM_INFO.productName} · 设置`,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 16 },
+    ...titleBarOptions(),
     backgroundColor: '#15161b',
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
@@ -1010,6 +1018,8 @@ export function openSettings(target?: SettingsTarget): void {
     pinToAllSpaces(win)
   }
   rememberContext(win, normalizeContext({ role: 'settings' }))
+  // 页面 <title> 会覆盖窗口标题；Windows 上这里统一成产品名
+  win.on('page-title-updated', (event) => event.preventDefault())
   void win.loadURL(rendererUrl('/settings'))
   hardenWebContents(win.webContents)
   settingsWin = win
@@ -1029,19 +1039,20 @@ export function openSettings(target?: SettingsTarget): void {
 
 function aboutHtml(): string {
   const version = app.getVersion()
+  const product = PLATFORM_INFO.productName
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-<title>关于知了</title>
+<title>关于 ${product}</title>
 <style>
 html, body { margin: 0; height: 100%; }
 body {
   position: relative;
   background: radial-gradient(circle at 50% 10%, #27323c 0, #15161b 62%);
   color: #ececf1;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', 'Microsoft YaHei', sans-serif;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1071,9 +1082,9 @@ a { color: #ffb257; text-decoration: none; }
 </style>
 </head>
 <body>
-<div class="drag"></div>
+${IS_MAC ? '<div class="drag"></div>' : ''}
 <img class="icon" src="data:image/png;base64,${ABOUT_ICON_PNG_BASE64}" alt="小美">
-<h1>知了</h1>
+<h1>${product}</h1>
 <div class="version">版本 ${version}</div>
 <div class="tagline">看得懂你在看什么，<br>也能替你把事情做完。</div>
 <div class="about-card">
@@ -1098,10 +1109,9 @@ export function openAbout(): void {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    title: '关于知了',
+    title: IS_MAC ? '关于知了' : `关于 ${PLATFORM_INFO.productName}`,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 16 },
+    ...titleBarOptions(),
     backgroundColor: '#15161b',
     ...panelWindowOptions(),
     webPreferences: {
@@ -1112,6 +1122,7 @@ export function openAbout(): void {
     }
   })
   if (process.platform === 'darwin') pinToAllSpaces(win)
+  win.on('page-title-updated', (event) => event.preventDefault())
   void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(aboutHtml()))
   hardenWebContents(win.webContents)
   aboutWin = win

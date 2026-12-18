@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
+import { IS_MAC } from '../platform'
 
 export interface SpaceDisplayInfo {
   displayId: number
@@ -145,6 +146,7 @@ function probeOnce(): SpaceTopology | null {
 }
 
 export function refreshSpaceTopology(): SpaceTopology | null {
+  if (!IS_MAC) return null
   const next = probeOnce()
   update(next)
   return next
@@ -162,6 +164,7 @@ function scheduleRestart(): void {
 }
 
 export function startSpaceMonitor(): void {
+  if (!IS_MAC) return
   if (child) return
   stopped = false
   const bin = resolveBinary()

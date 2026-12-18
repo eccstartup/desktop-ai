@@ -502,14 +502,22 @@ describe('proactive roadmap completion', () => {
       goal: '看日程',
       trigger: { type: 'calendar', calendar: '工作' }
     }).watch
-    expect(calendar?.trigger).toMatchObject({ type: 'calendar', calendar: '工作' })
-    expect(calendar?.trigger.type === 'calendar' && calendar.trigger.everyMs).toBeGreaterThanOrEqual(300_000)
+    if (process.platform === 'darwin') {
+      expect(calendar?.trigger).toMatchObject({ type: 'calendar', calendar: '工作' })
+      expect(calendar?.trigger.type === 'calendar' && calendar.trigger.everyMs).toBeGreaterThanOrEqual(300_000)
+    } else {
+      expect(calendar).toBeUndefined()
+    }
     const mail = wm.upsert({
       name: '邮件',
       goal: '看邮件',
       trigger: { type: 'mail', mailbox: 'INBOX', fromContains: 'boss' }
     }).watch
-    expect(mail?.trigger).toMatchObject({ type: 'mail', mailbox: 'INBOX', fromContains: 'boss' })
+    if (process.platform === 'darwin') {
+      expect(mail?.trigger).toMatchObject({ type: 'mail', mailbox: 'INBOX', fromContains: 'boss' })
+    } else {
+      expect(mail).toBeUndefined()
+    }
     const clip = wm.upsert({
       name: '剪贴板',
       goal: '看剪贴板',

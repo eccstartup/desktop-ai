@@ -11,13 +11,24 @@ import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import { isDangerousCommand } from './agent/policy'
 import { displayForDesktopKey } from './agents/desktop'
 import { hideLinesForCapture } from './lines'
+import { IS_WINDOWS } from './platform'
+import { runShellCommand } from './platform/shell'
+import { foregroundInfo, activateApp as activateWindowsApp } from './platform/win/apps'
+import {
+  captureForAgentWindows,
+  diagAutomationWindows,
+  runAgentStepsWindows
+} from './platform/win/agent'
+import { getLastForeground, setLastForeground } from './foreground'
+import { describeNodes, stepLabel, toPoints } from './desktop-utils'
 import type {
   AgentCapture,
   AgentStep,
   AgentStepResult,
-  AxNode,
   ScreenMap
 } from '../shared/types'
+
+export { onForegroundChange } from './foreground'
 
 const execFileAsync = promisify(execFile)
 
@@ -38,17 +49,17 @@ interface SnapshotCtx {
   paths: Map<number, number[]>
 }
 
-let lastForeground: { pid: number; name: string } | null = null
 let trackTimer: NodeJS.Timeout | null = null
-const foregroundListeners = new Set<(app: { pid: number; name: string }) => void>()
-
-/** 监听用户前台应用变化（自动化 app 触发器使用） */
-export function onForegroundChange(cb: (app: { pid: number; name: string }) => void): () => void {
-  foregroundListeners.add(cb)
-  return () => foregroundListeners.delete(cb)
-}
 
 async function frontmost(): Promise<{ pid: number; name: string } | null> {
+  if (IS_WINDOWS) {
+    try {
+      const fg = await foregroundInfo()
+      return { pid: fg.pid, name: fg.app }
+    } catch {
+      return null
+    }
+  }
   try {
     const asn = (await execFileAsync('/usr/bin/lsappinfo', ['front'], { timeout: 2000 })).stdout.trim()
     if (!asn) return null
@@ -65,6 +76,14 @@ async function frontmost(): Promise<{ pid: number; name: string } | null> {
 
 async function activateApp(pid: number): Promise<boolean> {
   if (!pid) return false
+  if (IS_WINDOWS) {
+    try {
+      await activateWindowsApp({ pid })
+      return true
+    } catch {
+      return false
+    }
+  }
   try {
     const script = `ObjC.import('Cocoa')
 const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid})
@@ -84,17 +103,7 @@ export function startForegroundTracker(): void {
   const tick = async (): Promise<void> => {
     const f = await frontmost()
     if (f && f.pid !== process.pid) {
-      const changed = !lastForeground || lastForeground.pid !== f.pid || lastForeground.name !== f.name
-      lastForeground = f
-      if (changed) {
-        for (const cb of foregroundListeners) {
-          try {
-            cb(f)
-          } catch {
-            /* ignore */
-          }
-        }
-      }
+      setLastForeground(f)
     }
   }
   void tick()
@@ -131,26 +140,12 @@ function go() {
 go()
 `
 
-function describeNodes(nodes: AxNode[], max = 120): string {
-  return nodes
-    .slice(0, max)
-    .map((n) => {
-      const flags: string[] = []
-      if (n.actions.includes('AXPress')) flags.push('可点')
-      if (n.actions.includes('AXSetValue')) flags.push('可输入')
-      const value = n.value ? ` 值="${n.value.slice(0, 30)}"` : ''
-      return `[${n.id}] ${n.role.replace(/^AX/, '')} 「${n.title.slice(0, 30)}」${value}${
-        flags.length ? ` · ${flags.join('/')}` : ''
-      }`
-    })
-    .join('\n')
-}
-
 /** 抓当前屏幕 + 无障碍树，交给模型看 */
 export async function captureForAgent(desktopKey?: string): Promise<AgentCapture | null> {
+  if (IS_WINDOWS) return captureForAgentWindows(desktopKey)
   // 先把知了自己的窗口藏起来，否则截图里全是它自己
   const stageVisible = isStageVisible()
-  const target = lastForeground
+  const target = getLastForeground()
   if (stageVisible) hideStage()
   const restoreFloating = hideAllFloatingForCapture()
   const restoreLines = hideLinesForCapture()
@@ -198,7 +193,7 @@ async function captureAndSnapshot(display = screen.getDisplayNearestPoint(screen
   }
 
   const token = crypto.randomUUID()
-  const target = lastForeground
+  const target = getLastForeground()
   snapshots.set(token, {
     pid: ax.pid ?? 0,
     targetPid: ax.pid || target?.pid || 0,
@@ -232,60 +227,6 @@ function appleString(text: string): string {
 
 function osa(script: string, timeout = 8000): Promise<string> {
   return execFileAsync('/usr/bin/osascript', ['-e', script], { timeout }).then((r) => r.stdout)
-}
-
-function toPoints(
-  step: { rx?: number; ry?: number; x?: number; y?: number },
-  map: ScreenMap
-): [number, number] {
-  // 优先用相对坐标（0~1）：模型看到的是缩放后的图，绝对像素换算会错位
-  if (typeof step.rx === 'number' && typeof step.ry === 'number') {
-    const rx = Math.min(1, Math.max(0, step.rx))
-    const ry = Math.min(1, Math.max(0, step.ry))
-    return [
-      Math.round(map.originX + rx * map.screenWidth),
-      Math.round(map.originY + ry * map.screenHeight)
-    ]
-  }
-  const x = step.x ?? 0
-  const y = step.y ?? 0
-  return [
-    Math.round(map.originX + (x * map.screenWidth) / Math.max(1, map.pixelWidth)),
-    Math.round(map.originY + (y * map.screenHeight) / Math.max(1, map.pixelHeight))
-  ]
-}
-
-function stepLabel(step: AgentStep): string {
-  switch (step.action) {
-    case 'press':
-      return `点击控件 #${step.id}${step.note ? `（${step.note}）` : ''}`
-    case 'set_value':
-      return `填写控件 #${step.id}${step.note ? `（${step.note}）` : ''}`
-    case 'focus':
-      return `聚焦控件 #${step.id}`
-    case 'click':
-      return `点击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
-    case 'double_click':
-      return `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
-    case 'right_click':
-      return `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
-    case 'type':
-      return `输入「${step.text.slice(0, 24)}」`
-    case 'key':
-      return `按键 ${step.key}`
-    case 'scroll':
-      return step.dy > 0 ? '向下滚动' : '向上滚动'
-    case 'wait':
-      return `等待 ${step.ms}ms`
-    case 'open':
-      return `打开 ${step.target}`
-    case 'activate':
-      return `切到 ${step.app}`
-    case 'shell':
-      return `运行命令：${step.command.slice(0, 60)}`
-    default:
-      return '未知动作'
-  }
 }
 
 /** 执行一步，返回是否成功、是否经过读回校验 */
@@ -349,9 +290,9 @@ async function execStep(
     if (isDangerousCommand(step.command)) {
       return { ok: false, error: `命令风险太高，自动模式不执行：${step.command.slice(0, 60)}` }
     }
-    const res = await execFileAsync('/bin/zsh', ['-lc', step.command], {
-      cwd: step.cwd || process.env.HOME,
-      timeout: 120000,
+    const res = await runShellCommand(step.command, {
+      cwd: step.cwd || undefined,
+      timeoutMs: 120000,
       maxBuffer: 4 * 1024 * 1024
     }).catch((err: { stdout?: string; stderr?: string; message?: string }) => {
       throw new Error((err.stderr || err.stdout || err.message || '命令执行失败').trim().slice(0, 800))
@@ -387,6 +328,7 @@ export async function runAgentSteps(
   if (steps.length > 100) {
     return { ok: false, done: 0, error: '步骤太多，先收敛到 100 步以内', results }
   }
+  if (IS_WINDOWS) return runAgentStepsWindows(token, steps, map)
 
   const ctx = snapshots.get(token)
   const stageWasVisible = isStageVisible()
@@ -454,6 +396,7 @@ export async function runAgentSteps(
 
 /** 自检：能不能通过 System Events 控制别的应用（自动化权限） */
 export async function diagAutomation(): Promise<{ ok: boolean; error?: string }> {
+  if (IS_WINDOWS) return diagAutomationWindows()
   try {
     await osa('tell application "System Events" to get name of first process whose frontmost is true')
     return { ok: true }

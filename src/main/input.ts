@@ -1,6 +1,11 @@
 import { clipboard } from 'electron'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import {
+  readClipboardText,
+  restoreClipboard,
+  snapshotClipboard
+} from './clipboard-utils'
 
 const execFileAsync = promisify(execFile)
 
@@ -153,37 +158,6 @@ $.CGEventPost($.kCGHIDEventTap, up)
 'done'`)
 }
 
-interface ClipSnapshot {
-  items: Electron.ClipboardItem[]
-  text: string
-}
-
-async function snapshotClipboard(): Promise<ClipSnapshot> {
-  let items: Electron.ClipboardItem[] = []
-  try {
-    items = await clipboard.read()
-  } catch {
-    items = []
-  }
-  try {
-    return { items, text: (await clipboard.readText()) ?? '' }
-  } catch {
-    return { items, text: '' }
-  }
-}
-
-async function restoreClipboard(snap: ClipSnapshot): Promise<void> {
-  try {
-    if (snap.items.length) {
-      await clipboard.write(snap.items)
-      return
-    }
-    await clipboard.writeText(snap.text)
-  } catch {
-    /* ignore */
-  }
-}
-
 /**
  * 输入文字：塞进剪贴板 → CGEvent 发 ⌘V → 还原剪贴板。
  * 比逐字敲键盘可靠（中文、emoji、长文本都没问题），也不需要「自动化」权限。
@@ -197,12 +171,7 @@ export async function pasteText(text: string): Promise<void> {
     await new Promise((r) => setTimeout(r, 180))
   } finally {
     // 如果用户在这期间又复制了别的内容，就不要把旧剪贴板盖回去
-    let current = ''
-    try {
-      current = (await clipboard.readText()) ?? ''
-    } catch {
-      /* ignore */
-    }
+    const current = await readClipboardText()
     if (current === text) await restoreClipboard(snap)
   }
 }

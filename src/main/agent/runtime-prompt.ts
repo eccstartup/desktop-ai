@@ -138,11 +138,11 @@ export function buildSystemPrompt(
   const names = new Set(specs.map((s) => s.name))
   const capabilities: string[] = []
   if (names.has('observe')) {
-    capabilities.push('桌面是主通道：用 observe 看屏幕和 AX，用鼠标/键盘/AX 动作；操作后再 observe 复核，不能用旧坐标猜。')
+    capabilities.push('桌面是主通道：用 observe 看屏幕和界面树，用鼠标/键盘/界面元素动作；操作后再 observe 复核，不能用旧坐标猜。')
   }
   if (names.has('recall_observation') || names.has('read_artifact')) {
     capabilities.push(
-      '长任务有证据库：历史截图/AX 用 recall_observation 回看，超长工具输出用 read_artifact 分段读取；这些是历史证据，UI 动作仍要先重新 observe。'
+      '长任务有证据库：历史截图/界面树用 recall_observation 回看，超长工具输出用 read_artifact 分段读取；这些是历史证据，UI 动作仍要先重新 observe。'
     )
   }
   if (names.has('load_skill') || names.has('read_skill_file')) {

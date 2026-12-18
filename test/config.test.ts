@@ -52,8 +52,9 @@ describe('global configuration', () => {
   it('keeps the existing behavior when no config file exists', () => {
     const settings = getSettings()
     const config = getConfig()
+    const platformName = process.platform === 'win32' ? 'Windows 11' : 'macOS'
     expect(config.identity.name).toBe('知了')
-    expect(config.identity.platform).toBe('macOS')
+    expect(config.identity.platform).toBe(platformName)
     expect(config.models.roles.chat).toBe(`deepseek/${settings.model}`)
     expect(config.models.roles.agent).toBe(`deepseek/${settings.model}`)
     expect(config.models.roles.asr).toBe('deepseek')
@@ -69,7 +70,9 @@ describe('global configuration', () => {
     expect(model.pricing.cacheMissPerMillion).toBe(0.15)
 
     const prompts = getPromptSet()
-    expect(prompts.agentPrompt).toContain('你是「知了」的主进程 Agent，运行在用户自己的 macOS 电脑上')
+    expect(prompts.agentPrompt).toContain(
+      `你是「知了」的主进程 Agent，运行在用户自己的 ${platformName} 电脑上`
+    )
     expect(prompts.basePrompt).toContain('一只停在用户屏幕顶端的 AI 助手')
     expect(prompts.modes.quick).toContain('这次要「秒懂」')
 
@@ -160,9 +163,13 @@ describe('global configuration', () => {
     expect((raw['identity'] as { name?: string }).name).toBe('小知')
 
     const prompts = getPromptSet()
-    expect(prompts.agentPrompt).toBe(
-      '我是小知，运行在测试机，服务小明。\n\n回答最后加一句「可以继续追问」。'
-    )
+    const baseAgentPrompt = '我是小知，运行在测试机，服务小明。\n\n回答最后加一句「可以继续追问」。'
+    if (process.platform === 'win32') {
+      expect(prompts.agentPrompt.startsWith(baseAgentPrompt)).toBe(true)
+      expect(prompts.agentPrompt).toContain('当前是 Windows 平台')
+    } else {
+      expect(prompts.agentPrompt).toBe(baseAgentPrompt)
+    }
     expect(prompts.basePrompt).toContain('你是「小知」')
     expect(prompts.basePrompt).toContain('回答最后加一句「可以继续追问」。')
     expect(prompts.modes.quick).toBe('两句话说完，叫小明。')

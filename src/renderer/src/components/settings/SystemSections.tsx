@@ -9,6 +9,7 @@ import type {
 import { EvidenceHistory } from '../EvidenceHistory'
 import { RecordsDrawer } from './RecordsDrawer'
 import { DrawerPager, DrawerSearch } from './controls'
+import { usePlatformInfo } from '../../hooks/usePlatform'
 
 interface SystemProps {
   settings: Settings
@@ -18,6 +19,8 @@ interface SystemProps {
 
 export function PermissionsSettings({ onNote }: SystemProps) {
   const [perms, setPerms] = useState<Permissions | null>(null)
+  const platform = usePlatformInfo()
+  const isMac = (platform?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'windows' : 'macos')) === 'macos'
   const [diag, setDiag] = useState<{ trusted: boolean; via: string; length: number } | null>(null)
   const [screenDiag, setScreenDiag] = useState<{
     status: string
@@ -42,16 +45,20 @@ export function PermissionsSettings({ onNote }: SystemProps) {
     const r = await window.zhiliao.diagnoseSelection()
     setDiag(r)
     const map: Record<string, string> = {
-      ax: '辅助功能直读',
-      cgevent: '⌘C（CGEvent）',
-      applescript: '⌘C（System Events）',
+      ax: isMac ? '辅助功能直读' : 'UIA 直读',
+      cgevent: isMac ? '⌘C（CGEvent）' : 'Ctrl+C（SendInput）',
+      applescript: isMac ? '⌘C（System Events）' : 'Ctrl+C（旧通道）',
+      uia: 'UIA 直读',
+      sendinput: 'Ctrl+C（SendInput）',
       clipboard: '剪贴板里的旧内容',
       none: '什么都没读到'
     }
     onNote(
-      `${r.trusted ? '辅助功能已授权' : '辅助功能未授权'} · ${map[r.via] ?? r.via} · ${r.length} 字`
+      isMac
+        ? `${r.trusted ? '辅助功能已授权' : '辅助功能未授权'} · ${map[r.via] ?? r.via} · ${r.length} 字`
+        : `选中即问自检 · ${map[r.via] ?? r.via} · ${r.length} 字`
     )
-  }, [onNote])
+  }, [onNote, isMac])
 
   const runScreenDiag = useCallback(async () => {
     const r = await window.zhiliao.diagnoseScreen()
@@ -59,9 +66,11 @@ export function PermissionsSettings({ onNote }: SystemProps) {
     onNote(
       r.ok
         ? `屏幕录制已可用：${r.method} 抓到 ${r.size} 的画面`
-        : `没抓到画面（${r.method}）· 系统状态 ${r.status}。去 隐私与安全性 → 屏幕录制，删掉「知了」再重新添加一次`
+        : isMac
+          ? `没抓到画面（${r.method}）· 系统状态 ${r.status}。去 隐私与安全性 → 屏幕录制，删掉「知了」再重新添加一次`
+          : `没抓到画面（${r.method}）。确认屏幕未锁定，再试一次`
     )
-  }, [onNote])
+  }, [onNote, isMac])
 
   const runAutomationTest = useCallback(async () => {
     const r = await window.zhiliao.agentAutomation()
@@ -96,6 +105,7 @@ export function PermissionsSettings({ onNote }: SystemProps) {
     <section className="sec">
       <h2>权限</h2>
       {perms &&
+        isMac &&
         permRow(
           '辅助功能',
           perms.accessibility,
@@ -107,6 +117,7 @@ export function PermissionsSettings({ onNote }: SystemProps) {
           '请求授权'
         )}
       {perms &&
+        isMac &&
         permRow(
           '屏幕录制',
           screenDiag ? screenDiag.ok : perms.screen === 'granted',
@@ -116,14 +127,18 @@ export function PermissionsSettings({ onNote }: SystemProps) {
       <div className="row">
         <div className="row-main">
           <div className="row-label">
-            屏幕录制自检
+            {isMac ? '屏幕录制自检' : '屏幕自检'}
             {screenDiag && (
               <span className={`pill ${screenDiag.ok ? 'pill--ok' : 'pill--warn'}`}>
                 {screenDiag.ok ? `能抓到 ${screenDiag.size}` : `抓不到 · ${screenDiag.method}`}
               </span>
             )}
           </div>
-          <div className="row-desc">它真的去抓一张小图，抓得到才算能用</div>
+          <div className="row-desc">
+            {isMac
+              ? '它真的去抓一张小图，抓得到才算能用'
+              : '它真的去抓一张小图，抓得到才算能用；Windows 一般不需要单独授予屏幕权限'}
+          </div>
         </div>
         <button className="btn btn--ghost btn--sm" onClick={() => void runScreenDiag()}>
           抓一张试试
@@ -145,6 +160,7 @@ export function PermissionsSettings({ onNote }: SystemProps) {
           测一下
         </button>
       </div>
+      {(isMac || platform?.capabilities.desktopAutomation) && (
       <div className="row">
         <div className="row-main">
           <div className="row-label">
@@ -155,12 +171,18 @@ export function PermissionsSettings({ onNote }: SystemProps) {
               </span>
             )}
           </div>
-          <div className="row-desc">执行「操作计划」时要用；第一次执行会弹「知了 想要控制 System Events」</div>
+          <div className="row-desc">
+            {isMac
+              ? '执行「操作计划」时要用；第一次执行会弹「知了 想要控制 System Events」'
+              : '执行「操作计划」时要用；以管理员身份运行的目标应用会被系统权限拦下'}
+          </div>
         </div>
         <button className="btn btn--ghost btn--sm" onClick={() => void runAutomationTest()}>
           测一下
         </button>
       </div>
+      )}
+      {isMac && (
       <div className="row">
         <div className="row-main">
           <div className="row-label">改完权限要重启一次</div>
@@ -170,6 +192,7 @@ export function PermissionsSettings({ onNote }: SystemProps) {
           重启知了
         </button>
       </div>
+      )}
       {perms &&
         permRow(
           '麦克风',
@@ -591,6 +614,8 @@ export function DataSettings({ onNote }: SystemProps) {
 
 export function UpdateSettings({ onNote }: SystemProps) {
   const [version, setVersion] = useState('')
+  const platform = usePlatformInfo()
+  const isWindows = (platform?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'windows' : 'macos')) === 'windows'
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<UpdateCheckResult | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -652,7 +677,11 @@ export function UpdateSettings({ onNote }: SystemProps) {
       onNote(opened.error ?? '打开安装包失败')
       return
     }
-    onNote('安装包已打开，把知了拖进「应用程序」覆盖后重启即可')
+    onNote(
+      isWindows
+        ? '安装包已打开，按提示完成覆盖安装即可；应用会自动退出'
+        : '安装包已打开，把知了拖进「应用程序」覆盖后重启即可'
+    )
   }
 
   const pct = progress?.percent
