@@ -424,6 +424,7 @@ GitHub Actions 已经验证（Windows 11 x64 runner）：
 - 真实启动并切换 Notepad；启动受控 WinForms 测试窗口后完成了 UIA 快照、`ValuePattern` 填值、`InvokePattern` 按按钮、`SendInput` 输入文字与鼠标点击、二次快照校验。
 - SAPI 语音枚举、`Windows.Media.Ocr` 对英文 PNG 的文字识别（PowerShell WinRT 链路）。
 - 用 `dist:win` 产物启动 Electron 应用，通过 `ZHILIAO_SHOT_DIR` 截图确认桌面宠物（132×132）、对话面板（460×690）、设置窗口都能正常渲染，随后结束进程；截图与日志在 CI 的 `zhiliao-windows-app-smoke` artifact 中。
+- 静默安装 NSIS 包到 `%LOCALAPPDATA%\Programs\Zhiliao`，确认安装目录里有 `resources\zhiliao-win-helper.exe`，启动已安装应用并截图确认宠物与设置窗口，静默卸载，确认用户数据目录的测试文件保留。设置页品牌显示为 `Zhiliao`。
 - `electron-builder --win nsis` 生成并上传未签名安装包；macOS job 同时通过 typecheck / test / `npm run pack`。
 
 一个已知现象：runner 上的 Win11 记事本（WinUI）UIA 树为空（多次等待后仍为空），但同一会话里的 WinForms 窗口 UIA 正常；这符合计划中的“UIA 覆盖不稳定，用截图 + 坐标兜底”的风险项，仍需在真机上的其他 WinUI / Chromium / Electron 应用上确认覆盖情况。
@@ -431,7 +432,7 @@ GitHub Actions 已经验证（Windows 11 x64 runner）：
 仍需在 Windows 真机/CI 验证或收尾：
 
 - 实际运行 Electron 应用（窗口/托盘/通知/快捷键冲突）、混合 DPI、真机上的 UIA 应用覆盖。
-- NSIS 安装/覆盖升级/卸载的用户界面流程（CI 已生成包，但没有在真机点过安装向导）。
+- NSIS 安装向导/覆盖升级的交互流程（CI 已验证静默安装、启动、静默卸载；覆盖安装与向导页面仍需真机点一次）。
 - 麦克风权限、`app.launch` 的 Start Menu 匹配、Windows 通知。
 - GDI 抓屏兜底尚未实现（当前用 desktopCapturer）。
 - Windows 版尚未做真机验收和发布；未签名发布是既定决策。
