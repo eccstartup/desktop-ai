@@ -33,6 +33,7 @@ targets**; this README is only architecture and maintenance notes.
 | `Uia.cs` | UIA availability check and guarded property/pattern accessors (cached-first, then `Current`), frame conversion from `System.Windows.Rect` to plain numbers. |
 | `UiaSnapshot.cs` | ControlView walker for `uia.snapshot` (keep filter, paths, limits), path re-resolution and operations for `uia.act`, the mac-compatible hash walk for `uia.fingerprint`. |
 | `Selection.cs` | `selection.read` via the UIA focused element and `TextPattern.GetSelection()`. |
+| `ScreenCapture.cs` | `screen.grab`: GDI desktop capture fallback (physical-pixel rect, PNG data URL). |
 | `app.manifest` | `asInvoker`, supported-OS list (Windows 10/11), Per-Monitor V2 DPI awareness. |
 | `PROTOCOL.md` | Wire contract: every command, arg, result, error code, semantics, limits and build notes. |
 

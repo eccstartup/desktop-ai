@@ -59,7 +59,7 @@ Failure:
 | Code | Meaning / when the helper emits it |
 | --- | --- |
 | `BAD_REQUEST` | Malformed request envelope, unknown/ill-typed/invalid argument, missing required argument, or an unknown key/modifier in `input.key`. |
-| `UNSUPPORTED` | `cmd` is a well-formed string but not one of the 13 commands below. |
+| `UNSUPPORTED` | `cmd` is a well-formed string but not one of the 14 commands below. |
 | `NOT_FOUND` | `app.launch` could not find/open the target (Win32 errors 2, 3, 267, 1155, or .NET file-not-found). |
 | `ELEMENT_NOT_FOUND` | `uia.act` could not resolve the supplied ControlView path; the UI changed since the snapshot. |
 | `ELEVATED_TARGET` | Helper is **not** elevated and the relevant process is elevated. Used by `uia.snapshot`, `uia.act`, `uia.fingerprint`, `selection.read`, and all `input.*`. Not used by `app.activate`. |
@@ -615,13 +615,36 @@ Result:
 Errors: `ELEVATED_TARGET`, `UIA_UNAVAILABLE` (plus `FAILED` only for unexpected internal
 failures).
 
+---
+
+### `screen.grab`
+
+Args: `{x?:number, y?:number, width?:number, height?:number}` — physical screen pixels. If omitted,
+they default to the virtual desktop. The helper clamps the rectangle to the virtual desktop;
+`width`/`height` must be positive.
+
+Result:
+
+```json
+{"dataUrl": "data:image/png;base64,...", "width": 1280, "height": 720, "x": 0, "y": 0}
+```
+
+- GDI desktop capture (`Graphics.CopyFromScreen`), used as the Electron side's fallback when
+  `desktopCapturer` fails. The image is PNG-encoded and base64-wrapped as a data URL.
+- Coordinates are physical pixels; negative coordinates are valid for monitors left/above the
+  primary display. The helper does not hide application windows — the Electron side does that
+  before calling.
+- `x`/`y` in the result are the clamped top-left actually captured.
+
+Errors: `BAD_REQUEST`, `FAILED`.
+
 ## Build and packaging notes
 
 - Target: .NET Framework 4.8 (included in Windows 11), compiled with the in-box
   `csc.exe` (C# 5 syntax; no NuGet, no Visual Studio required):
   `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, falling back to `Framework`.
-- References: `System.dll`, `System.Core.dll`, `System.Web.Extensions.dll` (for
-  `JavaScriptSerializer`), `UIAutomationClient.dll`, `UIAutomationTypes.dll`, `WindowsBase.dll`.
+- References: `System.dll`, `System.Core.dll`, `System.Drawing.dll`, `System.Web.Extensions.dll`
+  (for `JavaScriptSerializer`), `UIAutomationClient.dll`, `UIAutomationTypes.dll`, `WindowsBase.dll`.
 - Build from a PowerShell prompt on Windows:
 
   ```powershell
@@ -692,5 +715,5 @@ failures).
 - **Protocol**: requests are sequential; a hung UIA/COM call blocks the helper and the client must
   restart it after its own timeout. The helper is not sandboxed beyond running with the user's
   token; it trusts the JSON requests from its parent process. It has no network listener.
-- **No OCR or TTS** in this helper yet. They are planned as separate commands (see
-  `docs/windows-plan.md`); this v1 implements only the 13 commands above.
+- **No OCR or TTS** in this helper; the Electron side implements both with PowerShell
+  (`Windows.Media.Ocr` and `System.Speech`). This helper implements the 14 commands above.

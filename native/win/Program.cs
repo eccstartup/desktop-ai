@@ -226,6 +226,8 @@ namespace ZhiliaoWinHelper
                     return Input.TypeCommand(args);
                 case "selection.read":
                     return Selection.ReadCommand();
+                case "screen.grab":
+                    return ScreenCapture.GrabCommand(args);
                 default:
                     throw new HelperException("UNSUPPORTED", "Unsupported command: " + cmd);
             }

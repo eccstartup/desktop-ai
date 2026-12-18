@@ -72,7 +72,7 @@ if (-not $csc) {
 $frameworkDir = Split-Path -Parent $csc
 
 $frameworkDlls = @{}
-foreach ($name in @('System.dll', 'System.Core.dll', 'System.Web.Extensions.dll')) {
+foreach ($name in @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll')) {
     $candidate = Join-Path $frameworkDir $name
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         Fail ("Required .NET Framework assembly is missing from " + $frameworkDir + ": " + $name + ". Install .NET Framework 4.8 and re-run.")
@@ -215,6 +215,7 @@ $compilerArgs = New-Object 'System.Collections.Generic.List[string]'
 [void]$compilerArgs.Add('/out:' + $tmpFile)
 [void]$compilerArgs.Add('/reference:' + $frameworkDlls['System.dll'])
 [void]$compilerArgs.Add('/reference:' + $frameworkDlls['System.Core.dll'])
+[void]$compilerArgs.Add('/reference:' + $frameworkDlls['System.Drawing.dll'])
 [void]$compilerArgs.Add('/reference:' + $frameworkDlls['System.Web.Extensions.dll'])
 [void]$compilerArgs.Add('/reference:' + $uiautomationClient)
 [void]$compilerArgs.Add('/reference:' + $uiautomationTypes)

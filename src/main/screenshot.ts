@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import type { ShotResult } from '../shared/types'
 import { preloadPath, rendererUrl } from './util'
 import { hardenWebContents } from './security'
-import { IS_MAC } from './platform'
+import { IS_MAC, IS_WINDOWS } from './platform'
+import { grabScreenWindows } from './platform/win/screen'
 
 const execFileAsync = promisify(execFile)
 const SCREENCAPTURE = '/usr/sbin/screencapture'
@@ -25,7 +26,7 @@ interface Grabbed {
   dataUrl: string
   pixelWidth: number
   pixelHeight: number
-  how: 'electron' | 'screencapture'
+  how: 'electron' | 'screencapture' | 'gdi'
 }
 
 /** 抓一块屏幕。两条路：Electron 的 desktopCapturer，抓不到就用系统 screencapture。 */
@@ -56,8 +57,25 @@ export async function grabDisplay(display: Electron.Display): Promise<Grabbed | 
     /* 换 screencapture */
   }
 
-  // macOS 还有系统 screencapture 兜底；Windows 目前只用 desktopCapturer（后续由 helper 的 GDI 抓屏兜底）。
-  if (!IS_MAC) return null
+  if (!IS_MAC) {
+    if (IS_WINDOWS) {
+      try {
+        const rect = screen.dipToScreenRect(null, display.bounds)
+        const shot = await grabScreenWindows(rect.x, rect.y, rect.width, rect.height)
+        if (shot?.dataUrl && shot.width > 1 && shot.height > 1) {
+          return {
+            dataUrl: shot.dataUrl,
+            pixelWidth: shot.width,
+            pixelHeight: shot.height,
+            how: 'gdi'
+          }
+        }
+      } catch {
+        /* helper 还没启动或 GDI 抓屏不可用；由上层报抓屏失败 */
+      }
+    }
+    return null
+  }
 
   let tmpDir: string | null = null
   try {

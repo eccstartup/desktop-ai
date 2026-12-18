@@ -414,7 +414,7 @@ export interface DesktopPlatform {
 
 - 跨平台打包入口 `scripts/package.mjs`、原生构建入口 `scripts/build-native.mjs`、Windows 图标 `build/icon.ico` / `build/tray-icon.ico`、`electron-builder.win.yml`、GitHub Actions（macOS / Windows）。
 - 平台能力层 `src/main/platform/`、`platform:info` IPC、Windows 快捷键默认值、ASCII 产品身份 `Zhiliao`、数据目录 `%APPDATA%\Zhiliao`、Windows 标题栏/托盘/权限/文案适配。
-- C# helper（`native/win/`，13 条命令，PROTOCOL.md；已用一个临时 .NET Framework 4.8 / C# 5 项目在 macOS 上编译通过），Node 侧 JSON Lines 客户端、UIA / 输入 / 应用切换 / 取词 / 自动执行接入。
+- C# helper（`native/win/`，14 条命令，含 GDI 抓屏兜底；PROTOCOL.md；已在 macOS 上用 .NET Framework 4.8 / C# 5 参考程序集编译，Windows CI 用系统 `csc.exe` 编译），Node 侧 JSON Lines 客户端、UIA / 输入 / 应用切换 / 取词 / 自动执行接入。
 - Windows 系统 OCR（Windows.Media.Ocr，PowerShell WinRT）与 SAPI 朗读、DPAPI 保护 `device.key`、PowerShell 命令封装、`where.exe`/`.cmd` MCP、技能脚本分派、Windows 危险命令、文件搜索兜底。
 - 多智能体按显示器 fallback、全局一致模式、原生日历/邮件在 Windows 上禁用并给出明确提示。
 
@@ -434,5 +434,5 @@ GitHub Actions 已经验证（Windows 11 x64 runner）：
 - 实际运行 Electron 应用（窗口/托盘/通知/快捷键冲突）、混合 DPI、真机上的 UIA 应用覆盖。
 - NSIS 安装向导/覆盖升级的交互流程（CI 已验证静默安装、启动、静默卸载；覆盖安装与向导页面仍需真机点一次）。
 - 麦克风权限、`app.launch` 的 Start Menu 匹配、Windows 通知。
-- GDI 抓屏兜底尚未实现（当前用 desktopCapturer）。
+- GDI 抓屏兜底已实现（`screen.grab`），但 Windows 真机上的 desktopCapturer 失败场景没有专门造过。
 - Windows 版尚未做真机验收和发布；未签名发布是既定决策。

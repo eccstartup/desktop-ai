@@ -258,4 +258,16 @@ describe.runIf(helperPresent)('Windows helper live desktop smoke', () => {
       }
     }
   })
+
+  it('captures the virtual desktop through the GDI fallback', async () => {
+    const shot = await requestWindowsHelper<{
+      dataUrl?: string
+      width?: number
+      height?: number
+    }>('screen.grab', { width: 128, height: 128 }, 15_000)
+    console.log('[win-smoke] screen.grab:', shot.width, shot.height, (shot.dataUrl ?? '').slice(0, 30))
+    expect(shot.width).toBeGreaterThan(0)
+    expect(shot.height).toBeGreaterThan(0)
+    expect(shot.dataUrl ?? '').toMatch(/^data:image\/png;base64,/)
+  })
 })
