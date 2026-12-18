@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { agentUsageModeLabel } from '../src/shared/agents'
 import { MAC_SHORTCUTS, WINDOWS_SHORTCUTS } from '../src/shared/platform'
 import { isDangerousCommand } from '../src/main/agent/policy'
+import { runShellCommand } from '../src/main/platform/shell'
 
 describe('platform contract', () => {
   it('keeps mac shortcuts unchanged and avoids Alt+Space on Windows', () => {
@@ -35,5 +36,11 @@ describe('platform contract', () => {
     expect(isDangerousCommand('git format-patch -1')).toBe(false)
     expect(isDangerousCommand('Remove-Item .\\tmp\\a.txt')).toBe(false)
     expect(isDangerousCommand('dir C:\\Users')).toBe(false)
+  })
+
+  it('runs a simple command through the platform shell', async () => {
+    const command = process.platform === 'win32' ? "Write-Output 'zhiliao-shell-ok'" : 'echo zhiliao-shell-ok'
+    const result = await runShellCommand(command, { timeoutMs: 10_000 })
+    expect(result.stdout).toContain('zhiliao-shell-ok')
   })
 })
