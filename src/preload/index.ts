@@ -65,6 +65,7 @@ const api: ZhiliaoApi = {
   petDragMove: (x, y) => ipcRenderer.send('pet:drag-move', x, y),
   petDragEnd: () => ipcRenderer.send('pet:drag-end'),
   petContextMenu: () => ipcRenderer.send('pet:context-menu'),
+  reportPetIcon: (dataUrl) => ipcRenderer.invoke('pet:icon', dataUrl),
   agentStart: (goal, opts) => ipcRenderer.invoke('agent:start', goal, opts),
   agentStop: (taskId) => ipcRenderer.invoke('agent:stop', taskId),
   agentPause: (taskId) => ipcRenderer.invoke('agent:pause', taskId),

@@ -83,6 +83,7 @@ import { commitmentManager } from './proactive/commitments'
 import { policyManager, type PolicyInput } from './proactive/policy'
 import { computeProactiveMetrics } from './proactive/metrics'
 import { startNotificationTask } from './proactive/notification-task'
+import { setPetIcon } from './tray-icon'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
@@ -1135,6 +1136,13 @@ export function registerIpc(): void {
   })
 
   /* ------------------ 拖动宠物 ------------------ */
+  handle('pet:icon', (event, dataUrl: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '')) return { ok: false }
+    const agentId = agentIdForSender(event.sender)
+    if (!agentId) return { ok: false }
+    return { ok: setPetIcon(agentId, String(dataUrl ?? '')) }
+  })
+
   let dragOffset: { x: number; y: number } | null = null
 
   ipcMain.on('pet:drag-start', (e, x: number, y: number) => {

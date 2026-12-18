@@ -19,6 +19,8 @@ import {
 } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
 import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agents/space-window'
+import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
+import { refreshTrayIcon } from './tray-icon'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -40,6 +42,7 @@ const saveTimers = new Map<string, NodeJS.Timeout>()
 const moveTimers = new Map<string, NodeJS.Timeout>()
 const floatingListeners = new Set<() => void>()
 let settingsWin: BrowserWindow | null = null
+let aboutWin: BrowserWindow | null = null
 let quitting = false
 
 app.on('before-quit', () => {
@@ -611,6 +614,7 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
     chat.show()
     chat.focus()
     presenceManager.setCurrent(agentId, presenceDesktopFor(ctx))
+    refreshTrayIcon()
   } else {
     chat.showInactive()
   }
@@ -908,11 +912,46 @@ export function hideAllFloatingForCapture(): () => void {
   }
 }
 
+/**
+ * 从托盘 / 菜单栏这类非激活入口唤起的窗口：打开时必须先在最前面，否则用户找不到。
+ * macOS 不激活应用（激活会把当前桌面切走），只把窗口临时提到同级最前，失焦后恢复普通层级。
+ */
+function raiseWindowToFront(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (process.platform !== 'darwin') {
+    // macOS 上激活应用会把当前桌面切走（面板窗口本来就是非激活面板），只用层级把窗口提到最前
+    try {
+      app.focus({ steal: true })
+    } catch {
+      /* 某些平台不支持 steal */
+    }
+  }
+  if (win.isMinimized()) win.restore()
+  try {
+    win.setAlwaysOnTop(true, getSettings().topLevel)
+  } catch {
+    /* ignore */
+  }
+  win.show()
+  win.focus()
+  win.moveTop()
+  if (process.platform === 'darwin') {
+    // 只在打开 / 唤起的当下浮到最前；失去焦点后恢复普通窗口，不常驻置顶
+    win.once('blur', () => {
+      if (!win.isDestroyed()) {
+        try {
+          win.setAlwaysOnTop(false)
+        } catch {
+          /* ignore */
+        }
+      }
+    })
+  }
+}
+
 export function openSettings(): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
-    if (process.platform !== 'darwin') app.focus({ steal: true })
-    settingsWin.show()
-    settingsWin.focus()
+    raiseWindowToFront(settingsWin)
     return
   }
   const win = new BrowserWindow({
@@ -937,14 +976,112 @@ export function openSettings(): void {
   hardenWebContents(win.webContents)
   settingsWin = win
   win.once('ready-to-show', () => {
-    if (process.platform !== 'darwin') app.focus({ steal: true })
-    win.show()
-    win.focus()
+    raiseWindowToFront(win)
     if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'settings', 2600)
   })
   win.on('closed', () => {
     forgetContext(win)
     settingsWin = null
+  })
+}
+
+function aboutHtml(): string {
+  const version = app.getVersion()
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>关于知了</title>
+<style>
+html, body { margin: 0; height: 100%; }
+body {
+  position: relative;
+  background: radial-gradient(circle at 50% 10%, #27323c 0, #15161b 62%);
+  color: #ececf1;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 58px 28px 22px;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drag { position: fixed; inset: 0 0 auto 0; height: 42px; -webkit-app-region: drag; }
+.icon { width: 112px; height: 112px; border-radius: 26px; box-shadow: 0 18px 44px rgba(0,0,0,.5); }
+h1 { margin: 20px 0 3px; font-size: 24px; letter-spacing: .04em; }
+.version { color: #99a0ab; font-size: 12px; }
+.tagline { margin-top: 18px; color: #c3c8d0; font-size: 13px; line-height: 1.7; text-align: center; }
+.about-card {
+  margin-top: 22px;
+  padding: 12px 18px;
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 12px;
+  background: rgba(255,255,255,.04);
+  color: #99a0ab;
+  font-size: 11.5px;
+  line-height: 1.85;
+  text-align: center;
+}
+a { color: #ffb257; text-decoration: none; }
+.footer { margin-top: auto; padding-top: 18px; color: #6f7680; font-size: 10.5px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="drag"></div>
+<img class="icon" src="data:image/png;base64,${ABOUT_ICON_PNG_BASE64}" alt="小美">
+<h1>知了</h1>
+<div class="version">版本 ${version}</div>
+<div class="tagline">看得懂你在看什么，<br>也能替你把事情做完。</div>
+<div class="about-card">
+  <div>小美（三花猫）· 桌面 AI 助手</div>
+  <div>多个智能体伙伴 · 本地可控</div>
+  <div><a href="https://github.com/eccstartup/desktop-ai" target="_blank">github.com/eccstartup/desktop-ai</a></div>
+</div>
+<div class="footer">Copyright © 2026 eccstartup · MIT License</div>
+</body>
+</html>`
+}
+
+export function openAbout(): void {
+  if (aboutWin && !aboutWin.isDestroyed()) {
+    raiseWindowToFront(aboutWin)
+    return
+  }
+  const win = new BrowserWindow({
+    width: 380,
+    height: 540,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: '关于知了',
+    show: false,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 16 },
+    backgroundColor: '#15161b',
+    ...panelWindowOptions(),
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+  if (process.platform === 'darwin') pinToAllSpaces(win)
+  void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(aboutHtml()))
+  hardenWebContents(win.webContents)
+  aboutWin = win
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault()
+      win.close()
+    }
+  })
+  win.once('ready-to-show', () => raiseWindowToFront(win))
+  win.on('closed', () => {
+    if (aboutWin === win) aboutWin = null
   })
 }
 
@@ -955,6 +1092,7 @@ export function notifySettings(): void {
 export function markPetFocused(context: WindowContext, mode: AgentUsageMode = presenceManager.mode): void {
   const desktopKey = presenceDesktopFor(context)
   presenceManager.setCurrent(context.agentId ?? MAIN_AGENT_ID, desktopKey)
+  refreshTrayIcon()
   void mode
   void desktopKey
 }

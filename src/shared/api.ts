@@ -150,6 +150,7 @@ export interface ZhiliaoApi {
   petDragMove(x: number, y: number): void
   petDragEnd(): void
   petContextMenu(): void
+  reportPetIcon(dataUrl: string): Promise<{ ok: boolean }>
   diagnoseScreen(): Promise<{ status: string; ok: boolean; size: string; method: string }>
   agentCapture(): Promise<AgentCapture | null>
   agentAutomation(): Promise<{ ok: boolean; error?: string }>

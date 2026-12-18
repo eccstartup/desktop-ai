@@ -1,10 +1,10 @@
-import { app, dialog, Menu, Tray, nativeImage } from 'electron'
+import { app, dialog, Menu, Tray } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
-import { openBriefing, openSettings, showChat, togglePanel } from './windows'
+import { openAbout, openBriefing, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
-import { TRAY_ICON_PNG_BASE64 } from './tray-icon-data'
+import { currentTrayIcon, refreshTrayIcon, registerTrayIconTarget } from './tray-icon'
 import {
   AGENT_USAGE_MODE_LABELS,
   MAIN_AGENT_ID,
@@ -27,19 +27,6 @@ import {
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
-
-let cachedTrayIcon: Electron.NativeImage | null = null
-
-function trayIcon(): Electron.NativeImage {
-  if (!cachedTrayIcon) {
-    // 小美（三花猫），36px = 18pt @2x；彩色图标，不设 template
-    cachedTrayIcon = nativeImage.createFromBuffer(
-      Buffer.from(TRAY_ICON_PNG_BASE64, 'base64'),
-      { scaleFactor: 2 }
-    )
-  }
-  return cachedTrayIcon
-}
 
 function money(usd: number): string {
   return `¥${(usd * 7.2).toFixed(usd * 7.2 < 1 ? 3 : 2)}`
@@ -198,7 +185,7 @@ function buildMenu(): Menu {
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
     { label: `任务收件箱 · ${unread} 条未读`, click: () => openSettings() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
-    { label: '关于知了', click: () => app.showAboutPanel() },
+    { label: '关于知了', click: () => openAbout() },
     { type: 'separator' },
     { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }
   ])
@@ -206,13 +193,16 @@ function buildMenu(): Menu {
 
 export function createTray(): Tray {
   if (tray) return tray
-  const img = trayIcon()
-  tray = new Tray(img)
+  tray = new Tray(currentTrayIcon())
   tray.setToolTip('知了 · 划词问 AI')
   tray.setContextMenu(buildMenu())
+  registerTrayIconTarget((image) => {
+    if (tray && !tray.isDestroyed()) tray.setImage(image)
+  })
   if (refreshTimer) clearInterval(refreshTimer)
   refreshTimer = setInterval(() => {
     try {
+      refreshTrayIcon()
       tray?.setContextMenu(buildMenu())
     } catch {
       /* ignore */
@@ -230,6 +220,7 @@ export function destroyTray(): void {
 
 export function refreshTray(): void {
   try {
+    refreshTrayIcon()
     tray?.setContextMenu(buildMenu())
   } catch {
     /* ignore */

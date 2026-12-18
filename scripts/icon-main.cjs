@@ -9,7 +9,22 @@ app.whenReady().then(async () => {
   const root = path.join(__dirname, '..')
   const jobs = [
     { svg: 'build/icon.svg', out: 'build/icon-1024.png', size: 1024 },
-    { svg: 'build/tray-icon.svg', out: 'build/tray-icon.png', size: 36, tray: true }
+    {
+      svg: 'build/tray-icon.svg',
+      out: 'build/tray-icon.png',
+      size: 36,
+      data: 'src/main/tray-icon-data.ts',
+      exportName: 'TRAY_ICON_PNG_BASE64',
+      comment: '状态栏图标 = 小美（三花猫），36px = 18pt @2x'
+    },
+    {
+      svg: 'build/icon.svg',
+      out: 'build/about-icon.png',
+      size: 256,
+      data: 'src/main/about-icon-data.ts',
+      exportName: 'ABOUT_ICON_PNG_BASE64',
+      comment: '关于页面图标 = 小美（三花猫），256px'
+    }
   ]
 
   const win = new BrowserWindow({
@@ -34,15 +49,15 @@ app.whenReady().then(async () => {
     const png = image.toPNG()
     fs.writeFileSync(path.join(root, job.out), png)
     console.log(job.out, 'written', image.getSize())
-    if (job.tray) {
-      const dataFile = path.join(root, 'src', 'main', 'tray-icon-data.ts')
+    if (job.data) {
+      const dataFile = path.join(root, job.data)
       fs.writeFileSync(
         dataFile,
-        `// 自动生成：npm run icon（build/tray-icon.svg → 36px PNG）\n` +
-          `// 状态栏图标 = 小美（三花猫），36px = 18pt @2x\n` +
-          `export const TRAY_ICON_PNG_BASE64 = '${png.toString('base64')}'\n`
+        `// 自动生成：npm run icon（${job.svg} → ${job.size}px PNG）\n` +
+          `// ${job.comment}\n` +
+          `export const ${job.exportName} = '${png.toString('base64')}'\n`
       )
-      console.log('tray icon data written', dataFile)
+      console.log('icon data written', dataFile)
     }
   }
   win.destroy()

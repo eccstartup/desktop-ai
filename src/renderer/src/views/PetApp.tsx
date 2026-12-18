@@ -17,6 +17,7 @@ export function PetApp() {
   const [briefing, setBriefing] = useState<{ id: string; count: number } | null>(null)
   const drag = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
   const suppress = useRef(false)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const loadAgent = (): void => {
@@ -54,6 +55,49 @@ export function PetApp() {
     })
     return off
   }, [])
+
+  // 把当前宠物的头像栅格化成 36px 图标，交给主进程做状态栏图标
+  useEffect(() => {
+    if (!agent) return
+    const svg = rootRef.current?.querySelector('svg.pet-art') as SVGSVGElement | null
+    if (!svg) return
+    let cancelled = false
+    const clone = svg.cloneNode(true) as SVGSVGElement
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    clone.setAttribute('width', '36')
+    clone.setAttribute('height', '36')
+    clone.style.width = '36px'
+    clone.style.height = '36px'
+    const xml = new XMLSerializer().serializeToString(clone)
+    const img = new Image()
+    img.onload = () => {
+      if (cancelled) return
+      const canvas = document.createElement('canvas')
+      canvas.width = 36
+      canvas.height = 36
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, 36, 36)
+      const color = /^#[0-9a-f]{3,8}$/i.test(agent.color) ? agent.color : '#5bc0dd'
+      ctx.beginPath()
+      ctx.arc(18, 18, 17, 0, Math.PI * 2)
+      ctx.closePath()
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.lineWidth = 1
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+      ctx.stroke()
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(img, 2, 2, 32, 32)
+      void window.zhiliao.reportPetIcon(canvas.toDataURL('image/png'))
+    }
+    img.onerror = () => undefined
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
+    return () => {
+      cancelled = true
+    }
+  }, [agent])
 
   const onPointerDown = (e: React.PointerEvent): void => {
     if (e.button !== 0) return
@@ -98,6 +142,7 @@ export function PetApp() {
 
   return (
     <div
+      ref={rootRef}
       className={`pet ${call ? 'pet--call' : ''} ${dragging ? 'pet--dragging' : ''} ${
         agent && agent.avatar !== 'zhiliao' ? 'pet--cat' : ''
       }`}
