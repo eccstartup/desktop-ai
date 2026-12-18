@@ -418,10 +418,19 @@ export interface DesktopPlatform {
 - Windows 系统 OCR（Windows.Media.Ocr，PowerShell WinRT）与 SAPI 朗读、DPAPI 保护 `device.key`、PowerShell 命令封装、`where.exe`/`.cmd` MCP、技能脚本分派、Windows 危险命令、文件搜索兜底。
 - 多智能体按显示器 fallback、全局一致模式、原生日历/邮件在 Windows 上禁用并给出明确提示。
 
+GitHub Actions 已经验证（Windows 11 x64 runner）：
+
+- 用系统自带的 `csc.exe` 编译 helper；helper 能启动并完成 ping 握手。
+- 真实启动并切换 Notepad；启动受控 WinForms 测试窗口后完成了 UIA 快照、`ValuePattern` 填值、`InvokePattern` 按按钮、`SendInput` 输入文字与鼠标点击、二次快照校验。
+- SAPI 语音枚举、`Windows.Media.Ocr` 对英文 PNG 的文字识别（PowerShell WinRT 链路）。
+- `electron-builder --win nsis` 生成并上传未签名安装包；macOS job 同时通过 typecheck / test / `npm run pack`。
+
+一个已知现象：runner 上的 Win11 记事本（WinUI）UIA 树为空，但同一会话里的 WinForms 窗口 UIA 正常；这符合计划中的“UIA 覆盖不稳定，用截图 + 坐标兜底”的风险项，仍需在真机上的其他 WinUI / Chromium / Electron 应用上确认覆盖情况。
+
 仍需在 Windows 真机/CI 验证或收尾：
 
-- 实际运行 Electron 应用（窗口/托盘/通知/快捷键冲突）、helper 的 UIA/SendInput/激活行为、混合 DPI。
-- NSIS 安装/覆盖升级/卸载、`dist:win` 产物、helper 的 in-box `csc.exe` 构建（macOS 上的 .NET 编译检查不能替代这一项）。
-- Windows.Media.Ocr 与 SAPI 的 PowerShell 链路、麦克风权限、`app.launch` 的 Start Menu 匹配。
+- 实际运行 Electron 应用（窗口/托盘/通知/快捷键冲突）、混合 DPI、真机上的 UIA 应用覆盖。
+- NSIS 安装/覆盖升级/卸载的用户界面流程（CI 已生成包，但没有在真机点过安装向导）。
+- 麦克风权限、`app.launch` 的 Start Menu 匹配、Windows 通知。
 - GDI 抓屏兜底尚未实现（当前用 desktopCapturer）。
 - Windows 版尚未做真机验收和发布；未签名发布是既定决策。

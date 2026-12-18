@@ -114,11 +114,20 @@ describe.runIf(helperPresent)('Windows helper live desktop smoke', () => {
     const fg = await foregroundInfo()
     expect(fg.hwnd).toBe(target.hwnd)
 
-    const snap = await snapshotWindowsUi(target.hwnd, {
+    let snap = await snapshotWindowsUi(target.hwnd, {
       maxNodes: 80,
       maxDepth: 4,
       timeoutMs: 2000
     })
+    // WinUI 版记事本启动后内容树可能晚一点才可读；多等几次再下结论
+    for (let attempt = 0; attempt < 5 && snap.nodes.length === 0; attempt++) {
+      await sleep(1000)
+      snap = await snapshotWindowsUi(target.hwnd, {
+        maxNodes: 80,
+        maxDepth: 4,
+        timeoutMs: 2000
+      })
+    }
     expect(Array.isArray(snap.nodes)).toBe(true)
     console.log(
       '[win-smoke] snapshot:',
@@ -126,6 +135,10 @@ describe.runIf(helperPresent)('Windows helper live desktop smoke', () => {
       snap.title,
       'nodes=',
       snap.nodes.length,
+      'truncated=',
+      snap.truncated,
+      'elapsedMs=',
+      snap.elapsedMs,
       snap.nodes.slice(0, 5).map((n) => `${n.role}:${n.title}`)
     )
     const fp = await fingerprintWindowsUi(target.hwnd)
