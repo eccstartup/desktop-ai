@@ -39,7 +39,9 @@ app.whenReady().then(async () => {
 
   for (const job of jobs) {
     const svg = fs.readFileSync(path.join(root, job.svg), 'utf8')
-    const html = `<!doctype html><html><body style="margin:0;background:transparent">
+    const html = `<!doctype html><html><head><style>
+      svg { width: ${job.size}px !important; height: ${job.size}px !important; display: block; }
+    </style></head><body style="margin:0;background:transparent">
       <div style="width:${job.size}px;height:${job.size}px">${svg}</div></body></html>`
 
     win.setSize(job.size, job.size)
