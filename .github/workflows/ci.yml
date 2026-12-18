@@ -36,6 +36,7 @@ jobs:
       - run: npm test
       - run: npm run dist:win
       - run: node scripts/dev/win-app-smoke.mjs
+      - run: node scripts/dev/win-install-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: zhiliao-windows
