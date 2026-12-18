@@ -324,7 +324,7 @@ export function SkillsSettings({ settings, patch, onNote }: CapProps) {
           <div className="row-main">
             <div className="row-label">启用 Skills</div>
             <div className="row-desc">
-              SKILL.md 渐进加载；用户目录 ~/Library/Application Support/知了/skills/
+              SKILL.md 渐进加载；用户目录在应用数据目录的 skills/ 下
             </div>
           </div>
           <Toggle

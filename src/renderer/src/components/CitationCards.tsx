@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { MaterialCitation, MaterialCitationDetail } from '../../../shared/agent'
+import { platformText } from '../lib/platformText'
 
 const STATE_LABEL: Record<string, string> = {
   current: '当前版本',
@@ -191,7 +192,9 @@ export function CitationCards({ citations }: { citations: MaterialCitation[] }) 
                       })
                     }}
                   >
-                    {active.source.kind === 'web' ? '打开原网页' : '在 Finder 中显示原文'}
+                    {active.source.kind === 'web'
+                      ? '打开原网页'
+                      : platformText('在 Finder 中显示原文', '在资源管理器中显示原文')}
                   </button>
                   {citedState === 'outdated' &&
                     (viewingLatest ? (

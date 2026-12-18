@@ -1512,7 +1512,7 @@ export function ChatApp() {
       }
       if (!shot) {
         await window.zhiliao.ensureChat()
-        showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+        showToast(platformText('抓不到屏幕，先确认「屏幕录制」权限', '抓不到屏幕，确认屏幕未锁定后重试'), 'warn')
         return
       }
       await window.zhiliao.ensureChat()
@@ -1570,7 +1570,7 @@ export function ChatApp() {
     }
     await window.zhiliao.ensureChat()
     if (!shot) {
-      showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+      showToast(platformText('抓不到屏幕，先确认「屏幕录制」权限', '抓不到屏幕，确认屏幕未锁定后重试'), 'warn')
       return
     }
     const nodeTitles: Record<number, string> = {}
@@ -1605,7 +1605,7 @@ export function ChatApp() {
         // 这次计划不是基于快照给的，重新看一眼，让它用当前界面元素重排
         const shot = await window.zhiliao.agentCapture()
         if (!shot) {
-          showToast('抓不到屏幕，先确认「屏幕录制」权限', 'warn')
+          showToast(platformText('抓不到屏幕，先确认「屏幕录制」权限', '抓不到屏幕，确认屏幕未锁定后重试'), 'warn')
           return
         }
         const planned = msg.plan.map((st) => describeStep(st, msg.nodeTitles)).join('\n')

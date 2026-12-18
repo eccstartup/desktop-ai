@@ -359,7 +359,7 @@ export function SettingsApp() {
             })}
           </nav>
           <div className="settings-sidebar-foot">
-            <span>知了 v{appVersion || '0.11.3'}</span>
+            <span>{platformInfo?.productName ?? '知了'} v{appVersion || '0.11.3'}</span>
             <button className="link" onClick={() => selectSection('system/update')}>
               检查更新
             </button>
@@ -400,7 +400,7 @@ export function SettingsApp() {
               {renderSection()}
             </div>
             <footer className="set-foot">
-              <span>知了 v{appVersion || '0.11.3'}</span>
+              <span>{platformInfo?.productName ?? '知了'} v{appVersion || '0.11.3'}</span>
               <span>按「这是什么 → 影响 → 控件」排列；历史记录在右侧抽屉里查看</span>
             </footer>
           </div>
