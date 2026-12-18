@@ -78,7 +78,11 @@ describe('tool registry', () => {
 
 describe('built-in fs backup / rollback', () => {
   it('protects system paths and restores files', () => {
-    expect(assertWritablePath('/System/Library/x')).toContain('受系统保护')
+    const protectedPath =
+      process.platform === 'win32'
+        ? path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'x')
+        : '/System/Library/x'
+    expect(assertWritablePath(protectedPath)).toContain('受系统保护')
     expect(assertWritablePath(path.join(os.tmpdir(), 'x.txt'))).toBeNull()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-fs-'))
     const file = path.join(dir, 'a.txt')

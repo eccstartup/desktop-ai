@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Watch } from '../src/shared/agent'
 import {
@@ -99,8 +101,9 @@ describe('watch manager', () => {
     expect(wm.upsert({ name: 'x', goal: 'g', trigger: { type: 'file', path: '' } }).ok).toBe(false)
     const app = wm.upsert({ name: 'a', goal: 'g', trigger: { type: 'app', app: 'Mail' } }).watch
     expect(app?.trigger).toEqual({ type: 'app', app: 'Mail', event: 'activate' })
-    const file = wm.upsert({ name: 'b', goal: 'g', trigger: { type: 'file', path: '/tmp/x' } }).watch
-    expect(file?.trigger).toEqual({ type: 'file', path: '/tmp/x' })
+    const fileInput = path.join(os.tmpdir(), 'zhiliao-watch-x')
+    const file = wm.upsert({ name: 'b', goal: 'g', trigger: { type: 'file', path: fileInput } }).watch
+    expect(file?.trigger).toEqual({ type: 'file', path: path.resolve(fileInput) })
   })
 
   it('merges scheduler state into the list for the UI', () => {
