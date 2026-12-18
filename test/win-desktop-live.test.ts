@@ -4,7 +4,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { resolveHelperPath, stopWindowsHelper } from '../src/main/platform/win/helper'
+import {
+  requestWindowsHelper,
+  resolveHelperPath,
+  stopWindowsHelper
+} from '../src/main/platform/win/helper'
 import {
   activateApp,
   foregroundInfo,
@@ -17,7 +21,7 @@ import {
   fingerprintWindowsUi,
   snapshotWindowsUi
 } from '../src/main/platform/win/uia'
-import { mouseClickPhysical, typeTextWindows } from '../src/main/platform/win/input'
+import { keyPressWindows, mouseClickPhysical, typeTextWindows } from '../src/main/platform/win/input'
 import { listVoices } from '../src/main/tts'
 import { ocrFile } from '../src/main/ocr'
 
@@ -210,6 +214,12 @@ describe.runIf(helperPresent)('Windows helper live desktop smoke', () => {
       const afterType = await actWindowsUi(target.hwnd, edit.path, 'read')
       console.log('[win-smoke] value after input.type:', afterType.value)
       expect(String(afterType.value ?? '')).toContain('world')
+
+      await keyPressWindows('Ctrl+A')
+      await sleep(250)
+      const selection = await requestWindowsHelper<{ text?: string }>('selection.read', {}, 5000)
+      console.log('[win-smoke] selection.read:', selection.text)
+      expect(String(selection.text ?? '')).toContain('world')
 
       await actWindowsUi(target.hwnd, button.path, 'press')
       await sleep(400)

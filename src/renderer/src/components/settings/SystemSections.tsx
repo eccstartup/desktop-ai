@@ -580,6 +580,8 @@ export function UsageSettings() {
 }
 
 export function DataSettings({ onNote }: SystemProps) {
+  const platform = usePlatformInfo()
+  const productName = platform?.productName ?? (/Windows/i.test(navigator.userAgent) ? 'Zhiliao' : '知了')
   return (
     <section className="sec sec--danger">
       <h2>数据</h2>
@@ -601,7 +603,7 @@ export function DataSettings({ onNote }: SystemProps) {
       </div>
       <div className="row">
         <div className="row-main">
-          <div className="row-label">退出知了</div>
+          <div className="row-label">退出 {productName}</div>
           <div className="row-desc">退出后快捷键和常驻小球都会消失</div>
         </div>
         <button className="btn btn--danger btn--sm" onClick={() => void window.zhiliao.quit()}>
@@ -708,7 +710,9 @@ export function UpdateSettings({ onNote }: SystemProps) {
             <span className="pill">v{version || '0.11.3'}</span>
           </div>
           <div className="row-desc">
-            从 GitHub Releases 检查最新版本；升级会下载安装包并在 Finder 中打开 DMG，覆盖后重启知了即可。
+            {isWindows
+              ? '从 GitHub Releases 检查最新版本；升级会下载安装包，按提示覆盖安装后重新打开 Zhiliao 即可。'
+              : '从 GitHub Releases 检查最新版本；升级会下载安装包并在 Finder 中打开 DMG，覆盖后重启知了即可。'}
           </div>
         </div>
         <button

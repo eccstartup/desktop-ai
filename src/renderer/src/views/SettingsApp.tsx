@@ -286,7 +286,7 @@ export function SettingsApp() {
               <img src={appIcon} alt={platformInfo?.productName ?? '知了'} />
             </div>
             <div>
-              <h1>知了</h1>
+              <h1>{platformInfo?.productName ?? '知了'}</h1>
               <p>设置</p>
             </div>
           </div>
