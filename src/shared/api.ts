@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type {
   AgentEnvironmentUpdate,
@@ -76,6 +76,9 @@ export type AppEvent =
   | { type: 'agent:subagent-done'; subagentId: string; ok: boolean; summary?: string }
   | { type: 'agent:subagent-removed'; subagentId: string }
   | { type: 'notification:new'; notification: unknown; queued?: boolean; observed?: boolean }
+  | { type: 'briefing:new'; briefing?: DailyBriefing }
+  | { type: 'briefing:updated'; briefingId?: string }
+  | { type: 'briefing:open'; briefingId?: string }
   | { type: 'mcp:changed'; servers?: unknown }
   | { type: 'channel:status'; channelId: string; state: string; error?: string }
   | { type: 'memory:changed' }
@@ -302,6 +305,11 @@ export interface ZhiliaoApi {
     text: string
   ): Promise<{ ok: boolean; resumed?: boolean; queued?: boolean; error?: string }>
   notificationConfirm(id: string, allow: boolean): Promise<{ ok: boolean; error?: string }>
+  briefingsList(limit?: number): Promise<DailyBriefing[]>
+  briefingItems(id: string): Promise<AppNotification[]>
+  briefingRead(id: string): Promise<DailyBriefing | null>
+  briefingOpen(id?: string): Promise<{ ok: boolean }>
+  briefingTakeOpen(): Promise<{ briefingId?: string }>
   watchesList(): Promise<Watch[]>
   watchSave(watch: Partial<Watch> & { name: string; goal: string }): Promise<{ ok: boolean; watch?: Watch; error?: string }>
   watchDelete(id: string): Promise<{ ok: boolean }>

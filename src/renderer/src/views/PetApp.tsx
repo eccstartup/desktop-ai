@@ -3,6 +3,7 @@ import type { AppEvent } from '../../../shared/api'
 import type { AgentIdentity } from '../../../shared/agents'
 import { Mascot } from '../components/Mascot'
 import { PetAvatar } from '../components/Avatar'
+import { BriefingIcon } from '../components/Icons'
 
 /**
  * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
@@ -13,6 +14,7 @@ export function PetApp() {
   const [call, setCall] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [agent, setAgent] = useState<AgentIdentity | null>(null)
+  const [briefing, setBriefing] = useState<{ id: string; count: number } | null>(null)
   const drag = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
   const suppress = useRef(false)
 
@@ -26,6 +28,29 @@ export function PetApp() {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
       if (evt.type === 'call:state') setCall(evt.active)
       if (evt.type === 'agents:changed') loadAgent()
+    })
+    return off
+  }, [])
+
+  useEffect(() => {
+    const load = (): void => {
+      void window.zhiliao
+        .briefingsList(60)
+        .then((list) => {
+          const unread = list.filter((b) => !b.read && !b.quiet)
+          setBriefing(unread.length ? { id: unread[0].id, count: unread.length } : null)
+        })
+        .catch(() => undefined)
+    }
+    load()
+    const off = window.zhiliao.onEvent((evt) => {
+      if (
+        evt.type === 'briefing:new' ||
+        evt.type === 'briefing:updated' ||
+        evt.type === 'briefing:open'
+      ) {
+        load()
+      }
     })
     return off
   }, [])
@@ -92,6 +117,20 @@ export function PetApp() {
         <Mascot className="pet-art" />
       )}
       {agent && <div className="pet-name">{agent.name}</div>}
+
+      {briefing && (
+        <button
+          className="pet-briefing"
+          title={`每日简报 · ${briefing.count} 条未读`}
+          onClick={(e) => {
+            e.stopPropagation()
+            void window.zhiliao.briefingOpen(briefing.id)
+          }}
+        >
+          <BriefingIcon size={12} />
+          <span>{briefing.count > 9 ? '9+' : briefing.count}</span>
+        </button>
+      )}
 
       <button
         className="hotspot hit-head"

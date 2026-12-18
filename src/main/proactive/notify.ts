@@ -8,7 +8,7 @@ import type {
 } from '../../shared/agent'
 import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from '../store'
 import { getSettings } from '../store'
-import { emitAll, showChat } from '../windows'
+import { emitAll, openBriefing, showChat } from '../windows'
 import { refreshTray } from '../tray'
 
 interface ProactiveState {
@@ -54,6 +54,8 @@ export interface NotifyInput {
   observe?: boolean
   /** 写进收件箱但不发系统通知（安静摘要） */
   silent?: boolean
+  /** 这条通知对应的每日简报，点击可直接打开 */
+  briefingId?: string
 }
 
 export interface NotifyResult {
@@ -221,6 +223,14 @@ export class NotificationManager {
         silent: false
       })
       sys.on('click', () => {
+        if (n.briefingId) {
+          try {
+            openBriefing(n.briefingId)
+          } catch {
+            /* 窗口未就绪 */
+          }
+          return
+        }
         const target = n.url ?? n.actions?.find((a) => a.kind === 'open')?.url
         if (target && /^https?:\/\//i.test(target)) {
           void shell.openExternal(target)
@@ -345,6 +355,7 @@ export class NotificationManager {
       taskId: input.taskId,
       agentId: input.agentId,
       commitmentId: input.commitmentId,
+      briefingId: input.briefingId,
       silent: input.silent || undefined,
       observed: observed || undefined,
       queuedReason: toDigest

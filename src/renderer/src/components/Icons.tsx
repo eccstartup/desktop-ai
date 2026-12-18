@@ -100,6 +100,17 @@ export function HistoryIcon({ size = 17, className }: IconProps) {
   )
 }
 
+export function BriefingIcon({ size = 17, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="4" y="5" width="16" height="14" rx="2.6" />
+      <path d="M8 9h8" />
+      <path d="M8 12.5h8" />
+      <path d="M8 16h5" />
+    </svg>
+  )
+}
+
 export function TrashIcon({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>

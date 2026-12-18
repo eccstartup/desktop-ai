@@ -232,6 +232,31 @@ export function emitAll(event: Record<string, unknown>): void {
   emitPet(event)
 }
 
+/** 打开简报时如果目标对话窗口还没加载完，先记下来，ChatApp 挂载后主动取走 */
+let pendingBriefingOpen: string | null = null
+
+export function consumePendingBriefingOpen(): string | null {
+  const id = pendingBriefingOpen
+  pendingBriefingOpen = null
+  return id
+}
+
+export function openBriefing(briefingId?: string): void {
+  const id = briefingId?.trim() || 'latest'
+  pendingBriefingOpen = id
+  const ctx = currentContext()
+  if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+  else showChat('panel')
+  emitAll({ type: 'briefing:open', briefingId: id })
+}
+
+export function openBriefingFor(context: WindowContext, briefingId?: string): void {
+  const id = briefingId?.trim() || 'latest'
+  pendingBriefingOpen = id
+  showChatFor({ ...context, role: 'chat' }, 'panel')
+  emitAll({ type: 'briefing:open', briefingId: id })
+}
+
 function currentContext(): WindowContext | null {
   const active = targetContextForPoint()
   if (active) return active

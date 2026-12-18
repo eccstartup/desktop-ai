@@ -129,6 +129,7 @@ Electron 主进程
 | `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
 | `notifications.jsonl` | 注意力收件箱：标题、问题、依据、状态、动作、反馈、来源任务 |
+| `briefings.json` | 每日简报历史：日期、窗口、分组、条目快照、补发与已读状态 |
 | `proactive.json` | 关注任务配置：目标、触发方式、自治级别、每日上限 |
 | `proactive-watch-state.json` | 关注任务调度状态：基线、上次/下次运行、失败退避、反馈统计、最近 10 次运行、学习到的约束、来源游标 / 指纹、IM 去重 |
 | `proactive-goals.json` | 长期目标：名称、说明、状态、进度、截止时间、复盘记录；关注任务用 `goalId` 归属 |
@@ -204,11 +205,11 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 只统计该任务当天真正立即送达、未进入摘要队列的提醒；全局 `proactive.dailyLimit`（默认 20）同样只统计立即送达。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示、承诺候选和每日简报本身不占额度。
 - **对话内创建**：`manage_watch` 工具只在 chat / IM / notification 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`；主动规则的 `autoAccept` 可以把匹配来源的推断关注 / 承诺自动接受。
 - **事件源**：`app` 复用 `onForegroundChange`，`file` 使用 `fs.watch` + 1.5 秒防抖；同一任务 60 秒冷却。启动和每次 tick 都会补齐缺失的文件监听。
-- **界面**：设置 → 主动智能体 → 关注任务。上方是任务与自治级别，下方「需要你决定」按状态展示通知；观察候选可展开、可转为正式提醒；每条提醒有反馈、完成、稍后、忽略、智能体给出的动作和「让他去做」。设置页还包含承诺候选、主动规则、指标面板、主动总开关 / 安静时段 / 多窗口简报 / 跨设备接管配置。
+- **界面**：设置 → 主动智能体 → 关注任务。上方是任务与自治级别，下方「需要你决定」按状态展示通知；观察候选可展开、可转为正式提醒；每条提醒有反馈、完成、稍后、忽略、智能体给出的动作和「让他去做」。设置页还包含承诺候选、主动规则、指标面板、主动总开关 / 安静时段 / 多窗口简报 / 跨设备接管配置。每日简报另有「今日」页（`BriefingView`）：宠物徽标、对话面板 / 气泡头部入口、托盘菜单和系统通知都指向同一份简报；历史可回看，每条事项直接复用收件箱动作。
 - **后台确认**：`ensureConfirm` 在 watch / automation 来源需要确认时创建 `kind: ask` 的高优先级通知（绕过安静时段），确认或超时后把该通知标为 done / dismissed；点击系统通知或列表里的「去处理」会打开面板。后台确认等待 15 分钟，前台仍是 5 分钟。
 - **提问闭环**：后台任务的 `ask_user` 会创建 `askType: question` 的通知，带 `questionId` / `options` / `allowFreeText`；用户在收件箱回答会调用 `agentRuntime.answer` 继续同一个任务。若原任务已经结束/重启丢失，`notifications:answer` 会带问题和回答调用 `WatchManager.resumeWithAnswer` 重跑该关注任务，不丢用户的回答。`proactiveObserve` / 基线任务不暴露 `ask_user`。
 - **目标与承诺**：`proactive-goals.json` 存长期目标（`GoalManager`），支持进行中 / 等待中 / 已暂停 / 已完成 / 已放弃、进度与复盘；`Watch.goalId` 把关注任务挂到目标下，`Watch.kind = commitment` + `dueAt` 表示从对话里记下的承诺。`once` 触发器只跑一次，成功后自动停用；`record_commitment` 先创建待确认候选（`proactive-commitments.json` + 收件箱确认 / 忽略），用户确认后才创建 observe 模式的一次性承诺；完成承诺会回写目标进度并追加记录，`manage_goal` 完成 / 放弃目标时会暂停关联任务、删除目标只解除归属。`buildDailyBriefing` 可按目标 / 任务 / 平铺分组，并带上承诺与目标截止提醒。
-- **每日简报**：`checkDigest` 同时汇总摘要队列和仍未处理的注意力项（排除观察候选、稍后、已完成与旧简报），支持多个 `digestWindows`（晨报 / 晚报）和安静的“无新事项”摘要；每个窗口每天只发一次。
+- **每日简报**：`checkDigest` 同时汇总摘要队列和仍未处理的注意力项（排除观察候选、稍后、已完成与旧简报），支持多个 `digestWindows`（晨报 / 晚报）和安静的“无新事项”摘要；每个窗口每天只发一次。`briefingManager` 把结构化分组和条目快照保存到 `briefings.json`；启动 / 唤醒时补发今天已过的最新窗口并标记 `catchUp`，更早的窗口跳过。
 - **多智能体交接**：watch 的 `act` 模式注册 `list_peer_agents` 与 `handoff_task`；`toolAllowed` 只对 `source=watch && requireConfirm=true` 放行，observe / notify 仍不可协作。首次交接走确认并记住 `trustPeer`，之后对同一身份免确认。结果回来时若调用者还在运行，注入它的上下文；若已结束，生成带原 `watchId` 的注意力项。`PEER_TOOLS` 包含 `handoff_task`，`buildPeerPrompt` 对 watch 交接任务展开可用对端与规则。
 - **网页来源**：`web` 触发器用 `executeFetch`（`bypassCache: true`）抓取并按归一化内容指纹比较；首次只建基线，变化时才运行关注任务；最小间隔 5 分钟。抓取连续失败 3 次生成一次当天去重的系统提示。
 - **原生日历 / 邮件**：`calendar` 通过 JXA 读取 Calendar 事件并按事件 uid + 内容版本做增量游标；`mail` 通过 JXA 读取 Mail 邮件并按 `dateReceived` 做增量游标，可按邮箱 / 发件人 / 主题过滤。首次只建基线，失败按 3 次提示；需要 macOS 自动化权限，邮件来源需要 Mail 在运行。

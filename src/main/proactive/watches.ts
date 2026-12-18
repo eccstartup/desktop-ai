@@ -21,7 +21,14 @@ import { MAIN_AGENT_ID } from '../../shared/agents'
 import { uiFingerprint } from '../ax'
 import { nextCronTime, validateCron } from '../automation/cron'
 import { notificationManager } from './notify'
-import { buildDailyBriefing, goalManager } from './goals'
+import { goalManager } from './goals'
+import {
+  briefingManager,
+  clockMinutes,
+  localClockMinutes,
+  localDateKey,
+  normalizeClock
+} from './briefings'
 import { policyManager } from './policy'
 import {
   changedCalendarEvents,
@@ -31,6 +38,8 @@ import {
 } from './sources'
 import { executeFetch, validateUrl } from '../web/fetch'
 import { dataPath, getSettings, readDataJson, readJsonl, writeDataJson } from '../store'
+import { emitAll } from '../windows'
+import { refreshTray } from '../tray'
 
 const STATE_FILE = 'proactive-watch-state.json'
 const TICK_MS = 15_000
@@ -643,6 +652,8 @@ export class WatchManager {
     this.startForegroundListener()
     this.syncEventSources()
     this.tick()
+    // 启动（或从睡眠恢复后重新 start）时补发今天错过的每日简报
+    this.checkDigest()
     this.timer = setInterval(() => this.tick(), TICK_MS)
     this.timer.unref?.()
     if (!this.digestTimer) {
@@ -1676,26 +1687,28 @@ export class WatchManager {
     const settings = getSettings()
     if (!settings.proactive.enabled) return
     const d = new Date()
-    const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-    const normalizeAt = (value: string): string => {
-      const [h, m] = String(value ?? '').split(':')
-      return `${String(Number(h) || 0).padStart(2, '0')}:${String(Number(m) || 0).padStart(2, '0')}`
-    }
+    const nowMinutes = localClockMinutes(d)
+    const dateKey = localDateKey(d)
     const configured = (
       settings.proactive.digestWindows?.length
         ? settings.proactive.digestWindows
         : [{ at: settings.proactive.digestAt, label: '每日简报' }]
-    ).map((w) => ({ ...w, at: normalizeAt(w.at) }))
-    // 同一分钟配置了多个窗口时只发第一个，避免同一批事项重复出现
-    const window = configured.find((w) => w.at === hhmm)
-    if (!window) return
-    const dateKey = d.toISOString().slice(0, 10)
-    const key = `${dateKey} ${window.at} ${window.label ?? ''}`
-    const legacyKey = `${dateKey} ${hhmm}`
+    ).map((w) => ({ ...w, at: normalizeClock(w.at) }))
     const state = this.store()
     state.lastDigests = state.lastDigests ?? {}
-    if (state.lastDigests[key] || state.lastDigest === legacyKey) return
-    state.lastDigests[key] = String(Date.now())
+    const keyOf = (w: { at: string; label?: string }): string =>
+      `${dateKey} ${w.at} ${w.label ?? ''}`
+    // 到点、或者应用睡眠 / 重启后已经过了窗口时间：都补发今天尚未发送的最新一份；
+    // 更早的窗口直接记为已发送，避免开机时一次性收到好几份旧简报。
+    const due = configured
+      .map((w) => ({ ...w, minutes: clockMinutes(w.at) }))
+      .filter((w) => w.minutes <= nowMinutes && !state.lastDigests?.[keyOf(w)])
+      .sort((a, b) => b.minutes - a.minutes)
+    if (!due.length) return
+    const window = due[0]
+    const catchUp = window.minutes < nowMinutes
+    const key = keyOf(window)
+    for (const w of due) state.lastDigests[keyOf(w)] = String(Date.now())
     const digestKeys = Object.keys(state.lastDigests)
     if (digestKeys.length > 120) {
       for (const old of digestKeys.slice(0, digestKeys.length - 120)) delete state.lastDigests[old]
@@ -1718,14 +1731,18 @@ export class WatchManager {
     const seen = new Set(queued.map((n) => n.id))
     const rows = [...queued, ...open.filter((n) => !seen.has(n.id))]
     const groupBy = window.groupBy ?? settings.proactive.digestGroupBy ?? 'goal'
-    const briefing = buildDailyBriefing({
+    let briefing = briefingManager.create({
+      dateKey,
+      windowKey: key,
+      windowAt: window.at,
+      windowLabel: window.label?.trim() || '每日简报',
+      groupBy,
       rows,
       watches: this.configs(),
       goals: goalManager.list(),
       now: Date.now(),
-      groupBy,
-      windowLabel: window.label?.trim() || undefined,
-      quietWhenEmpty: settings.proactive.digestWhenEmpty === 'quiet'
+      quietWhenEmpty: settings.proactive.digestWhenEmpty === 'quiet',
+      catchUp
     })
     if (!briefing) return
     const result = notificationManager.notify({
@@ -1735,16 +1752,27 @@ export class WatchManager {
       source: 'digest',
       dedupeKey: `digest:${key}`,
       priority: briefing.quiet ? 'low' : 'normal',
-      // 安静摘要是收件箱里的低打扰汇总，不发系统通知
-      silent: briefing.quiet === true,
+      // 安静摘要与补发的旧简报都只进「今日」页，不主动弹系统通知
+      silent: briefing.quiet === true || briefing.catchUp === true,
       // 简报就在预定的 digestAt 发：不再被安静时段二次推迟
-      quietHours: { from: '00:00', to: '00:00' }
+      quietHours: { from: '00:00', to: '00:00' },
+      briefingId: briefing.id
     })
     if (!result.ok) {
       // 发送失败（例如去重冲突之外的原因）时允许下一次 tick 重试
       const retry = this.store()
       if (retry.lastDigests) delete retry.lastDigests[key]
       this.saveStore(retry)
+      return
+    }
+    if (result.notification) {
+      briefing = briefingManager.attachNotification(briefing.id, result.notification.id) ?? briefing
+    }
+    emitAll({ type: 'briefing:new', briefing })
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
     }
   }
 }

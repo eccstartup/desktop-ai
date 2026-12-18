@@ -2588,6 +2588,14 @@ export function CapabilitySettings({
               </>
             ) : (
               <>
+                {n.source === 'digest' && n.briefingId ? (
+                  <button
+                    className="btn btn--primary btn--sm"
+                    onClick={() => void window.zhiliao.briefingOpen(n.briefingId)}
+                  >
+                    查看简报
+                  </button>
+                ) : null}
                 {n.status === 'snoozed' ? (
                   <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.notificationStatus(n.id, 'new').then(refresh)}>取消稍后</button>
                 ) : null}

@@ -1,5 +1,11 @@
 import crypto from 'node:crypto'
-import type { AppNotification, ProactiveGoal, Watch } from '../../shared/agent'
+import type {
+  AppNotification,
+  BriefingGroup,
+  BriefingItem,
+  ProactiveGoal,
+  Watch
+} from '../../shared/agent'
 import { readDataJson, writeDataJson } from '../store'
 
 const FILE = 'proactive-goals.json'
@@ -37,6 +43,14 @@ const GOAL_STATUS_LABEL: Record<ProactiveGoal['status'], string> = {
   abandoned: '已放弃'
 }
 
+export interface BuiltBriefing {
+  title: string
+  summary: string
+  count: number
+  quiet?: boolean
+  groups: BriefingGroup[]
+}
+
 export function buildDailyBriefing(input: {
   rows: AppNotification[]
   watches: Watch[]
@@ -45,17 +59,23 @@ export function buildDailyBriefing(input: {
   groupBy?: 'goal' | 'watch' | 'flat'
   windowLabel?: string
   quietWhenEmpty?: boolean
-}): { title: string; summary: string; count: number; quiet?: boolean } | null {
+}): BuiltBriefing | null {
   const { rows, watches, goals, now } = input
   const groupBy = input.groupBy ?? 'goal'
   const windowLabel = input.windowLabel?.trim() || '每日简报'
   const watchById = new Map(watches.map((w) => [w.id, w]))
   const goalById = new Map(goals.map((g) => [g.id, g]))
   const sections = new Map<string, string[]>()
-  const push = (heading: string, line: string): void => {
+  const groupItems = new Map<string, BriefingItem[]>()
+  const push = (heading: string, line: string, item?: BriefingItem): void => {
     const list = sections.get(heading) ?? []
     list.push(line)
     sections.set(heading, list)
+    if (item) {
+      const items = groupItems.get(heading) ?? []
+      items.push(item)
+      groupItems.set(heading, items)
+    }
   }
 
   for (const row of rows.slice(0, 30)) {
@@ -75,7 +95,23 @@ export function buildDailyBriefing(input: {
               : '其他'
     const source = watch ? `「${watch.name}」` : ''
     const detail = row.summary ? `：${row.summary.slice(0, 120)}` : ''
-    push(heading, `• ${source}${row.title}${detail}`)
+    push(heading, `• ${source}${row.title}${detail}`, {
+      kind: 'notification',
+      id: row.id,
+      notificationId: row.id,
+      title: row.title,
+      summary: row.summary,
+      reason: row.reason,
+      question: row.question,
+      priority: row.priority,
+      source: row.source,
+      url: row.url,
+      watchId: row.watchId,
+      watchName: watch?.name,
+      goalId: goal?.id ?? watch?.goalId,
+      ts: row.ts,
+      status: row.status ?? (row.read ? 'seen' : 'new')
+    })
   }
 
   const soon = now + 24 * 3600_000
@@ -84,25 +120,40 @@ export function buildDailyBriefing(input: {
     if (watch.kind !== 'commitment' || !watch.enabled || !watch.dueAt) continue
     if (watch.dueAt > soon) continue
     const overdue = watch.dueAt < now
-    commitments.push(
-      `• ${watch.name.replace(/^承诺：/, '')}（${overdue ? '已到期' : '即将到期'}：${new Date(
-        watch.dueAt
-      ).toLocaleString('zh-CN')}）`
-    )
+    const name = watch.name.replace(/^承诺：/, '')
+    const timing = `${overdue ? '已到期' : '即将到期'}：${new Date(watch.dueAt).toLocaleString('zh-CN')}`
+    const line = `• ${name}（${timing}）`
+    commitments.push(line)
+    push('承诺', line, {
+      kind: 'commitment',
+      id: `commitment:${watch.id}`,
+      title: name,
+      summary: timing,
+      watchId: watch.id,
+      goalId: watch.goalId,
+      dueAt: watch.dueAt,
+      overdue
+    })
   }
-  if (commitments.length) sections.set('承诺', commitments)
 
   const goalDeadlines: string[] = []
   for (const goal of goals) {
     if (goal.status !== 'active' || !goal.deadline) continue
     if (goal.deadline > now + 7 * 24 * 3600_000) continue
-    goalDeadlines.push(
-      `• ${goal.name}（${goal.deadline < now ? '已到期' : '即将到期'}：${new Date(
-        goal.deadline
-      ).toLocaleString('zh-CN')}）`
-    )
+    const overdue = goal.deadline < now
+    const timing = `${overdue ? '已到期' : '即将到期'}：${new Date(goal.deadline).toLocaleString('zh-CN')}`
+    const line = `• ${goal.name}（${timing}）`
+    goalDeadlines.push(line)
+    push('目标截止', line, {
+      kind: 'deadline',
+      id: `goal:${goal.id}`,
+      title: goal.name,
+      summary: timing,
+      goalId: goal.id,
+      dueAt: goal.deadline,
+      overdue
+    })
   }
-  if (goalDeadlines.length) sections.set('目标截止', goalDeadlines)
 
   if (!sections.size) {
     if (input.quietWhenEmpty) {
@@ -110,7 +161,8 @@ export function buildDailyBriefing(input: {
         title: `${windowLabel}（无新事项）`,
         summary: '目前没有需要汇报的新事项。',
         count: 0,
-        quiet: true
+        quiet: true,
+        groups: []
       }
     }
     return null
@@ -133,7 +185,12 @@ export function buildDailyBriefing(input: {
     .join('\n\n')
     .slice(0, 4000)
   const count = rows.length + commitments.length + goalDeadlines.length
-  return { title: `${windowLabel}（${count} 项）`, summary, count }
+  return {
+    title: `${windowLabel}（${count} 项）`,
+    summary,
+    count,
+    groups: entries.map(([heading]) => ({ heading, items: groupItems.get(heading) ?? [] }))
+  }
 }
 
 export class GoalManager {

@@ -1,8 +1,10 @@
 import { app, dialog, Menu, Tray, nativeImage } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
-import { openSettings, showChat, togglePanel } from './windows'
+import { openBriefing, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
+import { briefingManager, localDateKey } from './proactive/briefings'
+import { TRAY_ICON_PNG_BASE64 } from './tray-icon-data'
 import {
   AGENT_USAGE_MODE_LABELS,
   MAIN_AGENT_ID,
@@ -26,27 +28,17 @@ import {
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
 
+let cachedTrayIcon: Electron.NativeImage | null = null
+
 function trayIcon(): Electron.NativeImage {
-  const size = 36
-  const buf = Buffer.alloc(size * size * 4)
-  const c = (size - 1) / 2
-  const edge = 12.5
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x - c, y - c)
-      let a = 0
-      if (d <= edge) a = 255
-      else if (d <= edge + 1.5) a = Math.round(((edge + 1.5 - d) / 1.5) * 255)
-      const i = (y * size + x) * 4
-      buf[i] = 0
-      buf[i + 1] = 0
-      buf[i + 2] = 0
-      buf[i + 3] = Math.max(0, Math.min(255, a))
-    }
+  if (!cachedTrayIcon) {
+    // 小美（三花猫），36px = 18pt @2x；彩色图标，不设 template
+    cachedTrayIcon = nativeImage.createFromBuffer(
+      Buffer.from(TRAY_ICON_PNG_BASE64, 'base64'),
+      { scaleFactor: 2 }
+    )
   }
-  const img = nativeImage.createFromBitmap(buf, { width: size, height: size, scaleFactor: 2 })
-  img.setTemplateImage(true)
-  return img
+  return cachedTrayIcon
 }
 
 function money(usd: number): string {
@@ -57,6 +49,10 @@ function buildMenu(): Menu {
   const stats = getStats()
   // 观察候选不算未读：它们只给用户翻看，不应该形成徽标压力
   const unread = notificationManager.list(1000).filter((n) => !n.read && n.status !== 'candidate').length
+  const unreadBrief = briefingManager.latestUnread(localDateKey())
+  const briefLabel = unreadBrief
+    ? `今日简报 · ${unreadBrief.windowLabel}（${unreadBrief.count} 项）`
+    : '今日简报'
   const desktopKey = targetDesktopKey()
   const presence = presenceManager.effectiveDesktop(desktopKey)
   const identities = listAgents()
@@ -199,8 +195,10 @@ function buildMenu(): Menu {
     { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
+    { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
     { label: `任务收件箱 · ${unread} 条未读`, click: () => openSettings() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
+    { label: '关于知了', click: () => app.showAboutPanel() },
     { type: 'separator' },
     { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }
   ])

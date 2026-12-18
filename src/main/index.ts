@@ -61,6 +61,13 @@ if (!locked) {
     registerIpc()
 
     const settings = getSettings()
+    app.setAboutPanelOptions({
+      applicationName: '知了',
+      applicationVersion: app.getVersion(),
+      version: app.getVersion(),
+      copyright: 'Copyright © 2026 eccstartup',
+      credits: '小美（三花猫）· 桌面 AI 助手\nhttps://github.com/eccstartup/desktop-ai'
+    })
     if (settings.showTray) createTray()
 
     const registered = registerShortcuts({

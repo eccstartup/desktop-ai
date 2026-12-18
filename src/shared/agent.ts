@@ -716,6 +716,62 @@ export interface AppNotification {
   silent?: boolean
   /** 进入摘要队列的原因 */
   queuedReason?: 'quiet' | 'digest' | 'budget' | 'window' | 'threshold'
+  /** 每日简报生成的那条通知，点击可以直接打开对应的简报 */
+  briefingId?: string
+}
+
+/** 每日简报里的一条事项；notification 类型对应收件箱里的一条提醒 */
+export type BriefingItemKind = 'notification' | 'commitment' | 'deadline'
+
+export interface BriefingItem {
+  kind: BriefingItemKind
+  /** 简报内稳定的条目 id：通知 id、关注任务 id 或目标 id */
+  id: string
+  /** 对应收件箱里的提醒；承诺和目标截止没有 */
+  notificationId?: string
+  title: string
+  summary?: string
+  reason?: string
+  question?: string
+  priority?: 'low' | 'normal' | 'high'
+  source?: string
+  url?: string
+  watchId?: string
+  watchName?: string
+  goalId?: string
+  ts?: number
+  dueAt?: number
+  overdue?: boolean
+  /** 生成简报时的状态快照，界面会再用收件箱的最新状态覆盖 */
+  status?: NotificationStatus
+}
+
+export interface BriefingGroup {
+  heading: string
+  items: BriefingItem[]
+}
+
+/** 一份已经生成并保存下来的每日简报，用于「今日」页和历史回看 */
+export interface DailyBriefing {
+  id: string
+  ts: number
+  /** 生成本地日期 YYYY-MM-DD */
+  dateKey: string
+  /** 同一天、同一窗口只生成一次 */
+  windowKey: string
+  windowAt: string
+  windowLabel: string
+  groupBy: 'goal' | 'watch' | 'flat'
+  title: string
+  summary: string
+  count: number
+  quiet?: boolean
+  /** 错过后补发 */
+  catchUp?: boolean
+  read?: boolean
+  /** 对应的收件箱提醒（摘要通知） */
+  notificationId?: string
+  groups: BriefingGroup[]
 }
 
 /** 对话里识别出的待确认承诺；用户确认前不会创建关注任务 */

@@ -41,13 +41,17 @@ import {
   desktopKeyForSender,
   emitChat,
   emitPet,
+  emitAll,
   hideChat,
   hideChatFor,
   isChatVisible,
   notifySettings,
+  openBriefing,
+  openBriefingFor,
   openSettings,
   showChat,
   showChatFor,
+  consumePendingBriefingOpen,
   targetContextForPoint,
   togglePanelFor
 } from './windows'
@@ -72,6 +76,7 @@ import { modelOptions, providerKeyStatuses, resolveModelRole, resolveServiceRole
 import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
 import { notificationManager } from './proactive/notify'
+import { briefingManager } from './proactive/briefings'
 import { watchManager } from './proactive/watches'
 import { goalManager, type GoalInput } from './proactive/goals'
 import { commitmentManager } from './proactive/commitments'
@@ -892,6 +897,39 @@ export function registerIpc(): void {
     notificationManager.setStatus(id, allow ? 'done' : 'dismissed')
     return { ok: true }
   })
+  /* ---------------- 每日简报 ---------------- */
+  handle('briefings:list', (_e, limit?: number) => briefingManager.list(limit))
+  handle('briefings:items', (_e, id: string) => {
+    const briefing = briefingManager.get(id)
+    if (!briefing) return []
+    const ids = new Set(
+      briefing.groups
+        .flatMap((g) => g.items)
+        .map((i) => i.notificationId)
+        .filter((x): x is string => Boolean(x))
+    )
+    if (!ids.size) return []
+    return notificationManager.list(1000).filter((n) => ids.has(n.id))
+  })
+  handle('briefings:read', (_e, id: string) => {
+    const record = briefingManager.markRead(id)
+    if (record) {
+      emitAll({ type: 'briefing:updated', briefingId: id })
+      try {
+        refreshTray()
+      } catch {
+        /* ignore */
+      }
+    }
+    return record
+  })
+  handle('briefing:open', (event, id?: string) => {
+    const ctx = contextForSender(event.sender) ?? targetContextForPoint()
+    if (ctx) openBriefingFor({ ...ctx, role: 'chat' }, id)
+    else openBriefing(id)
+    return { ok: true }
+  })
+  handle('briefing:takeOpen', () => ({ briefingId: consumePendingBriefingOpen() ?? undefined }))
   handle('watches:list', () => watchManager.list())
   handle('watches:save', (_e, watch: Partial<Watch> & { name: string; goal: string }) =>
     watchManager.upsert(watch)

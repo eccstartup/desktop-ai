@@ -2943,3 +2943,379 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------------- 每日简报 ---------------- */
+
+.icon-btn {
+  position: relative;
+}
+
+.icon-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent-2);
+  color: #1e1408;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.pet-briefing {
+  position: absolute;
+  right: 3%;
+  top: 3%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 178, 87, 0.55);
+  background: rgba(30, 20, 8, 0.9);
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.pet-briefing:hover {
+  background: rgba(255, 178, 87, 0.2);
+}
+
+/* 思考过程：结束后自动折叠成一行 */
+.tool-timeline-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tool-timeline-head:hover .plan-warn {
+  color: var(--text);
+}
+
+.plan-card--collapsed {
+  padding-bottom: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.plan-card--collapsed .plan-head {
+  margin-bottom: 0;
+}
+
+.briefing {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.briefing-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 6px;
+}
+
+.briefing-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.briefing-top-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+.briefing-history {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 12px 8px;
+  scrollbar-width: none;
+}
+
+.briefing-history::-webkit-scrollbar {
+  display: none;
+}
+
+.briefing-tab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.briefing-tab:hover {
+  border-color: rgba(255, 178, 87, 0.35);
+  color: var(--text);
+}
+
+.briefing-tab--on {
+  color: var(--accent);
+  border-color: rgba(255, 178, 87, 0.5);
+  background: rgba(255, 178, 87, 0.12);
+}
+
+.briefing-tab-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.briefing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-2);
+}
+
+.briefing-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 12px 14px;
+  scrollbar-width: thin;
+}
+
+.briefing-empty {
+  margin: 32px 8px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.briefing-empty-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.briefing-empty-line {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.briefing-loading {
+  color: var(--muted);
+  font-size: 11px;
+  padding-top: 4px;
+}
+
+.brief-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.brief-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.brief-kicker {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.brief-title {
+  margin: 3px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brief-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--accent);
+  background: rgba(255, 178, 87, 0.12);
+  border: 1px solid rgba(255, 178, 87, 0.28);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.brief-quiet {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  padding: 8px 0;
+}
+
+.brief-fallback {
+  white-space: pre-wrap;
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.7;
+  color: #ddd2c4;
+}
+
+.brief-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.brief-group-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0.9;
+  letter-spacing: 0.02em;
+}
+
+.brief-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 11px;
+  padding: 9px 10px;
+}
+
+.brief-item--closed {
+  opacity: 0.55;
+}
+
+.brief-item-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.brief-item-meta {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.brief-item-summary {
+  color: #ddd2c4;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.brief-item-reason {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.brief-question {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(255, 178, 87, 0.1);
+}
+
+.brief-pill {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--accent);
+  border: 1px solid rgba(255, 178, 87, 0.35);
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 1.6;
+}
+
+.brief-pill--warn {
+  color: #1e1408;
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.brief-status {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.brief-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.brief-feedback {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 7px;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.brief-feedback:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.brief-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.brief-error {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.brief-note {
+  color: var(--ok);
+  font-size: 11px;
+}
+
+.brief-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}

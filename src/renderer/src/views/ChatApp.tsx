@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
@@ -8,7 +9,9 @@ import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
+import { BriefingView } from '../components/BriefingView'
 import {
+  BriefingIcon,
   CloseIcon,
   ExpandIcon,
   CopyIcon,
@@ -212,6 +215,62 @@ interface Msg {
   citations?: MaterialCitation[]
 }
 
+/**
+ * 思考 / 执行过程：进行中保持展开，任务结束后自动收成一行；
+ * 用户仍可点标题手动展开回看。
+ */
+function AgentToolTimeline({
+  tools,
+  pending
+}: {
+  tools: NonNullable<Msg['tools']>
+  pending?: boolean
+}): ReactElement {
+  const [open, setOpen] = useState(pending !== false)
+  const wasPending = useRef(pending !== false)
+  useEffect(() => {
+    const nowPending = pending !== false
+    if (wasPending.current && !nowPending) setOpen(false)
+    else if (!wasPending.current && nowPending) setOpen(true)
+    wasPending.current = nowPending
+  }, [pending])
+  const running = pending === true || tools.some((t) => t.pending)
+  return (
+    <div className={`plan-card tool-timeline ${open ? '' : 'plan-card--collapsed'}`}>
+      <button
+        type="button"
+        className="plan-head tool-timeline-head"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>
+          {running ? '思考中…' : '思考过程'} · {tools.length} 步
+        </span>
+        <span className="plan-warn">
+          {running ? '进行中' : '已完成'} · {open ? '收起' : '展开'}
+        </span>
+      </button>
+      {open ? (
+        <ol className="plan-steps">
+          {tools.map((t) => (
+            <li key={t.callId} className={t.pending ? '' : t.ok ? 'plan-ok' : 'plan-fail'}>
+              <span>
+                {t.title || t.name}
+                {t.source ? `（${t.source}）` : ''}
+              </span>
+              <span className="plan-tag">
+                {t.pending ? '…' : t.ok ? '✓' : '✗'}
+              </span>
+              {t.error && <pre className="plan-output">{t.error}</pre>}
+              {t.ok && t.output && <pre className="plan-output">{t.output.slice(0, 400)}</pre>}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  )
+}
+
 function msgsFromStored(turns: StoredTurn[]): Msg[] {
   return turns.map((t) => ({
     id: t.id,
@@ -282,6 +341,9 @@ export function ChatApp() {
   const [transcribing, setTranscribing] = useState(false)
   const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID())
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [todayOpen, setTodayOpen] = useState(false)
+  const [todayBriefingId, setTodayBriefingId] = useState<string | null>(null)
+  const [briefingUnread, setBriefingUnread] = useState(0)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
   const sessionIdRef = useRef(sessionId)
@@ -834,6 +896,33 @@ export function ChatApp() {
   const listenAgainRef = useRef(listenAgain)
   listenAgainRef.current = listenAgain
 
+  const refreshBriefingUnread = useCallback((): void => {
+    void window.zhiliao
+      .briefingsList(60)
+      .then((list) => setBriefingUnread(list.filter((b) => !b.read && !b.quiet).length))
+      .catch(() => undefined)
+  }, [])
+  const refreshBriefingUnreadRef = useRef(refreshBriefingUnread)
+  refreshBriefingUnreadRef.current = refreshBriefingUnread
+
+  // 主进程在窗口还没加载完时打开简报，会把请求暂存下来，这里挂载后取走
+  useEffect(() => {
+    refreshBriefingUnread()
+    let alive = true
+    void window.zhiliao
+      .briefingTakeOpen()
+      .then((r) => {
+        if (!alive || !r.briefingId) return
+        setTodayBriefingId(r.briefingId === 'latest' ? null : r.briefingId)
+        setTodayOpen(true)
+        setMode('panel')
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [refreshBriefingUnread])
+
   useEffect(() => {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
       switch (evt.type) {
@@ -842,6 +931,19 @@ export function ChatApp() {
           break
         case 'ui:hidden':
           if (callRef.current) endCallRef.current()
+          break
+        case 'briefing:new':
+        case 'briefing:updated':
+          refreshBriefingUnreadRef.current()
+          break
+        case 'briefing:open':
+          setTodayBriefingId(
+            evt.briefingId && evt.briefingId !== 'latest' ? evt.briefingId : null
+          )
+          setTodayOpen(true)
+          setMode('panel')
+          setHistoryOpen(false)
+          void window.zhiliao.briefingTakeOpen()
           break
         case 'ask':
           askSelectionRef.current(evt.payload)
@@ -1744,30 +1846,6 @@ export function ChatApp() {
       </div>
     ) : null
 
-  const agentToolTimeline = (m: Msg) =>
-    m.tools?.length ? (
-      <div className="plan-card">
-        <div className="plan-head">
-          <span>工具时间线 · {m.tools.length}</span>
-        </div>
-        <ol className="plan-steps">
-          {m.tools.map((t) => (
-            <li key={t.callId} className={t.pending ? '' : t.ok ? 'plan-ok' : 'plan-fail'}>
-              <span>
-                {t.title || t.name}
-                {t.source ? `（${t.source}）` : ''}
-              </span>
-              <span className="plan-tag">
-                {t.pending ? '…' : t.ok ? '✓' : '✗'}
-              </span>
-              {t.error && <pre className="plan-output">{t.error}</pre>}
-              {t.ok && t.output && <pre className="plan-output">{t.output.slice(0, 400)}</pre>}
-            </li>
-          ))}
-        </ol>
-      </div>
-    ) : null
-
   const agentCards = () => (
     <div className="agent-card-stack">
       {agentAsk && (
@@ -1957,6 +2035,16 @@ export function ChatApp() {
     </div>
   )
 
+  /** 从气泡/面板进入今日简报；气泡里顺便展开完整面板 */
+  const openToday = (id?: string): void => {
+    setTodayBriefingId(id ?? null)
+    setTodayOpen(true)
+    setMode('panel')
+    setHistoryOpen(false)
+    refreshBriefingUnread()
+    void window.zhiliao.showPanel()
+  }
+
   /* ---------------- 气泡 ---------------- */
 
   const renderBubble = () => (
@@ -1967,6 +2055,16 @@ export function ChatApp() {
         </div>
         <div className="bubble-status">{statusText}</div>
         <div className="bubble-tools">
+          <button
+            className="icon-btn"
+            title={briefingUnread ? `每日简报（${briefingUnread} 条未读）` : '每日简报'}
+            onClick={() => openToday()}
+          >
+            <BriefingIcon />
+            {briefingUnread > 0 ? (
+              <span className="icon-badge">{briefingUnread > 9 ? '9+' : briefingUnread}</span>
+            ) : null}
+          </button>
           <button className="icon-btn" title="看我的屏幕（⌥A）" onClick={() => void lookAtScreen()}>
             <EyeIcon />
           </button>
@@ -2022,7 +2120,9 @@ export function ChatApp() {
           </div>
         )}
         {bot && agentPlanCard(bot)}
-        {bot && agentToolTimeline(bot)}
+        {bot?.tools?.length ? (
+          <AgentToolTimeline tools={bot.tools} pending={bot.pending} />
+        ) : null}
         {bot?.compaction && <div className="msg-note">{bot.compaction}</div>}
         {bot?.verification && (
           <div className={`msg-note verification verification--${bot.verification.status}`}>
@@ -2172,6 +2272,22 @@ export function ChatApp() {
         </div>
 
         <div className="head-actions">
+          <button
+            className={`icon-btn ${todayOpen ? 'icon-btn--on' : ''}`}
+            title={briefingUnread ? `每日简报（${briefingUnread} 条未读）` : '每日简报'}
+            onClick={() => {
+              if (todayOpen) setTodayOpen(false)
+              else {
+                refreshBriefingUnread()
+                setTodayOpen(true)
+              }
+            }}
+          >
+            <BriefingIcon />
+            {briefingUnread > 0 && !todayOpen ? (
+              <span className="icon-badge">{briefingUnread > 9 ? '9+' : briefingUnread}</span>
+            ) : null}
+          </button>
           <button className="icon-btn" title="看我的屏幕" onClick={() => void lookAtScreen()}>
             <EyeIcon />
           </button>
@@ -2195,6 +2311,14 @@ export function ChatApp() {
         </div>
       </header>
 
+      {todayOpen ? (
+        <BriefingView
+          selectedId={todayBriefingId}
+          onSelect={setTodayBriefingId}
+          onClose={() => setTodayOpen(false)}
+        />
+      ) : (
+        <>
       <main className="thread" ref={threadRef}>
         {turns.length === 0 && (
           <div className="empty">
@@ -2260,7 +2384,9 @@ export function ChatApp() {
 
               {m.plan && planCard(m)}
               {agentPlanCard(m)}
-              {agentToolTimeline(m)}
+              {m.tools?.length ? (
+                <AgentToolTimeline tools={m.tools} pending={m.pending} />
+              ) : null}
               {m.compaction && <div className="msg-note">{m.compaction}</div>}
               {m.sources?.length ? (
                 <div className="msg-note">
@@ -2565,6 +2691,8 @@ export function ChatApp() {
           )}
         </div>
       </footer>
+        </>
+      )}
     </div>
   )
 
