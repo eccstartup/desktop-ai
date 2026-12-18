@@ -35,8 +35,15 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run dist:win
+      - run: node scripts/dev/win-app-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: zhiliao-windows
           path: dist/*.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zhiliao-windows-app-smoke
+          path: .cache/win-app-smoke/
+          if-no-files-found: ignore
