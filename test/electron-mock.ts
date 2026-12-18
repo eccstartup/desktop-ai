@@ -4,7 +4,8 @@ import path from 'node:path'
 const dir = path.join(os.tmpdir(), `zhiliao-vitest-${process.pid}`)
 
 export const app = {
-  getPath: () => dir,
+  getVersion: () => '0.11.3',
+  getPath: (name?: string) => (name ? path.join(dir, name) : dir),
   on: () => undefined,
   once: () => undefined,
   setName: () => undefined,
@@ -66,6 +67,8 @@ export class BrowserWindow {
     id: nextWebContentsId++,
     send: () => undefined,
     on: () => undefined,
+    once: () => undefined,
+    isDestroyed: () => false,
     setWindowOpenHandler: () => undefined
   }
   constructor(_opts?: unknown) {
@@ -100,6 +103,12 @@ export class BrowserWindow {
   }
   isVisible(): boolean {
     return this.visible
+  }
+  isMinimized(): boolean {
+    return false
+  }
+  restore(): void {
+    /* ignore */
   }
   on(): void {
     /* ignore */
@@ -140,7 +149,8 @@ export const globalShortcut = {
 }
 
 export const shell = {
-  openExternal: async (_url: string) => undefined
+  openExternal: async (_url: string) => undefined,
+  openPath: async (_path: string) => ''
 }
 
 export const ipcMain = {

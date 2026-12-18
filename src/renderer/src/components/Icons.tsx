@@ -111,6 +111,15 @@ export function BriefingIcon({ size = 17, className }: IconProps) {
   )
 }
 
+export function InboxIcon({ size = 17, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z" />
+      <path d="M4 13h4l1.5 2.5h5L16 13h4" />
+    </svg>
+  )
+}
+
 export function TrashIcon({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>

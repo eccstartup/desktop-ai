@@ -28,13 +28,13 @@ function requireKey(): boolean {
       text: `模型配置有问题：${err instanceof Error ? err.message : String(err)}`,
       kind: 'error'
     })
-    openSettings()
+    openSettings({ group: 'models', section: 'models/keys', highlight: 'api-key' })
     return false
   }
   showChat('bubble')
   emitChat({ type: 'toast', text: '先填一个模型 API Key，才能开始问', kind: 'warn' })
   emitChat({ type: 'need-key' })
-  openSettings()
+  openSettings({ group: 'models', section: 'models/keys', highlight: 'api-key' })
   return false
 }
 

@@ -10,6 +10,7 @@ import { Markdown } from '../components/Markdown'
 import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
 import { BriefingView } from '../components/BriefingView'
+import { InboxView } from '../components/InboxView'
 import {
   BriefingIcon,
   CloseIcon,
@@ -20,6 +21,7 @@ import {
   BoltIcon,
   EyeIcon,
   HistoryIcon,
+  InboxIcon,
   MicIcon,
   NewChatIcon,
   TrashIcon,
@@ -344,6 +346,8 @@ export function ChatApp() {
   const [todayOpen, setTodayOpen] = useState(false)
   const [todayBriefingId, setTodayBriefingId] = useState<string | null>(null)
   const [briefingUnread, setBriefingUnread] = useState(0)
+  const [inboxOpen, setInboxOpen] = useState(false)
+  const [inboxCount, setInboxCount] = useState(0)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
   const sessionIdRef = useRef(sessionId)
@@ -905,6 +909,21 @@ export function ChatApp() {
   const refreshBriefingUnreadRef = useRef(refreshBriefingUnread)
   refreshBriefingUnreadRef.current = refreshBriefingUnread
 
+  const refreshInboxCount = useCallback((): void => {
+    void Promise.all([window.zhiliao.notificationsList(), window.zhiliao.commitmentsList()])
+      .then(([notifications, commitments]) => {
+        const pendingNotifications = notifications.filter(
+          (n) =>
+            n.status !== 'candidate' &&
+            n.status !== 'done' &&
+            n.status !== 'dismissed'
+        ).length
+        const pendingCommitments = commitments.filter((c) => c.status === 'pending').length
+        setInboxCount(pendingNotifications + pendingCommitments)
+      })
+      .catch(() => undefined)
+  }, [])
+
   // 主进程在窗口还没加载完时打开简报，会把请求暂存下来，这里挂载后取走
   useEffect(() => {
     refreshBriefingUnread()
@@ -918,10 +937,20 @@ export function ChatApp() {
         setMode('panel')
       })
       .catch(() => undefined)
+    void window.zhiliao
+      .inboxTakeOpen()
+      .then((r) => {
+        if (!alive || !r.open) return
+        setInboxOpen(true)
+        setTodayOpen(false)
+        setMode('panel')
+      })
+      .catch(() => undefined)
+    refreshInboxCount()
     return () => {
       alive = false
     }
-  }, [refreshBriefingUnread])
+  }, [refreshBriefingUnread, refreshInboxCount])
 
   useEffect(() => {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
@@ -935,6 +964,16 @@ export function ChatApp() {
         case 'briefing:new':
         case 'briefing:updated':
           refreshBriefingUnreadRef.current()
+          break
+        case 'inbox:open':
+          setInboxOpen(true)
+          setTodayOpen(false)
+          setMode('panel')
+          setHistoryOpen(false)
+          void window.zhiliao.inboxTakeOpen()
+          break
+        case 'notification:new':
+          refreshInboxCount()
           break
         case 'briefing:open':
           setTodayBriefingId(
@@ -2039,9 +2078,20 @@ export function ChatApp() {
   const openToday = (id?: string): void => {
     setTodayBriefingId(id ?? null)
     setTodayOpen(true)
+    setInboxOpen(false)
     setMode('panel')
     setHistoryOpen(false)
     refreshBriefingUnread()
+    void window.zhiliao.showPanel()
+  }
+
+  /** 待处理内容统一进收件箱 */
+  const openInbox = (): void => {
+    setInboxOpen(true)
+    setTodayOpen(false)
+    setMode('panel')
+    setHistoryOpen(false)
+    refreshInboxCount()
     void window.zhiliao.showPanel()
   }
 
@@ -2063,6 +2113,16 @@ export function ChatApp() {
             <BriefingIcon />
             {briefingUnread > 0 ? (
               <span className="icon-badge">{briefingUnread > 9 ? '9+' : briefingUnread}</span>
+            ) : null}
+          </button>
+          <button
+            className="icon-btn"
+            title={inboxCount ? `收件箱（${inboxCount} 条待处理）` : '收件箱'}
+            onClick={openInbox}
+          >
+            <InboxIcon />
+            {inboxCount > 0 ? (
+              <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
           <button className="icon-btn" title="看我的屏幕（⌥A）" onClick={() => void lookAtScreen()}>
@@ -2114,7 +2174,16 @@ export function ChatApp() {
         {bot?.error && (
           <div className="err">
             {bot.error === 'NO_KEY' ? '还没填 API Key' : bot.error}
-            <button className="link" onClick={() => void window.zhiliao.openSettings()}>
+            <button
+              className="link"
+              onClick={() =>
+                void window.zhiliao.openSettings({
+                  group: 'models',
+                  section: 'models/keys',
+                  highlight: 'api-key'
+                })
+              }
+            >
               去设置
             </button>
           </div>
@@ -2279,6 +2348,7 @@ export function ChatApp() {
               if (todayOpen) setTodayOpen(false)
               else {
                 refreshBriefingUnread()
+                setInboxOpen(false)
                 setTodayOpen(true)
               }
             }}
@@ -2286,6 +2356,19 @@ export function ChatApp() {
             <BriefingIcon />
             {briefingUnread > 0 && !todayOpen ? (
               <span className="icon-badge">{briefingUnread > 9 ? '9+' : briefingUnread}</span>
+            ) : null}
+          </button>
+          <button
+            className={`icon-btn ${inboxOpen ? 'icon-btn--on' : ''}`}
+            title={inboxCount ? `收件箱（${inboxCount} 条待处理）` : '收件箱'}
+            onClick={() => {
+              if (inboxOpen) setInboxOpen(false)
+              else openInbox()
+            }}
+          >
+            <InboxIcon />
+            {inboxCount > 0 && !inboxOpen ? (
+              <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
           <button className="icon-btn" title="看我的屏幕" onClick={() => void lookAtScreen()}>
@@ -2311,7 +2394,14 @@ export function ChatApp() {
         </div>
       </header>
 
-      {todayOpen ? (
+      {inboxOpen ? (
+        <InboxView
+          onClose={() => {
+            setInboxOpen(false)
+            refreshInboxCount()
+          }}
+        />
+      ) : todayOpen ? (
         <BriefingView
           selectedId={todayBriefingId}
           onSelect={setTodayBriefingId}
@@ -2375,7 +2465,16 @@ export function ChatApp() {
                 {m.error && (
                   <div className="err">
                     {m.error === 'NO_KEY' ? '还没填 API Key' : m.error}
-                    <button className="link" onClick={() => void window.zhiliao.openSettings()}>
+                    <button
+                      className="link"
+                      onClick={() =>
+                        void window.zhiliao.openSettings({
+                          group: 'models',
+                          section: 'models/keys',
+                          highlight: 'api-key'
+                        })
+                      }
+                    >
                       去设置
                     </button>
                   </div>

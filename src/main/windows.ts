@@ -21,6 +21,7 @@ import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space
 import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agents/space-window'
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
+import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -44,6 +45,19 @@ const floatingListeners = new Set<() => void>()
 let settingsWin: BrowserWindow | null = null
 let aboutWin: BrowserWindow | null = null
 let quitting = false
+/** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
+let pendingSettingsTarget: SettingsTarget | null = null
+/** 设置窗口已存在时直接发送 settings:open 事件 */
+function sendSettingsTarget(win: BrowserWindow, target: SettingsTarget): void {
+  if (win.isDestroyed()) return
+  win.webContents.send('app:event', { type: 'settings:open', target })
+}
+
+export function consumePendingSettingsTarget(): SettingsTarget | null {
+  const target = pendingSettingsTarget
+  pendingSettingsTarget = null
+  return target
+}
 
 app.on('before-quit', () => {
   quitting = true
@@ -258,6 +272,23 @@ export function openBriefingFor(context: WindowContext, briefingId?: string): vo
   pendingBriefingOpen = id
   showChatFor({ ...context, role: 'chat' }, 'panel')
   emitAll({ type: 'briefing:open', briefingId: id })
+}
+
+/** 待处理内容（收件箱）从设置里移出后统一从这个入口打开 */
+let pendingInboxOpen = false
+
+export function consumePendingInboxOpen(): boolean {
+  const open = pendingInboxOpen
+  pendingInboxOpen = false
+  return open
+}
+
+export function openInbox(context?: WindowContext | null): void {
+  pendingInboxOpen = true
+  const ctx = context ?? currentContext()
+  if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+  else showChat('panel')
+  emitChat({ type: 'inbox:open' })
 }
 
 function currentContext(): WindowContext | null {
@@ -949,16 +980,23 @@ function raiseWindowToFront(win: BrowserWindow): void {
   }
 }
 
-export function openSettings(): void {
+export function openSettings(target?: SettingsTarget): void {
+  const safeTarget = normalizeSettingsTarget(target)
   if (settingsWin && !settingsWin.isDestroyed()) {
     raiseWindowToFront(settingsWin)
+    if (safeTarget) {
+      // 窗口可能还在加载，先把 target 暂存；渲染进程挂载时会取走并清空
+      pendingSettingsTarget = safeTarget
+      sendSettingsTarget(settingsWin, safeTarget)
+    }
     return
   }
+  pendingSettingsTarget = safeTarget ?? null
   const win = new BrowserWindow({
-    width: 660,
-    height: 780,
-    minWidth: 560,
-    minHeight: 560,
+    width: 840,
+    height: 820,
+    minWidth: 720,
+    minHeight: 600,
     title: '知了 · 设置',
     show: false,
     titleBarStyle: 'hiddenInset',
@@ -979,9 +1017,13 @@ export function openSettings(): void {
     raiseWindowToFront(win)
     if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'settings', 2600)
   })
+  win.webContents.once('did-finish-load', () => {
+    if (pendingSettingsTarget) sendSettingsTarget(win, pendingSettingsTarget)
+  })
   win.on('closed', () => {
     forgetContext(win)
     settingsWin = null
+    pendingSettingsTarget = null
   })
 }
 

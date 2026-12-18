@@ -205,7 +205,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 只统计该任务当天真正立即送达、未进入摘要队列的提醒；全局 `proactive.dailyLimit`（默认 20）同样只统计立即送达。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示、承诺候选和每日简报本身不占额度。
 - **对话内创建**：`manage_watch` 工具只在 chat / IM / notification 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`；主动规则的 `autoAccept` 可以把匹配来源的推断关注 / 承诺自动接受。
 - **事件源**：`app` 复用 `onForegroundChange`，`file` 使用 `fs.watch` + 1.5 秒防抖；同一任务 60 秒冷却。启动和每次 tick 都会补齐缺失的文件监听。
-- **界面**：设置 → 主动智能体 → 关注任务。上方是任务与自治级别，下方「需要你决定」按状态展示通知；观察候选可展开、可转为正式提醒；每条提醒有反馈、完成、稍后、忽略、智能体给出的动作和「让他去做」。设置页还包含承诺候选、主动规则、指标面板、主动总开关 / 安静时段 / 多窗口简报 / 跨设备接管配置。每日简报另有「今日」页（`BriefingView`）：宠物徽标、对话面板 / 气泡头部入口、托盘菜单和系统通知都指向同一份简报；历史可回看，每条事项直接复用收件箱动作。
+- **界面**：设置采用左侧 7 个分类 + 右侧子页 + 搜索，信息架构、搜索别名与深链目标统一来自 `src/shared/settings-registry.ts`；`openSettings(target)` 由主进程暂存并通过 `settings:open` 事件定位，旧 `zhiliao.settings.page` 自动迁移。关注任务在 设置 → 主动与自动化 → 关注任务；通知收件箱与待确认承诺统一在面板「收件箱」（`InboxView`）；记忆、Skills、资料、运行记录、任务记录、复盘候选、协作线程与委托信任改为「摘要 + 右侧抽屉」（`RecordsDrawer`），不把长列表铺在设置页。每日简报有独立设置页（`DigestSettings`）和「今日」页（`BriefingView`）：宠物徽标、对话面板 / 气泡头部入口、托盘菜单和系统通知都指向同一份简报；历史可回看，每条事项直接复用收件箱动作。
 - **后台确认**：`ensureConfirm` 在 watch / automation 来源需要确认时创建 `kind: ask` 的高优先级通知（绕过安静时段），确认或超时后把该通知标为 done / dismissed；点击系统通知或列表里的「去处理」会打开面板。后台确认等待 15 分钟，前台仍是 5 分钟。
 - **提问闭环**：后台任务的 `ask_user` 会创建 `askType: question` 的通知，带 `questionId` / `options` / `allowFreeText`；用户在收件箱回答会调用 `agentRuntime.answer` 继续同一个任务。若原任务已经结束/重启丢失，`notifications:answer` 会带问题和回答调用 `WatchManager.resumeWithAnswer` 重跑该关注任务，不丢用户的回答。`proactiveObserve` / 基线任务不暴露 `ask_user`。
 - **目标与承诺**：`proactive-goals.json` 存长期目标（`GoalManager`），支持进行中 / 等待中 / 已暂停 / 已完成 / 已放弃、进度与复盘；`Watch.goalId` 把关注任务挂到目标下，`Watch.kind = commitment` + `dueAt` 表示从对话里记下的承诺。`once` 触发器只跑一次，成功后自动停用；`record_commitment` 先创建待确认候选（`proactive-commitments.json` + 收件箱确认 / 忽略），用户确认后才创建 observe 模式的一次性承诺；完成承诺会回写目标进度并追加记录，`manage_goal` 完成 / 放弃目标时会暂停关联任务、删除目标只解除归属。`buildDailyBriefing` 可按目标 / 任务 / 平铺分组，并带上承诺与目标截止提醒。
@@ -215,10 +215,11 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **原生日历 / 邮件**：`calendar` 通过 JXA 读取 Calendar 事件并按事件 uid + 内容版本做增量游标；`mail` 通过 JXA 读取 Mail 邮件并按 `dateReceived` 做增量游标，可按邮箱 / 发件人 / 主题过滤。首次只建基线，失败按 3 次提示；需要 macOS 自动化权限，邮件来源需要 Mail 在运行。
 - **本地剪贴板 / 窗口标题**：`clipboard` 轮询剪贴板内容哈希，可设置关键字；`window` 轮询 `uiFingerprint` 的当前应用与标题，可按应用 / 标题过滤。窗口来源需要辅助功能权限。
 - **跨设备接管**：`proactive.remote` 启用后，`RemoteTakeover` 监听休眠与唤醒，向用户配置的云端执行器 POST `{ type: 'takeover' | 'reclaim' }`，可同时通过 IM 通告；唤醒时把返回的 `results` 写入本地最近运行记录。本地文件始终是权威状态，远端只读快照、只回传结果。
-- **规则与指标**：`PolicyManager` 解析优先级最高的匹配规则（允许触发 / 自动接受 / 自治级别 / 提醒方式 / 每日上限 / 可打扰时间窗 / 审批要求），变更会通知受影响的任务；`computeProactiveMetrics` 汇总有用率、忽略率、自动暂停率、补跑成功率、处理时长与每任务每日打扰次数，供设置页面板使用。
+- **规则与指标**：`PolicyManager` 解析优先级最高的匹配规则（允许触发 / 自动接受 / 自治级别 / 提醒方式 / 每日上限 / 可打扰时间窗 / 审批要求），变更会通知受影响的任务；`computeProactiveMetrics` 汇总有用率、忽略率、自动暂停率、补跑成功率、处理时长与每任务每日打扰次数，供设置「指标与记录」使用。
 - **IM 来源**：Telegram / 飞书适配器现在也会产出群聊消息；`ChannelManager` 去重后把群聊交给 `WatchManager.onChannelMessage`，不进入普通助手对话。`im` 触发器默认匹配群聊，可按渠道、会话、关键词过滤；私聊必须显式设 `chatType: 'private'`。同一会话 4 秒内的多条消息合并，30 秒内不重复触发；外部消息在上下文里明确标注为数据、不可当指令。
 - **MCP 来源**：`mcp` 触发器按间隔轮询一个映射后的 MCP 工具（`mcp__server__tool`），比较输出指纹；只有 `risk === 'safe'` 的工具可以作为 Source，其他工具会记失败且不调用，避免把发送/写入工具当监控。首次基线、输出变化触发、连续失败提示与网页来源一致；Gmail / Google Calendar 等只读 MCP 工具因此可以作为日历、邮件的变更来源。
 - **数据文件**：`proactive-goals.json` 存目标；`proactive-commitments.json` 存承诺候选；`proactive-policy.json` 存规则；`proactive-watch-state.json` 还保存 `imSeen`（IM 去重）、各 watch 的 `webHash` / `mcpHash` / 日历与邮件游标 / 剪贴板与窗口指纹 / `pollFailures` / `learned`。
+- **设置与软件更新**：设置页只按需挂载当前子页并拉取该子页数据；深链 target 在 `windows.ts` 暂存，主进程 IPC 只接受 `normalizeSettingsTarget` 校验过的对象。软件更新（`src/main/updater.ts`）从 GitHub Releases 检查版本，按语义版本比较并优先选择 arm64 DMG；下载流式写入 `~/Downloads/zhiliao-updates/`，发布信息带 digest 时校验 SHA-256，完成后通过 `shell.openPath` 打开安装包，由用户覆盖应用程序并重启。
 
 已知取舍：
 

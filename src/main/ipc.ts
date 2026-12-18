@@ -48,13 +48,19 @@ import {
   notifySettings,
   openBriefing,
   openBriefingFor,
+  openInbox,
   openSettings,
   showChat,
   showChatFor,
   consumePendingBriefingOpen,
+  consumePendingInboxOpen,
+  consumePendingSettingsTarget,
   targetContextForPoint,
   togglePanelFor
 } from './windows'
+import { normalizeSettingsTarget } from '../shared/settings-registry'
+import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
+import type { UpdateProgressEvent } from '../shared/update'
 import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import { getPet } from './windows'
@@ -456,7 +462,7 @@ export function registerIpc(): void {
     const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
-      openSettings()
+      openSettings({ group: 'models', section: 'models/keys', highlight: 'api-key' })
       return { taskId: '', error: '还没填 API Key' }
     }
     return res
@@ -1115,10 +1121,28 @@ export function registerIpc(): void {
     return { ok: true }
   })
 
-  handle('app:openSettings', () => {
-    openSettings()
+  handle('app:openSettings', (_e, target?: unknown) => {
+    const safe = normalizeSettingsTarget(target)
+    if (safe) openSettings(safe)
+    else openSettings()
     return { ok: true }
   })
+  handle('settings:takeOpenTarget', () => consumePendingSettingsTarget())
+  handle('app:openInbox', () => {
+    openInbox()
+    return { ok: true }
+  })
+  handle('inbox:takeOpen', () => ({ open: consumePendingInboxOpen() }))
+  handle('update:check', () => checkForUpdates())
+  handle('update:download', async (event) => {
+    const onProgress = (progress: UpdateProgressEvent): void => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('app:event', { type: 'update:progress', progress })
+      }
+    }
+    return downloadUpdate(onProgress)
+  })
+  handle('update:install', () => openLatestDownloadedUpdate())
   handle('app:version', () => app.getVersion())
   handle('app:relaunch', () => {
     app.relaunch()

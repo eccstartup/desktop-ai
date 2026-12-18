@@ -7,6 +7,7 @@ import { registerShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import { openSettings, showChat, togglePanel } from './windows'
+import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
 import { watchManager } from './proactive/watches'
@@ -96,7 +97,16 @@ if (!locked) {
     }
 
     if (process.env['ZHILIAO_SHOT_SETTINGS'] === '1') {
-      setTimeout(() => openSettings(), 900)
+      const raw = process.env['ZHILIAO_SHOT_SETTINGS_TARGET']
+      let target: ReturnType<typeof normalizeSettingsTarget>
+      if (raw) {
+        try {
+          target = normalizeSettingsTarget(JSON.parse(raw))
+        } catch {
+          target = undefined
+        }
+      }
+      setTimeout(() => openSettings(target), 900)
     }
   })
 

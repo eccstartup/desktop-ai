@@ -5,6 +5,11 @@ import type {
   BriefingItem,
   DailyBriefing
 } from '../../../shared/agent'
+import type { ProactiveSettings } from '../../../shared/types'
+import {
+  describeDigestRuleForEmpty,
+  nextDigestRun
+} from '../../../shared/digest'
 import { BriefingIcon, CloseIcon, RefreshIcon } from './Icons'
 
 interface BriefingViewProps {
@@ -269,9 +274,17 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
         <div className="brief-item-actions">
           <button
             className="btn btn--ghost btn--sm"
-            onClick={() => void window.zhiliao.openSettings()}
+            onClick={() => {
+              if (item.kind === 'commitment') void window.zhiliao.openInbox()
+              else {
+                void window.zhiliao.openSettings({
+                  group: 'proactive',
+                  section: 'proactive/goals'
+                })
+              }
+            }}
           >
-            在主动智能体里查看
+            {item.kind === 'commitment' ? '在收件箱查看' : '在目标里查看'}
           </button>
         </div>
       ) : null}
@@ -290,6 +303,7 @@ export function BriefingView({
   const [itemLoading, setItemLoading] = useState(false)
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  const [proactive, setProactive] = useState<ProactiveSettings | null>(null)
   const selected = useMemo(() => {
     if (!briefings.length) return null
     return briefings.find((b) => b.id === selectedId) ?? briefings[0]
@@ -334,6 +348,29 @@ export function BriefingView({
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => {
+    let alive = true
+    void window.zhiliao
+      .getSettings()
+      .then((s) => {
+        if (alive) setProactive(s.proactive)
+      })
+      .catch(() => undefined)
+    const onFocus = (): void => {
+      void window.zhiliao
+        .getSettings()
+        .then((s) => {
+          if (alive) setProactive(s.proactive)
+        })
+        .catch(() => undefined)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [])
 
   useEffect(() => {
     const off = window.zhiliao.onEvent((evt) => {
@@ -418,10 +455,28 @@ export function BriefingView({
         ) : !selected ? (
           <div className="briefing-empty">
             <div className="briefing-empty-title">还没有每日简报</div>
-            <div>设置里的晨报 / 晚报时间到了以后，简报会出现在这里。</div>
+            {proactive ? (
+              <>
+                <div>{describeDigestRuleForEmpty(proactive)}</div>
+                {nextDigestRun(proactive) ? (
+                  <div>
+                    下一次计划发送：{nextDigestRun(proactive)!.atLabel}（
+                    {nextDigestRun(proactive)!.label}）
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <div>设置里的晨报 / 晚报时间到了以后，简报会出现在这里。</div>
+            )}
             <button
               className="btn btn--ghost btn--sm"
-              onClick={() => void window.zhiliao.openSettings()}
+              onClick={() =>
+                void window.zhiliao.openSettings({
+                  group: 'proactive',
+                  section: 'proactive/digest',
+                  highlight: 'digest-time'
+                })
+              }
             >
               去设置简报时间
             </button>
@@ -478,7 +533,13 @@ export function BriefingView({
                 <span>未处理的事项会带到明天的简报里</span>
                 <button
                   className="btn btn--ghost btn--sm"
-                  onClick={() => void window.zhiliao.openSettings()}
+                  onClick={() =>
+                    void window.zhiliao.openSettings({
+                      group: 'proactive',
+                      section: 'proactive/digest',
+                      highlight: 'digest-time'
+                    })
+                  }
                 >
                   调整简报
                 </button>

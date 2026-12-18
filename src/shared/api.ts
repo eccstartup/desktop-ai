@@ -1,6 +1,8 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
 import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
+import type { SettingsTarget } from './settings-registry'
+import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -32,6 +34,9 @@ export type AppEvent =
   | { type: 'toast'; text: string; kind?: 'info' | 'warn' | 'error'; timeout?: number }
   | { type: 'need-key' }
   | { type: 'settings:changed'; settings?: Settings }
+  | { type: 'settings:open'; target?: SettingsTarget }
+  | { type: 'inbox:open' }
+  | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
@@ -134,7 +139,13 @@ export interface ZhiliaoApi {
   sessionDelete(id: string): Promise<{ ok: boolean }>
   sessionClear(): Promise<{ ok: boolean }>
   appVersion(): Promise<string>
-  openSettings(): Promise<{ ok: boolean }>
+  openSettings(target?: SettingsTarget): Promise<{ ok: boolean }>
+  settingsTakeOpenTarget(): Promise<SettingsTarget | null>
+  openInbox(): Promise<{ ok: boolean }>
+  inboxTakeOpen(): Promise<{ open: boolean }>
+  checkForUpdates(): Promise<UpdateCheckResult>
+  downloadUpdate(): Promise<UpdateDownloadResult>
+  installUpdate(): Promise<{ ok: boolean; path?: string; error?: string }>
   quit(): Promise<{ ok: boolean }>
   relaunch(): Promise<{ ok: boolean }>
   openExternal(url: string): Promise<{ ok: boolean }>

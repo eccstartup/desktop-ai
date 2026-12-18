@@ -1,7 +1,7 @@
 import { app, dialog, Menu, Tray } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
-import { openAbout, openBriefing, openSettings, showChat, togglePanel } from './windows'
+import { openAbout, openBriefing, openInbox, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
 import { currentTrayIcon, refreshTrayIcon, registerTrayIconTarget } from './tray-icon'
@@ -164,7 +164,10 @@ function buildMenu(): Menu {
             }
           ]
         },
-        { label: '身份管理…', click: () => openSettings() }
+        {
+          label: '身份管理…',
+          click: () => openSettings({ group: 'agents', section: 'agents/usage' })
+        }
       ]
     },
     {
@@ -183,7 +186,7 @@ function buildMenu(): Menu {
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
-    { label: `任务收件箱 · ${unread} 条未读`, click: () => openSettings() },
+    { label: `任务收件箱 · ${unread} 条未读`, click: () => openInbox() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
     { label: '关于知了', click: () => openAbout() },
     { type: 'separator' },

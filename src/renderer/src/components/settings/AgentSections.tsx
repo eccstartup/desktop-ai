@@ -10,9 +10,12 @@ import {
   type PeerThread,
   type PeerTrust,
   type PresenceSettings
-} from '../../../shared/agents'
-import type { Settings } from '../../../shared/types'
-import { PetAvatar, avatarLabel } from './Avatar'
+} from '../../../../shared/agents'
+import type { Settings } from '../../../../shared/types'
+import { PetAvatar, avatarLabel } from '../Avatar'
+import { RecordsDrawer } from './RecordsDrawer'
+import { DrawerPager, DrawerSearch } from './controls'
+import { IdentityPromptSettings } from './ModelSections'
 
 const ACTIVE_THREAD_STATUSES = ['queued', 'running', 'pending-confirm', 'waiting-user']
 
@@ -60,7 +63,8 @@ function formFromAgent(agent: AgentIdentity): FormState {
     shareWork: agent.shareWork,
     workspaceRoot: env.workspaceRoot,
     permissionProfileId: env.permissionProfileId,
-    toolsEnabled: env.tools.enabled === '*' || !env.tools.enabled ? '*' : env.tools.enabled.join(', '),
+    toolsEnabled:
+      env.tools.enabled === '*' || !env.tools.enabled ? '*' : env.tools.enabled.join(', '),
     mcpServers: listText(env.tools.mcpServers),
     skills: listText(env.tools.skills),
     modelProvider: env.model?.providerId ?? '',
@@ -73,7 +77,35 @@ function formFromAgent(agent: AgentIdentity): FormState {
   }
 }
 
-export function AgentSettings({
+const field = (
+  label: string,
+  value: string,
+  onChange: (value: string) => void,
+  placeholder = '',
+  multiline = false
+) => (
+  <label className="agent-field">
+    <span>{label}</span>
+    {multiline ? (
+      <textarea
+        className="input"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    ) : (
+      <input
+        className="input"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    )}
+  </label>
+)
+
+/** 使用方式与身份：模式切换、身份列表与新建/复制；身份提示词收在高级块。 */
+export function AgentUsageSettings({
   onNote,
   settings,
   onPatch
@@ -84,28 +116,16 @@ export function AgentSettings({
 }) {
   const [agents, setAgents] = useState<AgentIdentity[]>([])
   const [presence, setPresence] = useState<PresenceSettings | null>(null)
-  const [threads, setThreads] = useState<PeerThread[]>([])
-  const [trusts, setTrusts] = useState<PeerTrust[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
   const [newName, setNewName] = useState('')
   const [cloneFrom, setCloneFrom] = useState('')
   const [busy, setBusy] = useState(false)
-  const [threadQuery, setThreadQuery] = useState('')
-  const [threadScope, setThreadScope] = useState<'all' | 'active' | 'finished'>('all')
-  const [cleanupDays, setCleanupDays] = useState(30)
 
   const refresh = useCallback(async () => {
-    const [list, p, peerThreads, peerTrusts] = await Promise.all([
-      window.zhiliao.agentsList(),
-      window.zhiliao.presenceGet(),
-      window.zhiliao.peerThreads(),
-      window.zhiliao.peerTrusts()
-    ])
+    const [list, p] = await Promise.all([window.zhiliao.agentsList(), window.zhiliao.presenceGet()])
     setAgents(list)
     setPresence(p)
-    setThreads(peerThreads)
-    setTrusts(peerTrusts)
     return { list, p }
   }, [])
 
@@ -114,7 +134,6 @@ export function AgentSettings({
     return window.zhiliao.onEvent((evt) => {
       if (evt.type === 'agents:changed' && evt.agents) setAgents(evt.agents)
       if (evt.type === 'presence:changed' && evt.presence) setPresence(evt.presence)
-      if (evt.type === 'peer:thread' && evt.thread) void refresh()
       if (evt.type === 'agents:changed' || evt.type === 'presence:changed') void refresh()
     })
   }, [refresh])
@@ -184,12 +203,13 @@ export function AgentSettings({
     setBusy(true)
     try {
       const tools: AgentToolSelection = {
-        enabled: form.toolsEnabled.trim() === '*' || !form.toolsEnabled.trim()
-          ? '*'
-          : form.toolsEnabled
-              .split(/[,，\n]/)
-              .map((x) => x.trim())
-              .filter(Boolean),
+        enabled:
+          form.toolsEnabled.trim() === '*' || !form.toolsEnabled.trim()
+            ? '*'
+            : form.toolsEnabled
+                .split(/[,，\n]/)
+                .map((x) => x.trim())
+                .filter(Boolean),
         mcpServers: parseList(form.mcpServers),
         skills: parseList(form.skills)
       }
@@ -275,7 +295,13 @@ export function AgentSettings({
       onNote('主身份不可删除')
       return
     }
-    if (!window.confirm(`删除身份「${agent.name}」？会清理它的会话、记忆和任务记录，但不会删除它的工作区文件。`)) return
+    if (
+      !window.confirm(
+        `删除身份「${agent.name}」？会清理它的会话、记忆和任务记录，但不会删除它的工作区文件。`
+      )
+    ) {
+      return
+    }
     const res = await window.zhiliao.agentDelete(agent.id)
     if (!res.ok) onNote(res.error ?? '删除失败')
     else {
@@ -308,108 +334,13 @@ export function AgentSettings({
     }
   }
 
-  const nameOf = (id: string): string => agents.find((a) => a.id === id)?.name ?? id
-
-  const matchingThreads = useMemo(() => {
-    const query = threadQuery.trim().toLowerCase()
-    return threads.filter((thread) => {
-      const active = threadIsActive(thread)
-      if (threadScope === 'active' && !active) return false
-      if (threadScope === 'finished' && active) return false
-      if (!query) return true
-      const haystack = [
-        nameOf(thread.callerAgentId),
-        nameOf(thread.targetAgentId),
-        thread.callerAgentId,
-        thread.targetAgentId,
-        thread.kind,
-        thread.status,
-        thread.delivery,
-        thread.originDesktopKey,
-        thread.uiDesktopKey ?? '',
-        ...thread.messages.map((m) => `${nameOf(m.from)} ${m.text}`)
-      ]
-        .join('\n')
-        .toLowerCase()
-      return haystack.includes(query)
-    })
-  }, [threads, threadQuery, threadScope, agents])
-
-  const pruneThreads = async (): Promise<void> => {
-    const days = Math.floor(Number(cleanupDays))
-    if (!Number.isFinite(days) || days <= 0) {
-      onNote('请输入大于 0 的天数')
-      return
-    }
-    if (!window.confirm(`清理已结束且超过 ${days} 天的协作记录？不会删除已完成的工作或产物。`)) return
-    const res = await window.zhiliao.peerPruneFinished(days)
-    await refresh()
-    onNote(res.removed ? `已清理 ${res.removed} 条协作记录` : '没有需要清理的协作记录')
-  }
-
-  const stopThread = async (thread: PeerThread): Promise<void> => {
-    const res = await window.zhiliao.peerThreadStop(thread.id)
-    if (!res.ok) onNote(res.error ?? '停止线程失败')
-    else {
-      await refresh()
-      onNote(`已停止线程，停止任务 ${res.stoppedTaskIds?.length ?? 0} 个`)
-    }
-  }
-
-  const removeThread = async (thread: PeerThread): Promise<void> => {
-    if (!window.confirm('删除这条协作记录？不会删除已完成的工作或产物。')) return
-    const res = await window.zhiliao.peerThreadDelete(thread.id)
-    if (!res.ok) onNote(res.error ?? '删除失败')
-    else {
-      await refresh()
-      onNote('协作线程记录已删除')
-    }
-  }
-
-  const revokeTrust = async (trust: PeerTrust): Promise<void> => {
-    const res = await window.zhiliao.peerTrustRevoke(trust.callerAgentId, trust.targetAgentId)
-    if (!res.ok) onNote('撤销信任失败')
-    else {
-      await refresh()
-      onNote(`已撤销「${nameOf(trust.callerAgentId)}」对「${nameOf(trust.targetAgentId)}」的委托信任`)
-    }
-  }
-
-  const field = (
-    label: string,
-    value: string,
-    onChange: (value: string) => void,
-    placeholder = '',
-    multiline = false
-  ) => (
-    <label className="agent-field">
-      <span>{label}</span>
-      {multiline ? (
-        <textarea
-          className="input"
-          value={value}
-          placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      ) : (
-        <input
-          className="input"
-          value={value}
-          placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      )}
-    </label>
-  )
-
   return (
     <>
-      <section className="sec" data-page="agents">
+      <section className="sec">
         <h2>智能体使用方式</h2>
         <p className="row-desc">
-          单智能体模式只有知了，显示 / 隐藏同步到所有桌面；多智能体模式可以让多个完整身份按桌面分别调出 / 隐藏，
-          也可以选「所有桌面一致」让每个桌面显示同一组身份。
-          每个身份都有独立的 context 与环境；隐藏会停止相关工作。
+          单智能体模式只有知了，显示 / 隐藏同步到所有桌面；多智能体模式可以让多个完整身份按桌面分别调出 /
+          隐藏，也可以选「所有桌面一致」让每个桌面显示同一组身份。每个身份都有独立的 context 与环境；隐藏会停止相关工作。
         </p>
         <div className="agent-modes">
           <button
@@ -458,8 +389,8 @@ export function AgentSettings({
         </label>
       </section>
 
-      <section className="sec" data-page="agents">
-        <h2>身份</h2>
+      <section className="sec">
+        <h2>身份 · {agents.length}</h2>
         {agents.map((agent) => (
           <div className="agent-card" key={agent.id}>
             <div className="agent-card-head">
@@ -470,13 +401,23 @@ export function AgentSettings({
                 <div className="row-label">
                   {agent.name}
                   <span className="pill pill--ok">{agent.kind === 'main' ? '主身份' : '对等身份'}</span>
-                  {agent.callable ? <span className="pill">可被呼叫</span> : <span className="pill pill--warn">不可呼叫</span>}
-                  {agent.shareWork ? <span className="pill">可读工作内容</span> : <span className="pill pill--warn">不可读工作内容</span>}
+                  {agent.callable ? (
+                    <span className="pill">可被呼叫</span>
+                  ) : (
+                    <span className="pill pill--warn">不可呼叫</span>
+                  )}
+                  {agent.shareWork ? (
+                    <span className="pill">可读工作内容</span>
+                  ) : (
+                    <span className="pill pill--warn">不可读工作内容</span>
+                  )}
                 </div>
                 <div className="row-desc">
-                  {agent.description || '（没有描述）'} · 工作区：{agent.environment.workspaceRoot} · 权限档案：
-                  {agent.environment.permissionProfileId}
-                  {agent.environment.model?.model ? ` · 模型覆盖：${agent.environment.model.providerId ?? ''}${agent.environment.model.providerId ? '/' : ''}${agent.environment.model.model}` : ' · 模型跟随全局'}
+                  {agent.description || '（没有描述）'} · 工作区：{agent.environment.workspaceRoot} ·
+                  权限档案：{agent.environment.permissionProfileId}
+                  {agent.environment.model?.model
+                    ? ` · 模型覆盖：${agent.environment.model.providerId ?? ''}${agent.environment.model.providerId ? '/' : ''}${agent.environment.model.model}`
+                    : ' · 模型跟随全局'}
                 </div>
               </div>
               <div className="agent-actions">
@@ -487,7 +428,11 @@ export function AgentSettings({
                   复制
                 </button>
                 {agent.kind !== 'main' && (
-                  <button className="btn btn--danger btn--sm" disabled={busy} onClick={() => void remove(agent)}>
+                  <button
+                    className="btn btn--danger btn--sm"
+                    disabled={busy}
+                    onClick={() => void remove(agent)}
+                  >
                     删除
                   </button>
                 )}
@@ -496,23 +441,43 @@ export function AgentSettings({
             <div className="agent-actions agent-actions--bottom">
               {syncedMode ? (
                 <>
-                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void show(agent)}>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy}
+                    onClick={() => void show(agent)}
+                  >
                     在所有桌面显示
                   </button>
-                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, true)}>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy}
+                    onClick={() => void hide(agent, true)}
+                  >
                     在所有桌面隐藏
                   </button>
                 </>
               ) : (
                 <>
-                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void show(agent)}>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy}
+                    onClick={() => void show(agent)}
+                  >
                     在当前桌面显示
                   </button>
-                  <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, false)}>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy}
+                    onClick={() => void hide(agent, false)}
+                  >
                     在当前桌面隐藏
                   </button>
                   {mode === 'multi' && (
-                    <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void hide(agent, true)}>
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      disabled={busy}
+                      onClick={() => void hide(agent, true)}
+                    >
                       在所有桌面隐藏
                     </button>
                   )}
@@ -524,7 +489,9 @@ export function AgentSettings({
                 <div className="agent-form-grid">
                   {field('名字', form.name, (v) => setForm({ ...form, name: v }))}
                   {field('描述', form.description, (v) => setForm({ ...form, description: v }))}
-                  {field('工作区 / 项目根目录', form.workspaceRoot, (v) => setForm({ ...form, workspaceRoot: v }))}
+                  {field('工作区 / 项目根目录', form.workspaceRoot, (v) =>
+                    setForm({ ...form, workspaceRoot: v })
+                  )}
                   <label className="agent-field">
                     <span>权限档案</span>
                     <select
@@ -537,17 +504,33 @@ export function AgentSettings({
                       <option value="strict">严格确认（界面 / 写入 / 执行 / 联网逐次确认）</option>
                     </select>
                   </label>
-                  {field('启用的工具（* 为全部，或逗号分隔）', form.toolsEnabled, (v) => setForm({ ...form, toolsEnabled: v }))}
-                  {field('MCP servers（留空为全部）', form.mcpServers, (v) => setForm({ ...form, mcpServers: v }))}
+                  {field('启用的工具（* 为全部，或逗号分隔）', form.toolsEnabled, (v) =>
+                    setForm({ ...form, toolsEnabled: v })
+                  )}
+                  {field('MCP servers（留空为全部）', form.mcpServers, (v) =>
+                    setForm({ ...form, mcpServers: v })
+                  )}
                   {field('Skills（留空为全部）', form.skills, (v) => setForm({ ...form, skills: v }))}
-                  {field('模型供应商（留空跟随全局）', form.modelProvider, (v) => setForm({ ...form, modelProvider: v }), 'deepseek')}
-                  {field('模型（留空跟随全局）', form.model, (v) => setForm({ ...form, model: v }), 'deepseek-flash')}
+                  {field(
+                    '模型供应商（留空跟随全局）',
+                    form.modelProvider,
+                    (v) => setForm({ ...form, modelProvider: v }),
+                    'deepseek'
+                  )}
+                  {field(
+                    '模型（留空跟随全局）',
+                    form.model,
+                    (v) => setForm({ ...form, model: v }),
+                    'deepseek-flash'
+                  )}
                   <label className="agent-field">
                     <span>声音（留空跟随全局）</span>
                     <select
                       className="select"
                       value={form.voiceEngine}
-                      onChange={(e) => setForm({ ...form, voiceEngine: e.target.value as FormState['voiceEngine'] })}
+                      onChange={(e) =>
+                        setForm({ ...form, voiceEngine: e.target.value as FormState['voiceEngine'] })
+                      }
                     >
                       <option value="">跟随全局</option>
                       <option value="say">macOS 系统语音</option>
@@ -562,7 +545,9 @@ export function AgentSettings({
                       <select
                         className="select"
                         value={form.dsVoice}
-                        onChange={(e) => setForm({ ...form, dsVoice: e.target.value as 'stella' | 'tide' })}
+                        onChange={(e) =>
+                          setForm({ ...form, dsVoice: e.target.value as 'stella' | 'tide' })
+                        }
                       >
                         <option value="stella">Stella（女声）</option>
                         <option value="tide">Tide（男声）</option>
@@ -571,8 +556,12 @@ export function AgentSettings({
                   )}
                 </div>
                 <div className="agent-form-grid">
-                  {field('额外人设 / 指令', form.extraInstructions, (v) => setForm({ ...form, extraInstructions: v }), '', true)}
-                  {field('Agent 身份提示词（留空用默认）', form.agentPrompt, (v) => setForm({ ...form, agentPrompt: v }), '', true)}
+                  {field('额外人设 / 指令', form.extraInstructions, (v) =>
+                    setForm({ ...form, extraInstructions: v }), '', true
+                  )}
+                  {field('Agent 身份提示词（留空用默认）', form.agentPrompt, (v) =>
+                    setForm({ ...form, agentPrompt: v }), '', true
+                  )}
                 </div>
                 <div className="agent-checks">
                   <label>
@@ -593,7 +582,11 @@ export function AgentSettings({
                   </label>
                 </div>
                 <div className="agent-actions">
-                  <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void saveEdit()}>
+                  <button
+                    className="btn btn--primary btn--sm"
+                    disabled={busy}
+                    onClick={() => void saveEdit()}
+                  >
                     保存
                   </button>
                   <button
@@ -613,7 +606,7 @@ export function AgentSettings({
         ))}
       </section>
 
-      <section className="sec" data-page="agents">
+      <section className="sec">
         <h2>新建 / 复制身份</h2>
         <p className="row-desc">
           新身份从空白 context 开始；默认获得完整能力与自己的工作区。复制只复制人设 / 环境，不复制会话、记忆、任务。
@@ -633,19 +626,181 @@ export function AgentSettings({
               </option>
             ))}
           </select>
-          <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void create()}>
+          <button
+            className="btn btn--primary btn--sm"
+            disabled={busy}
+            onClick={() => void create()}
+          >
             新建身份
           </button>
         </div>
       </section>
 
-      <section className="sec" data-page="agents">
-        <h2>协作线程</h2>
+      <IdentityPromptSettings onNote={onNote} />
+    </>
+  )
+}
+
+const THREAD_PAGE_SIZE = 20
+const TRUST_PAGE_SIZE = 20
+
+/** 协作与信任：页面只放摘要与入口，线程 / 信任列表在抽屉里按需加载。 */
+export function AgentCollabSettings({
+  onNote,
+  settings,
+  onPatch
+}: {
+  onNote: (text: string) => void
+  settings: Settings
+  onPatch: (patch: Partial<Settings>) => Promise<void>
+}) {
+  const [agents, setAgents] = useState<AgentIdentity[]>([])
+  const [threads, setThreads] = useState<PeerThread[]>([])
+  const [trusts, setTrusts] = useState<PeerTrust[]>([])
+  const [drawer, setDrawer] = useState<'threads' | 'trusts' | null>(null)
+  const [drawerTab, setDrawerTab] = useState<'threads' | 'trusts'>('threads')
+  const [threadQuery, setThreadQuery] = useState('')
+  const [threadScope, setThreadScope] = useState<'all' | 'active' | 'finished'>('all')
+  const [cleanupDays, setCleanupDays] = useState(30)
+  const [threadPage, setThreadPage] = useState(0)
+  const [trustPage, setTrustPage] = useState(0)
+
+  const refresh = useCallback(async () => {
+    const [list, peerThreads, peerTrusts] = await Promise.all([
+      window.zhiliao.agentsList(),
+      window.zhiliao.peerThreads(),
+      window.zhiliao.peerTrusts()
+    ])
+    setAgents(list)
+    setThreads(peerThreads)
+    setTrusts(peerTrusts)
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+    return window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'agents:changed' || evt.type === 'peer:thread') void refresh()
+    })
+  }, [refresh])
+
+  const nameOf = (id: string): string => agents.find((a) => a.id === id)?.name ?? id
+
+  const matchingThreads = useMemo(() => {
+    const query = threadQuery.trim().toLowerCase()
+    return threads.filter((thread) => {
+      const active = threadIsActive(thread)
+      if (threadScope === 'active' && !active) return false
+      if (threadScope === 'finished' && active) return false
+      if (!query) return true
+      const haystack = [
+        nameOf(thread.callerAgentId),
+        nameOf(thread.targetAgentId),
+        thread.callerAgentId,
+        thread.targetAgentId,
+        thread.kind,
+        thread.status,
+        thread.delivery,
+        thread.originDesktopKey,
+        thread.uiDesktopKey ?? '',
+        ...thread.messages.map((m) => `${nameOf(m.from)} ${m.text}`)
+      ]
+        .join('\n')
+        .toLowerCase()
+      return haystack.includes(query)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threads, threadQuery, threadScope, agents])
+
+  useEffect(() => {
+    setThreadPage(0)
+  }, [threadQuery, threadScope])
+
+  const threadPageCount = Math.max(1, Math.ceil(matchingThreads.length / THREAD_PAGE_SIZE))
+  const visibleThreads = matchingThreads.slice(
+    threadPage * THREAD_PAGE_SIZE,
+    (threadPage + 1) * THREAD_PAGE_SIZE
+  )
+  const trustPageCount = Math.max(1, Math.ceil(trusts.length / TRUST_PAGE_SIZE))
+  const visibleTrusts = trusts.slice(trustPage * TRUST_PAGE_SIZE, (trustPage + 1) * TRUST_PAGE_SIZE)
+  const activeThreadCount = threads.filter(threadIsActive).length
+
+  const pruneThreads = async (): Promise<void> => {
+    const days = Math.floor(Number(cleanupDays))
+    if (!Number.isFinite(days) || days <= 0) {
+      onNote('请输入大于 0 的天数')
+      return
+    }
+    if (!window.confirm(`清理已结束且超过 ${days} 天的协作记录？不会删除已完成的工作或产物。`)) return
+    const res = await window.zhiliao.peerPruneFinished(days)
+    await refresh()
+    onNote(res.removed ? `已清理 ${res.removed} 条协作记录` : '没有需要清理的协作记录')
+  }
+
+  const stopThread = async (thread: PeerThread): Promise<void> => {
+    const res = await window.zhiliao.peerThreadStop(thread.id)
+    if (!res.ok) onNote(res.error ?? '停止线程失败')
+    else {
+      await refresh()
+      onNote(`已停止线程，停止任务 ${res.stoppedTaskIds?.length ?? 0} 个`)
+    }
+  }
+
+  const removeThread = async (thread: PeerThread): Promise<void> => {
+    if (!window.confirm('删除这条协作记录？不会删除已完成的工作或产物。')) return
+    const res = await window.zhiliao.peerThreadDelete(thread.id)
+    if (!res.ok) onNote(res.error ?? '删除失败')
+    else {
+      await refresh()
+      onNote('协作线程记录已删除')
+    }
+  }
+
+  const revokeTrust = async (trust: PeerTrust): Promise<void> => {
+    const res = await window.zhiliao.peerTrustRevoke(trust.callerAgentId, trust.targetAgentId)
+    if (!res.ok) onNote('撤销信任失败')
+    else {
+      await refresh()
+      onNote(`已撤销「${nameOf(trust.callerAgentId)}」对「${nameOf(trust.targetAgentId)}」的委托信任`)
+    }
+  }
+
+  const openDrawer = (tab: 'threads' | 'trusts'): void => {
+    setDrawerTab(tab)
+    setDrawer(tab)
+  }
+
+  return (
+    <>
+      <section className="sec">
+        <h2>协作与信任</h2>
         <p className="row-desc">
           对等消息 / 委托 / 工作内容请求的记录。消息默认免确认；工作内容只返回状态、摘要、产物与任务共享项，不包含私有
           context 或环境。
         </p>
-        <label className="agent-field">
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">
+              协作线程 · {threads.length}
+              <span className="pill">进行中 {activeThreadCount}</span>
+            </div>
+            <div className="row-desc">搜索、筛选、停止或删除线程；默认展开在抽屉里。</div>
+          </div>
+          <button className="btn btn--ghost btn--sm" onClick={() => openDrawer('threads')}>
+            查看协作记录
+          </button>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">委托信任 · {trusts.length}</div>
+            <div className="row-desc">
+              任务委托首次需要用户确认；批准后记住这条信任，之后同一方向不再逐次确认。可随时撤销。
+            </div>
+          </div>
+          <button className="btn btn--ghost btn--sm" onClick={() => openDrawer('trusts')}>
+            查看委托信任
+          </button>
+        </div>
+        <div className="agent-field">
           <span>已结束协作记录自动保留天数（0 = 不自动清理）</span>
           <input
             className="input"
@@ -659,113 +814,161 @@ export function AgentSettings({
               })
             }}
           />
-        </label>
-        <p className="row-desc">只清理已结束（完成 / 失败 / 停止）的记录；进行中的线程不会被自动清理，原始工作 / 产物也不会被删除。</p>
-        <div className="agent-create">
-          <input
-            className="input"
-            placeholder="搜索身份、消息内容、桌面或状态"
-            value={threadQuery}
-            onChange={(e) => setThreadQuery(e.target.value)}
-          />
-          <select
-            className="select"
-            value={threadScope}
-            onChange={(e) => setThreadScope(e.target.value as 'all' | 'active' | 'finished')}
-          >
-            <option value="all">全部线程</option>
-            <option value="active">进行中</option>
-            <option value="finished">已结束</option>
-          </select>
-          <input
-            className="input"
-            type="number"
-            min={1}
-            value={cleanupDays}
-            onChange={(e) => setCleanupDays(Number(e.target.value))}
-            aria-label="清理天数"
-            style={{ width: 90 }}
-          />
-          <button className="btn btn--ghost btn--sm" onClick={() => void pruneThreads()}>
-            清理超过该天数的已结束线程
-          </button>
         </div>
         <p className="row-desc">
-          共 {threads.length} 条，匹配 {matchingThreads.length} 条
-          {matchingThreads.length > 50 ? '，仅显示前 50 条' : ''}
+          只清理已结束（完成 / 失败 / 停止）的记录；进行中的线程不会被自动清理，原始工作 / 产物也不会被删除。
         </p>
-        {threads.length === 0 && <p className="row-desc">还没有协作线程。</p>}
-        {threads.length > 0 && matchingThreads.length === 0 && (
-          <p className="row-desc">没有匹配的协作线程。</p>
-        )}
-        {matchingThreads.slice(0, 50).map((thread) => {
-          const active = threadIsActive(thread)
-          return (
-            <div className="agent-card" key={thread.id}>
-              <div className="agent-card-head">
-                <div className="row-main">
-                  <div className="row-label">
-                    {nameOf(thread.callerAgentId)} → {nameOf(thread.targetAgentId)}
-                    <span className="pill">{thread.kind === 'delegation' ? '任务委托' : '对等消息'}</span>
-                    <span className={`pill ${active ? 'pill--warn' : thread.status === 'done' ? 'pill--ok' : ''}`}>
-                      {thread.status}
-                    </span>
-                    <span className="pill">{thread.delivery === 'queue' ? '排队' : '插进来'}</span>
-                  </div>
-                  <div className="row-desc">
-                    来源桌面：{thread.originDesktopKey}
-                    {thread.uiDesktopKey ? ` · UI 桌面：${thread.uiDesktopKey}` : ''} · {thread.messages.length} 条消息
-                  </div>
-                </div>
-                <div className="agent-actions">
-                  {active && (
-                    <button className="btn btn--danger btn--sm" onClick={() => void stopThread(thread)}>
-                      停止
-                    </button>
-                  )}
-                  {!active && (
-                    <button className="btn btn--ghost btn--sm" onClick={() => void removeThread(thread)}>
-                      删除
-                    </button>
-                  )}
-                </div>
-              </div>
-              <details className="thread-messages">
-                <summary>查看消息</summary>
-                {thread.messages.map((m) => (
-                  <div className="thread-message" key={m.id}>
-                    <strong>{nameOf(m.from)}</strong>
-                    <span>{new Date(m.ts).toLocaleString('zh-CN')}</span>
-                    <p>{m.text}</p>
-                  </div>
-                ))}
-              </details>
-            </div>
-          )
-        })}
       </section>
 
-      <section className="sec" data-page="agents">
-        <h2>委托信任</h2>
-        <p className="row-desc">
-          任务委托首次需要用户确认；批准后记住这条委托信任，之后同一方向的委托不再逐次确认。可以随时在这里撤销。
-          对等消息与工作内容请求默认免确认，不受这里影响。
-        </p>
-        {trusts.length === 0 && <p className="row-desc">还没有委托信任。</p>}
-        {trusts.map((trust) => (
-          <div className="row" key={`${trust.callerAgentId}|${trust.targetAgentId}`}>
-            <div className="row-main">
-              <div className="row-label">
-                {nameOf(trust.callerAgentId)} → {nameOf(trust.targetAgentId)}
-              </div>
-              <div className="row-desc">建立于 {new Date(trust.createdAt).toLocaleString('zh-CN')}</div>
-            </div>
-            <button className="btn btn--ghost btn--sm" onClick={() => void revokeTrust(trust)}>
-              撤销
+      <RecordsDrawer
+        open={drawer !== null}
+        title="协作与信任"
+        subtitle={`协作线程 ${threads.length} 条 · 委托信任 ${trusts.length} 条`}
+        onClose={() => setDrawer(null)}
+        tabs={
+          <>
+            <button
+              className={`records-tab ${drawerTab === 'threads' ? 'records-tab--on' : ''}`}
+              onClick={() => setDrawerTab('threads')}
+            >
+              协作线程
             </button>
-          </div>
-        ))}
-      </section>
+            <button
+              className={`records-tab ${drawerTab === 'trusts' ? 'records-tab--on' : ''}`}
+              onClick={() => setDrawerTab('trusts')}
+            >
+              委托信任
+            </button>
+          </>
+        }
+      >
+        {drawerTab === 'threads' ? (
+          <>
+            <div className="records-toolbar">
+              <DrawerSearch
+                value={threadQuery}
+                onChange={setThreadQuery}
+                placeholder="搜索身份、消息内容、桌面或状态"
+              />
+              <select
+                className="select"
+                value={threadScope}
+                onChange={(e) => setThreadScope(e.target.value as 'all' | 'active' | 'finished')}
+              >
+                <option value="all">全部线程</option>
+                <option value="active">进行中</option>
+                <option value="finished">已结束</option>
+              </select>
+            </div>
+            <div className="records-toolbar">
+              <input
+                className="input input--mini"
+                type="number"
+                min={1}
+                value={cleanupDays}
+                onChange={(e) => setCleanupDays(Number(e.target.value))}
+                aria-label="清理天数"
+                style={{ width: 90 }}
+              />
+              <button className="btn btn--ghost btn--sm" onClick={() => void pruneThreads()}>
+                清理超过该天数的已结束线程
+              </button>
+            </div>
+            {threads.length === 0 && <div className="records-empty">还没有协作线程。</div>}
+            {threads.length > 0 && matchingThreads.length === 0 && (
+              <div className="records-empty">没有匹配的协作线程。</div>
+            )}
+            <DrawerPager
+              page={threadPage}
+              pageCount={threadPageCount}
+              total={matchingThreads.length}
+              onPage={setThreadPage}
+            />
+            {visibleThreads.map((thread) => {
+              const active = threadIsActive(thread)
+              return (
+                <div className="agent-card" key={thread.id}>
+                  <div className="agent-card-head">
+                    <div className="row-main">
+                      <div className="row-label">
+                        {nameOf(thread.callerAgentId)} → {nameOf(thread.targetAgentId)}
+                        <span className="pill">{thread.kind === 'delegation' ? '任务委托' : '对等消息'}</span>
+                        <span
+                          className={`pill ${active ? 'pill--warn' : thread.status === 'done' ? 'pill--ok' : ''}`}
+                        >
+                          {thread.status}
+                        </span>
+                        <span className="pill">{thread.delivery === 'queue' ? '排队' : '插进来'}</span>
+                      </div>
+                      <div className="row-desc">
+                        来源桌面：{thread.originDesktopKey}
+                        {thread.uiDesktopKey ? ` · UI 桌面：${thread.uiDesktopKey}` : ''} ·{' '}
+                        {thread.messages.length} 条消息
+                      </div>
+                    </div>
+                    <div className="agent-actions">
+                      {active && (
+                        <button
+                          className="btn btn--danger btn--sm"
+                          onClick={() => void stopThread(thread)}
+                        >
+                          停止
+                        </button>
+                      )}
+                      {!active && (
+                        <button
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => void removeThread(thread)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <details className="thread-messages">
+                    <summary>查看消息</summary>
+                    {thread.messages.map((m) => (
+                      <div className="thread-message" key={m.id}>
+                        <strong>{nameOf(m.from)}</strong>
+                        <span>{new Date(m.ts).toLocaleString('zh-CN')}</span>
+                        <p>{m.text}</p>
+                      </div>
+                    ))}
+                  </details>
+                </div>
+              )
+            })}
+          </>
+        ) : (
+          <>
+            {trusts.length === 0 && <div className="records-empty">还没有委托信任。</div>}
+            <DrawerPager
+              page={trustPage}
+              pageCount={trustPageCount}
+              total={trusts.length}
+              onPage={setTrustPage}
+            />
+            {visibleTrusts.map((trust) => (
+              <div className="row" key={`${trust.callerAgentId}|${trust.targetAgentId}`}>
+                <div className="row-main">
+                  <div className="row-label">
+                    {nameOf(trust.callerAgentId)} → {nameOf(trust.targetAgentId)}
+                  </div>
+                  <div className="row-desc">
+                    建立于 {new Date(trust.createdAt).toLocaleString('zh-CN')}
+                  </div>
+                </div>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => void revokeTrust(trust)}
+                >
+                  撤销
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </RecordsDrawer>
     </>
   )
 }

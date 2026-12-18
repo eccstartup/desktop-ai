@@ -1,0 +1,645 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { Settings } from '../../../../shared/types'
+import type {
+  ConfigInfo,
+  GlobalConfig,
+  IdentityConfig,
+  ModelRoleKey,
+  ProviderKeyStatus
+} from '../../../../shared/config'
+import { ProviderWizard } from '../ProviderWizard'
+import { Toggle } from './controls'
+
+const MODEL_ROLE_LABELS: Array<{ key: ModelRoleKey; label: string; desc: string }> = [
+  { key: 'chat', label: '普通问答', desc: '划词、截图问答等快速请求' },
+  { key: 'agent', label: 'Agent 主模型', desc: '执行多步任务时使用的模型' },
+  { key: 'plan', label: '规划首轮', desc: '留空跟随默认（旧版 planModel 或 Agent 主模型）' },
+  { key: 'summary', label: '上下文摘要', desc: '压缩长对话时使用，留空跟随 Agent' },
+  { key: 'review', label: '复核', desc: '子代理复核任务时使用，留空跟随 Agent' },
+  { key: 'judge', label: '判断模型（Jev）', desc: '判断「做完了吗 / 还在加载吗」' },
+  { key: 'asr', label: '语音识别', desc: '转写语音提问（选供应商）' },
+  { key: 'tts', label: '语音合成', desc: '朗读回答（选供应商）' },
+  { key: 'search', label: '联网搜索', desc: 'web_search 使用的供应商' },
+  { key: 'fetch', label: '网页抓取', desc: 'web_fetch 使用的供应商' }
+]
+
+const MODEL_ROLE_KEYS = new Set<ModelRoleKey>([
+  'chat',
+  'agent',
+  'plan',
+  'summary',
+  'review',
+  'judge'
+])
+
+function keyRefLabel(status: ProviderKeyStatus): string {
+  if (!status.requiresKey) return '本地/免认证服务，无需 API Key'
+  switch (status.managedBy) {
+    case 'main':
+      return '使用「模型与密钥」页的 DeepSeek API Key'
+    case 'jev':
+      return '使用 Jev API Key'
+    case 'env':
+      return `使用环境变量 ${status.apiKeyRef.slice(4)}`
+    case 'provider':
+      return status.hasKey ? '已保存专属 Key' : '未设置专属 Key'
+    case 'inline':
+      return '使用 config.json 里的 apiKey'
+    default:
+      return status.hasKey ? '已设置' : '未设置'
+  }
+}
+
+/** 模型与密钥：DeepSeek Key、配置、供应商、模型角色与高级 JSON。 */
+export function ModelKeysSettings({
+  onNote,
+  settings,
+  patch
+}: {
+  onNote: (text: string) => void
+  settings: Settings
+  patch: (p: Partial<Settings>) => Promise<void> | void
+}) {
+  const [keyInput, setKeyInput] = useState('')
+  const [hasKey, setHasKey] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [info, setInfo] = useState<ConfigInfo | null>(null)
+  const [jsonText, setJsonText] = useState('')
+  const [jsonError, setJsonError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [keyInputs, setKeyInputs] = useState<Record<string, string>>({})
+  const setAgent = (p: Partial<Settings['agent']>): void => {
+    void patch({ agent: { ...settings.agent, ...p } })
+  }
+
+  const refreshConfig = useCallback(async (): Promise<ConfigInfo | null> => {
+    const next = await window.zhiliao.configInfo()
+    setInfo(next)
+    setJsonText(JSON.stringify(next.config, null, 2))
+    setJsonError(null)
+    return next
+  }, [])
+
+  useEffect(() => {
+    void window.zhiliao.hasApiKey().then(setHasKey).catch(() => undefined)
+    void refreshConfig().catch(() => undefined)
+  }, [refreshConfig])
+
+  const saveKey = async (): Promise<void> => {
+    const key = keyInput.trim()
+    if (!key) {
+      onNote('先粘贴一个 Key')
+      return
+    }
+    const res = await window.zhiliao.setApiKey(key)
+    setHasKey(res.hasKey)
+    setKeyInput('')
+    onNote('已保存到系统钥匙串')
+  }
+
+  const testKey = async (): Promise<void> => {
+    setTesting(true)
+    try {
+      const res = await window.zhiliao.testKey()
+      onNote(res.ok ? '连通了，可以开始问' : `没通：${res.error ?? '未知错误'}`)
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const openFile = async (): Promise<void> => {
+    const res = await window.zhiliao.openConfigFile()
+    if (!res.ok) onNote(res.error ?? '打开配置文件失败')
+    else onNote('已打开配置文件，改完保存后点「重新读取」')
+  }
+
+  const saveRole = async (role: ModelRoleKey, value: string): Promise<void> => {
+    setSaving(true)
+    try {
+      const res = await window.zhiliao.saveConfig({ models: { roles: { [role]: value } } })
+      if (!res.ok) {
+        onNote(res.error ?? '保存失败')
+        return
+      }
+      await refreshConfig()
+      onNote('模型角色已更新')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveJson = async (): Promise<void> => {
+    let parsed: GlobalConfig
+    try {
+      parsed = JSON.parse(jsonText) as GlobalConfig
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setJsonError(`JSON 格式不对：${message}`)
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await window.zhiliao.saveConfig(parsed)
+      if (!res.ok) {
+        setJsonError(res.error ?? '保存失败')
+        return
+      }
+      await refreshConfig()
+      onNote('配置已保存并生效')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const reset = async (): Promise<void> => {
+    if (
+      !window.confirm(
+        '恢复默认配置？会覆盖 config.json（包括其中的 apiKey）；设置页里保存的主 Key / Jev Key 不受影响。'
+      )
+    ) {
+      return
+    }
+    setSaving(true)
+    try {
+      const next = await window.zhiliao.resetConfig()
+      setInfo(next)
+      setJsonText(JSON.stringify(next.config, null, 2))
+      setJsonError(null)
+      onNote('已恢复默认配置')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveProviderKey = async (providerId: string): Promise<void> => {
+    const key = (keyInputs[providerId] ?? '').trim()
+    if (!key) {
+      onNote('先粘贴一个 Key')
+      return
+    }
+    const res = await window.zhiliao.setProviderKey(providerId, key)
+    if (!res.ok) {
+      onNote(res.error ?? '保存失败')
+      return
+    }
+    setKeyInputs((cur) => ({ ...cur, [providerId]: '' }))
+    await refreshConfig()
+    onNote('供应商专属 Key 已保存')
+  }
+
+  const modelOptions = info?.options.filter((o) => o.model) ?? []
+  const providerOptions = info
+    ? Object.entries(info.config.models.providers).map(([id, p]) => ({
+        id,
+        label: p.name ?? id
+      }))
+    : []
+  const roleValue = (role: ModelRoleKey): string => info?.config.models.roles[role] ?? ''
+
+  return (
+    <>
+      <section className="sec">
+        <h2>DeepSeek API Key</h2>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">
+              DeepSeek API Key
+              <span className={`pill ${hasKey ? 'pill--ok' : 'pill--warn'}`}>
+                {hasKey ? '已保存' : '未设置'}
+              </span>
+            </div>
+            <div className="row-desc">
+              加密后存在本机钥匙串，只有当前用户能读。在 platform.deepseek.com 生成。
+            </div>
+          </div>
+        </div>
+        <div className="key-row">
+          <input
+            className="input"
+            data-highlight="api-key"
+            type="password"
+            placeholder={hasKey ? '已保存，粘贴新的可以覆盖' : 'sk-…'}
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void saveKey()
+            }}
+          />
+          <button className="btn btn--primary" onClick={() => void saveKey()}>
+            保存
+          </button>
+          <button className="btn btn--ghost" disabled={testing} onClick={() => void testKey()}>
+            {testing ? '测试中…' : '测试连通'}
+          </button>
+        </div>
+        <div className="row row--flat">
+          <div className="row-main">
+            <div className="row-label">默认模型</div>
+            <div className="row-desc">
+              deepseek-flash · 1M 上下文 · 能看图 · 默认关闭深度思考（更快）。可在下面按角色替换
+            </div>
+          </div>
+          <code className="code">deepseek-flash</code>
+        </div>
+      </section>
+
+      <section className="sec">
+        <h2>规划 / 摘要 / 复核模型</h2>
+        <p className="row-desc">留空使用默认模型；执行轮始终用默认模型。</p>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">规划模型</div>
+            <div className="row-desc">首轮规划 / 后续规划使用；留空跟随默认</div>
+          </div>
+          <input
+            className="input input--mini"
+            placeholder="默认"
+            value={settings.agent.planModel}
+            onChange={(e) => setAgent({ planModel: e.target.value })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">摘要模型</div>
+            <div className="row-desc">上下文压缩 / 摘要使用；留空跟随 Agent</div>
+          </div>
+          <input
+            className="input input--mini"
+            placeholder="默认"
+            value={settings.agent.summaryModel}
+            onChange={(e) => setAgent({ summaryModel: e.target.value })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">复核模型</div>
+            <div className="row-desc">子代理复核 / 任务验证使用；留空跟随 Agent</div>
+          </div>
+          <input
+            className="input input--mini"
+            placeholder="默认"
+            value={settings.agent.reviewModel}
+            onChange={(e) => setAgent({ reviewModel: e.target.value })}
+          />
+        </div>
+      </section>
+
+      {!info ? (
+        <section className="sec">
+          <p className="row-desc">正在读取本地配置…</p>
+        </section>
+      ) : (
+        <>
+          <section className="sec">
+            <h2>本地配置文件</h2>
+            <p className="row-desc">
+              所有可替换项都在这一个文件里：供应商、模型清单、模型角色、API Key、身份提示词、工具和运行参数。
+              默认配置就是当前版本的行为；应用首次启动会自动生成这份完整文件，已有 API Key 不需要重新填写。
+            </p>
+            <div className="config-file-box">
+              <code className="code config-path">{info.path}</code>
+              <div className="row-actions">
+                <button className="btn btn--primary btn--sm" onClick={() => void openFile()}>
+                  打开配置文件
+                </button>
+                <button className="btn btn--ghost btn--sm" onClick={() => void refreshConfig()}>
+                  重新读取
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <ProviderWizard
+            config={info.config}
+            providerKeys={info.providerKeys}
+            onNote={onNote}
+            onRefresh={async () => {
+              await refreshConfig()
+            }}
+          />
+
+          <section className="sec">
+            <h2>模型角色</h2>
+            <p className="row-desc">
+              每个角色都可以单独换成任意供应商的模型。留空会跟随默认：Agent 跟随问答，规划 / 摘要 /
+              复核跟随 Agent。默认配置就是当前版本的行为，不改也能照常使用。
+            </p>
+            {MODEL_ROLE_LABELS.map(({ key, label, desc }) => (
+              <div className="row" key={key}>
+                <div className="row-main">
+                  <div className="row-label">{label}</div>
+                  <div className="row-desc">{desc}</div>
+                </div>
+                <select
+                  className="select config-role-select"
+                  value={roleValue(key)}
+                  disabled={saving}
+                  onChange={(e) => void saveRole(key, e.target.value)}
+                >
+                  <option value="">跟随默认</option>
+                  {MODEL_ROLE_KEYS.has(key)
+                    ? modelOptions.map((o) => (
+                        <option key={`${o.provider}/${o.model}`} value={`${o.provider}/${o.model}`}>
+                          {o.label}
+                        </option>
+                      ))
+                    : providerOptions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                </select>
+              </div>
+            ))}
+          </section>
+
+          <section className="sec">
+            <h2>供应商密钥</h2>
+            <p className="row-desc">
+              可以直接在 config.json 的供应商配置里写 <code className="code">apiKey</code>；
+              也可以保存在这里（加密存在本机，不写进 config.json）。自定义供应商默认使用自己的专属 Key。
+            </p>
+            {info.providerKeys.map((status) => {
+              const provider = info.config.models.providers[status.provider]
+              return (
+                <div className="row" key={status.provider}>
+                  <div className="row-main">
+                    <div className="row-label">
+                      {provider?.name ?? status.provider}
+                      <span
+                        className={`pill ${!status.requiresKey || status.hasKey ? 'pill--ok' : 'pill--warn'}`}
+                      >
+                        {!status.requiresKey ? '无需 Key' : status.hasKey ? '已设置' : '未设置'}
+                      </span>
+                    </div>
+                    <div className="row-desc">
+                      {keyRefLabel(status)} · {status.apiKeyRef}
+                    </div>
+                  </div>
+                  {status.managedBy === 'provider' && (
+                    <div className="row-actions">
+                      <input
+                        className="input"
+                        type="password"
+                        placeholder="粘贴 Key"
+                        value={keyInputs[status.provider] ?? ''}
+                        onChange={(e) =>
+                          setKeyInputs((cur) => ({ ...cur, [status.provider]: e.target.value }))
+                        }
+                      />
+                      <button
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => void saveProviderKey(status.provider)}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </section>
+
+          <details className="set-advanced">
+            <summary>高级配置（JSON）</summary>
+            <p className="row-desc">
+              这里就是本地 config.json 的完整内容：可以改供应商（baseUrl / apiKey / 模型清单 /
+              接口路径 / 请求头）、模型角色、身份提示词、工具（禁用、覆盖、自定义命令工具）和运行时参数。
+              保存前会校验，改错不会生效；保存 JSON 会把整份配置写入 config.json。
+            </p>
+            <textarea
+              className="input config-json"
+              spellCheck={false}
+              value={jsonText}
+              onChange={(e) => {
+                setJsonText(e.target.value)
+                setJsonError(null)
+              }}
+            />
+            {jsonError && <div className="config-error">{jsonError}</div>}
+            <div className="row-actions">
+              <button
+                className="btn btn--primary btn--sm"
+                disabled={saving}
+                onClick={() => void saveJson()}
+              >
+                保存 JSON
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={saving}
+                onClick={() => void reset()}
+              >
+                恢复默认
+              </button>
+            </div>
+          </details>
+        </>
+      )}
+    </>
+  )
+}
+
+export function JevSettings({
+  settings,
+  patch,
+  onNote
+}: {
+  settings: Settings
+  patch: (p: Partial<Settings>) => Promise<void> | void
+  onNote: (text: string) => void
+}) {
+  const [jevKey, setJevKeyInput] = useState('')
+  const [hasJev, setHasJev] = useState(false)
+  const [testing, setTesting] = useState(false)
+
+  useEffect(() => {
+    void window.zhiliao.hasJevKey().then(setHasJev).catch(() => undefined)
+  }, [])
+
+  const saveJevKey = async (): Promise<void> => {
+    const key = jevKey.trim()
+    if (!key) {
+      onNote('先粘贴 Jev 的 Key')
+      return
+    }
+    const res = await window.zhiliao.setJevKey(key)
+    setHasJev(res.hasKey)
+    setJevKeyInput('')
+    onNote('Jev Key 已保存')
+  }
+
+  const testJev = async (): Promise<void> => {
+    setTesting(true)
+    try {
+      const r = await window.zhiliao.jevTest()
+      onNote(
+        r.ok
+          ? `Jev 通了（这次用了 ${r.tokens ?? 0} 个输入 token）`
+          : `Jev 没通：${r.error ?? '未知'}`
+      )
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <section className="sec">
+      <h2>自动判断（Jev）</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">
+            用 Jev 判断「做完了吗」（TypeSafe 官方）
+            <span className={`pill ${settings.jevEnabled ? 'pill--ok' : 'pill--warn'}`}>
+              {settings.jevEnabled ? '已开' : '关'}
+            </span>
+          </div>
+          <div className="row-desc">
+            Jev 是 TypeSafe 的 System One 决策模型：只对文本下判断、不生成文字。知了每轮把「界面元素 +
+            已做动作」喂给它，判断目标完成没有、页面是否还在加载。官方文档明确不支持图片输入。
+          </div>
+        </div>
+        <Toggle value={settings.jevEnabled} onChange={(v) => void patch({ jevEnabled: v })} />
+      </div>
+      <div className="key-row">
+        <input
+          className="input"
+          type="password"
+          placeholder={hasJev ? '已保存，粘贴新的可覆盖' : 'sk-…（typesafe.ai 控制台创建）'}
+          value={jevKey}
+          onChange={(e) => setJevKeyInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void saveJevKey()
+          }}
+        />
+        <button className="btn btn--primary" onClick={() => void saveJevKey()}>
+          保存
+        </button>
+        <button className="btn btn--ghost" disabled={testing} onClick={() => void testJev()}>
+          {testing ? '测试中…' : '测试'}
+        </button>
+      </div>
+      <div className="key-row">
+        <input
+          className="input"
+          value={settings.jevBaseUrl}
+          onChange={(e) => void patch({ jevBaseUrl: e.target.value })}
+          placeholder="https://api.typesafe.ai"
+        />
+        <span className="row-desc" style={{ whiteSpace: 'nowrap' }}>
+          官方端点
+        </span>
+      </div>
+    </section>
+  )
+}
+
+/** 身份提示词：从旧「模型与配置」页拆出来，放到「使用方式与身份」的高级块。 */
+export function IdentityPromptSettings({ onNote }: { onNote: (text: string) => void }) {
+  const [identity, setIdentity] = useState<IdentityConfig | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const refresh = useCallback(async (): Promise<void> => {
+    const next = await window.zhiliao.configInfo()
+    setIdentity(next.config.identity)
+  }, [])
+
+  useEffect(() => {
+    void refresh().catch(() => undefined)
+  }, [refresh])
+
+  const saveIdentity = async (): Promise<void> => {
+    if (!identity) return
+    setSaving(true)
+    try {
+      const res = await window.zhiliao.saveConfig({ identity })
+      if (!res.ok) {
+        onNote(res.error ?? '保存失败')
+        return
+      }
+      await refresh()
+      onNote('身份设置已保存')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!identity) {
+    return (
+      <section className="sec">
+        <h2>身份提示词</h2>
+        <p className="row-desc">正在读取身份设置…</p>
+      </section>
+    )
+  }
+
+  return (
+    <details className="set-advanced">
+      <summary>身份提示词（高级）</summary>
+      <p className="row-desc">
+        支持占位符 <code className="code">{'{{name}}'}</code>{' '}
+        <code className="code">{'{{userName}}'}</code>{' '}
+        <code className="code">{'{{platform}}'}</code>。留空会使用内置提示词；不改就是当前默认文案。
+      </p>
+      <div className="config-grid">
+        <label>
+          助手名称
+          <input
+            className="input"
+            value={identity.name}
+            onChange={(e) => setIdentity({ ...identity, name: e.target.value })}
+          />
+        </label>
+        <label>
+          用户称呼
+          <input
+            className="input"
+            value={identity.userName}
+            onChange={(e) => setIdentity({ ...identity, userName: e.target.value })}
+          />
+        </label>
+        <label>
+          平台
+          <input
+            className="input"
+            value={identity.platform}
+            onChange={(e) => setIdentity({ ...identity, platform: e.target.value })}
+          />
+        </label>
+      </div>
+      <label className="config-field">
+        额外指令（追加到身份和基础提示后）
+        <textarea
+          className="input config-textarea"
+          value={identity.extraInstructions}
+          onChange={(e) => setIdentity({ ...identity, extraInstructions: e.target.value })}
+        />
+      </label>
+      <label className="config-field">
+        Agent 身份提示
+        <textarea
+          className="input config-textarea config-textarea--tall"
+          value={identity.agentPrompt}
+          onChange={(e) => setIdentity({ ...identity, agentPrompt: e.target.value })}
+        />
+      </label>
+      <label className="config-field">
+        普通问答基础提示
+        <textarea
+          className="input config-textarea config-textarea--tall"
+          value={identity.basePrompt}
+          onChange={(e) => setIdentity({ ...identity, basePrompt: e.target.value })}
+        />
+      </label>
+      <div className="row-actions">
+        <button
+          className="btn btn--primary btn--sm"
+          disabled={saving}
+          onClick={() => void saveIdentity()}
+        >
+          保存身份设置
+        </button>
+      </div>
+    </details>
+  )
+}
