@@ -375,6 +375,41 @@ describe('global configuration', () => {
     }
   })
 
+  it('supports provider and model Responses API protocol overrides', () => {
+    const saved = saveConfig({
+      models: {
+        providers: {
+          copilot: {
+            baseUrl: 'http://127.0.0.1:4141/v1',
+            apiKeyRef: 'provider:copilot',
+            auth: 'none',
+            thinkingStyle: 'openai',
+            protocol: 'responses',
+            paths: { responses: '/custom/responses' },
+            models: [
+              { id: 'gpt-6.3-astra', vision: false, tools: true, thinking: false },
+              { id: 'chat-only', protocol: 'chat' }
+            ]
+          }
+        },
+        roles: { chat: 'copilot/gpt-6.3-astra', agent: 'copilot/chat-only' }
+      }
+    })
+    expect(saved.ok).toBe(true)
+
+    const chat = resolveModelRole('chat')
+    expect(chat.protocol).toBe('responses')
+    expect(chat.chatPath).toBe('/custom/responses')
+    expect(chat.responsesPath).toBe('/custom/responses')
+    expect(chat.requiresApiKey).toBe(false)
+    expect(chat.capabilities).toEqual({ vision: false, tools: true, thinking: false })
+
+    const agent = resolveModelRole('agent')
+    expect(agent.protocol).toBe('chat')
+    expect(agent.chatPath).toBe('/chat/completions')
+    expect(agent.responsesPath).toBe('/custom/responses')
+  })
+
   it('ships valid guided provider presets', () => {
     const ids = new Set<string>()
     for (const preset of PROVIDER_PRESETS) {

@@ -2,6 +2,7 @@ import type { Usage } from '../../shared/types'
 import type { ModelPricing } from '../../shared/config'
 import type { ContentPart } from '../prompts'
 import { computeUsage, ApiError } from '../deepseek'
+import { shouldUseResponses, streamResponses } from '../responses'
 
 export interface ModelToolDefinition {
   name: string
@@ -42,6 +43,10 @@ export interface ModelOptions {
   pricing?: ModelPricing
   /** 相对 baseUrl 的接口路径，默认 /chat/completions */
   chatPath?: string
+  /** 请求协议；默认 chat，responses 用于只支持 Responses API 的模型 */
+  protocol?: 'chat' | 'responses'
+  /** 供应商的 Responses API 路径，默认 /responses */
+  responsesPath?: string
   extraBody?: Record<string, unknown>
   temperature?: number
   omitTemperature?: boolean
@@ -87,14 +92,26 @@ async function consumeStream(
 ): Promise<StreamOut> {
   if (!res.ok) {
     let detail = ''
+    let code = ''
     try {
       const raw = await res.text()
-      const json = JSON.parse(raw) as { error?: { message?: string } }
-      detail = json.error?.message ?? raw.slice(0, 400)
+      try {
+        const json = JSON.parse(raw) as { error?: { message?: string; code?: string } }
+        detail = json.error?.message ?? raw.slice(0, 400)
+        code = json.error?.code ?? ''
+      } catch {
+        detail = raw.slice(0, 400)
+      }
     } catch {
       /* ignore */
     }
-    return { text: '', toolCalls: [], status: res.status, ok: false, errorDetail: detail || res.statusText }
+    return {
+      text: '',
+      toolCalls: [],
+      status: res.status,
+      ok: false,
+      errorDetail: detail || code || res.statusText
+    }
   }
   if (!res.body) {
     return { text: '', toolCalls: [], status: 500, ok: false, errorDetail: '没有收到数据流' }
@@ -170,6 +187,51 @@ async function consumeStream(
   return { text, toolCalls, usage, status: 200, ok: true, errorDetail: '' }
 }
 
+async function streamModelViaResponses(opts: ModelOptions, path: string): Promise<ModelResult> {
+  const request = (useTools: boolean, useThinking: boolean) =>
+    streamResponses({
+      apiKey: opts.apiKey,
+      baseUrl: opts.baseUrl,
+      model: opts.model,
+      messages: opts.messages,
+      tools: useTools ? opts.tools : undefined,
+      signal: opts.signal,
+      path,
+      headers: opts.headers,
+      pricing: opts.pricing,
+      thinking: useThinking,
+      thinkingStyle: opts.thinkingStyle,
+      reasoningEffort: opts.reasoningEffort,
+      temperature: opts.temperature,
+      omitTemperature: opts.omitTemperature,
+      extraBody: opts.extraBody,
+      onDelta: opts.onDelta,
+      fetchImpl: opts.fetchImpl
+    })
+  try {
+    const result = await request(Boolean(opts.tools?.length), opts.thinking === true)
+    return { text: result.text, toolCalls: result.toolCalls, usage: result.usage }
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.status === 400 &&
+      opts.allowNativeFallback !== false &&
+      (opts.tools?.length || opts.thinking) &&
+      !shouldUseResponses(err.message)
+    ) {
+      const hadTools = Boolean(opts.tools?.length)
+      const retry = await request(false, false)
+      return {
+        text: retry.text,
+        toolCalls: retry.toolCalls,
+        usage: retry.usage,
+        nativeFallback: hadTools
+      }
+    }
+    throw err
+  }
+}
+
 function applyThinking(
   body: Record<string, unknown>,
   enabled: boolean,
@@ -191,6 +253,9 @@ function applyThinking(
 }
 
 export async function streamModel(opts: ModelOptions): Promise<ModelResult> {
+  if (opts.protocol === 'responses') {
+    return streamModelViaResponses(opts, opts.chatPath ?? opts.responsesPath ?? '/responses')
+  }
   const url = `${opts.baseUrl.replace(/\/+$/, '')}${opts.chatPath ?? '/chat/completions'}`
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -226,6 +291,9 @@ export async function streamModel(opts: ModelOptions): Promise<ModelResult> {
     signal: opts.signal
   })
   let out = await consumeStream(res, opts.onDelta, opts.pricing)
+  if (!out.ok && out.status === 400 && shouldUseResponses(out.errorDetail)) {
+    return streamModelViaResponses(opts, opts.responsesPath ?? '/responses')
+  }
   // 原生 tools / thinking 不被该模型或端点支持时，退回 actions JSON 文本协议（thinking 关闭）
   if (!out.ok && out.status === 400 && opts.allowNativeFallback !== false && (tools || opts.thinking)) {
     const hadTools = Boolean(tools)

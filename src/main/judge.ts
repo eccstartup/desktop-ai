@@ -1,5 +1,6 @@
 import { getSettings } from './store'
 import { resolveModelRole, type ResolvedModel } from './config/models'
+import { completeResponses, shouldUseResponses } from './responses'
 
 /**
  * 判断模型：对界面状态做高频小判断。
@@ -231,6 +232,45 @@ async function chatJudge(
   return { ok: true, answers, tokens: promptTokens + completionTokens }
 }
 
+async function chatJudgeResponses(
+  model: ResolvedModel,
+  state: string,
+  questions: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<JevResult> {
+  const prompt = buildChatJudgePrompt(state, questions)
+  let text = ''
+  let tokens = 0
+  try {
+    const res = await completeResponses({
+      apiKey: model.apiKey,
+      baseUrl: model.baseUrl,
+      model: model.modelId,
+      messages: [
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: prompt.user }
+      ],
+      signal,
+      path: model.responsesPath,
+      headers: model.headers,
+      pricing: model.pricing,
+      temperature: 0,
+      omitTemperature: model.omitTemperature,
+      extraBody: model.extraBody
+    })
+    text = res.text
+    if (res.usage) tokens = res.usage.promptTokens + res.usage.completionTokens
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (!text.trim()) return { ok: false, error: '判断模型没有返回内容' }
+  const parsed = parseJsonObject(text)
+  if (!parsed) return { ok: false, error: '判断模型没有返回可解析的判断 JSON' }
+  const answers = normalizeChatAnswers(parsed, questions)
+  if (!answers) return { ok: false, error: '判断模型返回的格式不正确（缺少 answers）' }
+  return { ok: true, answers, tokens }
+}
+
 async function typesafeJudge(
   model: ResolvedModel,
   endpoint: string,
@@ -277,9 +317,17 @@ export async function jevDecide(
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30000)
   try {
-    return model.judgeProtocol === 'chat'
-      ? await chatJudge(model, endpoint, state, questions, ctrl.signal)
-      : await typesafeJudge(model, endpoint, state, questions, ctrl.signal)
+    if (model.judgeProtocol !== 'chat') {
+      return await typesafeJudge(model, endpoint, state, questions, ctrl.signal)
+    }
+    if (model.protocol === 'responses') {
+      return await chatJudgeResponses(model, state, questions, ctrl.signal)
+    }
+    const result = await chatJudge(model, endpoint, state, questions, ctrl.signal)
+    if (!result.ok && shouldUseResponses(result.error ?? '')) {
+      return await chatJudgeResponses(model, state, questions, ctrl.signal)
+    }
+    return result
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return { ok: false, error: `连不上 ${endpoint}：${msg.slice(0, 120)}` }

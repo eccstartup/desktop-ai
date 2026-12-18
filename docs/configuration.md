@@ -93,8 +93,10 @@
 - `apiKeyRef`：`main` / `jev` / `provider:<id>` / `env:<变量名>`
 - `auth`：`bearer`（默认）或 `none`（本地/免 Key 服务）
 - `reasoningEffort`：`thinkingStyle: openai` 时开启思考发送的 `reasoning_effort`，默认 `medium`（例如 Kimi 预设用 `high`）
+- `protocol`：`chat`（默认，走 `/chat/completions`）或 `responses`（走 OpenAI Responses API，GPT-6 / Codex 等只支持 `/responses` 的模型使用）；模型上可单独覆盖
 - `paths`：相对 `baseUrl` 的接口路径，默认：
   - 聊天 `/chat/completions`
+  - Responses API `/responses`
   - 语音识别 `/v1/tools/asr`、语音合成 `/v1/tools/tts`
   - 搜索 `/v1/tools/search`、抓取 `/v1/tools/fetch`、判断 `/v1/systemone`
   - 模型列表 `/models`（向导的「从接口获取模型列表」使用）
@@ -136,6 +138,23 @@
 | LM Studio（本地） | `http://localhost:1234/v1` |
 
 只要对方提供 OpenAI 兼容的 `/chat/completions` 接口，就可以按上面的格式添加。不同服务对 `thinking` / tools 的支持不同，按实际情况配置 `thinkingStyle` 和模型的 `tools` / `thinking` 即可。
+
+### 只支持 Responses API 的模型
+
+有些网关（例如本地运行的 GitHub Copilot 代理）对 GPT-6 / Codex 等模型只开放 `/responses`，请求 `/chat/completions` 会返回 `model "..." is not accessible via the /chat/completions endpoint`。这时可以在供应商或模型上显式使用 Responses 协议：
+
+```json
+{
+  "copilot": {
+    "baseUrl": "http://127.0.0.1:4141/v1",
+    "auth": "none",
+    "protocol": "responses",
+    "models": [{ "id": "gpt-6.3-astra", "tools": true, "thinking": false }]
+  }
+}
+```
+
+也可以只给单个模型加 `"protocol": "responses"`；`paths.responses` 可改 Responses 接口路径（默认 `/responses`）。如果未显式配置协议，而 `/chat/completions` 返回的正是上面的 `unsupported_api_for_model` 错误，知了会自动改用 `/responses` 重试一次。
 
 ### 默认供应商的 API Key
 

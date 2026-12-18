@@ -1,6 +1,10 @@
 import type { ChatMessage } from './prompts'
 import type { Usage } from '../shared/types'
 import type { ModelPricing } from '../shared/config'
+import { ApiError, computeUsage } from './model-utils'
+import { shouldUseResponses, streamResponses } from './responses'
+
+export { ApiError, computeUsage, isPeak, prices } from './model-utils'
 
 export interface StreamOpts {
   apiKey: string
@@ -19,57 +23,10 @@ export interface StreamOpts {
   temperature?: number
   omitTemperature?: boolean
   reasoningEffort?: string
-}
-
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-    this.name = 'ApiError'
-  }
-}
-
-/** 高峰时段：UTC 周一至周五 01:00-04:00、06:00-10:00（中国法定节假日不计） */
-export function isPeak(d = new Date()): boolean {
-  const day = d.getUTCDay()
-  if (day === 0 || day === 6) return false
-  const h = d.getUTCHours()
-  return (h >= 1 && h < 4) || (h >= 6 && h < 10)
-}
-
-export function prices(peak: boolean): { hit: number; miss: number; out: number } {
-  return peak
-    ? { hit: 0.006, miss: 0.3, out: 1.2 }
-    : { hit: 0.003, miss: 0.15, out: 0.6 }
-}
-
-export function computeUsage(
-  raw: Record<string, number> | undefined,
-  pricing?: ModelPricing
-): Usage | undefined {
-  if (!raw) return undefined
-  const peak = isPeak()
-  const p = pricing
-    ? {
-        hit: peak ? (pricing.peakCacheHitPerMillion ?? pricing.cacheHitPerMillion) : pricing.cacheHitPerMillion,
-        miss: peak ? (pricing.peakCacheMissPerMillion ?? pricing.cacheMissPerMillion) : pricing.cacheMissPerMillion,
-        out: peak ? (pricing.peakOutputPerMillion ?? pricing.outputPerMillion) : pricing.outputPerMillion
-      }
-    : prices(peak)
-  const promptTokens = Number(raw['prompt_tokens'] ?? 0)
-  const completionTokens = Number(raw['completion_tokens'] ?? 0)
-  const hit = Number(raw['prompt_cache_hit_tokens'] ?? 0)
-  const miss = Number(raw['prompt_cache_miss_tokens'] ?? Math.max(0, promptTokens - hit))
-  const costUsd = (hit * p.hit + miss * p.miss + completionTokens * p.out) / 1_000_000
-  return {
-    promptTokens,
-    completionTokens,
-    cacheHitTokens: hit,
-    cacheMissTokens: miss,
-    costUsd,
-    peak
-  }
+  protocol?: 'chat' | 'responses'
+  responsesPath?: string
+  /** 测试/自定义 endpoint 用 */
+  fetchImpl?: typeof fetch
 }
 
 export function friendlyError(err: unknown): string {
@@ -99,9 +56,34 @@ export function friendlyError(err: unknown): string {
   return msg
 }
 
+function streamChatViaResponses(opts: StreamOpts, path: string): Promise<{ text: string; usage?: Usage }> {
+  return streamResponses({
+    apiKey: opts.apiKey,
+    baseUrl: opts.baseUrl,
+    model: opts.model,
+    messages: opts.messages,
+    signal: opts.signal,
+    path,
+    headers: opts.headers,
+    pricing: opts.pricing,
+    thinking: opts.thinking,
+    thinkingStyle: opts.thinkingStyle,
+    reasoningEffort: opts.reasoningEffort,
+    temperature: opts.temperature,
+    omitTemperature: opts.omitTemperature,
+    extraBody: opts.extraBody,
+    onDelta: opts.onDelta,
+    onReasoning: opts.onReasoning,
+    fetchImpl: opts.fetchImpl
+  }).then((result) => ({ text: result.text, usage: result.usage }))
+}
+
 export async function streamChat(
   opts: StreamOpts
 ): Promise<{ text: string; usage?: Usage }> {
+  if (opts.protocol === 'responses') {
+    return streamChatViaResponses(opts, opts.chatPath ?? opts.responsesPath ?? '/responses')
+  }
   const url = `${opts.baseUrl.replace(/\/+$/, '')}${opts.chatPath ?? '/chat/completions'}`
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -129,7 +111,8 @@ export async function streamChat(
   }
   if (opts.extraBody) Object.assign(body, opts.extraBody)
 
-  const res = await fetch(url, {
+  const doFetch = opts.fetchImpl ?? fetch
+  const res = await doFetch(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
@@ -138,14 +121,23 @@ export async function streamChat(
 
   if (!res.ok) {
     let detail = ''
+    let code = ''
     try {
       const text = await res.text()
-      const json = JSON.parse(text) as { error?: { message?: string } }
-      detail = json.error?.message ?? text.slice(0, 300)
+      try {
+        const json = JSON.parse(text) as { error?: { message?: string; code?: string }; message?: string }
+        detail = json.error?.message ?? json.message ?? text.slice(0, 300)
+        code = json.error?.code ?? ''
+      } catch {
+        detail = text.slice(0, 300)
+      }
     } catch {
       /* ignore */
     }
-    throw new ApiError(res.status, detail || res.statusText)
+    if (shouldUseResponses(`${detail} ${code}`)) {
+      return streamChatViaResponses(opts, opts.responsesPath ?? '/responses')
+    }
+    throw new ApiError(res.status, detail || code || res.statusText)
   }
   if (!res.body) throw new ApiError(500, '没有收到数据流')
 

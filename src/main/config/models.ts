@@ -1,4 +1,5 @@
 import type {
+  ApiProtocol,
   GlobalConfig,
   ModelOption,
   ModelProfile,
@@ -22,6 +23,9 @@ export interface ResolvedModel {
   apiKey: string
   headers: Record<string, string>
   chatPath: string
+  protocol: ApiProtocol
+  /** 供应商的 Responses API 路径，默认 /responses */
+  responsesPath: string
   pricing: ModelPricing
   thinkingStyle: 'deepseek' | 'openai' | 'none'
   extraBody?: Record<string, unknown>
@@ -157,15 +161,20 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
   const provider = providerFor(config, providerId)
   const profile = provider.models.find((m) => m.id === modelId) ?? syntheticProfile(modelId)
   const connection = resolveProviderConnection(provider)
+  const protocol: ApiProtocol = profile.protocol ?? provider.protocol ?? 'chat'
   const judgeProtocol: ResolvedModel['judgeProtocol'] =
     provider.paths?.judge || providerId === 'typesafe' ? 'typesafe' : 'chat'
   const chatPath =
     role === 'judge'
       ? provider.paths?.judge ||
         (judgeProtocol === 'chat'
-          ? provider.paths?.chat || '/chat/completions'
+          ? protocol === 'responses'
+            ? provider.paths?.responses || '/responses'
+            : provider.paths?.chat || '/chat/completions'
           : '/v1/systemone')
-      : provider.paths?.chat || '/chat/completions'
+      : protocol === 'responses'
+        ? provider.paths?.responses || '/responses'
+        : provider.paths?.chat || '/chat/completions'
   return {
     role,
     providerId,
@@ -176,6 +185,8 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
     apiKey: connection.apiKey,
     headers: connection.headers,
     chatPath,
+    protocol,
+    responsesPath: provider.paths?.responses || '/responses',
     pricing: profile.pricing ?? (providerId === 'deepseek' ? DEFAULT_PRICING : ZERO_PRICING),
     thinkingStyle: provider.thinkingStyle ?? 'none',
     extraBody: provider.extraBody,

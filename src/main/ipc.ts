@@ -192,6 +192,8 @@ export function registerIpc(): void {
         headers: model.headers,
         pricing: model.pricing,
         chatPath: model.chatPath,
+        protocol: model.protocol,
+        responsesPath: model.responsesPath,
         thinkingStyle: model.thinkingStyle,
         extraBody: model.extraBody,
         temperature: model.temperature,

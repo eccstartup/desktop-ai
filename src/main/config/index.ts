@@ -23,10 +23,11 @@ import {
 const RISKS: ToolRisk[] = ['safe', 'ui', 'write', 'exec', 'network']
 const CONFIRMS = ['never', 'ask', 'always'] as const
 const THINKING_STYLES = ['deepseek', 'openai', 'none'] as const
+const API_PROTOCOLS = ['chat', 'responses'] as const
 const ROLE_KEYS = ['chat', 'agent', 'plan', 'summary', 'review', 'judge', 'asr', 'tts', 'search', 'fetch'] as const
 const MODEL_ROLES = new Set(['chat', 'agent', 'plan', 'summary', 'review', 'judge'])
 const SERVICE_ROLES = new Set(['asr', 'tts', 'search', 'fetch'])
-const PATH_KEYS = ['chat', 'asr', 'tts', 'search', 'fetch', 'judge', 'models'] as const
+const PATH_KEYS = ['chat', 'responses', 'asr', 'tts', 'search', 'fetch', 'judge', 'models'] as const
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const API_KEY_REF_RE = /^(main|jev|provider:[A-Za-z0-9][A-Za-z0-9_-]*|env:[A-Za-z_][A-Za-z0-9_]*)$/
@@ -297,6 +298,15 @@ function normalizeModelProfile(v: unknown, fallback: ModelProfile | undefined, l
   for (const k of ['vision', 'tools', 'thinking', 'omitTemperature'] as const) {
     if (v[k] !== undefined) out[k] = pickBool(v[k], fallback?.[k] ?? false, `${label}.${k}`, ctx)
   }
+  if (v['protocol'] !== undefined) {
+    if (typeof v['protocol'] === 'string' && (API_PROTOCOLS as readonly string[]).includes(v['protocol'])) {
+      out.protocol = v['protocol'] as ModelProfile['protocol']
+    } else {
+      fail(ctx, `${label}.protocol 只能是 chat / responses`)
+    }
+  } else if (fallback?.protocol) {
+    out.protocol = fallback.protocol
+  }
   if (v['temperature'] !== undefined) {
     out.temperature = pickNum(v['temperature'], fallback?.temperature ?? 0.6, `${label}.temperature`, ctx, 0, 2)
   }
@@ -359,6 +369,15 @@ function normalizeProvider(
     } else {
       fail(ctx, `${label}.reasoningEffort 应为不超过 32 字的字符串`)
     }
+  }
+  if (v['protocol'] !== undefined) {
+    if (typeof v['protocol'] === 'string' && (API_PROTOCOLS as readonly string[]).includes(v['protocol'])) {
+      out.protocol = v['protocol'] as ProviderConfig['protocol']
+    } else {
+      fail(ctx, `${label}.protocol 只能是 chat / responses`)
+    }
+  } else if (fallback?.protocol) {
+    out.protocol = fallback.protocol
   }
 
   if (v['headers'] !== undefined) out.headers = pickRecord(v['headers'], fallback?.headers ?? {}, `${label}.headers`, ctx)

@@ -219,7 +219,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 常见用法：
 
 - 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、SiliconFlow、Groq、xAI、Mistral、Ollama、LM Studio 等预设，自动填 Base URL 和常用模型，也可以直接从接口拉取模型列表
-- 换成任意 OpenAI 兼容模型：在 `config.json` 的 `models.providers` 里加供应商，把 `models.roles` 指过去；`apiKey` 可直接写在文件里，也可用设置页保存加密 Key 或环境变量
+- 换成任意 OpenAI 兼容模型：在 `config.json` 的 `models.providers` 里加供应商，把 `models.roles` 指过去；`apiKey` 可直接写在文件里，也可用设置页保存加密 Key 或环境变量。支持 `/chat/completions` 与 Responses API（`/responses`，GPT-6 / Codex 等只开放 `/responses` 的模型会自动切换）
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 OpenAI 兼容模型）/ 语音 / 联网各自独立
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具

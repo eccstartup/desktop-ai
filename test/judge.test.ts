@@ -110,4 +110,46 @@ describe('judgment model providers', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toContain('API Key')
   })
+
+  it('uses the Responses API when the judge provider requires it', async () => {
+    const saved = saveConfig({
+      models: {
+        providers: {
+          copilot: {
+            baseUrl: 'https://copilot.test/v1',
+            auth: 'none',
+            protocol: 'responses',
+            models: [{ id: 'gpt-6.3-astra', tools: true, thinking: false }]
+          }
+        },
+        roles: { judge: 'copilot/gpt-6.3-astra' }
+      }
+    })
+    expect(saved.ok).toBe(true)
+    const fetchMock = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          output: [
+            {
+              type: 'message',
+              content: [
+                { type: 'output_text', text: '{"answers":{"completed":{"type":"noul","noul":0.8}}}' }
+              ]
+            }
+          ],
+          usage: { input_tokens: 12, output_tokens: 4 }
+        }),
+        { status: 200 }
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await jevDecide('状态', { completed: { type: 'noul' } })
+    expect(result).toEqual({ ok: true, answers: { completed: { type: 'noul', noul: 0.8 } }, tokens: 16 })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://copilot.test/v1/responses')
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(body['stream']).toBe(false)
+    expect(body['messages']).toBeUndefined()
+    expect(Array.isArray(body['input'])).toBe(true)
+  })
 })

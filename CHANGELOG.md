@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布
+
+- 模型配置新增 Responses API 协议：供应商或模型可设 `protocol: "responses"`，接口路径可用 `paths.responses` 覆盖（默认 `/responses`）
+- 当 `/chat/completions` 返回 `model "..." is not accessible via the /chat/completions endpoint`（`unsupported_api_for_model`）时，聊天、Agent 和判断模型会自动改用 `/responses` 重试
+- 修复 GitHub Copilot 本地代理中 GPT-6 / Codex 等只支持 Responses API 的模型在知了里报「请求有问题」的问题；Windows 与 macOS 共用同一套模型请求代码
+
 ## 0.11.5（修复打开面板落到气泡界面）
 
 - 修复首次打开完整面板（或聊天窗口尚未加载完成时唤起面板）会显示成气泡界面、看不到输入框、必须点「继续追问」才能进入面板的问题

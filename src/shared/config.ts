@@ -48,14 +48,24 @@ export interface ModelProfile extends ModelCapabilities {
   name?: string
   contextWindow?: number
   pricing?: ModelPricing
+  /** 该模型使用的请求协议，覆盖供应商的 protocol；默认 chat */
+  protocol?: ApiProtocol
   /** 关闭深度思考时的采样温度；默认 0.6 */
   temperature?: number
   /** 不发送 temperature（部分推理模型只接受默认值） */
   omitTemperature?: boolean
 }
 
+/**
+ * 请求协议：
+ * - chat：OpenAI 兼容 /chat/completions（默认）
+ * - responses：OpenAI Responses API /responses（GPT-6、Codex 等模型使用）
+ */
+export type ApiProtocol = 'chat' | 'responses'
+
 export interface ProviderPaths {
   chat?: string
+  responses?: string
   asr?: string
   tts?: string
   search?: string
@@ -90,6 +100,8 @@ export interface ProviderConfig {
   headers?: Record<string, string>
   /** 相对 baseUrl 的接口路径，默认 /chat/completions 等 */
   paths?: ProviderPaths
+  /** 该供应商默认使用的请求协议；模型上可单独覆盖，默认 chat */
+  protocol?: ApiProtocol
   /** 思考参数写法：deepseek thinking / openai reasoning_effort / none */
   thinkingStyle?: 'deepseek' | 'openai' | 'none'
   /** 合并进聊天请求体的额外参数（会覆盖默认字段） */
