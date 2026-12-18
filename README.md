@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本：**0.11.4**（判断模型多提供商与设置图标修正）。新版本说明见 [0.11.4 发布说明](docs/release-notes-v0.11.4.md)。
+当前版本：**0.11.5**（修复打开面板落到气泡界面）。新版本说明见 [0.11.5 发布说明](docs/release-notes-v0.11.5.md)。
 
 知了不是另一个需要你复制粘贴的聊天窗口。它常驻在 macOS 桌面顶端：选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、点它一下或者直接开口，它就在你正在用的应用里回答问题。需要动手时，它也能通过无障碍树、鼠标键盘、文件系统和终端去点按钮、填表单、整理文件、跑命令——写入和删除前有备份，高风险操作有确认和硬边界。
 
@@ -262,6 +262,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.11.5 发布说明](docs/release-notes-v0.11.5.md)
 - [0.11.4 发布说明](docs/release-notes-v0.11.4.md)
 - [0.11.3 发布说明](docs/release-notes-v0.11.3.md)
 - [0.11.2 发布说明](docs/release-notes-v0.11.2.md)

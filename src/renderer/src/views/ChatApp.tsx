@@ -348,6 +348,7 @@ export function ChatApp() {
   const [briefingUnread, setBriefingUnread] = useState(0)
   const [inboxOpen, setInboxOpen] = useState(false)
   const [inboxCount, setInboxCount] = useState(0)
+  const modeEventSeenRef = useRef(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
   const sessionIdRef = useRef(sessionId)
@@ -926,6 +927,12 @@ export function ChatApp() {
 
   // 主进程在窗口还没加载完时打开简报，会把请求暂存下来，这里挂载后取走
   useEffect(() => {
+    void window.zhiliao
+      .chatMode()
+      .then((mode) => {
+        if (!modeEventSeenRef.current) setMode(mode)
+      })
+      .catch(() => undefined)
     refreshBriefingUnread()
     let alive = true
     void window.zhiliao
@@ -956,6 +963,7 @@ export function ChatApp() {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
       switch (evt.type) {
         case 'ui:mode':
+          modeEventSeenRef.current = true
           setMode(evt.mode)
           break
         case 'ui:hidden':

@@ -48,6 +48,7 @@ import {
   notifySettings,
   openBriefing,
   openBriefingFor,
+  getChatMode,
   openInbox,
   openSettings,
   showChat,
@@ -320,6 +321,10 @@ export function registerIpc(): void {
     if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
     else showChat('panel')
     return { ok: true }
+  })
+  handle('chat:mode', (event) => {
+    const ctx = senderContext(event)
+    return getChatMode(ctx ? { ...ctx, role: 'chat' } : null)
   })
   handle('ui:bubble', (event) => {
     const ctx = senderContext(event)

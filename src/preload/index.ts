@@ -17,6 +17,7 @@ const api: ZhiliaoApi = {
   showBubble: () => ipcRenderer.invoke('ui:bubble'),
   hideChat: () => ipcRenderer.invoke('ui:hide'),
   togglePanel: () => ipcRenderer.invoke('ui:togglePanel'),
+  chatMode: () => ipcRenderer.invoke('chat:mode'),
   voiceToggle: () => ipcRenderer.invoke('voice:toggle'),
   callState: (active, phase) => ipcRenderer.invoke('call:state', active, phase),
   getSettings: () => ipcRenderer.invoke('settings:get'),

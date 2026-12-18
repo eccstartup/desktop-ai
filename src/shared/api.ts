@@ -113,6 +113,7 @@ export interface ZhiliaoApi {
   showBubble(): Promise<{ ok: boolean }>
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
+  chatMode(): Promise<'bubble' | 'panel'>
   voiceToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
   getSettings(): Promise<Settings>
