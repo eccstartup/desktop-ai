@@ -1,6 +1,6 @@
 # 更新日志
 
-## 未发布
+## 0.11.8（语音能动手，协作看得见）
 
 - 新增共享 routerplus 连接配置：读取 `~/.config/routerplus/connection.json`（可用 `ROUTERPLUS_CONFIG_PATH` 覆盖，标准 Connection Config，明文 `api_key`）；存在且有效时覆盖同名供应商的 routerplus 连接与 API Key，并把问答 / Agent 指向共享文件的 `model`。t+ 可用 `TPLUS_CONNECTION_CONFIG` 指向同一文件。设置页「模型与密钥」显示共享连接状态；共享连接不写入 `config.json`
 - 修复多智能体打电话时都自称「知了」：实时语音提示词和通话字幕 / 待回答卡片改用窗口所属身份；通话与 Agent Runtime 任务也按该身份执行
@@ -9,10 +9,8 @@
 - 实时语音轮次归并会把一次 function call 和工具结果后的后续回答合并成同一轮，避免聊天记录里出现空的助手气泡；用户开口打断时正确关闭等待工具的旧轮次并开始新轮
 - 修复多智能体协作连线“看不到”：不再等有线程时才临时建窗口，桌面有 ≥2 个可见宠物时保留透明点击穿透的连线层；连线窗口挂载后主动拉状态；线程结束后保留 12 秒 afterglow（✓ / ✕），活动连线流动高亮。之前真实消息线程平均只有 1–2 秒，临时窗口加载完线程就结束了
 - 加深对等智能体感知：任务开始与每一轮模型请求前注入「对等智能体实时状态」（忙碌 / 空闲 / 等用户、当前宠物桌面、允许公开的目标、活动协作线程）；状态变化自动补发，上下文压缩后重新注入；`list_peer_agents` 返回 `busy` / `activity` / `currentGoal`（受 shareWork 限制）
-- 新增连线聚合 / afterglow 和实时对等状态渲染、签名变化、真实运行时注入测试；`npm test`（61 个文件 / 271 个测试）、`npm run typecheck`、`npm run build` 通过
 - 新增智能体说话气泡：`speech_bubble` 工具（只对 `source=chat` 注册）让每个智能体在桌面左上 / 右上角弹出一两句口语（120 字上限、自动避开招呼卡、多个智能体纵向堆叠）；气泡一直保留直到用户点击，点击后销毁气泡并展开该身份的完整对话面板；截图前自动隐藏，身份隐藏 / 模式切换后清理
-- 新增说话气泡窗口（`speech.ts` + `SpeechApp` + `speech:show/state/open` IPC）、文字归一化、工具注册与真实 Runtime 调用测试；`npm test`（62 个文件 / 277 个测试）、`npm run typecheck`、`npm run build` 通过
-- 新增实时语音身份 / 工具 / 任务中断和 function call 轮次归并测试；`npm test`（60 个文件 / 263 个测试）与 `npm run typecheck`、`npm run build` 通过
+- 验证：`npm test`（63 个文件 / 286 个测试）、`npm run typecheck`、`npm run build`、`npm run pack` 通过
 
 ## 0.11.7（模型接入统一到 routerplus）
 
