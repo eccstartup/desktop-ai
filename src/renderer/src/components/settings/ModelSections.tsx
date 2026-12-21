@@ -6,7 +6,8 @@ import type {
   IdentityConfig,
   ModelRoleKey,
   ProviderConfig,
-  ProviderKeyStatus
+  ProviderKeyStatus,
+  SharedRouterplusStatus
 } from '../../../../shared/config'
 import { PROVIDER_PRESETS } from '../../../../shared/providerPresets'
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
@@ -35,7 +36,7 @@ const MODEL_ROLE_KEYS = new Set<ModelRoleKey>([
   'judge'
 ])
 
-function keyRefLabel(status: ProviderKeyStatus): string {
+function keyRefLabel(status: ProviderKeyStatus, shared?: SharedRouterplusStatus): string {
   if (!status.requiresKey) return '本地/免认证服务，无需 API Key'
   switch (status.managedBy) {
     case 'main':
@@ -47,6 +48,9 @@ function keyRefLabel(status: ProviderKeyStatus): string {
     case 'provider':
       return status.hasKey ? '已保存专属 Key' : '未设置专属 Key'
     case 'inline':
+      if (shared?.active && shared.provider === status.provider) {
+        return '使用共享 routerplus 连接配置里的 api_key'
+      }
       return '使用 config.json 里的 apiKey'
     default:
       return status.hasKey ? '已设置' : '未设置'
@@ -311,6 +315,17 @@ export function ModelKeysSettings({
                 </button>
               </div>
             </div>
+            <p className="row-desc">
+              {info.sharedRouterplus.active
+                ? `共享 routerplus 连接已生效：${info.sharedRouterplus.path} → ${info.sharedRouterplus.provider ?? ''}${
+                    info.sharedRouterplus.model ? `/${info.sharedRouterplus.model}` : ''
+                  }。它会覆盖 config.json 里同名供应商的连接与 API Key，问答 / Agent 跟随共享文件里的 model。`
+                : info.sharedRouterplus.exists
+                  ? `共享 routerplus 连接文件 ${info.sharedRouterplus.path} 无效：${
+                      info.sharedRouterplus.error ?? '未知错误'
+                    }（当前继续使用 config.json）`
+                  : `共享 routerplus 连接（可选）：${info.sharedRouterplus.path} 不存在。按 routerplus 标准 Connection Config 创建后，可与 t+ 等 App 共用同一个连接。`}
+            </p>
           </section>
 
           <ProviderWizard
@@ -377,7 +392,7 @@ export function ModelKeysSettings({
                       </span>
                     </div>
                     <div className="row-desc">
-                      {keyRefLabel(status)} · {status.apiKeyRef}
+                      {keyRefLabel(status, info.sharedRouterplus)} · {status.apiKeyRef}
                     </div>
                   </div>
                   {status.managedBy === 'provider' && (
@@ -411,6 +426,7 @@ export function ModelKeysSettings({
               params，或旧版 baseUrl / apiKey，以及模型清单和请求头）、模型角色、身份提示词、
               工具（禁用、覆盖、自定义命令工具）和运行时参数。
               保存前会校验，改错不会生效；保存 JSON 会把整份配置写入 config.json。
+              共享 routerplus 连接单独存放在上面的共享文件里，不属于 config.json；保存这里不会改动共享文件。
             </p>
             <textarea
               className="input config-json"

@@ -9,6 +9,7 @@ import type {
   ProviderPaths,
   RouterPlusConnectionConfig,
   RuntimeParams,
+  SharedRouterplusStatus,
   ToolOverride,
   ToolsConfig
 } from '../../shared/config'
@@ -24,6 +25,7 @@ import {
   defaultModelConfig
 } from './defaults'
 import { resolveRouterPlusConnection } from './routerplus'
+import { withSharedRouterplus } from './sharedRouterplus'
 
 const RISKS: ToolRisk[] = ['safe', 'ui', 'write', 'exec', 'network']
 const CONFIRMS = ['never', 'ask', 'always'] as const
@@ -97,12 +99,30 @@ function readStored(): { present: boolean; value: Record<string, unknown> } {
   }
 }
 
-/** 生效配置 = 默认配置 + config.json 覆盖 */
-export function getConfig(): GlobalConfig {
+/** 默认配置 + config.json 覆盖（不含共享 routerplus 连接）。 */
+function getBaseConfig(): GlobalConfig {
   const defaults = defaultConfig()
   const { value } = readStored()
   const merged = mergePlain(defaults, value) as unknown
   return normalizeConfig(merged, defaults, false)
+}
+
+/**
+ * 生效配置 = 默认配置 + config.json 覆盖 + 共享 routerplus 连接。
+ * 共享连接文件（默认 ~/.config/routerplus/connection.json）存在且有效时，
+ * 会覆盖其供应商的连接 / API Key，并把问答和 Agent 指向共享文件里的 model。
+ */
+export function getConfig(): GlobalConfig {
+  return withSharedRouterplus(getBaseConfig()).config
+}
+
+/** 供 config:info 一次读出「生效配置 + 共享连接状态」，避免重复读共享文件。 */
+export function getConfigWithSharedRouterplus(): {
+  config: GlobalConfig
+  sharedRouterplus: SharedRouterplusStatus
+} {
+  const { config, status } = withSharedRouterplus(getBaseConfig())
+  return { config, sharedRouterplus: status }
 }
 
 export function getConfigOverrides(): Record<string, unknown> {
@@ -123,9 +143,10 @@ export function saveConfig(patch: unknown): SaveResult {
   try {
     const merged = mergePlain(defaults, overrides) as unknown
     const next = normalizeConfig(merged, defaults, true)
-    // 整份生效配置写回文件，用户打开 config.json 就能看到全部供应商、模型、身份、工具和参数
+    // 整份生效配置写回文件，用户打开 config.json 就能看到全部供应商、模型、身份、工具和参数。
+    // 共享 routerplus 连接不写进 config.json：它由独立文件维护，下一次 getConfig 会再叠加。
     writeConfigFile(next)
-    return { ok: true, config: next }
+    return { ok: true, config: withSharedRouterplus(next).config }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
@@ -176,7 +197,8 @@ export function ensureConfigFile(): string {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') needWrite = true
   }
   if (needWrite) {
-    writeConfigFile(getConfig())
+    // 不把共享 routerplus 连接固化进 config.json，它有自己的共享文件。
+    writeConfigFile(getBaseConfig())
   }
   return target
 }

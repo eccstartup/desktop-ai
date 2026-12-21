@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 新增共享 routerplus 连接配置：读取 `~/.config/routerplus/connection.json`（可用 `ROUTERPLUS_CONFIG_PATH` 覆盖，标准 Connection Config，明文 `api_key`）；存在且有效时覆盖同名供应商的 routerplus 连接与 API Key，并把问答 / Agent 指向共享文件的 `model`。t+ 可用 `TPLUS_CONNECTION_CONFIG` 指向同一文件。设置页「模型与密钥」显示共享连接状态；共享连接不写入 `config.json`
 - 修复多智能体打电话时都自称「知了」：实时语音提示词和通话字幕 / 待回答卡片改用窗口所属身份；通话与 Agent Runtime 任务也按该身份执行
 - 打电话时也能操作界面、使用工具和联系其他智能体：实时语音会话新增 `run_agent_task` 函数调用，把需要动手的请求交给同一身份的 Agent Runtime（看屏幕 / 点界面 / 文件 / 命令 / 资料 / 记忆 / 对等消息），结果回填后继续语音回答
 - 普通语音链路（未启用千问实时语音）同样把动手 / 工具 / 对等协作请求交给 Agent Runtime，并把流式回复按句朗读；打断或挂断会停止对应任务。实时语音开口打断 / 挂断也会取消正在执行的工具任务

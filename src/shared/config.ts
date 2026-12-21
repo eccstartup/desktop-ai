@@ -280,9 +280,24 @@ export interface ProbeModelsResult {
   error?: string
 }
 
+/**
+ * 共享 routerplus Connection Config 的状态。
+ * 默认位置 `~/.config/routerplus/connection.json`，可用 ROUTERPLUS_CONFIG_PATH 覆盖。
+ * 它与知了自己的 config.json 分开；存在且有效时会覆盖同名供应商的连接和 API Key。
+ */
+export interface SharedRouterplusStatus {
+  path: string
+  exists: boolean
+  active: boolean
+  error?: string
+  provider?: string
+  model?: string
+}
+
 export interface ConfigInfo {
   path: string
   config: GlobalConfig
   options: ModelOption[]
   providerKeys: ProviderKeyStatus[]
+  sharedRouterplus: SharedRouterplusStatus
 }

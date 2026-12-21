@@ -90,7 +90,7 @@ import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
 import { webCache } from './web/cache'
-import { configPath, ensureConfigFile, getConfig, resetConfig, saveConfig, setProviderKey } from './config'
+import { configPath, ensureConfigFile, getConfig, getConfigWithSharedRouterplus, resetConfig, saveConfig, setProviderKey } from './config'
 import { modelOptions, providerKeyStatuses, resolveModelRole, resolveServiceRole } from './config/models'
 import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
@@ -463,12 +463,16 @@ export function registerIpc(): void {
 
   /* ---------------- 全局配置 ---------------- */
 
-  const configInfo = (): ConfigInfo => ({
-    path: configPath(),
-    config: getConfig(),
-    options: modelOptions(),
-    providerKeys: providerKeyStatuses()
-  })
+  const configInfo = (): ConfigInfo => {
+    const { config, sharedRouterplus } = getConfigWithSharedRouterplus()
+    return {
+      path: configPath(),
+      config,
+      options: modelOptions(config),
+      providerKeys: providerKeyStatuses(config),
+      sharedRouterplus
+    }
+  }
   handle('config:info', () => configInfo())
   handle('config:set', (_e, patch: unknown): ConfigSaveResult => saveConfig(patch))
   handle('config:open', async () => {
