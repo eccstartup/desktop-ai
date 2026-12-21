@@ -79,6 +79,46 @@ describe('global configuration', () => {
     expect(system).toContain('这次要「秒懂」')
   })
 
+  it('uses spoken-style instructions for voice calls instead of the written outline modes', () => {
+    const voice = buildMessages({ text: '你好', mode: 'explain', source: 'voice' })
+    const voiceSystem = voice[0].content as string
+    expect(voiceSystem).toContain('用户正在用语音和你通话')
+    expect(voiceSystem).not.toContain('这次要「讲清楚」')
+
+    const typed = buildMessages({ text: '你好', mode: 'explain', source: 'typed' })
+    expect(typed[0].content as string).toContain('这次要「讲清楚」')
+  })
+
+  it('stores Qwen realtime voice settings and rejects a malformed workspace id', () => {
+    const defaults = getConfig().voiceRealtime
+    expect(defaults.model).toBe('qwen-audio-3.1-realtime-flash')
+    expect(defaults.region).toBe('beijing')
+
+    const saved = saveConfig({
+      voiceRealtime: {
+        enabled: true,
+        model: 'qwen-audio-3.1-realtime-plus',
+        region: 'singapore',
+        workspaceId: 'ws-default',
+        voice: 'longanqian_v3.1',
+        turnDetection: 'server_vad',
+        maxHistoryTurns: 30
+      }
+    })
+    expect(saved.ok).toBe(true)
+    expect(saved.config?.voiceRealtime).toMatchObject({
+      model: 'qwen-audio-3.1-realtime-plus',
+      region: 'singapore',
+      workspaceId: 'ws-default',
+      voice: 'longanqian_v3.1',
+      turnDetection: 'server_vad',
+      maxHistoryTurns: 30
+    })
+
+    const bad = saveConfig({ voiceRealtime: { workspaceId: 'not a workspace' } })
+    expect(bad.ok).toBe(false)
+  })
+
   it('allows replacing providers and model roles', () => {
     process.env['ZHILIAO_TEST_MODEL_KEY'] = 'sk-custom'
     const saved = saveConfig({

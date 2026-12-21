@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest'
+import { realtimeHost, realtimeUrl } from '../src/shared/realtime'
+import { RealtimeTurnTracker } from '../src/shared/realtimeTurns'
+
+describe('Qwen realtime endpoint', () => {
+  it('uses the Qianwen AI platform regional domains, not a workspace hostname', () => {
+    expect(realtimeHost({ region: 'beijing' })).toBe('cn-beijing.maas.qianwenaiapi.com')
+    expect(realtimeHost({ region: 'singapore' })).toBe('ap-southeast-1.maas.qianwenaiapi.com')
+    expect(
+      realtimeUrl({ region: 'beijing', model: 'qwen-audio-3.1-realtime-flash' })
+    ).toBe(
+      'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
+    )
+  })
+
+  it('routes Token Plan keys to the Token Plan domain', () => {
+    expect(realtimeHost({ region: 'beijing' }, 'sk-sp-abc')).toBe(
+      'token-plan.maas.qianwenaiapi.com'
+    )
+    expect(realtimeHost({ region: 'singapore' }, 'sk-sp-abc')).toBe(
+      'token-plan.maas.qianwenaiapi.com'
+    )
+    expect(realtimeHost({ region: 'singapore' }, 'sk-ws-abc')).toBe(
+      'ap-southeast-1.maas.qianwenaiapi.com'
+    )
+  })
+})
+
+describe('realtime turn tracker', () => {
+  const event = (value: Record<string, unknown>): Record<string, unknown> => value
+
+  it('assembles a completed user/assistant turn', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.delta',
+        item_id: 'u1',
+        text: '你好',
+        stash: '世界'
+      })
+    )
+    const live = tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '你好世界'
+      })
+    )
+    expect(live).toContainEqual({
+      kind: 'live',
+      id: 'u1',
+      user: '你好世界',
+      assistant: ''
+    })
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({ type: 'response.audio_transcript.delta', response_id: 'r1', delta: '你好，' })
+    )
+    const done = tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r1', status: 'completed' }
+      })
+    )
+    expect(done).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '你好世界',
+      assistant: '你好，',
+      interrupted: undefined,
+      error: undefined
+    })
+  })
+
+  it('lets a new speech start a turn and closes the cancelled response as interrupted', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '第一个问题'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({
+        type: 'response.audio_transcript.delta',
+        response_id: 'r1',
+        delta: '正在回答'
+      })
+    )
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u2' }))
+    const cancelled = tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r1', status: 'cancelled' }
+      })
+    )
+    expect(cancelled).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '第一个问题',
+      assistant: '正在回答',
+      interrupted: true,
+      error: undefined
+    })
+
+    const live = tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u2',
+        transcript: '换个问题'
+      })
+    )
+    expect(live).toContainEqual({
+      kind: 'live',
+      id: 'u2',
+      user: '换个问题',
+      assistant: ''
+    })
+    tracker.push(event({ type: 'response.created', response: { id: 'r2' } }))
+    tracker.push(
+      event({ type: 'response.audio_transcript.delta', response_id: 'r2', delta: '好的' })
+    )
+    const second = tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r2', status: 'completed' }
+      })
+    )
+    expect(second).toContainEqual({
+      kind: 'turn',
+      id: 'u2',
+      user: '换个问题',
+      assistant: '好的',
+      interrupted: undefined,
+      error: undefined
+    })
+  })
+
+  it('drops an invalid smart_turn round (嗯/啊/噪音)', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'uhm' }))
+    const dropped = tracker.push(
+      event({
+        type: 'input_audio_buffer.speech_stopped',
+        item_id: 'uhm',
+        reason: 'turn_invalid'
+      })
+    )
+    expect(dropped).toEqual([{ kind: 'drop', id: 'uhm' }])
+    // 之后迟到的转写也不应该再冒出来
+    expect(
+      tracker.push(
+        event({
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'uhm',
+          transcript: '嗯'
+        })
+      )
+    ).toEqual([])
+  })
+
+  it('sends a turn-update when the final transcript arrives after response.done', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.delta',
+        item_id: 'u1',
+        text: '可能',
+        stash: '会'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    const turn = tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r1', status: 'completed' }
+      })
+    )
+    expect(turn[0]).toMatchObject({ kind: 'turn', user: '可能会' })
+    const update = tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '可能会晚一点'
+      })
+    )
+    expect(update).toContainEqual({
+      kind: 'turn-update',
+      id: 'u1',
+      user: '可能会晚一点',
+      assistant: ''
+    })
+  })
+
+  it('flushes a still-streaming turn as interrupted when the call ends', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '讲一下'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({ type: 'response.audio_transcript.delta', response_id: 'r1', delta: '正在' })
+    )
+    expect(tracker.finish()).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '讲一下',
+      assistant: '正在',
+      interrupted: true,
+      error: undefined
+    })
+  })
+})

@@ -2,6 +2,7 @@ import type { GlobalConfig, IdentityConfig } from '../shared/config'
 import type { AnswerMode, AskContext, ShotIntent, Turn } from '../shared/types'
 import { getConfig } from './config'
 import { getPromptSet, getPromptSetForIdentity } from './config/prompts'
+import { DEFAULT_VOICE_PROMPT } from './config/defaults'
 
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -30,7 +31,12 @@ export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig(
   const intentPrompt = intent ? prompts.intents[intent] : undefined
   const system = intentPrompt
     ? [prompts.basePrompt, intentPrompt].filter(Boolean).join('\n\n')
-    : [prompts.basePrompt, prompts.modes[mode], imageDataUrl ? prompts.visionPrompt : '']
+    : [
+        prompts.basePrompt,
+        // 语音回答不走标题/列表那套排版，换成口语化的要求
+        source === 'voice' ? DEFAULT_VOICE_PROMPT : prompts.modes[mode],
+        imageDataUrl ? prompts.visionPrompt : ''
+      ]
         .filter(Boolean)
         .join('\n\n')
 

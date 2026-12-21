@@ -1,10 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { AnswerMode, Settings, VoiceInfo } from '../../../../shared/types'
+import {
+  REALTIME_PROVIDER_ID,
+  type RealtimeVoiceInfo,
+  type VoiceRealtimeConfig
+} from '../../../../shared/realtime'
 import { Toggle } from './controls'
 
 interface BaseProps {
   settings: Settings
   patch: (p: Partial<Settings>) => Promise<void> | void
+  onNote?: (text: string) => void
 }
 
 const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
@@ -149,8 +155,12 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
   )
 }
 
-export function VoiceSettings({ settings, patch }: BaseProps) {
+export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
   const [voices, setVoices] = useState<VoiceInfo[]>([])
+  const [realtime, setRealtime] = useState<RealtimeVoiceInfo | null>(null)
+  const [rtKey, setRtKey] = useState('')
+  const [rtWorkspace, setRtWorkspace] = useState('')
+  const [rtVoice, setRtVoice] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -169,7 +179,66 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
   const otherVoices = voices.filter((v) => !v.locale.startsWith('zh'))
   const voiceOptions = [...zhVoices, ...otherVoices]
 
+  const loadRealtime = useCallback(async () => {
+    try {
+      setRealtime(await window.zhiliao.realtimeInfo())
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadRealtime()
+  }, [loadRealtime])
+
+  const rtWorkspaceId = realtime?.config.workspaceId ?? ''
+  const rtVoiceName = realtime?.config.voice ?? ''
+  useEffect(() => {
+    setRtWorkspace(rtWorkspaceId)
+    setRtVoice(rtVoiceName)
+  }, [rtWorkspaceId, rtVoiceName])
+
+  const patchRealtime = async (
+    p: Partial<VoiceRealtimeConfig>,
+    note?: string
+  ): Promise<void> => {
+    const res = await window.zhiliao.saveConfig({ voiceRealtime: p })
+    if (!res.ok) {
+      onNote?.(res.error ?? '保存千问实时语音配置失败')
+      return
+    }
+    await loadRealtime()
+    if (note) onNote?.(note)
+  }
+
+  const saveRealtimeKey = async (): Promise<void> => {
+    const key = rtKey.trim()
+    if (!key) {
+      onNote?.('先粘贴一个千问AI平台 API Key')
+      return
+    }
+    const res = await window.zhiliao.setProviderKey(REALTIME_PROVIDER_ID, key)
+    if (!res.ok) {
+      onNote?.(res.error ?? '保存失败')
+      return
+    }
+    setRtKey('')
+    await loadRealtime()
+    onNote?.('千问实时语音 API Key 已保存')
+  }
+
+  const rtModels = [
+    'qwen-audio-3.1-realtime-flash',
+    'qwen-audio-3.1-realtime-plus',
+    'qwen-audio-3.0-realtime-flash',
+    'qwen-audio-3.0-realtime-plus'
+  ]
+  if (realtime && !rtModels.includes(realtime.config.model)) {
+    rtModels.unshift(realtime.config.model)
+  }
+
   return (
+    <>
     <section className="sec">
       <h2>语音与朗读</h2>
       <div className="row">
@@ -267,6 +336,179 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
         <Toggle value={settings.autoRead} onChange={(v) => void patch({ autoRead: v })} />
       </div>
     </section>
+
+    <section className="sec">
+      <h2>实时语音（千问）</h2>
+      <p className="row-desc">
+        打电话时优先使用 Qwen-Audio-Realtime：回答边生成边读、可以随时打断。没填 Key
+        或关闭时，自动回到上面的语音链路。
+      </p>
+      {!realtime ? (
+        <div className="row-desc">正在读取千问实时语音配置…</div>
+      ) : (
+        <>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">启用千问实时语音</div>
+              <div className="row-desc">
+                {realtime.config.enabled
+                  ? `当前模型 ${realtime.config.model}`
+                  : '关闭后仍可使用上面的普通语音链路'}
+              </div>
+            </div>
+            <Toggle
+              value={realtime.config.enabled}
+              onChange={(v) => void patchRealtime({ enabled: v })}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">模型</div>
+              <div className="row-desc">Flash 更省，Plus 更适合长时间的语音助手对话</div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.model}
+              onChange={(e) => void patchRealtime({ model: e.target.value })}
+            >
+              {rtModels.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">地域</div>
+              <div className="row-desc">API Key 和地域要对应；sk-sp- 开头的 Token Plan Key 自动走专属域名</div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.region}
+              onChange={(e) =>
+                void patchRealtime({ region: e.target.value as VoiceRealtimeConfig['region'] })
+              }
+            >
+              <option value="beijing">华北 2（北京）</option>
+              <option value="singapore">新加坡</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">轮次检测</div>
+              <div className="row-desc">
+                smart_turn_v2 会把「嗯、啊」等附和声过滤掉，不容易误打断
+              </div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.turnDetection}
+              onChange={(e) =>
+                void patchRealtime({
+                  turnDetection: e.target.value as VoiceRealtimeConfig['turnDetection']
+                })
+              }
+            >
+              <option value="smart_turn_v2">smart_turn_v2（推荐）</option>
+              <option value="server_vad">server_vad（声学 VAD）</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">业务空间 ID（可选）</div>
+              <div className="row-desc">默认业务空间不用填；子业务空间的 Key 才需要</div>
+            </div>
+            <input
+              className="input input--mini"
+              value={rtWorkspace}
+              placeholder="默认"
+              onChange={(e) => setRtWorkspace(e.target.value)}
+              onBlur={() => {
+                if (rtWorkspace.trim() !== realtime.config.workspaceId) {
+                  void patchRealtime({ workspaceId: rtWorkspace.trim() }, '业务空间已保存')
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">音色</div>
+              <div className="row-desc">留空使用默认 longanqian_v3.1</div>
+            </div>
+            <input
+              className="input input--mini"
+              value={rtVoice}
+              placeholder="longanqian_v3.1"
+              onChange={(e) => setRtVoice(e.target.value)}
+              onBlur={() => {
+                if (rtVoice.trim() !== realtime.config.voice) {
+                  void patchRealtime({ voice: rtVoice.trim() }, '音色已保存')
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">
+                千问AI平台 API Key
+                <span className={`pill ${realtime.hasKey ? 'pill--ok' : 'pill--warn'}`}>
+                  {realtime.hasKey ? '已保存' : '未设置'}
+                </span>
+              </div>
+              <div className="row-desc">
+                在 platform.qianwenai.com 的 API Keys 页面创建，加密保存在这台电脑上
+              </div>
+            </div>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() =>
+                void window.zhiliao.openExternal('https://platform.qianwenai.com/home/api-keys')
+              }
+            >
+              打开 API Keys
+            </button>
+          </div>
+          <div className="key-row">
+            <input
+              className="input"
+              type="password"
+              placeholder={
+                realtime.hasKey ? '已保存，粘贴新的可以覆盖' : 'sk-… / sk-ws-… / sk-sp-…'
+              }
+              value={rtKey}
+              onChange={(e) => setRtKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveRealtimeKey()
+              }}
+            />
+            <button className="btn btn--primary" onClick={() => void saveRealtimeKey()}>
+              保存
+            </button>
+          </div>
+          {realtime.url && (
+            <div className="row row--flat">
+              <div className="row-main">
+                <div className="row-label">接入地址</div>
+                <code className="code">{realtime.url}</code>
+              </div>
+            </div>
+          )}
+          <div className="row row--flat">
+            <div className="row-desc">
+              按量计费；Token Plan 的 sk-sp- Key 会自动走 Token Plan 域名（仅套餐内的实时模型可用）。外放时建议戴耳机，回声更少。
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+    </>
   )
 }
 

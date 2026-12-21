@@ -1,5 +1,6 @@
 import type { AnswerMode, ShotIntent } from './types'
 import type { ToolRisk } from './agent'
+import type { VoiceRealtimeConfig } from './realtime'
 
 /**
  * 全局可替换配置（模型 / 身份 / 工具 / 运行参数）。
@@ -201,6 +202,7 @@ export interface GlobalConfig {
   models: ModelsConfig
   tools: ToolsConfig
   params: RuntimeParams
+  voiceRealtime: VoiceRealtimeConfig
 }
 
 export type DeepPartial<T> = T extends Array<infer U>

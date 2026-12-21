@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import type { AppEvent } from '../../../shared/api'
+import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
@@ -34,6 +35,8 @@ import {
   StopIcon
 } from '../components/Icons'
 import { useRecorder } from '../hooks/useRecorder'
+import { SentenceStream, decideInterruption } from '../lib/voiceCall'
+import { PcmPlayer } from '../lib/pcmPlayer'
 
 const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
@@ -41,24 +44,58 @@ const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'expand', label: '往外挖', hint: '把周边的概念一起串起来' }
 ]
 
-type CallPhase = 'off' | 'listening' | 'thinking' | 'speaking'
+type CallPhase = 'off' | 'connecting' | 'listening' | 'thinking' | 'speaking'
 
-/** 按标点把回答切成一句一句，方便边念边听、误判时只损失一句 */
-function splitSentences(text: string): string[] {
-  const clean = text.replace(/```[\s\S]*?```/g, '（这里有一段代码，跳过）')
-  const parts = clean
-    .split(/(?<=[。！？!?；;\n])/)
-    .map((x) => x.trim())
-    .filter(Boolean)
-  const out: string[] = []
-  for (const part of parts) {
-    if (part.length > 120) {
-      for (let i = 0; i < part.length; i += 80) out.push(part.slice(i, i + 80))
-    } else {
-      out.push(part)
-    }
+/**
+ * 一轮语音回答的播放状态。
+ * 和 React 状态分开放在 ref 里，是为了在朗读循环、录音回调和 IPC 事件之间共享，
+ * 不会被下一次渲染的旧闭包覆盖。
+ */
+interface VoiceTurn {
+  /** 正在回答/朗读的 assistant 消息 id */
+  id: string | null
+  /** 模型还在生成 */
+  streaming: boolean
+  /** 模型已经生成完 */
+  done: boolean
+  /** 流式分句器 */
+  buffer: SentenceStream
+  /** 还没朗读的句子 */
+  queue: string[]
+  /** 正在朗读的这一句 */
+  current: string
+  /** 上一句（刚念完的），用来识别喇叭漏音 */
+  lastSentence: string
+  /** 这一轮已经完整念出来的文字 */
+  spoken: string
+  /** 被用户开口打断，正在等 ASR 确认 */
+  paused: boolean
+  /** 朗读循环是否在跑 */
+  pumping: boolean
+  /** 这一轮已经作废（被打断或挂断） */
+  interrupted: boolean
+  /** 每次打断/新回答递增，让旧朗读循环退出 */
+  session: number
+  /** 正在处理的一次插话：记下打断瞬间正在读的句子，用来判断是不是漏音 */
+  barge: { spoken: string } | null
+}
+
+function newVoiceTurn(): VoiceTurn {
+  return {
+    id: null,
+    streaming: false,
+    done: false,
+    buffer: new SentenceStream(),
+    queue: [],
+    current: '',
+    lastSentence: '',
+    spoken: '',
+    paused: false,
+    pumping: false,
+    interrupted: false,
+    session: 0,
+    barge: null
   }
-  return out.length ? out : [clean]
 }
 
 function extractActions(text: string): { text: string; steps: AgentStep[] } | null {
@@ -146,18 +183,9 @@ function formatWhen(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-/** 识别结果和刚念的句子高度重合 → 说明是喇叭漏音，不是人在说话 */
-function similarity(a: string, b: string): number {
-  const left = new Set(Array.from(a.replace(/\s/g, '')))
-  const right = new Set(Array.from(b.replace(/\s/g, '')))
-  if (!left.size || !right.size) return 0
-  let hit = 0
-  for (const ch of left) if (right.has(ch)) hit++
-  return hit / left.size
-}
-
 const PHASE_LABEL: Record<CallPhase, string> = {
   off: '',
+  connecting: '正在接通…',
   listening: '在听你说…',
   thinking: '正在想…',
   speaking: '正在回答你…'
@@ -170,6 +198,10 @@ interface Msg {
   image?: string
   note?: string
   fromVoice?: boolean
+  /** 语音通话里被打断：只把 spoken（真正念出来的部分）带进下一轮上下文 */
+  interrupted?: boolean
+  /** 真正被念出来的文字；没被打断的回答不设置 */
+  spoken?: string
   error?: string
   pending?: boolean
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
@@ -417,6 +449,15 @@ export function ChatApp() {
   const autoStopRef = useRef(false)
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
+  const [realtimeActive, setRealtimeActive] = useState(false)
+  const [realtimeLive, setRealtimeLive] = useState<{
+    id: string
+    user: string
+    assistant: string
+  } | null>(null)
+  const [realtimeTurns, setRealtimeTurns] = useState<
+    Array<{ id: string; user: string; assistant: string; interrupted?: boolean }>
+  >([])
 
   const turnsRef = useRef<Msg[]>([])
   turnsRef.current = turns
@@ -430,6 +471,11 @@ export function ChatApp() {
   const callRef = useRef(false)
   const phaseRef = useRef<CallPhase>('off')
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
+  const voiceRef = useRef<VoiceTurn>(newVoiceTurn())
+  const realtimeRef = useRef(false)
+  const realtimePlayerRef = useRef<PcmPlayer | null>(null)
+  const realtimeMsgRef = useRef<Map<string, { userId: string; assistantId: string }>>(new Map())
+  const realtimeKeyToastRef = useRef(false)
 
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -572,9 +618,14 @@ export function ChatApp() {
 
   const historyOf = (list: Msg[]): ChatArgs['history'] =>
     list
-      .filter((m) => m.text.trim() && !m.pending)
+      .map((m) => ({
+        m,
+        // 被打断的语音回答只把用户真正听到的部分交给模型；没念出来的已经不成立了
+        text: m.role === 'assistant' && m.spoken !== undefined ? m.spoken : m.text
+      }))
+      .filter(({ m, text }) => text.trim() && !m.pending)
       .slice(-8)
-      .map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }))
+      .map(({ m, text }) => ({ role: m.role, text: text.slice(0, 2000) }))
 
   const chatWaiters = useRef<Map<string, (r: { text: string; error?: string }) => void>>(new Map())
 
@@ -682,6 +733,15 @@ export function ChatApp() {
 
   const listenAgain = useCallback(async () => {
     if (!callRef.current) return
+    if (realtimeRef.current) return
+    const v = voiceRef.current
+    v.barge = null
+    v.paused = false
+    v.current = ''
+    // 这一轮已经完整念完；之后用户开口是新一轮，不再算打断
+    v.id = null
+    v.streaming = false
+    v.done = false
     setPhase('listening')
     const rec = recorderRef.current
     if (!rec) return
@@ -698,99 +758,138 @@ export function ChatApp() {
     }
   }, [setPhase])
 
-  /** 朗读期间把麦克风开成「只听不送」，用来抓打断 */
-  const startMonitor = useCallback(async () => {
+  /** 思考/朗读期间把麦克风开成「只听不送」，用来抓打断；echo 表示此时正在外放朗读 */
+  const ensureMonitor = useCallback(async (echo: boolean) => {
     const rec = recorderRef.current
     if (!rec) return
     try {
-      if (rec.recording) {
-        rec.reset()
-        rec.setMode('monitor')
-      } else {
-        await rec.start('monitor')
+      if (!rec.recording) {
+        await rec.start('monitor', { echo })
+        return
       }
+      if (rec.monitorEcho() === echo) return
+      rec.setMode('monitor', { echo })
     } catch {
       /* ignore */
     }
   }, [])
 
-  /** 确认打断：停朗读、转回收音 */
-  const stopSpeakAndListen = useCallback(() => {
-    speakSession.current += 1
-    pendingVerify.current = null
+  /** 边生成边念：队列里有完整句子就马上读，读完再等下一句 */
+  const drainVoiceSpeech = useCallback(async () => {
+    const v = voiceRef.current
+    if (!callRef.current || v.pumping || v.paused || v.interrupted) return
+    v.pumping = true
+    const session = v.session
+    try {
+      while (callRef.current && v.session === session && !v.paused && !v.interrupted) {
+        const sentence = v.queue.shift()
+        if (!sentence) break
+        if (recorderRef.current?.monitorEcho() !== true) await ensureMonitor(true)
+        if (v.session !== session || !callRef.current || v.paused || v.interrupted) break
+        v.current = sentence
+        setPhase('speaking')
+        try {
+          await window.zhiliao.speak(sentence)
+        } catch {
+          /* 单句合成失败不挡后面 */
+        }
+        if (v.session !== session || !callRef.current || v.paused || v.interrupted) break
+        v.spoken += sentence
+        v.lastSentence = sentence
+        v.current = ''
+      }
+    } finally {
+      if (v.session === session) v.pumping = false
+    }
+    if (v.session !== session || !callRef.current || v.paused || v.interrupted) return
+    if (v.queue.length) {
+      // 退出循环时正好又收到新句子
+      void drainVoiceSpeech()
+      return
+    }
+    if (v.done) void listenAgain()
+  }, [ensureMonitor, listenAgain, setPhase])
+  const drainVoiceRef = useRef(drainVoiceSpeech)
+  drainVoiceRef.current = drainVoiceSpeech
+
+  /** 误触发（噪音/喇叭漏音）：回到原来的回答，从下一句接着念 */
+  const resumeVoiceTurn = useCallback(() => {
+    const v = voiceRef.current
+    if (!callRef.current) return
+    v.barge = null
+    v.paused = false
+    // 误报时刚才那句被掐断了，从这句开头接着念，别漏内容
+    if (v.current) {
+      v.queue.unshift(v.current)
+      v.current = ''
+    }
+    if (v.queue.length || v.done) {
+      void drainVoiceSpeech()
+      return
+    }
+    if (v.streaming) {
+      setPhase('thinking')
+      void ensureMonitor(false)
+      return
+    }
+    void listenAgain()
+  }, [drainVoiceSpeech, ensureMonitor, listenAgain, setPhase])
+
+  /**
+   * 真正打断/挂断：停播、丢掉后面没念的句子、取消还在生成的回答，
+   * 并把这条 assistant 消息截断到「已经念出来」的部分，
+   * 避免模型以为用户听过没听到的话（对应 OpenAI 的 conversation.item.truncate）。
+   */
+  const abortVoiceTurn = useCallback((): { id: string; spoken: string } | null => {
+    const v = voiceRef.current
+    v.session += 1
+    v.paused = false
+    v.queue = []
+    v.buffer.reset()
+    v.streaming = false
+    v.done = false
+    v.interrupted = true
+    v.current = ''
+    v.barge = null
+    const id = v.id
+    const spoken = v.spoken
+    v.id = null
+    v.spoken = ''
+    void window.zhiliao.stopSpeak()
+    if (!id) return null
+    void window.zhiliao.cancelChat(id)
+    setTurns((list) =>
+      list.map((m) => (m.id === id ? { ...m, interrupted: true, spoken, pending: false } : m))
+    )
+    return { id, spoken }
+  }, [])
+  const abortVoiceRef = useRef(abortVoiceTurn)
+  abortVoiceRef.current = abortVoiceTurn
+
+  /**
+   * 朗读或思考时听到用户开口：立刻停播，把最近的声音留作这一轮输入，
+   * 等用户说完后整段交给 ASR 确认。确认是插话就直接成为下一轮，不用重说。
+   */
+  const beginBarge = useCallback(() => {
+    if (!callRef.current) return
+    if (realtimeRef.current) return
+    const v = voiceRef.current
+    if (v.barge) return
+    const phase = phaseRef.current
+    if (phase !== 'speaking' && phase !== 'thinking') return
+    if (!v.id && !v.streaming) return
+    v.barge = { spoken: v.current || v.lastSentence }
+    v.paused = true
     void window.zhiliao.stopSpeak()
     setPhase('listening')
     const rec = recorderRef.current
-    if (rec?.recording) {
-      rec.reset()
-      rec.setMode('listen')
-    }
+    if (rec?.recording) rec.captureBarge(2.6)
+    else void rec?.start('listen')
   }, [setPhase])
-
-  /**
-   * 朗读时听到动静：先掐掉这一句，再把最近 2.4 秒送去 ASR 验证。
-   * 真的说出了字才算打断；只是噪音/漏音就接着念下一句。
-   */
-  const onSuspectSpeech = useCallback(() => {
-    if (!callRef.current || phaseRef.current !== 'speaking') return
-    const rec = recorderRef.current
-    const wav = rec?.snapshot(2.4) ?? null
-    const spoken = currentSentenceRef.current
-    void window.zhiliao.stopSpeak()
-    pendingVerify.current = (async () => {
-      if (!wav) return false
-      try {
-        const res = await window.zhiliao.submitAudio(wav)
-        const text = (res.text ?? '').trim()
-        if (text.length < 2) return false
-        return similarity(text, spoken) < 0.5
-      } catch {
-        return false
-      }
-    })()
-  }, [])
-
-  const onSuspectRef = useRef(onSuspectSpeech)
-  onSuspectRef.current = onSuspectSpeech
+  const beginBargeRef = useRef(beginBarge)
+  beginBargeRef.current = beginBarge
 
   const newSessionRef = useRef<() => void>(() => {})
-  const speakSession = useRef(0)
-  const pendingVerify = useRef<Promise<boolean> | null>(null)
-  const currentSentenceRef = useRef('')
-
-  /** 一句一句念；被打断就让 ASR 判定，误报则继续下一句 */
-  const speakAnswer = useCallback(
-    async (text: string) => {
-      if (!callRef.current) return
-      const session = ++speakSession.current
-      const sentences = splitSentences(text)
-      setPhase('speaking')
-      void startMonitor()
-      for (const sentence of sentences) {
-        if (speakSession.current !== session || !callRef.current) return
-        currentSentenceRef.current = sentence
-        await window.zhiliao.speak(sentence)
-        if (speakSession.current !== session || !callRef.current) return
-        const verify = pendingVerify.current
-        if (!verify) continue
-        pendingVerify.current = null
-        const confirmed = await verify
-        if (speakSession.current !== session) return
-        if (confirmed) {
-          setPhase('listening')
-          const rec = recorderRef.current
-          if (rec?.recording) {
-            rec.reset()
-            rec.setMode('listen')
-          }
-          return
-        }
-        // 误报：接着念下一句
-      }
-      if (speakSession.current === session && callRef.current) void listenAgain()
-    },
-    [listenAgain, setPhase, startMonitor]
-  )
 
   const handleAudio = useCallback(
     async (wav: ArrayBuffer) => {
@@ -807,15 +906,32 @@ export function ChatApp() {
         const res = await window.zhiliao.submitAudio(wav)
         if (!res.ok) {
           showToast(res.error ?? '语音识别失败', 'error')
-          if (callRef.current) await listenAgain()
+          if (callRef.current) {
+            if (voiceRef.current.barge) resumeVoiceTurn()
+            else await listenAgain()
+          }
           return
         }
         const text = (res.text ?? '').trim()
+        const v = voiceRef.current
+        // 这次录音是「打断时开口说的话」：先确认不是喇叭漏音或噪音
+        if (inCall && v.barge) {
+          if (!text || decideInterruption(text, v.barge.spoken) === 'ignore') {
+            resumeVoiceTurn()
+            return
+          }
+        }
         if (!text) {
-          if (callRef.current) await listenAgain()
-          else showToast('没听清，再说一次？', 'warn')
+          if (inCall) {
+            if (v.barge) resumeVoiceTurn()
+            else await listenAgain()
+          } else {
+            showToast('没听清，再说一次？', 'warn')
+          }
           return
         }
+        // 确认是插话：作废旧回答，只保留用户真正听到的部分
+        const interrupted = inCall && v.barge ? abortVoiceTurn() : null
         setCallHint(text)
         const id = crypto.randomUUID()
         const img = imageRef.current
@@ -833,11 +949,42 @@ export function ChatApp() {
           pendingMapRef.current.set(id, ctx.map)
           pendingExtraRef.current.set(id, { token: ctx.token, goal: text, nodeTitles: ctx.nodeTitles })
         }
-        setTurns((prev) => [
-          ...prev,
-          { id: `${id}-q`, role: 'user', text, image: img ?? undefined, fromVoice: inCall },
-          { id, role: 'assistant', text: '', pending: true }
-        ])
+        const historySource = interrupted
+          ? turnsRef.current.map((m) =>
+              m.id === interrupted.id
+                ? { ...m, interrupted: true, spoken: interrupted.spoken, pending: false }
+                : m
+            )
+          : turnsRef.current
+        const userMsg: Msg = {
+          id: `${id}-q`,
+          role: 'user',
+          text,
+          image: img ?? undefined,
+          fromVoice: inCall
+        }
+        const assistantMsg: Msg = { id, role: 'assistant', text: '', pending: true }
+        if (inCall) {
+          const vt = voiceRef.current
+          vt.session += 1
+          vt.id = id
+          vt.streaming = true
+          vt.done = false
+          vt.buffer.reset()
+          vt.queue = []
+          vt.current = ''
+          vt.lastSentence = ''
+          vt.spoken = ''
+          vt.paused = false
+          vt.pumping = false
+          vt.interrupted = false
+          vt.barge = null
+          const nextTurns = [...historySource, userMsg, assistantMsg]
+          setTurns(nextTurns)
+          turnsRef.current = nextTurns
+        } else {
+          setTurns((prev) => [...prev, userMsg, assistantMsg])
+        }
         startChat({
           id,
           text: prompt,
@@ -845,56 +992,385 @@ export function ChatApp() {
           source: img ? 'image' : 'voice',
           intent: img && ctx ? 'screen' : undefined,
           imageDataUrl: img ?? undefined,
-          history: historyOf(turnsRef.current)
+          history: historyOf(historySource)
         })
         if (img) {
           setImage(null)
           screenCtxRef.current = null
         }
+        // 回答还没出来就把麦克风开成监听：思考时用户也能开口打断
+        if (inCall) void ensureMonitor(false)
       } finally {
         if (!inCall) setTranscribing(false)
       }
     },
-    [listenAgain, setPhase, showToast, startChat]
+    [abortVoiceTurn, ensureMonitor, listenAgain, resumeVoiceTurn, setPhase, showToast, startChat]
   )
 
+  /** 主进程送来的一轮实时语音对话：写进聊天记录，并留一份给通话浮层显示 */
+  const applyRealtimeTurn = useCallback(
+    (turn: {
+      id: string
+      user: string
+      assistant: string
+      interrupted?: boolean
+      error?: string
+    }) => {
+      if (!turn.user.trim() && !turn.assistant.trim() && !turn.error) return
+      const existing = realtimeMsgRef.current.get(turn.id)
+      if (existing) {
+        setTurns((list) =>
+          list.map((m) => {
+            if (m.id === existing.userId) return { ...m, text: turn.user || m.text, fromVoice: true }
+            if (m.id === existing.assistantId) {
+              return {
+                ...m,
+                text: turn.assistant || m.text,
+                interrupted: turn.interrupted || m.interrupted,
+                error: turn.error ?? m.error
+              }
+            }
+            return m
+          })
+        )
+      } else {
+        const userId = `${crypto.randomUUID()}-q`
+        const assistantId = crypto.randomUUID()
+        realtimeMsgRef.current.set(turn.id, { userId, assistantId })
+        setTurns((list) => [
+          ...list,
+          { id: userId, role: 'user', text: turn.user, fromVoice: true },
+          {
+            id: assistantId,
+            role: 'assistant',
+            text: turn.assistant,
+            interrupted: turn.interrupted,
+            error: turn.error
+          }
+        ])
+      }
+      setRealtimeTurns((list) => {
+        const next = {
+          id: turn.id,
+          user: turn.user,
+          assistant: turn.assistant,
+          interrupted: turn.interrupted
+        }
+        const index = list.findIndex((t) => t.id === turn.id)
+        if (index >= 0) {
+          const copy = list.slice()
+          copy[index] = next
+          return copy
+        }
+        return [...list.slice(-4), next]
+      })
+    },
+    []
+  )
+
+  const updateRealtimeTurn = useCallback(
+    (id: string, user?: string, assistant?: string) => {
+      const existing = realtimeMsgRef.current.get(id)
+      if (existing) {
+        setTurns((list) =>
+          list.map((m) => {
+            if (m.id === existing.userId && user !== undefined) {
+              return { ...m, text: user, fromVoice: true }
+            }
+            if (m.id === existing.assistantId && assistant !== undefined) {
+              return { ...m, text: assistant }
+            }
+            return m
+          })
+        )
+      }
+      setRealtimeTurns((list) =>
+        list.map((t) =>
+          t.id === id ? { ...t, user: user ?? t.user, assistant: assistant ?? t.assistant } : t
+        )
+      )
+      setRealtimeLive((live) =>
+        live && live.id === id
+          ? { ...live, user: user ?? live.user, assistant: assistant ?? live.assistant }
+          : live
+      )
+    },
+    []
+  )
+
+  const cleanupRealtimeLocal = useCallback(() => {
+    realtimePlayerRef.current?.stop()
+    realtimePlayerRef.current?.close()
+    realtimePlayerRef.current = null
+    recorderRef.current?.cancel()
+    realtimeRef.current = false
+    setRealtimeActive(false)
+    setRealtimeLive(null)
+  }, [])
+
+  const finishRealtimeCall = useCallback(() => {
+    callRef.current = false
+    cleanupRealtimeLocal()
+    setCallHint('')
+    setPhase('off')
+  }, [cleanupRealtimeLocal, setPhase])
+
+  const handleRealtimeEvent = useCallback(
+    (event: RealtimeVoiceEvent) => {
+      switch (event.kind) {
+        case 'state': {
+          if (!realtimeRef.current) break
+          if (event.state === 'off') {
+            finishRealtimeCall()
+            break
+          }
+          setPhase(event.state)
+          break
+        }
+        case 'audio': {
+          if (!realtimeRef.current) break
+          realtimePlayerRef.current?.pushBase64(event.audio)
+          break
+        }
+        case 'clear': {
+          realtimePlayerRef.current?.stop()
+          break
+        }
+        case 'live': {
+          if (!realtimeRef.current) break
+          setRealtimeLive({ id: event.id, user: event.user, assistant: event.assistant })
+          break
+        }
+        case 'turn': {
+          setRealtimeLive((live) => (live?.id === event.id ? null : live))
+          applyRealtimeTurn(event)
+          break
+        }
+        case 'turn-update': {
+          updateRealtimeTurn(event.id, event.user, event.assistant)
+          break
+        }
+        case 'drop': {
+          setRealtimeLive((live) => (live?.id === event.id ? null : live))
+          break
+        }
+        case 'error': {
+          showToast(event.message, event.fatal ? 'error' : 'warn')
+          break
+        }
+        case 'closed': {
+          if (realtimeRef.current || callRef.current) finishRealtimeCall()
+          break
+        }
+      }
+    },
+    [applyRealtimeTurn, finishRealtimeCall, setPhase, showToast, updateRealtimeTurn]
+  )
+  const realtimeEventHandlerRef = useRef(handleRealtimeEvent)
+  realtimeEventHandlerRef.current = handleRealtimeEvent
+
+  const sendRealtimePcm = useCallback((chunk: ArrayBuffer) => {
+    if (!realtimeRef.current) return
+    void window.zhiliao.realtimeAudio(chunk)
+  }, [])
+
   const recorder = useRecorder({
-    onDone: (wav) => void handleAudio(wav),
+    onDone: (wav) => {
+      if (!realtimeRef.current) void handleAudio(wav)
+    },
     onError: (msg) => {
       showToast(msg, 'warn')
+      if (realtimeRef.current) {
+        void window.zhiliao.realtimeStop()
+        finishRealtimeCall()
+        return
+      }
       if (callRef.current) {
         callRef.current = false
+        abortVoiceRef.current()
         setPhase('off')
       }
     },
-    // 朗读过程中听到人声 → 立刻打断
-    onSpeechStart: () => onSuspectRef.current()
+    // 朗读或思考时听到人声 → 立刻停播，进入插话确认
+    onSpeechStart: () => {
+      if (!realtimeRef.current) beginBargeRef.current()
+    },
+    onPcm: sendRealtimePcm
   })
   recorderRef.current = recorder
 
   const startCall = useCallback(async () => {
     if (callRef.current) return
+    callRef.current = true
+    // 通话接管麦克风：先把面板里正在进行的语音输入停掉，避免复用错采样率的录音上下文
+    if (recorderRef.current?.recording) recorderRef.current.cancel()
     const s = settingsRef.current
+    // 在用户点击 / 快捷键的手势里把播放音频上下文先唤醒
+    const gesturePlayer = new PcmPlayer()
+    void gesturePlayer.ensure().catch(() => undefined)
+    let info: Awaited<ReturnType<typeof window.zhiliao.realtimeInfo>> | null = null
+    try {
+      info = await window.zhiliao.realtimeInfo()
+    } catch {
+      info = null
+    }
+    if (!callRef.current) {
+      gesturePlayer.close()
+      return
+    }
+    if (info?.config.enabled) {
+      if (!info.hasKey) {
+        if (!realtimeKeyToastRef.current) {
+          realtimeKeyToastRef.current = true
+          showToast('千问实时语音还没设置 API Key，先用原来的语音链路', 'warn', 3600)
+        }
+      } else {
+        realtimeRef.current = true
+        setRealtimeActive(true)
+        setRealtimeLive(null)
+        setRealtimeTurns([])
+        setCallHint('')
+        setPhase('connecting')
+        const v = voiceRef.current
+        v.session += 1
+        v.id = null
+        v.streaming = false
+        v.done = false
+        v.buffer.reset()
+        v.queue = []
+        v.current = ''
+        v.lastSentence = ''
+        v.spoken = ''
+        v.paused = false
+        v.pumping = false
+        v.interrupted = false
+        v.barge = null
+        const player = gesturePlayer
+        realtimePlayerRef.current = player
+        let connected = false
+        try {
+          await player.ensure()
+          if (!callRef.current || realtimePlayerRef.current !== player) {
+            player.close()
+            return
+          }
+          const mic = await window.zhiliao.requestMic()
+          if (!callRef.current || realtimePlayerRef.current !== player) {
+            player.close()
+            return
+          }
+          if (!mic) throw new Error('麦克风没被允许')
+          const started = await window.zhiliao.realtimeStart()
+          if (!callRef.current || realtimePlayerRef.current !== player) {
+            if (started.ok) void window.zhiliao.realtimeStop()
+            player.close()
+            return
+          }
+          if (!started.ok) throw new Error(started.error ?? '实时语音连接失败')
+          connected = true
+          await recorder.start('stream', { echo: false })
+          // 接通后由主进程的 state 事件推进 phase
+          return
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          const owned = realtimePlayerRef.current === player
+          if (owned) {
+            if (connected) void window.zhiliao.realtimeStop()
+            player.close()
+            realtimePlayerRef.current = null
+            recorderRef.current?.cancel()
+            realtimeRef.current = false
+            setRealtimeActive(false)
+            setRealtimeLive(null)
+            setPhase('off')
+          } else {
+            player.close()
+          }
+          if (!owned || !callRef.current) return
+          showToast(`千问实时语音没接通：${message}，先用原来的语音链路`, 'warn', 4200)
+        }
+      }
+    }
+    if (!callRef.current) {
+      if (realtimePlayerRef.current === gesturePlayer) {
+        gesturePlayer.close()
+        realtimePlayerRef.current = null
+      } else {
+        gesturePlayer.close()
+      }
+      return
+    }
+    if (realtimePlayerRef.current === gesturePlayer) {
+      gesturePlayer.close()
+      realtimePlayerRef.current = null
+    }
     if (s && !s.asrEnabled) {
       showToast('语音识别已经在设置里关掉了', 'warn')
+      callRef.current = false
+      setPhase('off')
       return
     }
     callRef.current = true
+    const v = voiceRef.current
+    v.session += 1
+    v.id = null
+    v.streaming = false
+    v.done = false
+    v.buffer.reset()
+    v.queue = []
+    v.current = ''
+    v.lastSentence = ''
+    v.spoken = ''
+    v.paused = false
+    v.pumping = false
+    v.interrupted = false
+    v.barge = null
     setCallHint('')
     setPhase('listening')
     await window.zhiliao.requestMic()
     await recorder.start('listen')
   }, [recorder, setPhase, showToast])
 
+  /** 手动点「打断」：停掉当前回答并开始听下一句 */
+  const interruptCall = useCallback(() => {
+    if (!callRef.current) return
+    if (realtimeRef.current) {
+      realtimePlayerRef.current?.stop()
+      void window.zhiliao.realtimeCancel()
+      return
+    }
+    abortVoiceTurn()
+    setPhase('listening')
+    const rec = recorderRef.current
+    if (rec?.recording) {
+      rec.reset()
+      rec.setMode('listen')
+    } else {
+      void rec?.start('listen')
+    }
+  }, [abortVoiceTurn, setPhase])
+
   const endCall = useCallback(() => {
     if (!callRef.current) return
+    if (realtimeRef.current) {
+      void window.zhiliao.realtimeStop()
+      realtimeRef.current = false
+      callRef.current = false
+      realtimePlayerRef.current?.stop()
+      realtimePlayerRef.current?.close()
+      realtimePlayerRef.current = null
+      recorder.cancel()
+      setRealtimeActive(false)
+      setRealtimeLive(null)
+      setCallHint('')
+      setPhase('off')
+      return
+    }
     callRef.current = false
-    speakSession.current += 1
-    pendingVerify.current = null
+    abortVoiceTurn()
     recorder.cancel()
-    void window.zhiliao.stopSpeak()
     setPhase('off')
-  }, [recorder, setPhase])
+  }, [abortVoiceTurn, recorder, setPhase])
 
   const askSelectionRef = useRef(askSelection)
   askSelectionRef.current = askSelection
@@ -1070,11 +1546,22 @@ export function ChatApp() {
         case 'call:end':
           if (callRef.current) endCallRef.current()
           break
+        case 'realtime:event':
+          realtimeEventHandlerRef.current(evt.event)
+          break
         case 'chat:delta': {
           streamRef.current.set(evt.id, (streamRef.current.get(evt.id) ?? '') + evt.text)
           setTurns((list) =>
             list.map((m) => (m.id === evt.id ? { ...m, text: m.text + evt.text } : m))
           )
+          const vt = voiceRef.current
+          if (callRef.current && vt.id === evt.id && !vt.interrupted) {
+            const sentences = vt.buffer.push(evt.text)
+            if (sentences.length) {
+              vt.queue.push(...sentences)
+              if (!vt.paused) void drainVoiceRef.current()
+            }
+          }
           break
         }
         case 'chat:done': {
@@ -1110,14 +1597,28 @@ export function ChatApp() {
           waiter?.({ text: full, error: evt.error })
 
           const s = settingsRef.current
-          if (!evt.error && full) {
-            if (callRef.current) {
-              void speakAnswer(full)
-            } else if (target?.fromVoice && s?.autoRead && s?.ttsEnabled) {
-              void window.zhiliao.speak(full)
+          const vt = voiceRef.current
+          const isVoiceTurn = callRef.current && vt.id === evt.id && !vt.interrupted
+          if (isVoiceTurn) {
+            vt.streaming = false
+            vt.done = true
+            if (!evt.error) {
+              const rest = vt.buffer.finish()
+              if (rest.length) vt.queue.push(...rest)
+              if (vt.paused) {
+                // 用户正在插话，等 ASR 确认后再决定接着念还是换话题
+              } else if (vt.queue.length) {
+                void drainVoiceRef.current()
+              } else {
+                void listenAgainRef.current()
+              }
+            } else {
+              vt.buffer.reset()
+              vt.queue = []
+              if (!vt.paused) void listenAgainRef.current()
             }
-          } else if (callRef.current) {
-            void listenAgainRef.current()
+          } else if (!evt.error && full && target?.fromVoice && s?.autoRead && s?.ttsEnabled) {
+            void window.zhiliao.speak(full)
           }
           break
         }
@@ -1539,7 +2040,6 @@ export function ChatApp() {
     cancelInflightChats()
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
-    pendingVerify.current = null
     const nextId = crypto.randomUUID()
     sessionIdRef.current = nextId
     setSessionId(nextId)
@@ -2269,6 +2769,7 @@ export function ChatApp() {
           <AgentToolTimeline tools={bot.tools} pending={bot.pending} />
         ) : null}
         {bot?.compaction && <div className="msg-note">{bot.compaction}</div>}
+        {bot?.interrupted && <div className="msg-note">语音回答被打断</div>}
         {bot?.verification && (
           <div className={`msg-note verification verification--${bot.verification.status}`}>
             验证：{bot.verification.summary ?? bot.verification.status}
@@ -2565,6 +3066,9 @@ export function ChatApp() {
                 <AgentToolTimeline tools={m.tools} pending={m.pending} />
               ) : null}
               {m.compaction && <div className="msg-note">{m.compaction}</div>}
+              {m.interrupted && (
+                <div className="msg-note">语音回答被打断，后面没念的内容不会进入上下文</div>
+              )}
               {m.sources?.length ? (
                 <div className="msg-note">
                   来源：{m.sources.map((src) => (
@@ -2929,6 +3433,53 @@ export function ChatApp() {
 
   /* ---------------- 通话层 ---------------- */
 
+  const renderCallTranscript = (): ReactElement => {
+    if (!realtimeActive) {
+      return (
+        <div className="call-transcript">
+          {callHint || '说点什么，比如「解释一下边际成本」'}
+        </div>
+      )
+    }
+    if (callPhase === 'connecting' && !realtimeLive && !realtimeTurns.length) {
+      return <div className="call-transcript">正在接通千问实时语音…</div>
+    }
+    const lines: Array<{ key: string; role: 'user' | 'assistant'; text: string }> = []
+    for (const turn of realtimeTurns) {
+      if (turn.user) lines.push({ key: `${turn.id}-u`, role: 'user', text: turn.user })
+      if (turn.assistant) {
+        lines.push({ key: `${turn.id}-a`, role: 'assistant', text: turn.assistant })
+      }
+    }
+    if (realtimeLive) {
+      if (realtimeLive.user) {
+        lines.push({ key: `${realtimeLive.id}-lu`, role: 'user', text: realtimeLive.user })
+      }
+      if (realtimeLive.assistant) {
+        lines.push({
+          key: `${realtimeLive.id}-la`,
+          role: 'assistant',
+          text: realtimeLive.assistant
+        })
+      }
+    }
+    const shown = lines.slice(-4)
+    return (
+      <div className="call-transcript call-transcript--rich">
+        {shown.length ? (
+          shown.map((line) => (
+            <div key={line.key} className={`call-line call-line--${line.role}`}>
+              <b>{line.role === 'user' ? '你' : '知了'}</b>
+              {line.text}
+            </div>
+          ))
+        ) : (
+          <div className="call-line">直接说就行</div>
+        )}
+      </div>
+    )
+  }
+
   const renderCall = () => (
     <div className="call-layer">
       <div className={`call-halo call-halo--${callPhase}`} />
@@ -2936,12 +3487,10 @@ export function ChatApp() {
         <Mascot size={84} />
       </div>
       <div className="call-phase">{PHASE_LABEL[callPhase]}</div>
-      <div className="call-transcript">
-        {callHint || '说点什么，比如「解释一下边际成本」'}
-      </div>
+      {renderCallTranscript()}
       <div className="call-actions">
-        {callPhase === 'speaking' && (
-          <button className="btn btn--ghost" onClick={stopSpeakAndListen}>
+        {(callPhase === 'speaking' || callPhase === 'thinking') && (
+          <button className="btn btn--ghost" onClick={interruptCall}>
             打断
           </button>
         )}
@@ -2949,7 +3498,9 @@ export function ChatApp() {
           挂断
         </button>
       </div>
-      <div className="call-hint">它说话时你直接开口，就能打断</div>
+      <div className="call-hint">
+        {realtimeActive ? '千问实时语音 · 直接开口就能打断' : '随时开口就能打断，正在想的时候也可以'}
+      </div>
     </div>
   )
 

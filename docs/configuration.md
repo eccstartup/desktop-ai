@@ -33,6 +33,28 @@
 
 模型角色写成 `供应商id/模型id`；服务角色只写供应商 id；留空表示跟随默认。
 
+### 语音通话的千问实时模型
+
+普通语音通话走上面的 ASR → Chat → TTS 流水线；在「设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）」可以把通话切到 Qwen-Audio-Realtime。对应 `config.json` 的 `voiceRealtime`：
+
+```json
+"voiceRealtime": {
+  "enabled": true,
+  "model": "qwen-audio-3.1-realtime-flash",
+  "region": "beijing",
+  "workspaceId": "",
+  "voice": "",
+  "turnDetection": "smart_turn_v2",
+  "maxHistoryTurns": 20
+}
+```
+
+- `region`：`beijing` / `singapore`；API Key 和地域要对应。`sk-sp-` 开头的 Token Plan Key 会自动走 `token-plan.maas.qianwenaiapi.com`。
+- `workspaceId`：默认业务空间可留空；子业务空间的 Key 才需要，会放到 `X-DashScope-WorkSpace` 请求头。
+- `voice`：留空使用服务端默认（3.1 为 `longanqian_v3.1`）。
+- API Key 在设置页保存到加密的 `provider-secrets.bin`（provider id `qwen-realtime`），不写进 `config.json`。
+- 关闭、没有 Key 或连接失败时自动回退到普通语音链路。
+
 ### 添加一个供应商
 
 #### 引导式添加（推荐）

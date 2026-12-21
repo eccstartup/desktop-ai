@@ -103,11 +103,38 @@ Electron 主进程
 录音：getUserMedia → ScriptProcessor 采样 → 16k 单声道 WAV（前端拼头）
 识别：POST /v1/tools/asr（multipart，返回全文）
 朗读：/usr/bin/say（系统语音）或 DeepSeek TTS（wav → 临时文件 → afplay）
-打断：朗读时麦克风保持「监听模式」，能量持续超阈值 → 掐掉朗读
-     → 用 ASR 确认「确实在说话」→ 成立才转回收音，否则继续朗读
+     回答边生成边分句（SentenceStream，跳过代码/actions 块），一句合成完就读，不等全文
+监听：整个通话期间麦克风都开着
+     思考/等回答：monitor，门槛接近正常说话（此时没有外放）
+     朗读中：monitor，门槛随喇叭漏音动态抬高，避免自己打断自己
+打断：开口 → 立刻 stopSpeaking、清空未读队列、取消仍在生成的 chat
+     → captureBarge 只保留开口前几百毫秒 + 后面的话，切回收音；静音后整段提交 ASR
+     → ASR 确认是用户（不是漏音）→ 这段直接作为下一轮输入，不用重说
+     → 误报（漏音/噪声）→ 接着读下一句
+上下文：被打断的回答只把真正念出来的部分带进下一轮（对应 Realtime 的 item.truncate），
+       生成中被打断的直接作废
 ```
 
-录音模块有 `listen` 和 `monitor` 两种模式：前者静音 1.3 秒自动停并发送；后者只负责检测开口。
+录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
+
+### 千问实时语音
+
+设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
+
+```
+配置：voiceRealtime（模型、地域、业务空间、音色、轮次检测、最大历史轮数）
+密钥：provider-secrets.bin 的 qwen-realtime 条目（不写进 config.json）
+接入：主进程 voiceRealtime.ts 用 ws 连
+     wss://{cn-beijing|ap-southeast-1}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=...
+     sk-sp- 开头的 Token Plan Key 自动走 token-plan.maas.qianwenaiapi.com
+上行：渲染进程 16kHz / 16bit / 单声道 PCM，40ms 一块经 realtime:audio 发给主进程
+下行：response.audio.delta 的 24kHz PCM（base64）转给渲染进程 PcmPlayer 排队播放
+打断：input_audio_buffer.speech_started → 立即停播/清缓冲；
+     smart_turn_v2 在服务端过滤「嗯/啊」等无效轮次；
+     response.done cancelled → 该轮标记 interrupted，写入聊天记录
+归并：RealtimeTurnTracker 按 item_id / response_id 把输入转写、助手字幕、
+     response.done 组成一轮；迟到的最终转写用 turn-update 补齐
+```
 
 ---
 

@@ -208,7 +208,7 @@ export function SettingsApp() {
       case 'appearance/answer':
         return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
-        return <VoiceSettings settings={settings!} patch={patch} />
+        return <VoiceSettings settings={settings!} patch={patch} onNote={flash} />
       case 'appearance/shortcuts':
         return <ShortcutsSettings settings={settings!} patch={patch} />
       case 'models/keys':

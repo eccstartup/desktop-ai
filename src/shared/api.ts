@@ -6,6 +6,7 @@ import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } fro
 import type { ManagedScript } from './scripts'
 import type { CapabilitySuggestion } from './capabilities'
 import type { GreetingAction, GreetingContent } from './nudge'
+import type { RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -29,6 +30,7 @@ export type AppEvent =
   | { type: 'call:end' }
   | { type: 'screen:look' }
   | { type: 'call:state'; active: boolean; phase: string }
+  | { type: 'realtime:event'; event: RealtimeVoiceEvent }
   | { type: 'ask'; payload: { text: string; mode: Settings['mode']; appName?: string; source: 'selection'; via: string } }
   | { type: 'shot'; payload: ShotResult }
   | { type: 'chat:delta'; id: string; text: string }
@@ -125,6 +127,11 @@ export interface ZhiliaoApi {
   chatTakePrefill(): Promise<string | null>
   voiceToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
+  realtimeInfo(): Promise<RealtimeVoiceInfo>
+  realtimeStart(): Promise<{ ok: boolean; error?: string }>
+  realtimeAudio(chunk: ArrayBuffer): Promise<{ ok: boolean }>
+  realtimeStop(): Promise<{ ok: boolean }>
+  realtimeCancel(): Promise<{ ok: boolean }>
   getSettings(): Promise<Settings>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   configInfo(): Promise<ConfigInfo>

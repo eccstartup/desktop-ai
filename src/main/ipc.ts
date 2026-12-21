@@ -28,6 +28,13 @@ import { buildMessages } from './prompts'
 import { ApiError, friendlyError, streamChat } from './deepseek'
 import { transcribe } from './asr'
 import { listVoices, speak, stopSpeaking } from './tts'
+import {
+  realtimeAppendAudio,
+  realtimeCancelResponse,
+  realtimeInfo,
+  startRealtimeVoice,
+  stopRealtimeVoice
+} from './voiceRealtime'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { diagnoseSelection } from './selection'
@@ -324,6 +331,14 @@ export function registerIpc(): void {
 
   const senderContext = (event: IpcMainInvokeEvent): ReturnType<typeof contextForSender> =>
     contextForSender(event.sender) ?? targetContextForPoint()
+
+  handle('realtime:info', () => realtimeInfo())
+  handle('realtime:start', (event) =>
+    startRealtimeVoice(senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null)
+  )
+  handle('realtime:audio', (_e, chunk: ArrayBuffer | Uint8Array) => realtimeAppendAudio(chunk))
+  handle('realtime:stop', () => stopRealtimeVoice())
+  handle('realtime:cancel', () => realtimeCancelResponse())
 
   handle('ui:panel', (event) => {
     const ctx = senderContext(event)

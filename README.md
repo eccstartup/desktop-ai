@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本：**0.11.5**（修复打开面板落到气泡界面）。新版本说明见 [0.11.5 发布说明](docs/release-notes-v0.11.5.md)。
+当前版本：**0.11.6**（可控脚本、随时打断与千问实时语音）。新版本说明见 [0.11.6 发布说明](docs/release-notes-v0.11.6.md)。
 
 知了不是另一个需要你复制粘贴的聊天窗口。它常驻在 macOS 桌面顶端：选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、点它一下或者直接开口，它就在你正在用的应用里回答问题。需要动手时，它也能通过无障碍树、鼠标键盘、文件系统和终端去点按钮、填表单、整理文件、跑命令——写入和删除前有备份，高风险操作有确认和硬边界。
 
@@ -17,7 +17,7 @@
 
 - **就地提问**：在 Safari、微信、PDF、IDE、终端里选中文字 → `⌥Space`；或在屏幕上框一块区域 → `⌥⇧Space`。
 - **看清屏幕**：框选提取文字、翻译、转表格；点身体或 `⌥A` 截图提问。
-- **语音对话**：点右耳或 `⌥V` 打电话，连续交流，回答可随时打断。
+- **语音对话**：点右耳或 `⌥V` 打电话，连续交流；回答边生成边朗读，它正在想、正在说都能随时开口打断，你刚说的话直接成为下一句。可选接入**千问实时语音**（`qwen-audio-3.1-realtime-flash`），体验更接近豆包 / GPT 的端到端对话。
 - **真的动手**：点亮 ⚡ 说一句目标，它会抓屏、规划、调用工具、操作界面并复核结果。
 - **随时打断、看得见脚本**：全局打断键停止当前桌面任务、结束所有运行中的脚本和循环脚本，并挂断语音；运行中的命令 / 循环脚本都在「运行中的脚本」里，可逐个停或全部停止；需要定时重复的命令用 `start_script` 就能写循环。
 - **会打招呼的提示卡**：左上 / 右上角的招呼卡在启动时问好，有新提醒 / 简报时轻提示，并把当前装好的 Skills、MCP、关注任务、自动化变成点一下就能问的具体建议。
@@ -96,7 +96,8 @@
 
 ### 3. 语音
 
-- **点右耳 / `⌥V`**：打电话。它听你说、用 DeepSeek ASR 转写，回答用语音读出来；**它讲话时你直接开口就能打断**（打断前会先做一次 ASR 确认，避免被噪音误触）
+- **点右耳 / `⌥V`**：打电话。它听你说、用 DeepSeek ASR 转写，回答边生成边用语音读出来；**它正在想或正在说时你直接开口就能打断**，打断前会做一次 ASR 确认避免被漏音/噪音误触；确认后你刚说的话直接成为下一轮，不用重说
+- **千问实时语音（可选）**：设置 → 外观与交互 → 语音与朗读 → 实时语音（千问），填入 platform.qianwenai.com 的 API Key；默认模型 `qwen-audio-3.1-realtime-flash`，支持 `smart_turn_v2` 语义轮次与服务端自动打断，Token Plan 的 `sk-sp-` Key 自动走专属域名；没填 Key 时自动回到上面的 DeepSeek 语音链路
 - 朗读引擎可切：macOS 系统语音（免费离线）/ DeepSeek 语音（Stella、Tide，约 ¥0.3/千字）
 
 ### 4. 看屏幕 & 动手
@@ -273,6 +274,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.11.6 发布说明](docs/release-notes-v0.11.6.md)
 - [0.11.5 发布说明](docs/release-notes-v0.11.5.md)
 - [0.11.4 发布说明](docs/release-notes-v0.11.4.md)
 - [0.11.3 发布说明](docs/release-notes-v0.11.3.md)

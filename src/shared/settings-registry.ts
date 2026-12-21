@@ -104,8 +104,22 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/voice',
     group: 'appearance',
     label: '语音与朗读',
-    description: '语音识别、朗读引擎、音色、语速与自动朗读。',
-    aliases: ['语音', '朗读', 'tts', 'asr', '音色', '语速', '自动朗读', '浏览器语音']
+    description: '语音识别、朗读引擎、音色、语速、自动朗读与千问实时语音。',
+    aliases: [
+      '语音',
+      '朗读',
+      'tts',
+      'asr',
+      '音色',
+      '语速',
+      '自动朗读',
+      '浏览器语音',
+      '千问',
+      'qwen',
+      '实时语音',
+      'realtime',
+      'qwen-audio'
+    ]
   },
   {
     id: 'appearance/shortcuts',

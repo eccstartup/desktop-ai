@@ -12,6 +12,8 @@ import type {
   ToolsConfig
 } from '../../shared/config'
 import type { ToolRisk } from '../../shared/agent'
+import type { VoiceRealtimeConfig } from '../../shared/realtime'
+import { DEFAULT_VOICE_REALTIME, validWorkspaceId } from '../../shared/realtime'
 import { dataPath, getSettings, readSecretMap, writeSecretMap } from '../store'
 import {
   DEFAULT_IDENTITY,
@@ -74,7 +76,8 @@ export function defaultConfig(): GlobalConfig {
       overrides: { ...DEFAULT_TOOLS.overrides },
       custom: [...DEFAULT_TOOLS.custom]
     },
-    params: { ...DEFAULT_PARAMS }
+    params: { ...DEFAULT_PARAMS },
+    voiceRealtime: { ...DEFAULT_VOICE_REALTIME }
   } as GlobalConfig)
 }
 
@@ -550,6 +553,62 @@ function normalizeParams(v: unknown, fallback: RuntimeParams, ctx: Ctx): Runtime
   }
 }
 
+function normalizeVoiceRealtime(
+  v: unknown,
+  fallback: VoiceRealtimeConfig,
+  ctx: Ctx
+): VoiceRealtimeConfig {
+  if (v === undefined) return { ...fallback }
+  if (!isPlainObject(v)) {
+    fail(ctx, 'voiceRealtime 应为对象')
+    return { ...fallback }
+  }
+  const enabled =
+    typeof v['enabled'] === 'boolean'
+      ? v['enabled']
+      : (fail(ctx, 'voiceRealtime.enabled 应为布尔值'), fallback.enabled)
+  const region =
+    v['region'] === 'beijing' || v['region'] === 'singapore'
+      ? v['region']
+      : v['region'] === undefined
+        ? fallback.region
+        : (fail(ctx, 'voiceRealtime.region 应为 beijing 或 singapore'), fallback.region)
+  const turnDetection =
+    v['turnDetection'] === 'smart_turn_v2' || v['turnDetection'] === 'server_vad'
+      ? v['turnDetection']
+      : v['turnDetection'] === undefined
+        ? fallback.turnDetection
+        : (fail(ctx, 'voiceRealtime.turnDetection 应为 smart_turn_v2 或 server_vad'), fallback.turnDetection)
+  const workspaceId = pick(
+    v['workspaceId'],
+    fallback.workspaceId,
+    'voiceRealtime.workspaceId',
+    ctx,
+    100
+  ).trim()
+  if (!validWorkspaceId(workspaceId)) {
+    fail(ctx, 'voiceRealtime.workspaceId 应为 1-63 位字母、数字或连字符')
+  }
+  const model = pick(v['model'], fallback.model, 'voiceRealtime.model', ctx, 200).trim()
+  return {
+    enabled,
+    model: model || fallback.model,
+    region,
+    workspaceId: validWorkspaceId(workspaceId) ? workspaceId : fallback.workspaceId,
+    voice: pick(v['voice'], fallback.voice, 'voiceRealtime.voice', ctx, 200).trim(),
+    turnDetection,
+    maxHistoryTurns: pickNum(
+      v['maxHistoryTurns'],
+      fallback.maxHistoryTurns,
+      'voiceRealtime.maxHistoryTurns',
+      ctx,
+      1,
+      50,
+      true
+    )
+  }
+}
+
 function normalizeIdentity(
   v: unknown,
   fallback: GlobalConfig['identity'],
@@ -668,7 +727,8 @@ function normalizeConfig(raw: unknown, defaults: GlobalConfig, strict: boolean):
     identity: normalizeIdentity(input['identity'], defaults.identity, ctx),
     models: normalizeModels(input['models'], defaults.models, ctx),
     tools: normalizeTools(input['tools'], defaults.tools, ctx),
-    params: normalizeParams(input['params'], defaults.params, ctx)
+    params: normalizeParams(input['params'], defaults.params, ctx),
+    voiceRealtime: normalizeVoiceRealtime(input['voiceRealtime'], defaults.voiceRealtime, ctx)
   }
   if (strict && ctx.errors.length) {
     throw new Error(ctx.errors.slice(0, 5).join('；'))

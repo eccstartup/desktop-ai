@@ -54,6 +54,11 @@ export const DEFAULT_VISION_PROMPT = `用户框选了一块屏幕区域发给你
 4. 图中有文字时只摘关键词，不要整段转录。
 5. 看不清就说看不清，不许猜。`
 
+export const DEFAULT_VOICE_PROMPT = `用户正在用语音和你通话，你的回答会被直接念出来。
+- 像当面说话：先给结论，短句、口语，不用标题、编号列表和 Markdown 强调。
+- 代码、表格、长清单只提一句，问他「展开说吗」，等他要了再说。
+- 用户随时可能开口打断；把最重要的内容放最前面，别铺垫。`
+
 export const DEFAULT_INTENT_PROMPTS: Partial<Record<ShotIntent, string>> = {
   ocr: `用户想从这张截图里提取文字。规则：
 - 只输出图中文字本身，保持原有换行和先后顺序
