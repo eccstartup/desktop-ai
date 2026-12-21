@@ -110,6 +110,13 @@ import { stateCard } from './runtime-state-card'
 import { sanitizeResumeMessages } from './runtime-resume'
 import { buildEvidenceHooks } from './runtime-evidence'
 import { buildWebHooks } from './runtime-web'
+import {
+  isPeerThreadActive,
+  peerAwarenessSignature,
+  renderPeerAwareness,
+  type PeerAwarenessEntry,
+  type PeerAwarenessThread
+} from './runtime-peer-awareness'
 import { scriptManager } from '../processes'
 
 export class AgentRuntime {
@@ -1086,6 +1093,7 @@ export class AgentRuntime {
         if (state.abort.signal.aborted || state.pauseRequested) break
       }
       this.drainUserSteer(state)
+      this.refreshPeerAwareness(state)
       // 预算检查：轮数 / 时长 / 费用
       const roundOk = await this.checkBudgets(state)
       if (!roundOk) break
@@ -1995,18 +2003,96 @@ export class AgentRuntime {
     if ((state.opts.source ?? 'chat') === 'subagent') {
       return { ok: false, content: '', error: '子智能体不能查看 / 呼叫对等智能体' }
     }
+    const settings = getSettings()
+    const canReadWork = settings.collaboration.allowWorkAccess !== false
     const peers = listActivePeerAgents()
       .filter((p) => p.id !== state.task.agentId)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        callable: p.callable,
-        shareWork: p.shareWork,
-        currentDesktopKeys: p.currentDesktopKeys,
-        active: p.active
-      }))
+      .map((p) => {
+        const work = this.getWorkContent(p.id)
+        return {
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          callable: p.callable,
+          shareWork: p.shareWork,
+          currentDesktopKeys: p.currentDesktopKeys,
+          active: p.active,
+          busy: this.isAgentBusy(p.id),
+          activity: work.status,
+          ...(canReadWork && p.shareWork && work.goal
+            ? { currentGoal: work.goal.slice(0, 200) }
+            : {})
+        }
+      })
     return { ok: true, content: JSON.stringify(peers, null, 2) }
+  }
+
+  /** 当前任务能看到的对等智能体实时状态：身份、忙碌 / 空闲、公开目标、活动线程。 */
+  private peerAwarenessSnapshot(
+    state: LiveTask
+  ): { peers: PeerAwarenessEntry[]; threads: PeerAwarenessThread[] } | null {
+    const source = state.opts.source ?? 'chat'
+    if (source !== 'chat' && source !== 'peer') return null
+    const settings = getSettings()
+    if (settings.collaboration.enabled === false) return null
+    if (!isMultiAgentMode(presenceManager.mode)) return null
+    const toolNames = new Set(this.allowedSpecs(state).map((s) => s.name))
+    if (!PEER_TOOLS.some((name) => toolNames.has(name))) return null
+    const selfId = state.task.agentId
+    const canReadWork = settings.collaboration.allowWorkAccess !== false
+    const peers: PeerAwarenessEntry[] = listActivePeerAgents()
+      .filter((p) => p.id !== selfId)
+      .map((p) => {
+        const work = this.getWorkContent(p.id)
+        return {
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          callable: p.callable,
+          shareWork: p.shareWork,
+          currentDesktopKeys: p.currentDesktopKeys,
+          busy: this.isAgentBusy(p.id),
+          activity: work.status,
+          ...(canReadWork && p.shareWork && work.goal
+            ? { currentGoal: work.goal.slice(0, 200) }
+            : {})
+        }
+      })
+    const threads: PeerAwarenessThread[] = listPeerThreads()
+      .filter((t) => isPeerThreadActive(t.status))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((t) => ({
+        id: t.id,
+        callerAgentId: t.callerAgentId,
+        callerName: agentDisplayName(t.callerAgentId),
+        targetAgentId: t.targetAgentId,
+        targetName: agentDisplayName(t.targetAgentId),
+        kind: t.kind,
+        status: t.status,
+        updatedAt: t.updatedAt
+      }))
+    return { peers, threads }
+  }
+
+  /**
+   * 模型每轮请求前检查对等状态。发生变化时补一条 system 状态，
+   * 让正在运行的任务也能“看到”对方刚上线、变忙、被隐藏或开始回话。
+   */
+  private refreshPeerAwareness(state: LiveTask): void {
+    const snapshot = this.peerAwarenessSnapshot(state)
+    if (!snapshot) return
+    const signature = peerAwarenessSignature(snapshot.peers, snapshot.threads)
+    if (state.peerAwarenessSignature === signature) return
+    const wasEmpty =
+      state.peerAwarenessSignature === undefined &&
+      snapshot.peers.length === 0 &&
+      snapshot.threads.length === 0
+    state.peerAwarenessSignature = signature
+    if (wasEmpty) return
+    state.context.messages.push({
+      role: 'system',
+      content: renderPeerAwareness(snapshot.peers, snapshot.threads, state.task.agentId)
+    })
   }
 
   private peerMessage(
@@ -4302,6 +4388,8 @@ ${text}`
       dropped: res.dropped
     })
     state.context.messages.push({ role: 'system', content: stateCard(state) })
+    // 压缩可能丢掉之前注入的实时状态，下一轮重新补一份最新的
+    state.peerAwarenessSignature = undefined
     this.trace(state.task.id, {
       kind: 'compact',
       beforeTokens: res.beforeTokens,

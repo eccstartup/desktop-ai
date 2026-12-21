@@ -387,6 +387,8 @@ export interface ZhiliaoApi {
   channelTest(id: string): Promise<{ ok: boolean; detail?: string; username?: string; error?: string }>
   channelPairCode(id: string): Promise<{ ok: boolean; code?: string; expiresAt?: number; link?: string; error?: string }>
   channelSetSecrets(id: string, patch: Record<string, string>): Promise<{ ok: boolean }>
+  /** 连线窗口挂载后主动拉一次当前状态，避免 did-finish-load 时事件订阅还没建立 */
+  linesRefresh(): Promise<{ ok: boolean }>
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>

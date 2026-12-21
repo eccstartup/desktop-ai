@@ -106,6 +106,7 @@ import { setPetIcon } from './tray-icon'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
+import { scheduleLinesUpdate } from './lines'
 import { scriptManager } from './processes'
 import { listCapabilitySuggestions } from './capabilities'
 import { greetingManager } from './proactive/greeting'
@@ -1096,6 +1097,10 @@ export function registerIpc(): void {
 
   /* ---------------- 子代理宠物网舞台 ---------------- */
   handle('stage:state', (event) => stageStateForSender(event.sender.id))
+  handle('lines:refresh', () => {
+    scheduleLinesUpdate()
+    return { ok: true }
+  })
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))

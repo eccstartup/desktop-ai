@@ -60,7 +60,10 @@ if (!locked) {
 
     initializeAgentCoordination()
     startLinesManager()
-    onAgentStateChange(() => refreshTray())
+    onAgentStateChange(() => {
+      refreshTray()
+      scheduleLinesUpdate()
+    })
     startForegroundTracker()
     registerIpc()
     scriptManager.onChange((scripts) => {

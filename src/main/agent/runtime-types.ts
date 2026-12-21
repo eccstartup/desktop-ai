@@ -59,6 +59,8 @@ export interface LiveTask {
   finalStatus?: AgentTask['status']
   messagesSent: number
   peerMessages: Array<{ from: string; fromName: string; kind: string; text: string; ts: number }>
+  /** 上一次注入过的对等智能体实时状态签名；变化时才补发状态更新 */
+  peerAwarenessSignature?: string
   artifacts: string[]
   /** 本次任务要随回复发给用户的图片（data URL） */
   images: string[]

@@ -285,7 +285,16 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 
 ---
 
-## 十二、已知技术债
+## 十二、多智能体协作：感知与连线
+
+- **连线为什么之前看不到**：只画活动线程（实际消息线程通常 1–2 秒就完成），且第一次有线程时才临时创建透明连线窗口。窗口加载期间线程常常已经结束；`did-finish-load` 那次 `lines:state` 推送又可能早于 React 订阅。现在多智能体模式只要一个桌面有 ≥2 个可见宠物，就保留一张透明、点击穿透的连线层；LinesApp 挂载后调用 `lines:refresh` 主动拉一次状态。线程结束后线还会保留 `LINE_AFTERGLOW_MS`（12 秒）并显示 ✓ / ✕，活动线程有流动高亮，完成图标不是长期残留。
+- **连线规则**：只画两端都在当前桌面可见的关系；消息 / 委托 / 共享上下文分色分虚线。聚合、优先级、afterglow 都在纯函数 `src/main/agents/line-activity.ts` 的 `buildLineEdges` 里。
+- **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer threads 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及此刻所有活动协作线程（方向 + 类型 + 状态）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
+- 仅 `chat` / `peer` 来源、全局协作开启、多智能体模式且该任务允许对等工具时注入；不会把私有 context、记忆或环境写给别的身份。
+
+---
+
+## 十三、已知技术债
 
 1. 多显示器只处理光标所在那块
 2. 历史截图与 AX 证据按本地保留期清理（默认 7 天）；会话只保存最后观察引用和结构化资料引用，证据清理后无法回看原图

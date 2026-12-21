@@ -235,6 +235,7 @@ const api: ZhiliaoApi = {
   channelTest: (id) => ipcRenderer.invoke('channels:test', id),
   channelPairCode: (id) => ipcRenderer.invoke('channels:pairCode', id),
   channelSetSecrets: (id, patch) => ipcRenderer.invoke('channels:setSecrets', id, patch),
+  linesRefresh: () => ipcRenderer.invoke('lines:refresh'),
   stageState: () => ipcRenderer.invoke('stage:state'),
   stageSetMouse: (interactive) => ipcRenderer.send('stage:mouse', interactive),
   pickFolder: () => ipcRenderer.invoke('dialog:chooseFolder'),
