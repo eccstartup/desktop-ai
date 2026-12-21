@@ -4,6 +4,10 @@ import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput,
 import type { SettingsTarget } from './settings-registry'
 import type { PlatformInfo } from './platform'
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
+import type { ManagedScript } from './scripts'
+import type { CapabilitySuggestion } from './capabilities'
+import type { GreetingAction, GreetingContent } from './nudge'
+import type { RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -24,8 +28,10 @@ export type AppEvent =
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
   | { type: 'ui:hidden' }
   | { type: 'call:toggle' }
+  | { type: 'call:end' }
   | { type: 'screen:look' }
   | { type: 'call:state'; active: boolean; phase: string }
+  | { type: 'realtime:event'; event: RealtimeVoiceEvent }
   | { type: 'ask'; payload: { text: string; mode: Settings['mode']; appName?: string; source: 'selection'; via: string } }
   | { type: 'shot'; payload: ShotResult }
   | { type: 'chat:delta'; id: string; text: string }
@@ -37,6 +43,10 @@ export type AppEvent =
   | { type: 'settings:changed'; settings?: Settings }
   | { type: 'settings:open'; target?: SettingsTarget }
   | { type: 'inbox:open' }
+  | { type: 'scripts:changed'; scripts: ManagedScript[] }
+  | { type: 'scripts:open' }
+  | { type: 'chat:prefill'; text: string }
+  | { type: 'greeting:show'; content: GreetingContent }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
@@ -115,8 +125,14 @@ export interface ZhiliaoApi {
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
   chatMode(): Promise<'bubble' | 'panel'>
+  chatTakePrefill(): Promise<string | null>
   voiceToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
+  realtimeInfo(): Promise<RealtimeVoiceInfo>
+  realtimeStart(): Promise<{ ok: boolean; error?: string }>
+  realtimeAudio(chunk: ArrayBuffer): Promise<{ ok: boolean }>
+  realtimeStop(): Promise<{ ok: boolean }>
+  realtimeCancel(): Promise<{ ok: boolean }>
   getSettings(): Promise<Settings>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   configInfo(): Promise<ConfigInfo>
@@ -207,6 +223,19 @@ export interface ZhiliaoApi {
   agentRollback(taskId: string): Promise<{ ok: boolean; restored: number; error?: string }>
   agentResume(taskId: string): Promise<{ taskId: string; error?: string }>
   agentStopAll(): Promise<{ ok: boolean; stopped: string[] }>
+  /* ---------------- 运行中的脚本 ---------------- */
+  scriptsList(): Promise<ManagedScript[]>
+  scriptStop(id: string): Promise<{ ok: boolean; error?: string }>
+  scriptsStopAll(): Promise<{ ok: boolean; stopped: string[] }>
+  scriptsClearFinished(): Promise<{ ok: boolean }>
+  scriptsOpen(): Promise<{ ok: boolean }>
+  scriptsTakeOpen(): Promise<boolean>
+  capabilitySuggestions(limit?: number): Promise<CapabilitySuggestion[]>
+  /* ---------------- 招呼卡 ---------------- */
+  greetingState(): Promise<GreetingContent | null>
+  greetingDismiss(): Promise<{ ok: boolean }>
+  greetingAction(action: GreetingAction): Promise<{ ok: boolean }>
+  greetingShow(): Promise<{ ok: boolean }>
   agentExportTask(taskId: string): Promise<{ ok: boolean; json?: string; markdown?: string; error?: string }>
   agentEvidence(
     taskId: string,
@@ -231,7 +260,7 @@ export interface ZhiliaoApi {
   presenceHide(agentId: string, desktopKey?: string): Promise<{ ok: boolean; result?: HideAgentResult; error?: string }>
   presenceHideEverywhere(agentId: string): Promise<{ ok: boolean; result?: HideAgentResult; error?: string }>
   presenceSetCurrent(agentId: string, desktopKey?: string): Promise<{ ok: boolean; error?: string }>
-  presenceStopDesktop(desktopKey?: string): Promise<{ ok: boolean; stopped: string[]; desktopKey: string }>
+  presenceStopDesktop(desktopKey?: string): Promise<{ ok: boolean; stopped: string[]; scriptsStopped: string[]; desktopKey: string }>
   presenceSetFavorite(agentId: string, favorite: boolean): Promise<{ ok: boolean }>
   peerThreads(): Promise<PeerThread[]>
   peerThreadGet(id: string): Promise<PeerThread | null>

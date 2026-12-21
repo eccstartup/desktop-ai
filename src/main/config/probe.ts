@@ -1,49 +1,56 @@
 import type { ProbeModelsInput, ProbeModelsResult, ProviderConfig } from '../../shared/config'
+import type { FetchLike } from 'routerplus'
+import { listModelsFromConnection, ModelConfigError } from 'routerplus'
 import { getConfig } from './index'
-import { resolveProviderConnection } from './models'
+import { providerApiKey } from './models'
+import { resolveRouterPlusConnection } from './routerplus'
+import { friendlyError } from '../modelSupport'
 
-function extractModelIds(json: unknown): string[] {
-  let list: unknown = json
-  if (list && typeof list === 'object' && !Array.isArray(list)) {
-    const obj = list as Record<string, unknown>
-    list = obj['data'] ?? obj['models'] ?? []
-  }
-  if (!Array.isArray(list)) return []
-  const ids: string[] = []
-  const seen = new Set<string>()
-  for (const item of list) {
-    let id = ''
-    if (typeof item === 'string') id = item
-    else if (item && typeof item === 'object') {
-      const o = item as Record<string, unknown>
-      id = typeof o['id'] === 'string' ? o['id'] : typeof o['name'] === 'string' ? o['name'] : ''
+function modelListError(err: unknown): string {
+  if (err instanceof ModelConfigError) {
+    const status = /HTTP (\d{3})/.exec(err.message)
+    if (status && err.code === 'HTTP_ERROR') {
+      const digit = Number(status[1])
+      if (digit === 401) return '获取模型列表失败（401）：API Key 无效或没有权限'
+      if (digit === 403) return '获取模型列表失败（403）：这个 Key 没有权限读取模型列表'
+      if (digit === 404) return '获取模型列表失败（404）：这个供应商没有 /models 接口，请手动填写模型 ID'
+      return `获取模型列表失败（${digit}）：${friendlyError(err)}`
     }
-    id = id.trim()
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    ids.push(id)
-    if (ids.length >= 2000) break
+    if (err.code === 'MODEL_DISCOVERY_UNAVAILABLE') {
+      return '这个供应商 / 端点不支持自动获取模型列表，请手动填写模型 ID'
+    }
+    return `获取模型列表失败：${friendlyError(err)}`
   }
-  return ids.sort((a, b) => a.localeCompare(b))
+  return `获取模型列表失败：${err instanceof Error ? err.message : String(err)}`
 }
 
 /**
- * 向兼容 OpenAI 的供应商查询 /models 列表，给「添加模型」向导用。
+ * 用 routerplus 的连接与模型发现元数据拉取模型列表。
  * 如果传了已有 providerId 且没有显式 apiKey，会使用该供应商已保存的地址和 Key；
- * 一旦显式传 apiKey，就使用传入的 baseUrl，不把已保存的 Key 发到新地址。
+ * 一旦显式传 apiKey，就使用传入的新地址，不把已保存的 Key 发到新地址。
  */
 export async function probeProviderModels(input: ProbeModelsInput): Promise<ProbeModelsResult> {
   try {
     const config = getConfig()
     const existing = input.providerId ? config.models.providers[input.providerId] : undefined
     const explicitKey = (input.apiKey ?? '').trim()
-    let provider: ProviderConfig
+    let provider: ProviderConfig | undefined
 
     if (existing && !explicitKey) {
       provider = existing
-    } else {
+    } else if (input.routerplus) {
+      provider = {
+        ...(existing ?? { id: input.providerId ?? 'probe', models: [] }),
+        id: input.providerId ?? existing?.id ?? 'probe',
+        routerplus: input.routerplus,
+        ...(explicitKey ? { apiKey: explicitKey } : {}),
+        auth: input.auth ?? existing?.auth ?? 'bearer'
+      }
+    } else if (input.baseUrl !== undefined || !existing?.routerplus) {
       const rawBase = (input.baseUrl ?? existing?.baseUrl ?? '').trim()
-      if (!rawBase) return { ok: false, models: [], error: '先填写 Base URL' }
+      if (!rawBase) {
+        return { ok: false, models: [], error: input.routerplus ? '缺少供应商端点' : '先填写 Base URL' }
+      }
       try {
         const u = new URL(rawBase)
         if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
@@ -52,47 +59,60 @@ export async function probeProviderModels(input: ProbeModelsInput): Promise<Prob
       }
       provider = {
         ...(existing ?? { id: input.providerId ?? 'probe', models: [] }),
+        id: input.providerId ?? existing?.id ?? 'probe',
         baseUrl: rawBase,
         auth: input.auth ?? existing?.auth ?? 'bearer',
-        apiKey: explicitKey
+        ...(explicitKey ? { apiKey: explicitKey } : {})
       }
+      delete provider.routerplus
+    } else if (existing) {
+      provider = { ...existing, ...(explicitKey ? { apiKey: explicitKey } : {}) }
     }
 
-    const conn = resolveProviderConnection(provider)
-    const url = `${conn.baseUrl}${provider.paths?.models || '/models'}`
-    const headers: Record<string, string> = { Accept: 'application/json', ...conn.headers }
+    if (!provider) return { ok: false, models: [], error: '缺少供应商配置' }
+
+    const key = explicitKey || providerApiKey(provider)
+    const resolved = resolveRouterPlusConnection(provider, key, 'routerplus-model-discovery')
+    if (resolved.missingApiKey) {
+      return { ok: false, models: [], error: '还没填 API Key' }
+    }
+    if (!resolved.connection.modelDiscovery) {
+      return { ok: false, models: [], error: '这个供应商 / 端点不支持自动获取模型列表，请手动填写模型 ID' }
+    }
+
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 15_000)
     try {
-      const res = await fetch(url, { headers, signal: ctrl.signal })
-      const text = await res.text()
-      if (!res.ok) {
-        let detail = text.slice(0, 300)
-        try {
-          const err = JSON.parse(text) as { error?: { message?: string }; message?: string }
-          detail = err.error?.message ?? err.message ?? detail
-        } catch {
-          /* ignore */
+      const fetchImpl: FetchLike = async (url, init) => {
+        const res = await fetch(url, {
+          method: init?.method ?? 'GET',
+          headers: init?.headers,
+          signal: ctrl.signal
+        })
+        return {
+          ok: res.ok,
+          status: res.status,
+          text: () => res.text()
         }
-        return { ok: false, models: [], error: `获取模型列表失败（${res.status}）：${detail}` }
       }
-      let json: unknown
-      try {
-        json = JSON.parse(text)
-      } catch {
-        return { ok: false, models: [], error: '供应商返回的内容不是 JSON' }
+      const infos = await listModelsFromConnection(resolved.connection, fetchImpl)
+      const ids = [...new Set(infos.map((info) => info.id.trim()).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b)
+      )
+      if (!ids.length) {
+        return {
+          ok: false,
+          models: [],
+          error: '接口没有返回模型列表，可能是该供应商不支持 /models，请手动填写模型 ID'
+        }
       }
-      const models = extractModelIds(json)
-      if (!models.length) {
-        return { ok: false, models: [], error: '接口没有返回模型列表，可能是该供应商不支持 /models，请手动填写模型 ID' }
-      }
-      return { ok: true, models }
+      return { ok: true, models: ids.slice(0, 2000) }
     } finally {
       clearTimeout(timer)
     }
   } catch (err) {
     const e = err as { name?: string; message?: string }
     if (e.name === 'AbortError') return { ok: false, models: [], error: '获取模型列表超时' }
-    return { ok: false, models: [], error: `获取模型列表失败：${(e.message ?? String(err)).slice(0, 300)}` }
+    return { ok: false, models: [], error: modelListError(err) }
   }
 }

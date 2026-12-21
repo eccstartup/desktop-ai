@@ -1,10 +1,36 @@
 # 更新日志
 
-## 未发布
+## 0.11.7（模型接入统一到 routerplus）
 
-- 模型配置新增 Responses API 协议：供应商或模型可设 `protocol: "responses"`，接口路径可用 `paths.responses` 覆盖（默认 `/responses`）
-- 当 `/chat/completions` 返回 `model "..." is not accessible via the /chat/completions endpoint`（`unsupported_api_for_model`）时，聊天、Agent 和判断模型会自动改用 `/responses` 重试
-- 修复 GitHub Copilot 本地代理中 GPT-6 / Codex 等只支持 Responses API 的模型在知了里报「请求有问题」的问题；Windows 与 macOS 共用同一套模型请求代码
+- 引入并内嵌 [routerplus](https://github.com/eccstartup/routerplus) TypeScript 源码（`vendor/routerplus`，commit `cb9463e`）；聊天、Agent、判断、连通测试和模型列表全部改由 routerplus 解析 URL、认证头、协议与流式事件
+- `config.json` 的供应商新增规范化字段 `routerplus`（`provider` / `endpoint` / `params` / `extraHeaders`），支持 routerplus 内置 28 家目录、端点选择、URL 参数（如 Cloudflare `account_id`）和内联自定义 Provider Preset；没有 `baseUrl` 也能保存并调用
+- 旧版 `baseUrl` / `auth` / `paths` / `thinkingStyle` / `headers` 配置会自动转换成 routerplus 内联预设，原有 Key 引用、模型角色和自定义 OpenAI 兼容服务无需迁移
+- 供应商向导改用 routerplus 目录：显示端点与说明、只渲染当前端点需要的 URL 参数、按 routerplus 模型发现元数据拉取模型列表；判断模型页从预设添加供应商时也写入规范化的 `routerplus` 配置
+- 统一请求层新增 Anthropic Messages / OpenAI Chat / OpenAI Responses / Gemini 等协议的流式适配、工具调用与图片内容转换、思考参数和 usage 映射；模型列表支持 OpenAI / Gemini / Cloudflare 响应格式
+- Windows 预览版：在 routerplus 接入之上保留 Responses API 自动回退——旧配置可用 `protocol: "responses"` / `paths.responses`，`/chat/completions` 返回 `unsupported_api_for_model` 时聊天、Agent 和判断模型自动改用 `/responses` 重试；推理模型拒绝采样参数时自动去掉 `temperature` / `top_p` 再试一次（修复 GitHub Copilot 本地代理中 GPT-6 / Codex 的报错）
+- 修复旧版 `apiKey` 缺失时可能把占位认证头带进请求的问题；新增 routerplus 配置、协议、判断和模型发现测试
+- 修复设置页在版本 IPC 尚未返回或失败时显示占位 `0.11.3` 的问题：设置页改用构建时 `package.json` 版本，关于页继续读取 `app.getVersion()`，发版时统一跟随 package.json
+- `npm test`（59 个文件 / 257 个测试）、`npm run typecheck`、`npm run build` 通过
+
+## 0.11.6（可控脚本、随时打断与千问实时语音）
+
+- 语音通话补齐「随时打断」：整个通话期间麦克风保持监听，**思考中也能开口打断**；朗读时开口立刻停播、清空未读队列并取消还在生成的回答；打断时说的话直接作为下一轮输入（不用重说），ASR 只用于排除喇叭漏音/噪声，误报则接着读
+- 语音回答改为流式分句朗读：生成到一句就念一句，跳过代码块与 actions 块；被打断的回答只把真正念出来的部分带进上下文，生成中被打断的直接作废
+- 录音器新增 `captureBarge`（只保留开口前后音频）、`monitor` 的外放/思考两种灵敏度，并延长无人说话自动挂断时间；语音提示词改为口语化、不用标题列表
+- 新增语音通话纯逻辑与测试（流式分句、代码块跨越、打断判定、漏音夹带用户话语）
+- 语音通话可接入**千问实时语音**：设置 → 语音与朗读 → 实时语音（千问）填 API Key 后，打电话改走 `qwen-audio-3.1-realtime-flash`（也可切 plus / 3.0）的 WebSocket 流式双向链路；支持 `smart_turn_v2` 语义轮次、服务端自动打断、16kHz PCM 上行与 24kHz PCM 持续播放；`sk-sp-` 开头的 Token Plan Key 自动走 Token Plan 域名；没填 Key / 关闭 / 连接失败时自动回退到原来的 DeepSeek 语音链路
+- 新增主进程 `voiceRealtime.ts`（Qwen Realtime WebSocket 会话、鉴权、轮次归并与错误回退）与渲染端 `PcmPlayer`、录音器 `stream` 模式（40ms PCM 分片）；实时语音按 `item_id` / `response_id` 归并成聊天记录，打断的回合标记 `interrupted`
+- 设置页新增「实时语音（千问）」区块：模型、地域、轮次检测、业务空间、音色、API Key（加密存储）与接入地址；新增 `ws` 依赖与主进程 WebSocket 类型
+- 新增统一脚本进程管理器 `ScriptManager`：`shell`、Skill 脚本、自定义工具、界面动作里的 shell 命令和 `start_script` 都进入同一份运行列表；前台等待结果，后台 / 循环脚本返回 `scriptId`，记录来源任务 / 身份 / 桌面、状态、循环次数与输出尾部
+- 新增循环脚本：`start_script` 支持 `repeatEveryMs`、`maxRuns`、`durationMs`；默认运行到用户停止，停止会取消后续调度并结束当前一轮；新增 `list_scripts` / `stop_script` 与内置 Skill `loop-script`
+- 新增真正可用的停止：全局打断键停止当前桌面任务、结束 / 杀掉所有运行中的脚本、停止朗读并结束语音；托盘新增「运行中的脚本」与「停止全部工作（所有桌面）」，应用退出前等待子进程组结束
+- 新增「运行中的脚本」界面：宠物徽标、面板输入框旁的「脚本 N」、面板内 `ScriptsView` 与托盘子菜单共享状态，可逐个停止或全部停止、查看命令 / 输出 / 循环进度
+- 新增可配置打断快捷键（设置 → 外观与交互 → 快捷键），只重注册知了自己的快捷键，不影响自动化热键
+- 新增左上 / 右上角招呼卡：启动问候、未读提醒 / 简报 / 运行脚本计数、动作按钮与可点击能力建议；支持安静时段与面板打开时的降噪、自动收起和设置内预览
+- 新增 macOS 桌面术语表：统一菜单栏 / 菜单栏状态区 / 应用状态栏 / 程序坞 / 空间 / 全屏等说法，注入 Agent 提示并提供 `lookup_desktop_term` 与内置 Skill `macos-desktop-terms`
+- 新增能力发现：根据当前 Skills、MCP、关注任务、自动化、资料库与多智能体状态生成具体建议，显示在招呼卡和对话空态；系统提示也要求模型在用户不知道做什么时给出 2–3 个具体可执行的建议
+- 新增进程 / 术语文档与设计说明：[人类控制与能力发现](docs/control-and-capabilities.md)；新增 7 个测试文件，`npm test`（58 个文件 / 250 个测试）、`npm run typecheck`、`npm run build` 通过
+- 修复脚本超时 / 任务停止后子进程仍可能存活的问题；停止只作用于真实子进程组，不把模型循环状态当成进程已结束
 
 ## 0.11.5（修复打开面板落到气泡界面）
 

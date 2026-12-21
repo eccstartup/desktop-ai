@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本：**0.11.5**（修复打开面板落到气泡界面）。新版本说明见 [0.11.5 发布说明](docs/release-notes-v0.11.5.md)。
+当前版本：**0.11.7**（模型接入统一到 routerplus）。新版本说明见 [0.11.7 发布说明](docs/release-notes-v0.11.7.md)。
 
 知了不是另一个需要你复制粘贴的聊天窗口。它常驻在 macOS 桌面顶端（Windows 11 版使用同一套能力，产品显示名为 `Zhiliao`）：选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、点它一下或者直接开口，它就在你正在用的应用里回答问题。需要动手时，它也能通过无障碍树、鼠标键盘、文件系统和终端去点按钮、填表单、整理文件、跑命令——写入和删除前有备份，高风险操作有确认和硬边界。
 
@@ -17,8 +17,11 @@
 
 - **就地提问**：在 Safari、微信、PDF、IDE、终端里选中文字 → `⌥Space`；或在屏幕上框一块区域 → `⌥⇧Space`。
 - **看清屏幕**：框选提取文字、翻译、转表格；点身体或 `⌥A` 截图提问。
-- **语音对话**：点右耳或 `⌥V` 打电话，连续交流，回答可随时打断。
+- **语音对话**：点右耳或 `⌥V` 打电话，连续交流；回答边生成边朗读，它正在想、正在说都能随时开口打断，你刚说的话直接成为下一句。可选接入**千问实时语音**（`qwen-audio-3.1-realtime-flash`），体验更接近豆包 / GPT 的端到端对话。
 - **真的动手**：点亮 ⚡ 说一句目标，它会抓屏、规划、调用工具、操作界面并复核结果。
+- **随时打断、看得见脚本**：全局打断键停止当前桌面任务、结束所有运行中的脚本和循环脚本，并挂断语音；运行中的命令 / 循环脚本都在「运行中的脚本」里，可逐个停或全部停止；需要定时重复的命令用 `start_script` 就能写循环。
+- **会打招呼的提示卡**：左上 / 右上角的招呼卡在启动时问好，有新提醒 / 简报时轻提示，并把当前装好的 Skills、MCP、关注任务、自动化变成点一下就能问的具体建议。
+- **听得懂桌面叫法**：内置 macOS 桌面术语表（菜单栏、状态栏、程序坞、空间、红绿灯等）与 `lookup_desktop_term` 工具，用户口语里有歧义时先对齐再操作。
 - **记住与主动**：Memory 记住偏好与项目上下文；Skills / MCP 复用工作流；关注任务分「观察 / 通知 / 执行」三级，支持定时、应用激活、文件 / 网页 / 日历 / 邮件 / 剪贴板 / 窗口 / IM 触发，提醒可反馈、可稍后、可「让他去做」、可自动降噪与学习；自动化、Telegram / 飞书在后台替你盯着。
 - **多个伙伴一起干**：直接点名「让小美查一下」「让小工修一下」，消息、委托、工作内容共享和协作线程都有记录。
 - **本地、可控**：模型、API Key、提示词、工具和权限都在本机配置；默认配置就能用，写入 / 删除有备份，危险操作要确认。
@@ -48,7 +51,7 @@
 | **右耳** | 打电话：连续语音对话，可随时打断 |
 | **身体** | 点一下看屏幕（截图挂到输入框）；按住拖动换位置 |
 
-配合全局快捷键：`⌥Space` 划词提问、`⌥⇧Space` 框选、`⌥V` 通话、`⌥A` 看屏幕、`⌥Z` 面板、`⌘N` 新对话、`⌥⇧Esc` 停止当前桌面工作、`⌥⇧M` 打开智能体菜单。
+配合全局快捷键：`⌥Space` 划词提问、`⌥⇧Space` 框选、`⌥V` 通话、`⌥A` 看屏幕、`⌥Z` 面板、`⌘N` 新对话、`⌥⇧Esc` 打断当前桌面任务与所有运行中的脚本、`⌥⇧M` 打开智能体菜单。打断键可以在「设置 → 外观与交互 → 快捷键」更换。
 
 ## 下载安装
 
@@ -116,7 +119,8 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ### 3. 语音
 
-- **点右耳 / `⌥V`**：打电话。它听你说、用 DeepSeek ASR 转写，回答用语音读出来；**它讲话时你直接开口就能打断**（打断前会先做一次 ASR 确认，避免被噪音误触）
+- **点右耳 / `⌥V`**：打电话。它听你说、用 DeepSeek ASR 转写，回答边生成边用语音读出来；**它正在想或正在说时你直接开口就能打断**，打断前会做一次 ASR 确认避免被漏音/噪音误触；确认后你刚说的话直接成为下一轮，不用重说
+- **千问实时语音（可选）**：设置 → 外观与交互 → 语音与朗读 → 实时语音（千问），填入 platform.qianwenai.com 的 API Key；默认模型 `qwen-audio-3.1-realtime-flash`，支持 `smart_turn_v2` 语义轮次与服务端自动打断，Token Plan 的 `sk-sp-` Key 自动走专属域名；没填 Key 时自动回到上面的 DeepSeek 语音链路
 - 朗读引擎可切：macOS 系统语音（免费离线）/ DeepSeek 语音（Stella、Tide，约 ¥0.3/千字）
 
 ### 4. 看屏幕 & 动手
@@ -161,7 +165,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 普通聊天里只要叫得出对方的名字，或问「桌面上还有哪一个智能体」，就会自动交给 Agent Runtime 处理，不需要先点亮 ⚡。它们之间可以跨桌面发消息、委托任务、读取工作进度、共享你明确选中的内容；消息默认免确认，任务委托首次确认后记住信任，共享上下文每次确认。
 
-每个身份只能用自己的工作区、工具和权限，协作不会把这些带走。按桌面分别调出时，隐藏宠物会停止它在这个桌面的工作；所有桌面一致模式下，隐藏会同时作用于所有桌面并停止它的全部工作。`⌥⇧Esc` 只停当前桌面；活动连线只画在同一个桌面里可见的宠物之间。完整用法和排障见 [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)。
+每个身份只能用自己的工作区、工具和权限，协作不会把这些带走。按桌面分别调出时，隐藏宠物会停止它在这个桌面的工作；所有桌面一致模式下，隐藏会同时作用于所有桌面并停止它的全部工作。`⌥⇧Esc` 会停当前桌面的任务并结束所有运行中的脚本，其他桌面的任务不受影响；活动连线只画在同一个桌面里可见的宠物之间。完整用法和排障见 [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)。
 
 ![身份形象：知了和 15 只不同品种的小猫](docs/screenshots/avatars.png)
 
@@ -170,13 +174,13 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 设置左侧按 7 个分类导航：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据；顶部分类内还有子页与搜索（支持「简报」「记忆」「Key」「MCP」等别名），旧入口会自动落到对应子页：
 
 - **Memory**：用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密钥/密码等敏感内容拒绝写入；设置里可搜索、删除、清空。
-- **Skills**：`SKILL.md` + `scripts/` + `references/`/`assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings`；设置里可导入文件夹、启停、删除；随附参考文件按需读取，不必全部塞进上下文。
+- **Skills**：`SKILL.md` + `scripts/` + `references/`/`assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；随附参考文件按需读取，不必全部塞进上下文。
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，支持 allow/deny/确认与风险分级；工具很多时先通过 `tool_search` 按需发现，小规模连接继续直接调用，也可按 Server 设置 `auto` / `direct` / `deferred`；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）；设置里提供模板/表单/保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」让知了自己配置；也可以直接编辑 `mcp.json`。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown/TXT/JSON/CSV 或网页正文，按标题切块并本地 BM25 检索；智能体按需调用 `list_materials` / `search_materials` / `read_material`，可共享给所有身份或归属某个智能体；只读，不会自动写入 Memory。资料内容按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，可回看引用当时的摘录、章节/字符定位与旧版本，旧引用不会随资料更新漂移。资料列表收在右侧抽屉里。
 - **能力包**：本地导出/导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **上下文压缩**：默认达到 200K tokens 自动压缩，保留目标、约束、来源、最近观察；设置里可改阈值/目标比例。
-- **人类控制与恢复**：运行中可引导/排后续/暂停/接管当前桌面；暂停会释放 UI 执行权，恢复前重新观察界面；停止时把未处理的引导退回输入框。
+- **人类控制与恢复**：运行中可引导/排后续/暂停/接管当前桌面；暂停会释放 UI 执行权，恢复前重新观察界面；停止时把未处理的引导退回输入框。运行中的 shell、Skill 脚本、自定义工具和 `start_script` 循环脚本都能在宠物徽标 / 面板输入框旁的「脚本 N」 / 托盘看到，并能按条停止；全局打断键（可配置）会停止任务、杀掉脚本并结束语音。任务完成不会自动杀掉后台循环（用户可能故意让它继续），显式停止、运行列表或退出应用才会结束它。
 - **可恢复任务**：任务检查点和事件日志保同一任务身份，恢复预算/计划/上下文；工具执行前记录意图，崩溃后对 UI、写入、网络等副作用不盲目重放，先标记结果未知并重新观察；重启时仍未回答/确认的交互会恢复原来的问题/确认界面，用户给出真实回答后才继续模型。
 - **证据与完成验证**：截图/AX 观察和超长工具输出保存在本地任务证据/ artifact 中，可按需回看或分段读取；`finish` 可带文件、窗口、应用、界面文本等检查，通过才标为已验证，否则明确标为未验证；任务卡可打开完整视觉历史浏览器，按帧查看历史截图与 AX，而不只是最后画面；保留天数与清空入口在设置 → 权限与数据 → 证据。
 - **视觉增强**：`observe` 支持 Set-of-mark 控件编号、区域放大、AX 变化提示；AX 读不到时可用系统 OCR 兜底。
@@ -197,6 +201,14 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 - 面板右上角时钟图标：翻历史、点一条恢复上下文继续聊
 - 设置 → 权限与数据 → 用量与花费：今天 / 本月 / 累计（按 deepseek-flash 官方价估算）
 
+### 7. 招呼卡、运行中的脚本与能力建议
+
+- **招呼卡**：屏幕左上 / 右上角的小卡片。启动时按时间打招呼；有新提醒或未读简报时提示数量；下面的芯片会根据你当前装的 Skills、MCP、关注任务、自动化、资料库生成具体任务，点一下只**预填输入框**，按 Enter 才执行。设置 → 外观与交互 → 招呼卡 可以选位置、开关启动问候 / 新消息提示 / 能力建议，也可以直接预览。
+- **运行中的脚本**：知了启动的每一条 `shell` 命令、Skill 脚本、自定义工具调用、界面动作里的命令，以及 `start_script` 启动的后台 / 循环脚本，都会进入同一份运行列表。宠物左上角会出现数量徽标，面板输入框旁会出现「脚本 N」，托盘子菜单里也能逐个停止。按全局打断键会一次结束所有运行中的脚本。
+- **循环脚本**：对知了说「写个循环脚本，每 10 分钟做一次…」即可。底层 `start_script` 支持 `repeatEveryMs`（至少 1 秒）、`maxRuns`、`durationMs`；不设上限时会一直运行到用户停止。每次循环是独立子进程，停止会取消后续调度并结束当前这一轮。不要在 shell 里直接写无限 while 等到超时，这类脚本会改用 `start_script`。
+- **桌面术语**：说「右上角状态栏」「下面那一排」「红绿灯」「桌面 2」时，知了会先对齐到 macOS 的统一叫法（菜单栏状态区 / 程序坞 / 窗口控制按钮 / 空间），有歧义时先确认；`lookup_desktop_term` 可按需查完整解释，内置 Skill `macos-desktop-terms` 里也有一份对照。
+- **能力怎么用起来**：空对话和招呼卡都会给出「现在就能试」的建议（整理文件夹、循环脚本、盯网页、用 Skill / MCP、多智能体分工等）。想了解整体设计，见 [人类控制与能力发现](docs/control-and-capabilities.md)。
+
 ### 快捷键总表
 
 | 快捷键 | 作用 |
@@ -207,7 +219,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 | `⌥ V` | 语音通话开关 |
 | `⌥ Z` | 展开 / 收起面板 |
 | `⌘ N` | 新对话 |
-| `⌥ ⇧ Esc` | 停止当前桌面工作 |
+| `⌥ ⇧ Esc` | 打断当前桌面任务、结束所有运行中的脚本与语音（可在设置里换成 `⌘⇧.` / `⌘⇧⌫`） |
 | `⌥ ⇧ M` | 打开智能体菜单 |
 | `Esc` | 关闭 / 挂断 / 取消框选 |
 | `Enter` | 发送 |
@@ -218,9 +230,11 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 常见用法：
 
-- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、SiliconFlow、Groq、xAI、Mistral、Ollama、LM Studio 等预设，自动填 Base URL 和常用模型，也可以直接从接口拉取模型列表
-- 换成任意 OpenAI 兼容模型：在 `config.json` 的 `models.providers` 里加供应商，把 `models.roles` 指过去；`apiKey` 可直接写在文件里，也可用设置页保存加密 Key 或环境变量。支持 `/chat/completions` 与 Responses API（`/responses`，GPT-6 / Codex 等只开放 `/responses` 的模型会自动切换）
-- 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 OpenAI 兼容模型）/ 语音 / 联网各自独立
+- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 [routerplus](https://github.com/eccstartup/routerplus) 的 28 家供应商目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也可以直接从接口拉取模型列表；SiliconFlow、Groq、Together、Mistral、LM Studio 等 OpenAI 兼容服务仍可添加
+- 模型接入规范化：供应商用 `routerplus` 字段描述 catalog 提供商、端点、参数和额外请求头；旧版 `baseUrl` / `paths` / `thinkingStyle` 会自动转换成 routerplus 内联预设，已有配置不用迁移
+- 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试和模型列表都由 routerplus 解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）
+- 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立
+- 兼容只开放 Responses API 的模型：旧配置可用 `protocol: "responses"` 和 `paths.responses`，或当 `/chat/completions` 返回 `unsupported_api_for_model` 时自动改用 `/responses` 重试（如 GitHub Copilot 本地代理中的 GPT-6 / Codex）
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
 
@@ -285,6 +299,8 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.11.7 发布说明](docs/release-notes-v0.11.7.md)
+- [0.11.6 发布说明](docs/release-notes-v0.11.6.md)
 - [0.11.5 发布说明](docs/release-notes-v0.11.5.md)
 - [0.11.4 发布说明](docs/release-notes-v0.11.4.md)
 - [0.11.3 发布说明](docs/release-notes-v0.11.3.md)
@@ -295,6 +311,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 - [0.10.1 发布说明](docs/release-notes-v0.10.1.md)
 - [0.10.0 发布说明](docs/release-notes-v0.10.0.md)
 - [主动智能体方案](docs/proactive-agent-plan.md)：对照 Muse / Grok Bot / Super-agent 的差距与路线
+- [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [更新日志](CHANGELOG.md)
 
@@ -310,9 +327,11 @@ src/main/      主进程：窗口、选区、截图、DeepSeek、ASR/TTS、无�
   automation/  定时/间隔自动化
   proactive/   关注任务、注意力收件箱、主动节奏与反馈
   channels/    Telegram / 飞书渠道与配对
+  processes.ts 脚本进程、循环脚本调度与全局停止
+  capabilities.ts 从当前配置生成用户可点的能力建议
 src/preload/   contextBridge 暴露的最小 API
 src/renderer/  React 界面：宠物、气泡、面板、遮罩、设置
-src/shared/    共用类型
+src/shared/    共用类型、macOS 桌面术语表与能力建议
 scripts/       打包签名、安装、预览、mock、e2e
 docs/          使用指南、架构、截图
 ```
@@ -326,6 +345,7 @@ docs/          使用指南、架构、截图
 - 历史对话仍只存文字；任务观察保存在本地证据中，可按帧在任务卡/任务检查点回看（默认保留 7 天），不把大量原图写进会话文件；资料引用只保存结构化的快照标识、定位与摘录
 - 默认本地构建未做 Apple 公证，需要手动绕过 Gatekeeper；公开分发的签名 / 公证流程见 [桌面智能体 macOS 回归记录](docs/desktop-agents-macos-regression.md)
 - 主动智能体的「执行」模式目前每次有副作用的动作都要确认；应用触发只识别前台应用变化，暂不区分首次启动；关注任务仍由主身份运行
+- 脚本运行列表只在内存里；退出知了时会结束所有子进程组，下次启动不会恢复上次的循环脚本
 - 原生日历 / 邮件来源依赖 macOS Calendar / Mail 与系统自动化授权（邮件来源需要 Mail 正在运行）；剪贴板 / 窗口标题来源按间隔轮询，窗口标题需要辅助功能权限
 - 跨设备接管提供本地客户端与 HTTP 契约，需要用户自行部署实现 `takeover` / `reclaim` 接口的云端执行器；未配置时本地调度不受影响
 
@@ -349,6 +369,7 @@ docs/          使用指南、架构、截图
 - [x] 主动智能体注意力层：观察 / 通知 / 执行、反馈降噪、持久调度与事件触发
 - [x] 主动智能体闭环：收件箱回答/确认驱动原任务、目标与承诺、每日简报、多智能体交接、网页/IM 来源
 - [x] 主动智能体 P1–P3：让他去做、晨报 / 晚报、承诺候选、目标复盘、原生日历 / 邮件、可编辑规则、指标面板、反馈学习、剪贴板 / 窗口来源与跨设备接管
+- [x] 可终止的脚本与循环脚本、全局打断键、运行中的脚本面板、桌面招呼卡、macOS 桌面术语表与能力建议
 
 ## 许可证
 

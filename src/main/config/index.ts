@@ -7,11 +7,15 @@ import type {
   ModelPricing,
   ProviderConfig,
   ProviderPaths,
+  RouterPlusConnectionConfig,
   RuntimeParams,
   ToolOverride,
   ToolsConfig
 } from '../../shared/config'
+import { parseProviderConfig, providerToJson } from 'routerplus'
 import type { ToolRisk } from '../../shared/agent'
+import type { VoiceRealtimeConfig } from '../../shared/realtime'
+import { DEFAULT_VOICE_REALTIME, validWorkspaceId } from '../../shared/realtime'
 import { dataPath, getSettings, readSecretMap, writeSecretMap } from '../store'
 import {
   DEFAULT_IDENTITY,
@@ -19,6 +23,7 @@ import {
   DEFAULT_TOOLS,
   defaultModelConfig
 } from './defaults'
+import { resolveRouterPlusConnection } from './routerplus'
 
 const RISKS: ToolRisk[] = ['safe', 'ui', 'write', 'exec', 'network']
 const CONFIRMS = ['never', 'ask', 'always'] as const
@@ -75,7 +80,8 @@ export function defaultConfig(): GlobalConfig {
       overrides: { ...DEFAULT_TOOLS.overrides },
       custom: [...DEFAULT_TOOLS.custom]
     },
-    params: { ...DEFAULT_PARAMS }
+    params: { ...DEFAULT_PARAMS },
+    voiceRealtime: { ...DEFAULT_VOICE_REALTIME }
   } as GlobalConfig)
 }
 
@@ -314,6 +320,77 @@ function normalizeModelProfile(v: unknown, fallback: ModelProfile | undefined, l
   return out
 }
 
+function normalizeRouterPlusConnection(
+  v: unknown,
+  label: string,
+  ctx: Ctx
+): RouterPlusConnectionConfig | undefined {
+  if (v === null) return undefined
+  if (!isPlainObject(v)) {
+    fail(ctx, `${label} 应为对象`)
+    return undefined
+  }
+  const providerRaw = v['provider']
+  let provider: string | Record<string, unknown>
+  if (typeof providerRaw === 'string') {
+    if (!providerRaw.trim()) {
+      fail(ctx, `${label}.provider 不能为空`)
+      return undefined
+    }
+    provider = providerRaw.trim()
+  } else if (isPlainObject(providerRaw)) {
+    try {
+      provider = providerToJson(parseProviderConfig(providerRaw))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      fail(ctx, `${label}.provider 不合法：${message}`)
+      return undefined
+    }
+  } else {
+    fail(ctx, `${label}.provider 应为供应商 id 或 routerplus 供应商预设对象`)
+    return undefined
+  }
+
+  let endpoint: string | undefined
+  if (v['endpoint'] !== undefined) {
+    if (typeof v['endpoint'] === 'string' && v['endpoint'].trim()) endpoint = v['endpoint'].trim()
+    else {
+      fail(ctx, `${label}.endpoint 应为非空字符串`)
+      return undefined
+    }
+  }
+  const params = v['params'] === undefined ? undefined : pickRecord(v['params'], {}, `${label}.params`, ctx)
+  const extraHeadersRaw = v['extraHeaders'] ?? v['extra_headers']
+  const extraHeaders =
+    extraHeadersRaw === undefined
+      ? undefined
+      : pickRecord(extraHeadersRaw, {}, `${label}.extraHeaders`, ctx)
+  const out: RouterPlusConnectionConfig = {
+    provider,
+    ...(endpoint ? { endpoint } : {}),
+    ...(params ? { params } : {}),
+    ...(extraHeaders ? { extraHeaders } : {})
+  }
+
+  try {
+    resolveRouterPlusConnection(
+      {
+        id: 'routerplus-validation',
+        baseUrl: undefined,
+        routerplus: out,
+        models: []
+      },
+      'routerplus-validation-key',
+      'routerplus-validation-model'
+    )
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    fail(ctx, `${label} 不合法：${message}`)
+    return undefined
+  }
+  return out
+}
+
 function normalizeProvider(
   id: string,
   v: unknown,
@@ -329,8 +406,18 @@ function normalizeProvider(
     fail(ctx, `${label} 应为对象`)
     return fallback ?? null
   }
+  const routerplusRaw = v['routerplus']
+  let routerplus: RouterPlusConnectionConfig | undefined
+  if (routerplusRaw === null) {
+    routerplus = undefined
+  } else if (routerplusRaw !== undefined) {
+    routerplus = normalizeRouterPlusConnection(routerplusRaw, `${label}.routerplus`, ctx)
+  } else {
+    routerplus = fallback?.routerplus
+  }
+
   const baseUrlRaw = v['baseUrl']
-  let baseUrl = fallback?.baseUrl ?? ''
+  let baseUrl = fallback?.baseUrl
   if (typeof baseUrlRaw === 'string') {
     try {
       const u = new URL(baseUrlRaw)
@@ -339,12 +426,19 @@ function normalizeProvider(
     } catch {
       fail(ctx, `${label}.baseUrl 必须是 http(s) 地址`)
     }
-  } else {
+  } else if (baseUrlRaw !== undefined) {
     fail(ctx, `${label}.baseUrl 必须是 http(s) 地址`)
   }
-  if (!baseUrl) return fallback ?? null
+  if (!baseUrl && !routerplus) {
+    fail(ctx, `${label} 需要 baseUrl 或 routerplus 连接配置`)
+    return fallback ?? null
+  }
 
-  const out: ProviderConfig = { ...(fallback ?? { id, baseUrl, models: [] }), id, baseUrl }
+  const out: ProviderConfig = { ...(fallback ?? { id, models: [] }), id }
+  if (baseUrl) out.baseUrl = baseUrl
+  else delete out.baseUrl
+  if (routerplus) out.routerplus = routerplus
+  else delete out.routerplus
   if (v['name'] !== undefined) out.name = pick(v['name'], fallback?.name ?? id, `${label}.name`, ctx, 200)
 
   const apiKeyRefRaw = v['apiKeyRef']
@@ -569,6 +663,62 @@ function normalizeParams(v: unknown, fallback: RuntimeParams, ctx: Ctx): Runtime
   }
 }
 
+function normalizeVoiceRealtime(
+  v: unknown,
+  fallback: VoiceRealtimeConfig,
+  ctx: Ctx
+): VoiceRealtimeConfig {
+  if (v === undefined) return { ...fallback }
+  if (!isPlainObject(v)) {
+    fail(ctx, 'voiceRealtime 应为对象')
+    return { ...fallback }
+  }
+  const enabled =
+    typeof v['enabled'] === 'boolean'
+      ? v['enabled']
+      : (fail(ctx, 'voiceRealtime.enabled 应为布尔值'), fallback.enabled)
+  const region =
+    v['region'] === 'beijing' || v['region'] === 'singapore'
+      ? v['region']
+      : v['region'] === undefined
+        ? fallback.region
+        : (fail(ctx, 'voiceRealtime.region 应为 beijing 或 singapore'), fallback.region)
+  const turnDetection =
+    v['turnDetection'] === 'smart_turn_v2' || v['turnDetection'] === 'server_vad'
+      ? v['turnDetection']
+      : v['turnDetection'] === undefined
+        ? fallback.turnDetection
+        : (fail(ctx, 'voiceRealtime.turnDetection 应为 smart_turn_v2 或 server_vad'), fallback.turnDetection)
+  const workspaceId = pick(
+    v['workspaceId'],
+    fallback.workspaceId,
+    'voiceRealtime.workspaceId',
+    ctx,
+    100
+  ).trim()
+  if (!validWorkspaceId(workspaceId)) {
+    fail(ctx, 'voiceRealtime.workspaceId 应为 1-63 位字母、数字或连字符')
+  }
+  const model = pick(v['model'], fallback.model, 'voiceRealtime.model', ctx, 200).trim()
+  return {
+    enabled,
+    model: model || fallback.model,
+    region,
+    workspaceId: validWorkspaceId(workspaceId) ? workspaceId : fallback.workspaceId,
+    voice: pick(v['voice'], fallback.voice, 'voiceRealtime.voice', ctx, 200).trim(),
+    turnDetection,
+    maxHistoryTurns: pickNum(
+      v['maxHistoryTurns'],
+      fallback.maxHistoryTurns,
+      'voiceRealtime.maxHistoryTurns',
+      ctx,
+      1,
+      50,
+      true
+    )
+  }
+}
+
 function normalizeIdentity(
   v: unknown,
   fallback: GlobalConfig['identity'],
@@ -687,7 +837,8 @@ function normalizeConfig(raw: unknown, defaults: GlobalConfig, strict: boolean):
     identity: normalizeIdentity(input['identity'], defaults.identity, ctx),
     models: normalizeModels(input['models'], defaults.models, ctx),
     tools: normalizeTools(input['tools'], defaults.tools, ctx),
-    params: normalizeParams(input['params'], defaults.params, ctx)
+    params: normalizeParams(input['params'], defaults.params, ctx),
+    voiceRealtime: normalizeVoiceRealtime(input['voiceRealtime'], defaults.voiceRealtime, ctx)
   }
   if (strict && ctx.errors.length) {
     throw new Error(ctx.errors.slice(0, 5).join('；'))

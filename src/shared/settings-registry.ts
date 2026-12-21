@@ -14,6 +14,7 @@ export type SettingsGroupId =
 
 export type SettingsSectionId =
   | 'appearance/desktop'
+  | 'appearance/greeting'
   | 'appearance/answer'
   | 'appearance/voice'
   | 'appearance/shortcuts'
@@ -86,6 +87,13 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     aliases: ['桌面', '置顶', '小球', '开机自启', '菜单栏', '托盘', 'topLevel', '托盘图标']
   },
   {
+    id: 'appearance/greeting',
+    group: 'appearance',
+    label: '招呼卡',
+    description: '左上 / 右上角的小弹窗：启动问候、新消息提示与可点击的能力建议。',
+    aliases: ['招呼', '打招呼', '问候', '提示卡', '弹窗', '新消息', '能力建议', 'greeting', 'nudge', 'tips']
+  },
+  {
     id: 'appearance/answer',
     group: 'appearance',
     label: '回答方式',
@@ -96,8 +104,22 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/voice',
     group: 'appearance',
     label: '语音与朗读',
-    description: '语音识别、朗读引擎、音色、语速与自动朗读。',
-    aliases: ['语音', '朗读', 'tts', 'asr', '音色', '语速', '自动朗读', '浏览器语音']
+    description: '语音识别、朗读引擎、音色、语速、自动朗读与千问实时语音。',
+    aliases: [
+      '语音',
+      '朗读',
+      'tts',
+      'asr',
+      '音色',
+      '语速',
+      '自动朗读',
+      '浏览器语音',
+      '千问',
+      'qwen',
+      '实时语音',
+      'realtime',
+      'qwen-audio'
+    ]
   },
   {
     id: 'appearance/shortcuts',
@@ -110,8 +132,8 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'models/keys',
     group: 'models',
     label: '模型与密钥',
-    description: 'DeepSeek Key、默认模型、供应商密钥、模型角色、本地配置文件与高级 JSON。',
-    aliases: ['api key', 'key', '密钥', 'deepseek', '模型', '供应商', '模型角色', '配置文件', 'config', 'json']
+    description: 'DeepSeek Key、默认模型、routerplus 供应商与端点、模型角色、本地配置文件与高级 JSON。',
+    aliases: ['api key', 'key', '密钥', 'deepseek', '模型', '供应商', '模型角色', 'routerplus', '配置文件', 'config', 'json']
   },
   {
     id: 'models/jev',

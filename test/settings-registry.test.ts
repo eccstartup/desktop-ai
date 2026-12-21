@@ -85,6 +85,7 @@ describe('settings registry', () => {
     expect(find('MCP')).toBe('capabilities/mcp')
     expect(find('API Key')).toBe('models/keys')
     expect(find('检查更新')).toBe('system/update')
+    expect(find('招呼卡')).toBe('appearance/greeting')
     expect(searchSettings('不存在的设置')).toHaveLength(0)
     expect(searchSettings('').length).toBe(0)
   })

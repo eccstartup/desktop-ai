@@ -2,6 +2,9 @@ import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+import packageJson from './package.json'
+
+const APP_VERSION = packageJson.version
 
 const CSP = [
   "default-src 'none'",
@@ -40,6 +43,11 @@ function cspPlugin(): Plugin {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    resolve: {
+      alias: {
+        routerplus: resolve(__dirname, 'vendor/routerplus/typescript/src/index.ts')
+      }
+    },
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/main/index.ts') }
@@ -56,6 +64,14 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
+    define: {
+      __APP_VERSION__: JSON.stringify(APP_VERSION)
+    },
+    resolve: {
+      alias: {
+        routerplus: resolve(__dirname, 'vendor/routerplus/typescript/src/index.ts')
+      }
+    },
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/renderer/index.html') }

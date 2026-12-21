@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { AnswerMode, Settings, VoiceInfo } from '../../../../shared/types'
+import {
+  REALTIME_PROVIDER_ID,
+  type RealtimeVoiceInfo,
+  type VoiceRealtimeConfig
+} from '../../../../shared/realtime'
 import { Toggle } from './controls'
 import { WINDOWS_SHORTCUTS } from '../../../../shared/platform'
 import { fallbackDesktopUnit, fallbackPlatform, usePlatformInfo } from '../../hooks/usePlatform'
@@ -7,6 +12,7 @@ import { fallbackDesktopUnit, fallbackPlatform, usePlatformInfo } from '../../ho
 interface BaseProps {
   settings: Settings
   patch: (p: Partial<Settings>) => Promise<void> | void
+  onNote?: (text: string) => void
 }
 
 const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
@@ -88,10 +94,79 @@ export function AnswerSettings({ settings, patch }: BaseProps) {
   )
 }
 
-export function VoiceSettings({ settings, patch }: BaseProps) {
+export function GreetingCardSettings({ settings, patch }: BaseProps) {
+  const g = settings.greeting
+  return (
+    <section className="sec">
+      <h2>招呼卡</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">启用招呼卡</div>
+          <div className="row-desc">在左上 / 右上角弹出小卡片，打招呼、提示新消息，点一下就能问我</div>
+        </div>
+        <Toggle value={g.enabled} onChange={(v) => void patch({ greeting: { ...g, enabled: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">出现位置</div>
+          <div className="row-desc">默认在右上角、宠物左侧，避免挡住宠物</div>
+        </div>
+        <select
+          className="select"
+          value={g.position}
+          onChange={(e) =>
+            void patch({ greeting: { ...g, position: e.target.value as Settings['greeting']['position'] } })
+          }
+        >
+          <option value="top-right">右上角</option>
+          <option value="top-left">左上角</option>
+        </select>
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">启动时打招呼</div>
+          <div className="row-desc">知了启动后，按当前时间问好</div>
+        </div>
+        <Toggle value={g.onStartup} onChange={(v) => void patch({ greeting: { ...g, onStartup: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">新消息时轻提示</div>
+          <div className="row-desc">有新提醒 / 简报时弹一次招呼卡；安静时段和正在看面板时不会打扰</div>
+        </div>
+        <Toggle value={g.onNewInfo} onChange={(v) => void patch({ greeting: { ...g, onNewInfo: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">显示能力建议</div>
+          <div className="row-desc">把 Skills / MCP / 脚本 / 关注任务等变成可点的具体任务</div>
+        </div>
+        <Toggle
+          value={g.showSuggestions}
+          onChange={(v) => void patch({ greeting: { ...g, showSuggestions: v } })}
+        />
+      </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">预览</div>
+          <div className="row-desc">立即弹一次当前招呼卡</div>
+        </div>
+        <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.greetingShow()}>
+          弹一下
+        </button>
+      </div>
+    </section>
+  )
+}
+
+export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
   const [voices, setVoices] = useState<VoiceInfo[]>([])
   const platform = usePlatformInfo()
   const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
+  const [realtime, setRealtime] = useState<RealtimeVoiceInfo | null>(null)
+  const [rtKey, setRtKey] = useState('')
+  const [rtWorkspace, setRtWorkspace] = useState('')
+  const [rtVoice, setRtVoice] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -110,7 +185,66 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
   const otherVoices = voices.filter((v) => !v.locale.startsWith('zh'))
   const voiceOptions = [...zhVoices, ...otherVoices]
 
+  const loadRealtime = useCallback(async () => {
+    try {
+      setRealtime(await window.zhiliao.realtimeInfo())
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadRealtime()
+  }, [loadRealtime])
+
+  const rtWorkspaceId = realtime?.config.workspaceId ?? ''
+  const rtVoiceName = realtime?.config.voice ?? ''
+  useEffect(() => {
+    setRtWorkspace(rtWorkspaceId)
+    setRtVoice(rtVoiceName)
+  }, [rtWorkspaceId, rtVoiceName])
+
+  const patchRealtime = async (
+    p: Partial<VoiceRealtimeConfig>,
+    note?: string
+  ): Promise<void> => {
+    const res = await window.zhiliao.saveConfig({ voiceRealtime: p })
+    if (!res.ok) {
+      onNote?.(res.error ?? '保存千问实时语音配置失败')
+      return
+    }
+    await loadRealtime()
+    if (note) onNote?.(note)
+  }
+
+  const saveRealtimeKey = async (): Promise<void> => {
+    const key = rtKey.trim()
+    if (!key) {
+      onNote?.('先粘贴一个千问AI平台 API Key')
+      return
+    }
+    const res = await window.zhiliao.setProviderKey(REALTIME_PROVIDER_ID, key)
+    if (!res.ok) {
+      onNote?.(res.error ?? '保存失败')
+      return
+    }
+    setRtKey('')
+    await loadRealtime()
+    onNote?.('千问实时语音 API Key 已保存')
+  }
+
+  const rtModels = [
+    'qwen-audio-3.1-realtime-flash',
+    'qwen-audio-3.1-realtime-plus',
+    'qwen-audio-3.0-realtime-flash',
+    'qwen-audio-3.0-realtime-plus'
+  ]
+  if (realtime && !rtModels.includes(realtime.config.model)) {
+    rtModels.unshift(realtime.config.model)
+  }
+
   return (
+    <>
     <section className="sec">
       <h2>语音与朗读</h2>
       <div className="row">
@@ -215,6 +349,179 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
         <Toggle value={settings.autoRead} onChange={(v) => void patch({ autoRead: v })} />
       </div>
     </section>
+
+    <section className="sec">
+      <h2>实时语音（千问）</h2>
+      <p className="row-desc">
+        打电话时优先使用 Qwen-Audio-Realtime：回答边生成边读、可以随时打断。没填 Key
+        或关闭时，自动回到上面的语音链路。
+      </p>
+      {!realtime ? (
+        <div className="row-desc">正在读取千问实时语音配置…</div>
+      ) : (
+        <>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">启用千问实时语音</div>
+              <div className="row-desc">
+                {realtime.config.enabled
+                  ? `当前模型 ${realtime.config.model}`
+                  : '关闭后仍可使用上面的普通语音链路'}
+              </div>
+            </div>
+            <Toggle
+              value={realtime.config.enabled}
+              onChange={(v) => void patchRealtime({ enabled: v })}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">模型</div>
+              <div className="row-desc">Flash 更省，Plus 更适合长时间的语音助手对话</div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.model}
+              onChange={(e) => void patchRealtime({ model: e.target.value })}
+            >
+              {rtModels.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">地域</div>
+              <div className="row-desc">API Key 和地域要对应；sk-sp- 开头的 Token Plan Key 自动走专属域名</div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.region}
+              onChange={(e) =>
+                void patchRealtime({ region: e.target.value as VoiceRealtimeConfig['region'] })
+              }
+            >
+              <option value="beijing">华北 2（北京）</option>
+              <option value="singapore">新加坡</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">轮次检测</div>
+              <div className="row-desc">
+                smart_turn_v2 会把「嗯、啊」等附和声过滤掉，不容易误打断
+              </div>
+            </div>
+            <select
+              className="select"
+              value={realtime.config.turnDetection}
+              onChange={(e) =>
+                void patchRealtime({
+                  turnDetection: e.target.value as VoiceRealtimeConfig['turnDetection']
+                })
+              }
+            >
+              <option value="smart_turn_v2">smart_turn_v2（推荐）</option>
+              <option value="server_vad">server_vad（声学 VAD）</option>
+            </select>
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">业务空间 ID（可选）</div>
+              <div className="row-desc">默认业务空间不用填；子业务空间的 Key 才需要</div>
+            </div>
+            <input
+              className="input input--mini"
+              value={rtWorkspace}
+              placeholder="默认"
+              onChange={(e) => setRtWorkspace(e.target.value)}
+              onBlur={() => {
+                if (rtWorkspace.trim() !== realtime.config.workspaceId) {
+                  void patchRealtime({ workspaceId: rtWorkspace.trim() }, '业务空间已保存')
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">音色</div>
+              <div className="row-desc">留空使用默认 longanqian_v3.1</div>
+            </div>
+            <input
+              className="input input--mini"
+              value={rtVoice}
+              placeholder="longanqian_v3.1"
+              onChange={(e) => setRtVoice(e.target.value)}
+              onBlur={() => {
+                if (rtVoice.trim() !== realtime.config.voice) {
+                  void patchRealtime({ voice: rtVoice.trim() }, '音色已保存')
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </div>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">
+                千问AI平台 API Key
+                <span className={`pill ${realtime.hasKey ? 'pill--ok' : 'pill--warn'}`}>
+                  {realtime.hasKey ? '已保存' : '未设置'}
+                </span>
+              </div>
+              <div className="row-desc">
+                在 platform.qianwenai.com 的 API Keys 页面创建，加密保存在这台电脑上
+              </div>
+            </div>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() =>
+                void window.zhiliao.openExternal('https://platform.qianwenai.com/home/api-keys')
+              }
+            >
+              打开 API Keys
+            </button>
+          </div>
+          <div className="key-row">
+            <input
+              className="input"
+              type="password"
+              placeholder={
+                realtime.hasKey ? '已保存，粘贴新的可以覆盖' : 'sk-… / sk-ws-… / sk-sp-…'
+              }
+              value={rtKey}
+              onChange={(e) => setRtKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveRealtimeKey()
+              }}
+            />
+            <button className="btn btn--primary" onClick={() => void saveRealtimeKey()}>
+              保存
+            </button>
+          </div>
+          {realtime.url && (
+            <div className="row row--flat">
+              <div className="row-main">
+                <div className="row-label">接入地址</div>
+                <code className="code">{realtime.url}</code>
+              </div>
+            </div>
+          )}
+          <div className="row row--flat">
+            <div className="row-desc">
+              按量计费；Token Plan 的 sk-sp- Key 会自动走 Token Plan 域名（仅套餐内的实时模型可用）。外放时建议戴耳机，回声更少。
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+    </>
   )
 }
 
@@ -224,18 +531,31 @@ const MAC_SHORTCUT_ROWS: Array<[string, string]> = [
   ['⌥ A', '看屏幕（给建议 / 操作计划）'],
   ['⌥ V', '开始 / 结束语音'],
   ['⌥ Z', '展开 / 收起面板'],
-  ['⌥ ⇧ Esc', '停止当前桌面工作'],
   ['⌥ ⇧ M', '在指针所在桌面打开智能体菜单'],
   ['Esc', '收起面板 / 取消框选'],
   ['Enter', '发送'],
   ['Shift Enter', '换行']
 ]
 
-export function ShortcutsSettings() {
+export function ShortcutsSettings({ settings, patch }: BaseProps) {
   const platform = usePlatformInfo()
   const desktopUnit = platform?.desktopUnit ?? fallbackDesktopUnit()
   const DESKTOP = desktopUnit === 'space' ? '桌面' : '显示器'
   const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
+  const defaultStop = platform?.shortcuts.stop ?? (isWindows ? WINDOWS_SHORTCUTS.stop : 'Alt+Shift+Escape')
+  const stopOptions: Array<{ value: string; label: string }> = isWindows
+    ? [
+        { value: WINDOWS_SHORTCUTS.stop, label: 'Ctrl+Alt+Shift+Esc（默认）' },
+        { value: 'CommandOrControl+Alt+Shift+F12', label: 'Ctrl+Alt+Shift+F12' },
+        { value: 'CommandOrControl+Shift+Alt+Backspace', label: 'Ctrl+Shift+Alt+⌫' }
+      ]
+    : [
+        { value: 'Alt+Shift+Escape', label: '⌥⇧Esc（默认）' },
+        { value: 'CommandOrControl+Shift+Period', label: '⌘⇧.（冲突更少）' },
+        { value: 'CommandOrControl+Shift+Backspace', label: '⌘⇧⌫' }
+      ]
+  const current = settings.stopShortcut || defaultStop
+  const known = stopOptions.some((x) => x.value === current)
   const rows: Array<[string, string]> = isWindows
     ? [
         [platform?.shortcuts.ask ?? WINDOWS_SHORTCUTS.ask, '划词 / 剪贴板提问'],
@@ -243,7 +563,7 @@ export function ShortcutsSettings() {
         [platform?.shortcuts.screen ?? WINDOWS_SHORTCUTS.screen, '看屏幕（给建议 / 操作计划）'],
         [platform?.shortcuts.voice ?? WINDOWS_SHORTCUTS.voice, '开始 / 结束语音'],
         [platform?.shortcuts.panel ?? WINDOWS_SHORTCUTS.panel, '展开 / 收起面板'],
-        [platform?.shortcuts.stop ?? WINDOWS_SHORTCUTS.stop, `停止当前${DESKTOP}工作`],
+        [current, `停止当前${DESKTOP}任务与脚本`],
         [platform?.shortcuts.menu ?? WINDOWS_SHORTCUTS.menu, `在指针所在${DESKTOP}打开智能体菜单`],
         ['Esc', '收起面板 / 取消框选'],
         ['Enter', '发送'],
@@ -251,15 +571,33 @@ export function ShortcutsSettings() {
       ]
     : MAC_SHORTCUT_ROWS.map(([key, desc]) => [
         key,
-        desc === '停止当前桌面工作'
-          ? `停止当前${DESKTOP}工作`
-          : desc === '在指针所在桌面打开智能体菜单'
-            ? `在指针所在${DESKTOP}打开智能体菜单`
-            : desc
+        desc === '在指针所在桌面打开智能体菜单'
+          ? `在指针所在${DESKTOP}打开智能体菜单`
+          : desc
       ])
   return (
     <section className="sec">
       <h2>快捷键</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">停止 / 打断</div>
+          <div className="row-desc">
+            立即停止当前{DESKTOP}的任务、结束所有运行中的脚本（含循环脚本）并结束语音；失控时按它。
+          </div>
+        </div>
+        <select
+          className="select"
+          value={current}
+          onChange={(e) => void patch({ stopShortcut: e.target.value })}
+        >
+          {stopOptions.map((x) => (
+            <option key={x.value} value={x.value}>
+              {x.label}
+            </option>
+          ))}
+          {known ? null : <option value={current}>{current}（当前自定义）</option>}
+        </select>
+      </div>
       <div className="keys">
         {rows.map(([k, d]) => (
           <div className="krow" key={k}>

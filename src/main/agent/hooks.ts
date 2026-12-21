@@ -47,6 +47,9 @@ export interface RuntimeHooks {
   forgetMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   loadSkill(name: string): Promise<{ ok: boolean; content: string; error?: string }>
   runSkillScript(skill: string, script: string, args?: string[]): Promise<{ ok: boolean; content: string; error?: string }>
+  startScript?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  listScripts?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  stopScript?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   readSkillFile?(
     skill: string,
     file: string

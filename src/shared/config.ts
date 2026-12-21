@@ -1,5 +1,6 @@
 import type { AnswerMode, ShotIntent } from './types'
 import type { ToolRisk } from './agent'
+import type { VoiceRealtimeConfig } from './realtime'
 
 /**
  * 全局可替换配置（模型 / 身份 / 工具 / 运行参数）。
@@ -74,11 +75,38 @@ export interface ProviderPaths {
   models?: string
 }
 
+/**
+ * routerplus 标准连接配置（不在这里写 API Key）。
+ *
+ * 字段语义与 routerplus 的 ConnectionConfig 一致：
+ * - provider：内置供应商 id，或内联的 Provider Preset
+ * - endpoint：端点 id；省略时用预设的 default_endpoint
+ * - params：url_params（例如 Cloudflare 的 account_id / gateway_id）
+ * - extraHeaders：额外请求头，支持 {api_key} / {url_param}
+ *
+ * 密钥仍通过 apiKey / apiKeyRef 管理，真正调用模型时再组装成 routerplus
+ * 的完整连接配置。
+ */
+export interface RouterPlusConnectionConfig {
+  provider: string | Record<string, unknown>
+  endpoint?: string
+  params?: Record<string, string>
+  extraHeaders?: Record<string, string>
+}
+
 export interface ProviderConfig {
   id: string
   name?: string
-  /** OpenAI 兼容端点根地址，如 https://api.deepseek.com */
-  baseUrl: string
+  /**
+   * 旧版 OpenAI 兼容端点根地址；也继续用于 ASR / TTS / search / fetch 这类
+   * 非 chat 服务。使用 routerplus 的 chat 连接时可以不填。
+   */
+  baseUrl?: string
+  /**
+   * 规范化后的 routerplus 连接。聊天 / Agent / 判断 / 模型列表都会走它；
+   * 未填时会把下面的旧字段自动转换成 routerplus 的内联预设，保持旧配置兼容。
+   */
+  routerplus?: RouterPlusConnectionConfig
   /**
    * 密钥引用，不直接存 Key：
    * - main：沿用基础设置里的 DeepSeek API Key（默认）
@@ -213,6 +241,7 @@ export interface GlobalConfig {
   models: ModelsConfig
   tools: ToolsConfig
   params: RuntimeParams
+  voiceRealtime: VoiceRealtimeConfig
 }
 
 export type DeepPartial<T> = T extends Array<infer U>
@@ -253,6 +282,8 @@ export interface ProbeModelsInput {
   baseUrl?: string
   apiKey?: string
   auth?: 'bearer' | 'none'
+  /** 用 catalog 里的 routerplus 供应商临时探测，不必先写入配置。 */
+  routerplus?: RouterPlusConnectionConfig
 }
 
 export interface ProbeModelsResult {

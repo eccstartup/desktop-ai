@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, Usage } from '../shared/types'
 import { MAIN_AGENT_ID } from '../shared/agents'
-import { IS_WINDOWS } from './platform'
+import { IS_WINDOWS, PLATFORM_INFO } from './platform'
 
 const DEFAULTS: Settings = {
   mode: 'explain',
@@ -22,6 +22,7 @@ const DEFAULTS: Settings = {
   openAtLogin: false,
   showTray: true,
   orbSize: 132,
+  stopShortcut: PLATFORM_INFO.shortcuts.stop,
   stepDelay: 900,
   roundDelay: 1500,
   jevEnabled: false,
@@ -132,6 +133,13 @@ const DEFAULTS: Settings = {
     maxThreadsPerPair: 12,
     maxDepth: 6,
     finishedRetentionDays: 30
+  },
+  greeting: {
+    enabled: true,
+    position: 'top-right',
+    onStartup: true,
+    onNewInfo: true,
+    showSuggestions: true
   }
 }
 

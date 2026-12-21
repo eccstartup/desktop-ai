@@ -11,10 +11,11 @@ Electron 主进程
 ├─ pet 窗        132×132 透明、无边框、置顶、跨桌面
 ├─ chat 窗       380–460 宽，气泡/面板两种尺寸，同一个 renderer
 ├─ settings 窗   普通窗口，hiddenInset 标题栏
+├─ greeting 窗   348×236 的招呼卡；非激活面板，停在左上 / 右上角
 └─ overlay 窗    框选时临时创建，全屏覆盖光标所在显示器
 ```
 
-三个常驻窗口共用一份 preload 和 renderer 代码，靠 URL hash 区分：`#/pet`、`#/chat`、`#/settings`、`#/overlay`。
+常驻窗口共用一份 preload 和 renderer 代码，靠 URL hash 区分：`#/pet`、`#/chat`、`#/settings`、`#/greeting`、`#/overlay`。
 
 **为什么宠物和对话拆成两个窗口**：早期是一个窗口从 96px 动画拉成 690px，透明窗口缩放非常卡；拆开后宠物窗永远不缩放，对话窗直接出现。拖动也不再依赖 `-webkit-app-region`（透明窗口上不可靠），改成自己算屏幕坐标移动窗口。
 
@@ -55,8 +56,8 @@ Electron 主进程
 
 ## 四、模型调用
 
-- 默认主模型 `deepseek-flash`：OpenAI 兼容 `/chat/completions`，SSE 流式，`thinking: disabled`（要快）
-- 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`
+- 所有模型请求（聊天 / Agent / 判断 / 连通测试 / 模型列表）统一交给 routerplus：供应商、端点、认证头、协议与 URL 由它解析，应用只负责统一消息与流式事件。旧版 `baseUrl` / `paths` 会被适配成内联供应商预设，默认 `deepseek-flash` 仍走 OpenAI 兼容 `/chat/completions` 并保持 `thinking: disabled`（要快）
+- 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`；`asr` / `tts` / `search` / `fetch` 仍是知了自己的工具服务
 - 提示词按「口径」和「意图」分层：
   - 口径：秒懂 / 展开 / 往外挖（生成结构）
   - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）
@@ -102,11 +103,38 @@ Electron 主进程
 录音：getUserMedia → ScriptProcessor 采样 → 16k 单声道 WAV（前端拼头）
 识别：POST /v1/tools/asr（multipart，返回全文）
 朗读：/usr/bin/say（系统语音）或 DeepSeek TTS（wav → 临时文件 → afplay）
-打断：朗读时麦克风保持「监听模式」，能量持续超阈值 → 掐掉朗读
-     → 用 ASR 确认「确实在说话」→ 成立才转回收音，否则继续朗读
+     回答边生成边分句（SentenceStream，跳过代码/actions 块），一句合成完就读，不等全文
+监听：整个通话期间麦克风都开着
+     思考/等回答：monitor，门槛接近正常说话（此时没有外放）
+     朗读中：monitor，门槛随喇叭漏音动态抬高，避免自己打断自己
+打断：开口 → 立刻 stopSpeaking、清空未读队列、取消仍在生成的 chat
+     → captureBarge 只保留开口前几百毫秒 + 后面的话，切回收音；静音后整段提交 ASR
+     → ASR 确认是用户（不是漏音）→ 这段直接作为下一轮输入，不用重说
+     → 误报（漏音/噪声）→ 接着读下一句
+上下文：被打断的回答只把真正念出来的部分带进下一轮（对应 Realtime 的 item.truncate），
+       生成中被打断的直接作废
 ```
 
-录音模块有 `listen` 和 `monitor` 两种模式：前者静音 1.3 秒自动停并发送；后者只负责检测开口。
+录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
+
+### 千问实时语音
+
+设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
+
+```
+配置：voiceRealtime（模型、地域、业务空间、音色、轮次检测、最大历史轮数）
+密钥：provider-secrets.bin 的 qwen-realtime 条目（不写进 config.json）
+接入：主进程 voiceRealtime.ts 用 ws 连
+     wss://{cn-beijing|ap-southeast-1}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=...
+     sk-sp- 开头的 Token Plan Key 自动走 token-plan.maas.qianwenaiapi.com
+上行：渲染进程 16kHz / 16bit / 单声道 PCM，40ms 一块经 realtime:audio 发给主进程
+下行：response.audio.delta 的 24kHz PCM（base64）转给渲染进程 PcmPlayer 排队播放
+打断：input_audio_buffer.speech_started → 立即停播/清缓冲；
+     smart_turn_v2 在服务端过滤「嗯/啊」等无效轮次；
+     response.done cancelled → 该轮标记 interrupted，写入聊天记录
+归并：RealtimeTurnTracker 按 item_id / response_id 把输入转写、助手字幕、
+     response.done 组成一轮；迟到的最终转写用 turn-update 补齐
+```
 
 ---
 
@@ -170,14 +198,14 @@ Electron 主进程
 
 ## 九、Jev 判断层（可选）
 
-判断模型可以用 TypeSafe 的 System One（默认）或任意 OpenAI 兼容 Chat 模型，输出同一种判断结果：
+判断模型可以用 TypeSafe 的 System One（默认）或任意 routerplus 模型，输出同一种判断结果：
 
 - `noul`：目标完成了吗（≥0.85 判定完成，直接停）
 - `choice`：加载中 / 待输入 / 已完成 / 出错（加载中就等，不重复点）
 
 TypeSafe 默认端点 `https://api.typesafe.ai/v1/systemone`，设置里可改；它只接收文本，所以喂给它的是「无障碍树文本 + 已执行动作」，不是截图。
 
-如果 `models.roles.judge` 指向其他供应商，`resolveModelRole('judge')` 会标记 `judgeProtocol = 'chat'` 并使用该供应商的 Chat Completions 路径（默认 `/chat/completions`）。`judge.ts` 会把问题与 criteria 转成只返回 JSON 的提示词，解析 `choices[0].message.content`（支持代码块包裹），把 `noul` / `choice` / `confidence` 归一化为同一套 `answers`；Key、端点、请求头与模型都走统一模型配置。设置页的自动判断页可以选择已配置的供应商、从内置预设添加供应商、保存供应商 Key 并测试当前判断模型。
+如果 `models.roles.judge` 指向其他供应商，`resolveModelRole('judge')` 会标记 `judgeProtocol = 'chat'`，但请求仍由 routerplus 按端点协议准备（Anthropic Messages / OpenAI Responses / Chat Completions / Gemini 等）。`judge.ts` 会把问题与 criteria 转成只返回 JSON 的提示词，从统一响应里取文本，把 `noul` / `choice` / `confidence` 归一化为同一套 `answers`；Key、端点、请求头与模型都走统一模型配置。设置页的自动判断页可以选择已配置的供应商、从内置预设添加供应商、保存供应商 Key 并测试当前判断模型。
 
 ---
 
@@ -232,7 +260,22 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - 原生日历 / 邮件来源依赖系统授权；跨设备接管需要外部执行器实现 HTTP 契约，应用本身不包含云端执行器。
 - 邮件来源只能看到 Mail 正在运行时收到的邮件；窗口标题来源依赖辅助功能权限，剪贴板来源是轮询而非系统事件。
 
-## 十一、已知技术债
+## 十一、脚本运行、打断与能力发现
+
+> 设计取舍与 DSH / Pi 机制对照见 [人类控制与能力发现](control-and-capabilities.md)。
+
+- **统一进程入口**：`src/main/processes.ts` 的 `ScriptManager` 管理所有知了启动的外部命令：`shell` 工具、界面动作里的 shell、Skill 脚本、自定义工具和 `start_script`。所有记录都有 id、来源任务 / 身份 / 桌面、状态和输出尾部；前台命令等待结果，后台命令与循环脚本由运行列表管理。
+- **循环脚本**：`start_script` 的 `repeatEveryMs` 让脚本按间隔重跑，可设 `maxRuns` / `durationMs`；默认一直跑到用户停止。每次循环是独立子进程，任务结束不会自动杀掉循环（用户可能故意让它继续），但显式停止任务、停止按钮、运行列表、托盘和全局打断键都会结束它。
+- **真正能停**：`stopTask` 会先结束该任务的脚本；`⌥⇧Esc`（可在设置 → 外观与交互 → 快捷键更换）会停止当前桌面的任务、结束 / 杀掉所有运行中的脚本（不含仅被暂停的任务）、停止朗读并结束语音通话；托盘还有「停止全部工作（所有桌面）」。
+- **进程组与安全**：POSIX 上子进程以独立进程组启动，先 `SIGTERM` 再 `SIGKILL`；Windows 通过 `taskkill /T /F`。应用退出前会等待脚本结束（`before-quit` 拦截），不留孤儿进程组；脚本记录不持久化，退出后不恢复。
+- **运行列表**：宠物左上角徽标、面板输入框旁的「脚本 N」、面板内 `ScriptsView`、托盘子菜单和 IPC / `list_scripts` / `stop_script` 看到同一份状态。`outputTail` 与循环次数实时刷新。
+- **招呼卡**：`GreetingManager` 在启动、新提醒到达和手动预览时显示 `GreetingContent`；内容来自当前未读提醒 / 简报 / 运行脚本计数与动态生成的「现在可以做什么」建议。安静时段和面板正在打开时不会因新信息弹出；能力建议点一下只预填输入框，不自动执行。
+- **桌面术语**：`src/shared/desktop-glossary.ts` 是唯一词典（统一叫法、英文名、用户别名、意图、操作方法、易混淆点）。系统提示固定注入「口语 → 系统部件」口径和按任务匹配的相关术语，并注册 `lookup_desktop_term` 按需查询；内置 Skill `macos-desktop-terms` 把这套方法暴露在 Skills 里。
+- **能力发现**：`src/main/capabilities.ts` 读取当前配置（Skills / MCP / 关注任务 / 自动化 / 资料 / 多智能体）生成具体可执行建议，供招呼卡和对话空态使用；系统提示也要求模型在用户不知道做什么时给出 2–3 个具体建议，而不是泛泛罗列。
+
+---
+
+## 十二、已知技术债
 
 1. 多显示器只处理光标所在那块
 2. 历史截图与 AX 证据按本地保留期清理（默认 7 天）；会话只保存最后观察引用和结构化资料引用，证据清理后无法回看原图

@@ -1,7 +1,7 @@
 {
   "name": "zhiliao",
   "productName": "知了",
-  "version": "0.11.5",
+  "version": "0.11.7",
   "description": "常驻桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
   "main": "./out/main/index.js",
   "author": "eccstartup",
@@ -28,6 +28,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
@@ -41,6 +42,7 @@
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.78.0",
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.4"
   }
 }

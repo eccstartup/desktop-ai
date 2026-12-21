@@ -16,7 +16,7 @@ export interface ShellOptions {
 }
 
 /** agent / 工具默认命令的宿主 shell 与参数 */
-function shellInvocation(command: string): { file: string; args: string[] } {
+export function shellInvocation(command: string): { file: string; args: string[] } {
   if (IS_WINDOWS) {
     const script = [
       "$ErrorActionPreference = 'Stop'",

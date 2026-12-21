@@ -23,6 +23,7 @@ import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
 import { IS_MAC, PLATFORM_INFO } from './platform'
+import type { GreetingContent } from '../shared/nudge'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -48,6 +49,12 @@ let aboutWin: BrowserWindow | null = null
 let quitting = false
 /** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
 let pendingSettingsTarget: SettingsTarget | null = null
+let greetingWin: BrowserWindow | null = null
+let greetingContent: GreetingContent | null = null
+let greetingShown = false
+
+const GREETING_W = 348
+const GREETING_H = 236
 /** 设置窗口已存在时直接发送 settings:open 事件 */
 function sendSettingsTarget(win: BrowserWindow, target: SettingsTarget): void {
   if (win.isDestroyed()) return
@@ -290,6 +297,142 @@ export function openInbox(context?: WindowContext | null): void {
   if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
   else showChat('panel')
   emitChat({ type: 'inbox:open' })
+}
+
+/** 从宠物徽标 / 托盘打开「运行中的脚本」 */
+let pendingScriptsOpen = false
+
+export function consumePendingScriptsOpen(): boolean {
+  const open = pendingScriptsOpen
+  pendingScriptsOpen = false
+  return open
+}
+
+export function openScripts(context?: WindowContext | null): void {
+  pendingScriptsOpen = true
+  const ctx = context ?? currentContext()
+  if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+  else showChat('panel')
+  emitChat({ type: 'scripts:open' })
+}
+
+/** 在面板输入框里预填一句话（招呼卡的能力建议走这里，窗口还没加载完也不会丢） */
+let pendingChatPrefill: string | null = null
+
+export function consumePendingChatPrefill(): string | null {
+  const text = pendingChatPrefill
+  pendingChatPrefill = null
+  return text
+}
+
+export function openChatWithPrefill(text: string, context?: WindowContext | null): void {
+  const value = text.slice(0, 4000)
+  pendingChatPrefill = value
+  const ctx = context ?? currentContext()
+  if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+  else showChat('panel')
+  emitChat({ type: 'chat:prefill', text: value }, ctx ?? undefined)
+}
+
+/* ---------------- 招呼卡（左上 / 右上角的小弹窗） ---------------- */
+
+function greetingBounds(position: 'top-right' | 'top-left'): Electron.Rectangle {
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display.workArea
+  const width = GREETING_W
+  const height = GREETING_H
+  const orb = getSettings().orbSize
+  const margin = 16
+  // 右上角时让招呼卡停在宠物左侧，避免盖住宠物本身。
+  const x =
+    position === 'top-left'
+      ? wa.x + margin
+      : wa.x + wa.width - width - margin - orb - 16
+  return {
+    x: clamp(x, wa.x + 8, Math.max(wa.x + 8, wa.x + wa.width - width - 8)),
+    y: clamp(wa.y + 12, wa.y + 8, Math.max(wa.y + 8, wa.y + wa.height - height - 8)),
+    width,
+    height
+  }
+}
+
+function createGreetingWindow(): BrowserWindow {
+  if (greetingWin && !greetingWin.isDestroyed()) return greetingWin
+  const settings = getSettings()
+  const win = new BrowserWindow({
+    ...greetingBounds(settings.greeting.position),
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    acceptFirstMouse: true,
+    alwaysOnTop: true,
+    roundedCorners: false,
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  greetingWin = win
+  win.setAlwaysOnTop(true, settings.topLevel)
+  applyWindowSpacePolicy(win, targetDesktopKey())
+  void win.loadURL(rendererUrl('/greeting'))
+  hardenWebContents(win.webContents)
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      win.hide()
+      greetingShown = false
+    }
+  })
+  win.on('closed', () => {
+    greetingWin = null
+    greetingShown = false
+  })
+  return win
+}
+
+export function showGreetingWindow(content: GreetingContent): boolean {
+  try {
+    greetingContent = content
+    const win = createGreetingWindow()
+    if (win.isDestroyed()) return false
+    win.setBounds(greetingBounds(getSettings().greeting.position))
+    applyWindowSpacePolicy(win, targetDesktopKey())
+    if (!win.isVisible()) win.showInactive()
+    greetingShown = true
+    applyWindowSpacePolicy(win, targetDesktopKey())
+    const wc = win.webContents as unknown as { isLoading?: () => boolean }
+    const send = (): void => {
+      if (!win.isDestroyed()) win.webContents.send('app:event', { type: 'greeting:show', content })
+    }
+    if (typeof wc.isLoading === 'function' && wc.isLoading()) {
+      win.webContents.once('did-finish-load', send)
+    } else {
+      send()
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function hideGreetingWindow(): void {
+  if (greetingWin && !greetingWin.isDestroyed()) greetingWin.hide()
+  greetingShown = false
+}
+
+export function isGreetingVisible(): boolean {
+  return Boolean(greetingShown && greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible())
+}
+
+export function getGreetingContent(): GreetingContent | null {
+  return greetingContent
 }
 
 function currentContext(): WindowContext | null {
@@ -908,6 +1051,9 @@ export function applyOrbSize(): void {
       if (ctx && ctx.agentId) positionChatFor(chatWin, chatModes.get(windowKey(ctx.agentId, windowDesktopFor(ctx))) ?? 'bubble', win)
     }
   }
+  if (greetingWin && !greetingWin.isDestroyed()) {
+    greetingWin.setBounds(greetingBounds(s.greeting.position))
+  }
 }
 
 export function applyTopLevel(): void {
@@ -918,12 +1064,19 @@ export function applyTopLevel(): void {
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
+  if (greetingWin && !greetingWin.isDestroyed()) {
+    greetingWin.setAlwaysOnTop(true, s.topLevel)
+    applyWindowSpacePolicy(greetingWin, targetDesktopKey())
+  }
 }
 
 /** 截图 / 录屏 / 自动化前隐藏本应用所有宠物、浮层与调用方处理舞台 */
 export function hideAllFloatingForCapture(): () => void {
   const shownPets: BrowserWindow[] = []
   const shownChats: BrowserWindow[] = []
+  const greetingWasVisible = Boolean(
+    greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible()
+  )
   for (const win of petWindows.values()) {
     if (!win.isDestroyed() && win.isVisible()) {
       shownPets.push(win)
@@ -936,6 +1089,7 @@ export function hideAllFloatingForCapture(): () => void {
       win.hide()
     }
   }
+  if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) greetingWin.hide()
   return () => {
     for (const win of shownPets) {
       if (win.isDestroyed()) continue
@@ -948,6 +1102,10 @@ export function hideAllFloatingForCapture(): () => void {
       win.showInactive()
       const ctx = contextForWindow(win)
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+    }
+    if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {
+      greetingWin.showInactive()
+      applyWindowSpacePolicy(greetingWin, targetDesktopKey())
     }
   }
 }

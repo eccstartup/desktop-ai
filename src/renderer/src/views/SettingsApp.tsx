@@ -17,6 +17,7 @@ import { fallbackPlatform, usePlatformInfo } from '../hooks/usePlatform'
 import {
   AnswerSettings,
   DesktopSettings,
+  GreetingCardSettings,
   ShortcutsSettings,
   VoiceSettings
 } from '../components/settings/AppearanceSections'
@@ -68,7 +69,7 @@ export function SettingsApp() {
   const platformInfo = usePlatformInfo()
   const isWindows = (platformInfo?.platform ?? fallbackPlatform()) === 'windows'
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [appVersion, setAppVersion] = useState('')
+  const [appVersion, setAppVersion] = useState(__APP_VERSION__)
   const [target, setTarget] = useState<SettingsTarget>(initialTarget)
   const [note, setNote] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -90,7 +91,7 @@ export function SettingsApp() {
   }, [refresh])
 
   useEffect(() => {
-    void window.zhiliao.appVersion().then(setAppVersion)
+    void window.zhiliao.appVersion().then(setAppVersion).catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -205,12 +206,14 @@ export function SettingsApp() {
     switch (target.section) {
       case 'appearance/desktop':
         return <DesktopSettings settings={settings!} patch={patch} />
+      case 'appearance/greeting':
+        return <GreetingCardSettings settings={settings!} patch={patch} />
       case 'appearance/answer':
         return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
-        return <VoiceSettings settings={settings!} patch={patch} />
+        return <VoiceSettings settings={settings!} patch={patch} onNote={flash} />
       case 'appearance/shortcuts':
-        return <ShortcutsSettings />
+        return <ShortcutsSettings settings={settings!} patch={patch} />
       case 'models/keys':
         return <ModelKeysSettings onNote={flash} settings={settings!} patch={patch} />
       case 'models/jev':
@@ -359,7 +362,7 @@ export function SettingsApp() {
             })}
           </nav>
           <div className="settings-sidebar-foot">
-            <span>{platformInfo?.productName ?? '知了'} v{appVersion || '0.11.3'}</span>
+            <span>{platformInfo?.productName ?? '知了'} v{appVersion}</span>
             <button className="link" onClick={() => selectSection('system/update')}>
               检查更新
             </button>
@@ -400,7 +403,7 @@ export function SettingsApp() {
               {renderSection()}
             </div>
             <footer className="set-foot">
-              <span>{platformInfo?.productName ?? '知了'} v{appVersion || '0.11.3'}</span>
+              <span>{platformInfo?.productName ?? '知了'} v{appVersion}</span>
               <span>按「这是什么 → 影响 → 控件」排列；历史记录在右侧抽屉里查看</span>
             </footer>
           </div>

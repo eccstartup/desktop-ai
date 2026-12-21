@@ -615,7 +615,7 @@ export function DataSettings({ onNote }: SystemProps) {
 }
 
 export function UpdateSettings({ onNote }: SystemProps) {
-  const [version, setVersion] = useState('')
+  const [version, setVersion] = useState(__APP_VERSION__)
   const platform = usePlatformInfo()
   const isWindows = (platform?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'windows' : 'macos')) === 'windows'
   const [checking, setChecking] = useState(false)
@@ -707,7 +707,7 @@ export function UpdateSettings({ onNote }: SystemProps) {
         <div className="row-main">
           <div className="row-label">
             当前版本
-            <span className="pill">v{version || '0.11.3'}</span>
+            <span className="pill">v{version}</span>
           </div>
           <div className="row-desc">
             {isWindows

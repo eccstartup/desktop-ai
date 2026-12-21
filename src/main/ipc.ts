@@ -25,9 +25,17 @@ import {
   setSettings
 } from './store'
 import { buildMessages } from './prompts'
-import { ApiError, friendlyError, streamChat } from './deepseek'
+import { friendlyError, streamChat } from './deepseek'
+import { callRouterPlusChat } from './routerplusClient'
 import { transcribe } from './asr'
 import { listVoices, speak, stopSpeaking } from './tts'
+import {
+  realtimeAppendAudio,
+  realtimeCancelResponse,
+  realtimeInfo,
+  startRealtimeVoice,
+  stopRealtimeVoice
+} from './voiceRealtime'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { accessibilityTrusted, diagnoseSelection } from './selection'
@@ -51,12 +59,16 @@ import {
   openBriefing,
   openBriefingFor,
   getChatMode,
+  getGreetingContent,
   openInbox,
+  openScripts,
   openSettings,
   showChat,
   showChatFor,
   consumePendingBriefingOpen,
   consumePendingInboxOpen,
+  consumePendingChatPrefill,
+  consumePendingScriptsOpen,
   consumePendingSettingsTarget,
   targetContextForPoint,
   togglePanelFor
@@ -96,6 +108,11 @@ import { setPetIcon } from './tray-icon'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
+import { scriptManager } from './processes'
+import { listCapabilitySuggestions } from './capabilities'
+import { greetingManager } from './proactive/greeting'
+import type { GreetingAction } from '../shared/nudge'
+import { refreshShortcuts } from './shortcuts'
 import {
   MAIN_AGENT_ID,
   type AgentUpdate,
@@ -194,6 +211,7 @@ export function registerIpc(): void {
         chatPath: model.chatPath,
         protocol: model.protocol,
         responsesPath: model.responsesPath,
+        connection: model.connection,
         thinkingStyle: model.thinkingStyle,
         extraBody: model.extraBody,
         temperature: model.temperature,
@@ -320,6 +338,14 @@ export function registerIpc(): void {
   const senderContext = (event: IpcMainInvokeEvent): ReturnType<typeof contextForSender> =>
     contextForSender(event.sender) ?? targetContextForPoint()
 
+  handle('realtime:info', () => realtimeInfo())
+  handle('realtime:start', (event) =>
+    startRealtimeVoice(senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null)
+  )
+  handle('realtime:audio', (_e, chunk: ArrayBuffer | Uint8Array) => realtimeAppendAudio(chunk))
+  handle('realtime:stop', () => stopRealtimeVoice())
+  handle('realtime:cancel', () => realtimeCancelResponse())
+
   handle('ui:panel', (event) => {
     const ctx = senderContext(event)
     if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
@@ -330,6 +356,7 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     return getChatMode(ctx ? { ...ctx, role: 'chat' } : null)
   })
+  handle('chat:takePrefill', () => consumePendingChatPrefill())
   handle('ui:bubble', (event) => {
     const ctx = senderContext(event)
     if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'bubble')
@@ -389,6 +416,17 @@ export function registerIpc(): void {
       agentRuntime.pruneEvidence(next.evidence.retentionDays)
     }
     if (JSON.stringify(next.petNet) !== JSON.stringify(before.petNet)) applyStageSettings()
+    if (next.stopShortcut !== before.stopShortcut) {
+      const registered = refreshShortcuts()
+      const failed = Object.entries(registered).filter(([, ok]) => !ok)
+      if (failed.length) {
+        console.warn('[知了] 重新注册快捷键时这些键不可用：', failed.map(([k]) => k).join(', '))
+      }
+      refreshTray()
+    }
+    if (before.greeting?.enabled !== false && next.greeting?.enabled === false) {
+      greetingManager.dismiss()
+    }
     notifySettings()
     return next
   })
@@ -407,22 +445,18 @@ export function registerIpc(): void {
     }
     if (model.requiresApiKey && !model.apiKey.trim()) return { ok: false, error: '还没填 Key' }
     try {
-      const body: Record<string, unknown> = {
+      await callRouterPlusChat({
+        connection: model.connection,
         model: model.modelId,
-        messages: [{ role: 'user', content: 'ping' }],
-        max_tokens: 1,
-        ...(model.thinkingStyle === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
-        ...(model.extraBody ?? {})
-      }
-      const res = await fetch(`${model.baseUrl}${model.chatPath}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...model.headers },
-        body: JSON.stringify(body)
+        user: 'ping',
+        signal: AbortSignal.timeout(30_000),
+        maxTokens: 8,
+        thinking: false,
+        omitTemperature: true,
+        thinkingStyle: model.thinkingStyle,
+        extraBody: model.extraBody,
+        pricing: model.pricing
       })
-      if (!res.ok) {
-        const body = await res.text()
-        return { ok: false, error: friendlyError(new ApiError(res.status, body.slice(0, 200))) }
-      }
       return { ok: true }
     } catch (err) {
       return { ok: false, error: friendlyError(err) }
@@ -551,6 +585,52 @@ export function registerIpc(): void {
   handle('agent:stopAll', async () => {
     const stopped = agentRuntime.stopAll()
     return { ok: true, stopped }
+  })
+  /* ---------------- 运行中的脚本 / 命令 ---------------- */
+  handle('scripts:list', () => scriptManager.list())
+  handle('scripts:stop', (_e, id: string) => scriptManager.stop(id))
+  handle('scripts:stopAll', () => ({ ok: true, stopped: scriptManager.stopAll() }))
+  handle('scripts:clearFinished', () => {
+    scriptManager.clearFinished()
+    return { ok: true }
+  })
+  handle('scripts:open', () => {
+    openScripts()
+    return { ok: true }
+  })
+  handle('scripts:takeOpen', () => consumePendingScriptsOpen())
+  handle('capabilities:suggestions', (_e, limit?: number) =>
+    listCapabilitySuggestions(typeof limit === 'number' ? limit : 3)
+  )
+  handle('greeting:state', () => getGreetingContent())
+  handle('greeting:dismiss', () => {
+    greetingManager.dismiss()
+    return { ok: true }
+  })
+  handle('greeting:show', () => ({ ok: greetingManager.show('manual') }))
+  handle('greeting:action', (_e, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return { ok: false }
+    const input = raw as Record<string, unknown>
+    const kind = input['kind']
+    if (
+      kind !== 'inbox' &&
+      kind !== 'briefing' &&
+      kind !== 'chat' &&
+      kind !== 'scripts' &&
+      kind !== 'prefill'
+    ) {
+      return { ok: false }
+    }
+    const action: GreetingAction = {
+      id: typeof input['id'] === 'string' ? input['id'].slice(0, 40) : 'a',
+      label: typeof input['label'] === 'string' ? input['label'].slice(0, 40) : '',
+      kind,
+      ...(typeof input['text'] === 'string' ? { text: input['text'].slice(0, 4000) } : {}),
+      ...(typeof input['briefingId'] === 'string'
+        ? { briefingId: input['briefingId'].slice(0, 80) }
+        : {})
+    }
+    return greetingManager.handleAction(action)
   })
 
   /* ---------------- 身份 / 环境 / 显示状态 / 对等协作 ---------------- */

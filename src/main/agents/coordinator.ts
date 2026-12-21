@@ -38,6 +38,8 @@ import { targetDesktopKey } from './desktop'
 import { getSpaceTopology, onSpaceTopologyChange, refreshSpaceTopology, startSpaceMonitor } from './desktop-space'
 import { isSpaceWindowBindingAvailable } from './space-window'
 import { IS_MAC } from '../platform'
+import { scriptManager } from '../processes'
+import { stopSpeaking } from '../tts'
 
 const changeListeners = new Set<() => void>()
 let listenersRegistered = false
@@ -223,15 +225,42 @@ export async function switchAgentMode(mode: AgentUsageMode): Promise<{ ok: boole
   return { ok: true, result }
 }
 
-export async function stopCurrentDesktop(desktopKey?: string): Promise<{ ok: boolean; stopped: string[]; desktopKey: string }> {
+export async function stopCurrentDesktop(
+  desktopKey?: string
+): Promise<{ ok: boolean; stopped: string[]; scriptsStopped: string[]; desktopKey: string }> {
   const key = desktopKey || targetDesktopKey()
   const stopped = await agentRuntime.stopWorkForDesktop(key)
+  const scriptsStopped = scriptManager.stopAll()
+  stopSpeaking()
+  emitChat({ type: 'call:end' })
   agentRuntime.revokeInvalidUiLeases()
-  if (!stopped.length) {
+  if (!stopped.length && !scriptsStopped.length) {
     const ctx = targetContextForPoint()
     if (ctx) emitChat({ type: 'toast', text: '当前桌面没有可停止的工作', kind: 'info' }, ctx)
+  } else if (scriptsStopped.length) {
+    const ctx = targetContextForPoint()
+    if (ctx) {
+      emitChat(
+        {
+          type: 'toast',
+          text: `已停止当前任务和 ${scriptsStopped.length} 个运行中的脚本`,
+          kind: 'info'
+        },
+        ctx
+      )
+    }
   }
-  return { ok: true, stopped, desktopKey: key }
+  return { ok: true, stopped, scriptsStopped, desktopKey: key }
+}
+
+/** 托盘 / 菜单栏的「停止全部工作」：结束所有身份的任务、脚本和语音 */
+export async function stopAllWork(): Promise<{ stopped: string[]; scriptsStopped: string[] }> {
+  const stopped = agentRuntime.stopAll()
+  const scriptsStopped = scriptManager.stopAll()
+  agentRuntime.revokeInvalidUiLeases()
+  stopSpeaking()
+  emitChat({ type: 'call:end' })
+  return { stopped, scriptsStopped }
 }
 
 export function createAgentInMode(input: CreateAgentInput): { ok: boolean; agent?: AgentIdentity; error?: string } {

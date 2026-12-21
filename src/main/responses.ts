@@ -1,6 +1,6 @@
 import type { ModelPricing } from '../shared/config'
 import type { ContentPart } from './prompts'
-import { ApiError, computeUsage } from './model-utils'
+import { ApiError, computeUsage } from './modelSupport'
 import type { Usage } from '../shared/types'
 
 /**

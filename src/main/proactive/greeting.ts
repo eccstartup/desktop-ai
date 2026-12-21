@@ -1,0 +1,203 @@
+import type { CapabilitySuggestion } from '../../shared/capabilities'
+import type {
+  GreetingAction,
+  GreetingContent,
+  GreetingReason
+} from '../../shared/nudge'
+import { getSettings } from '../store'
+import { briefingManager } from './briefings'
+import { inQuietHours, notificationManager } from './notify'
+import { scriptManager } from '../processes'
+import { listCapabilitySuggestions } from '../capabilities'
+import {
+  hideGreetingWindow,
+  isChatVisible,
+  isGreetingVisible,
+  openInbox,
+  openBriefing,
+  openChatWithPrefill,
+  openScripts,
+  showChat,
+  showGreetingWindow
+} from '../windows'
+
+export interface GreetingSnapshot {
+  unreadNotifications: number
+  unreadBriefings: number
+  briefingId?: string
+  runningScripts: number
+  suggestions: CapabilitySuggestion[]
+}
+
+export function timeGreeting(now = new Date()): string {
+  const hour = now.getHours()
+  if (hour < 5) return '夜深了'
+  if (hour < 9) return '早上好'
+  if (hour < 12) return '上午好'
+  if (hour < 14) return '中午好'
+  if (hour < 18) return '下午好'
+  if (hour < 23) return '晚上好'
+  return '夜深了'
+}
+
+export function buildGreetingContent(input: {
+  reason: GreetingReason
+  snapshot: GreetingSnapshot
+  now?: Date
+}): GreetingContent {
+  const now = input.now ?? new Date()
+  const { unreadNotifications, unreadBriefings, runningScripts, suggestions, briefingId } = input.snapshot
+  const facts: string[] = []
+  if (unreadNotifications > 0) facts.push(`${unreadNotifications} 条新提醒`)
+  if (unreadBriefings > 0) facts.push(`${unreadBriefings} 份未读简报`)
+  if (runningScripts > 0) facts.push(`${runningScripts} 个脚本在运行`)
+  const hasNews = facts.length > 0
+  const actions: GreetingAction[] = []
+  if (unreadBriefings > 0) {
+    actions.push({
+      id: 'briefing',
+      label: '看简报',
+      kind: 'briefing',
+      ...(briefingId ? { briefingId } : {})
+    })
+  }
+  if (unreadNotifications > 0) actions.push({ id: 'inbox', label: '看新提醒', kind: 'inbox' })
+  if (runningScripts > 0) actions.push({ id: 'scripts', label: '看运行脚本', kind: 'scripts' })
+  actions.push({ id: 'chat', label: '问知了', kind: 'chat' })
+
+  return {
+    id: `g_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    reason: input.reason,
+    greeting: `${timeGreeting(now)}，我是知了`,
+    title: hasNews ? `有 ${facts.join('、')}` : '今天想让我做点什么？',
+    message: hasNews ? '点开看看，或者直接问我。' : '点下面的建议，或者直接说一句目标。',
+    suggestions,
+    actions,
+    counts: {
+      inbox: unreadNotifications,
+      briefings: unreadBriefings,
+      scripts: runningScripts
+    },
+    at: now.getTime()
+  }
+}
+
+function currentSnapshot(): GreetingSnapshot {
+  const settings = getSettings()
+  const unreadNotifications = notificationManager
+    .list(1000)
+    .filter((n) => n.status === 'new' && !n.read).length
+  const unreadBriefings = briefingManager.unreadCount()
+  const latestBriefing = unreadBriefings ? briefingManager.latestUnread() : null
+  return {
+    unreadNotifications,
+    unreadBriefings,
+    ...(latestBriefing ? { briefingId: latestBriefing.id } : {}),
+    runningScripts: scriptManager.runningCount(),
+    suggestions: settings.greeting.showSuggestions ? listCapabilitySuggestions(3) : []
+  }
+}
+
+const GREETING_HIDE_MS = 25_000
+const NEW_INFO_MIN_GAP_MS = 20_000
+
+export class GreetingManager {
+  private started = false
+  private offNotification: (() => void) | null = null
+  private startupTimer: NodeJS.Timeout | null = null
+  private hideTimer: NodeJS.Timeout | null = null
+  private lastShownAt = 0
+
+  start(): void {
+    if (this.started) return
+    this.started = true
+    const settings = getSettings()
+    this.offNotification = notificationManager.onNotification((n, queued) => {
+      if (queued) return
+      if (n.observed || n.status === 'candidate') return
+      if (n.kind === 'budget') return
+      this.show('new-info')
+    })
+    if (settings.greeting.enabled && settings.greeting.onStartup) {
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = null
+        if (getSettings().greeting.enabled && getSettings().greeting.onStartup) this.show('startup')
+      }, 1400)
+      this.startupTimer.unref?.()
+    }
+  }
+
+  stop(): void {
+    this.started = false
+    if (this.startupTimer) clearTimeout(this.startupTimer)
+    this.startupTimer = null
+    this.offNotification?.()
+    this.offNotification = null
+    this.dismiss()
+  }
+
+  private scheduleHide(): void {
+    if (this.hideTimer) clearTimeout(this.hideTimer)
+    this.hideTimer = setTimeout(() => {
+      this.hideTimer = null
+      hideGreetingWindow()
+    }, GREETING_HIDE_MS)
+    this.hideTimer.unref?.()
+  }
+
+  show(reason: GreetingReason): boolean {
+    const settings = getSettings().greeting
+    if (!settings.enabled) return false
+    if (reason === 'startup' && !settings.onStartup) return false
+    if (reason === 'new-info' && !settings.onNewInfo) return false
+    const visible = isGreetingVisible()
+    if (reason === 'new-info') {
+      if (inQuietHours(new Date(), getSettings().proactive.quietHours)) return false
+      if (isChatVisible()) return false
+      if (!visible && this.lastShownAt && Date.now() - this.lastShownAt < NEW_INFO_MIN_GAP_MS) {
+        return false
+      }
+    }
+    const content = buildGreetingContent({
+      reason,
+      snapshot: currentSnapshot()
+    })
+    const shown = showGreetingWindow(content)
+    if (!shown) return false
+    this.lastShownAt = Date.now()
+    this.scheduleHide()
+    return true
+  }
+
+  dismiss(): void {
+    if (this.hideTimer) clearTimeout(this.hideTimer)
+    this.hideTimer = null
+    hideGreetingWindow()
+  }
+
+  handleAction(action: GreetingAction): { ok: boolean } {
+    this.dismiss()
+    switch (action.kind) {
+      case 'inbox':
+        openInbox()
+        break
+      case 'briefing':
+        if (action.briefingId && action.briefingId !== 'latest') openBriefing(action.briefingId)
+        else openBriefing()
+        break
+      case 'scripts':
+        openScripts()
+        break
+      case 'prefill':
+        openChatWithPrefill(action.text ?? '')
+        break
+      case 'chat':
+      default:
+        showChat('panel')
+        break
+    }
+    return { ok: true }
+  }
+}
+
+export const greetingManager = new GreetingManager()

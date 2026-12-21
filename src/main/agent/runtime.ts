@@ -32,6 +32,7 @@ import { ToolRegistry, type ToolContext } from './tools/registry'
 import { registerBuiltinTools } from './tools/builtin'
 import { registerMemoryTools } from './tools/memory-tools'
 import { registerSkillTools } from './tools/skill-tools'
+import { registerScriptTools } from './tools/script-tools'
 import { registerWebTools } from './tools/web-tools'
 import { registerFsTools, rollbackTask } from './tools/fs-tools'
 import { registerMcpConfigTool } from './tools/mcp-config'
@@ -102,6 +103,7 @@ import { stateCard } from './runtime-state-card'
 import { sanitizeResumeMessages } from './runtime-resume'
 import { buildEvidenceHooks } from './runtime-evidence'
 import { buildWebHooks } from './runtime-web'
+import { scriptManager } from '../processes'
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -442,6 +444,7 @@ export class AgentRuntime {
     registerBuiltinTools(registry)
     registerMemoryTools(registry)
     registerSkillTools(registry)
+    registerScriptTools(registry)
     registerWebTools(registry)
     registerFsTools(registry, {
       workspaceRoot: env.workspaceRoot,
@@ -1055,6 +1058,7 @@ export class AgentRuntime {
           chatPath: model.chatPath,
           protocol: model.protocol,
           responsesPath: model.responsesPath,
+          connection: model.connection,
           extraBody: model.extraBody,
           temperature: model.temperature,
           omitTemperature: model.omitTemperature,
@@ -1776,8 +1780,105 @@ export class AgentRuntime {
         if (Array.isArray(state.env.tools.skills) && !state.env.tools.skills.includes(skill)) {
           return { ok: false, content: '', error: `Skill「${skill}」不在这个身份启用的技能里` }
         }
-        const r = await skillManager.runScript(skill, script, args ?? [])
+        const r = await skillManager.runScript(skill, script, args ?? [], {
+          signal: state.abort.signal,
+          taskId: state.task.id,
+          agentId: state.task.agentId,
+          originDesktopKey: state.task.originDesktopKey
+        })
         return { ok: r.ok, content: r.output || (r.ok ? '脚本执行完成' : ''), error: r.error }
+      },
+      startScript: async (args) => {
+        const command = String(args['command'] ?? '').trim()
+        if (!command) return { ok: false, content: '', error: 'command 不能为空' }
+        if (isDangerousCommand(command)) {
+          return { ok: false, content: '', error: `命令风险太高，不执行：${command.slice(0, 80)}` }
+        }
+        const repeatEveryMs = Number(args['repeatEveryMs'])
+        const maxRuns = Number(args['maxRuns'])
+        const durationMs = Number(args['durationMs'])
+        const timeoutMs = Number(args['timeoutMs'])
+        const loop =
+          Number.isFinite(repeatEveryMs) && repeatEveryMs > 0
+            ? {
+                everyMs: Math.max(1000, repeatEveryMs),
+                ...(Number.isFinite(maxRuns) && maxRuns > 0 ? { maxRuns } : {}),
+                ...(Number.isFinite(durationMs) && durationMs > 0 ? { durationMs } : {})
+              }
+            : undefined
+        const cwd =
+          typeof args['cwd'] === 'string' && args['cwd'].trim()
+            ? args['cwd'].trim()
+            : state.env.workspaceRoot || process.env.HOME
+        const res = await scriptManager.run({
+          command,
+          label:
+            typeof args['label'] === 'string' && args['label'].trim()
+              ? args['label'].trim().slice(0, 100)
+              : command.slice(0, 100),
+          ...(cwd ? { cwd } : {}),
+          kind: loop ? 'loop' : 'shell',
+          background: true,
+          ...(loop ? { loop } : {}),
+          ...(Number.isFinite(timeoutMs) ? { timeoutMs: Math.max(0, timeoutMs) } : {}),
+          taskId: state.task.id,
+          agentId: state.task.agentId,
+          originDesktopKey: state.task.originDesktopKey
+        })
+        if (!res.ok) return { ok: false, content: '', error: res.error ?? '启动脚本失败' }
+        return {
+          ok: true,
+          content: JSON.stringify({
+            scriptId: res.scriptId,
+            message: loop
+              ? `循环脚本已在后台启动：${res.scriptId}（每 ${Math.round(loop.everyMs / 1000)} 秒一次）`
+              : `脚本已在后台启动：${res.scriptId}`,
+            hint: '用户可在「运行中的脚本」里停止，也可按全局停止快捷键一次结束；确认不再需要时调用 stop_script。'
+          })
+        }
+      },
+      listScripts: async (args) => {
+        const all = args['all'] === true
+        const scripts = all ? scriptManager.list() : scriptManager.listRunning()
+        if (!scripts.length) return { ok: true, content: all ? '还没有脚本运行记录' : '当前没有运行中的脚本' }
+        const statusLabel = (s: (typeof scripts)[number]): string =>
+          s.status === 'running'
+            ? '运行中'
+            : s.status === 'exited'
+              ? '已结束'
+              : s.status === 'stopped'
+                ? '已停止'
+                : '失败'
+        const lines = scripts.slice(0, 20).map((s) => {
+          const parts = [`[${s.id}] ${statusLabel(s)} · ${s.label}`]
+          if (s.loop) {
+            const every = `${Math.round(s.loop.everyMs / 1000)} 秒`
+            const runs = s.loop.maxRuns ? `${s.loop.runCount}/${s.loop.maxRuns}` : `${s.loop.runCount}`
+            parts.push(`循环每 ${every}，已跑 ${runs} 次`)
+          }
+          if (s.taskId) parts.push(`任务 ${s.taskId}`)
+          if (s.error) parts.push(s.error.slice(0, 200))
+          if (s.outputTail.trim()) parts.push(`最近输出：\n${s.outputTail.trim().slice(-1200)}`)
+          return parts.join('\n')
+        })
+        return {
+          ok: true,
+          content: `${all ? '最近脚本' : '运行中的脚本'}（${scripts.length}）：\n\n${lines.join('\n\n')}`
+        }
+      },
+      stopScript: async (args) => {
+        if (args['all'] === true) {
+          const ids = scriptManager.stopAll()
+          return {
+            ok: true,
+            content: ids.length ? `已停止 ${ids.length} 个脚本：${ids.join('、')}` : '当前没有运行中的脚本'
+          }
+        }
+        const id = String(args['scriptId'] ?? '').trim()
+        if (!id) return { ok: false, content: '', error: '需要 scriptId，或传 all: true 停止全部' }
+        const r = scriptManager.stop(id)
+        if (!r.ok) return { ok: false, content: '', error: r.error }
+        return { ok: true, content: `已停止脚本 ${id}` }
       },
       readSkillFile: async (skill, file) => {
         if (!getSettings().skills.enabled) return { ok: false, content: '', error: 'Skills 功能已关闭' }
@@ -3233,7 +3334,18 @@ ${text}`
   ): Promise<{ ok: boolean; content: string; output?: string; error?: string; verified?: boolean }> {
     if (action === 'wait') {
       const ms = Math.min(10_000, Math.max(100, Number(args['ms'] ?? 500)))
-      await new Promise((r) => setTimeout(r, ms))
+      await new Promise<void>((resolve) => {
+        const signal = state.abort.signal
+        const done = (): void => {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = setTimeout(done, ms)
+        if (signal.aborted) done()
+        else signal.addEventListener('abort', done, { once: true })
+      })
+      if (state.abort.signal.aborted) return { ok: false, content: '', error: '任务已停止' }
       return { ok: true, content: `等待了 ${ms}ms` }
     }
     if (action === 'shell') {
@@ -3241,9 +3353,30 @@ ${text}`
       if (isDangerousCommand(command)) {
         return { ok: false, content: '', error: `命令风险太高，不执行：${command.slice(0, 80)}` }
       }
-      if (!args['cwd'] && state.env.workspaceRoot) {
-        args = { ...args, cwd: state.env.workspaceRoot }
+      const cwd =
+        typeof args['cwd'] === 'string' && args['cwd'].trim()
+          ? args['cwd'].trim()
+          : state.env.workspaceRoot || process.env.HOME
+      const result = await scriptManager.run({
+        command,
+        label: command.slice(0, 100),
+        kind: 'shell',
+        ...(cwd ? { cwd } : {}),
+        taskId: state.task.id,
+        agentId: state.task.agentId,
+        originDesktopKey: state.task.originDesktopKey,
+        timeoutMs: 120_000,
+        signal: state.abort.signal
+      })
+      if (!result.ok) {
+        return {
+          ok: false,
+          content: '',
+          ...(result.output ? { output: result.output } : {}),
+          error: result.error ?? (result.aborted ? '任务已停止' : '命令执行失败')
+        }
       }
+      return { ok: true, content: result.output, output: result.output, verified: true }
     }
     let screen = state.screen
     if (!screen) {
@@ -3254,7 +3387,7 @@ ${text}`
     if (!screen) return { ok: false, content: '', error: '请先调用 observe' }
     const step = stepFromArgs(action, args)
     if (!step) return { ok: false, content: '', error: '动作参数无效' }
-    const res = await this.environment.act(screen.token, [step], screen.map)
+    const res = await this.environment.act(screen.token, [step], screen.map, state.abort.signal)
     const r = res.results[0]
     if (!res.ok) {
       return {
@@ -3807,6 +3940,7 @@ ${text}`
     if (this.backgroundByAgent.get(agentId) === taskId) this.backgroundByAgent.delete(agentId)
     state.pauseRequested = false
     state.task.status = 'stopped'
+    scriptManager.stopTask(taskId)
     state.abort.abort()
     for (const [kind, waiter] of state.budgetWaiters) {
       state.budgetWaiters.delete(kind)
@@ -4062,6 +4196,7 @@ ${text}`
         chatPath: model.chatPath,
         protocol: model.protocol,
         responsesPath: model.responsesPath,
+        connection: model.connection,
         thinkingStyle: model.thinkingStyle,
         extraBody: model.extraBody,
         temperature: model.temperature,

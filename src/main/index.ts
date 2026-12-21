@@ -4,10 +4,10 @@ import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } fro
 import { startForegroundTracker } from './agent'
 import { registerIpc } from './ipc'
 import { agentRuntime } from './agent/runtime'
-import { registerShortcuts, unregisterShortcuts } from './shortcuts'
+import { startShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
-import { openSettings, showChat, togglePanel } from './windows'
+import { emitAll, openSettings, showChat, togglePanel } from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
@@ -24,6 +24,8 @@ import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './line
 import { IS_MAC, IS_WINDOWS } from './platform'
 import { stopWindowsHelper } from './platform/win/helper'
 import { setAutoLaunch } from './platform/autostart'
+import { scriptManager } from './processes'
+import { greetingManager } from './proactive/greeting'
 
 app.setName(IS_WINDOWS ? 'Zhiliao' : '知了')
 if (IS_WINDOWS) {
@@ -35,6 +37,7 @@ if (IS_WINDOWS) {
   }
   app.setAppUserModelId('com.eccstartup.zhiliao')
 }
+let scriptsStoppingForQuit = false
 
 function hardenPermissions(): void {
   const ses = session.defaultSession
@@ -74,11 +77,15 @@ if (!locked) {
     onAgentStateChange(() => refreshTray())
     startForegroundTracker()
     registerIpc()
+    scriptManager.onChange((scripts) => {
+      emitAll({ type: 'scripts:changed', scripts })
+      refreshTray()
+    })
 
     const settings = getSettings()
     if (settings.showTray) createTray()
 
-    const registered = registerShortcuts({
+    const registered = startShortcuts({
       ask: () => void askFromSelection(),
       vision: () => void askFromScreen(),
       voice: () => toggleVoice(),
@@ -89,6 +96,7 @@ if (!locked) {
     })
     const failed = Object.entries(registered).filter(([, ok]) => !ok)
     if (failed.length) console.warn('[知了] 这些快捷键被别的应用占用了：', failed.map(([k]) => k).join(', '))
+    refreshTray()
 
     setAutoLaunch(settings.openAtLogin)
 
@@ -98,6 +106,7 @@ if (!locked) {
     watchManager.start()
     remoteTakeover.start()
     notificationManager.start()
+    greetingManager.start()
     void channelManager.start().catch(() => undefined)
     agentRuntime.onEvent((evt) => {
       stageHandleEvent(evt)
@@ -128,16 +137,22 @@ if (!locked) {
     // 常驻应用：关掉设置窗口不退出
   })
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (e) => {
     unregisterShortcuts()
     destroyTray()
     automationManager.stop()
     watchManager.stop()
     remoteTakeover.stop()
     notificationManager.stop()
+    greetingManager.stop()
     stopSpaceMonitor()
     stopWindowsHelper()
     stopLinesManager()
     void channelManager.stop()
+    if (!scriptsStoppingForQuit && scriptManager.hasActiveChildren()) {
+      scriptsStoppingForQuit = true
+      e.preventDefault()
+      void scriptManager.shutdown().finally(() => app.quit())
+    }
   })
 }
