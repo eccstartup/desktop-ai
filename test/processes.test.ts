@@ -2,10 +2,21 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+
+const IS_WINDOWS = process.platform === 'win32'
 import { ScriptManager } from '../src/main/processes'
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** PowerShell 5 的 >> 重定向会写成 UTF-16，用显式 ASCII 写入保证跨平台一致。 */
+function appendXCommand(file: string): string {
+  if (IS_WINDOWS) {
+    const escaped = file.replace(/'/g, "''")
+    return `Add-Content -LiteralPath '${escaped}' -Value 'x' -NoNewline -Encoding Ascii`
+  }
+  return `printf x >> ${JSON.stringify(file)}`
 }
 
 async function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -93,7 +104,7 @@ describe('managed scripts', () => {
     const m = manager()
     const file = tempFile('loop.txt')
     const started = await m.run({
-      command: `printf x >> ${JSON.stringify(file)}`,
+      command: appendXCommand(file),
       loop: { everyMs: 100, maxRuns: 3 },
       timeoutMs: 3000
     })
@@ -108,7 +119,7 @@ describe('managed scripts', () => {
     const m = manager()
     const file = tempFile('stop-loop.txt')
     const started = await m.run({
-      command: `printf x >> ${JSON.stringify(file)}`,
+      command: appendXCommand(file),
       loop: { everyMs: 100 },
       timeoutMs: 3000
     })
