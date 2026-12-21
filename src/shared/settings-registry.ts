@@ -14,6 +14,7 @@ export type SettingsGroupId =
 
 export type SettingsSectionId =
   | 'appearance/desktop'
+  | 'appearance/greeting'
   | 'appearance/answer'
   | 'appearance/voice'
   | 'appearance/shortcuts'
@@ -84,6 +85,13 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     label: '桌面与菜单栏',
     description: '置顶强度、小球大小、开机自启与菜单栏图标。',
     aliases: ['桌面', '置顶', '小球', '开机自启', '菜单栏', '托盘', 'topLevel', '托盘图标']
+  },
+  {
+    id: 'appearance/greeting',
+    group: 'appearance',
+    label: '招呼卡',
+    description: '左上 / 右上角的小弹窗：启动问候、新消息提示与可点击的能力建议。',
+    aliases: ['招呼', '打招呼', '问候', '提示卡', '弹窗', '新消息', '能力建议', 'greeting', 'nudge', 'tips']
   },
   {
     id: 'appearance/answer',

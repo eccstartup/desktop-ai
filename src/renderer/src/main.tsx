@@ -7,6 +7,7 @@ import { OverlayApp } from './views/OverlayApp'
 import { SettingsApp } from './views/SettingsApp'
 import { StageApp } from './views/StageApp'
 import { LinesApp } from './views/LinesApp'
+import { GreetingApp } from './views/GreetingApp'
 
 const view = (location.hash.replace(/^#\/?/, '') || 'assistant').split('?')[0]
 document.body.dataset.view = view
@@ -17,6 +18,7 @@ function Root() {
   if (view === 'pet') return <PetApp />
   if (view === 'stage') return <StageApp />
   if (view === 'lines') return <LinesApp />
+  if (view === 'greeting') return <GreetingApp />
   return <ChatApp />
 }
 

@@ -10,12 +10,12 @@ import { captureForAgent, runAgentSteps, type AgentRunResult } from '../agent'
  */
 export interface DesktopEnvironment {
   capture(desktopKey?: string): Promise<AgentCapture | null>
-  act(token: string, steps: AgentStep[], map: ScreenMap): Promise<AgentRunResult>
+  act(token: string, steps: AgentStep[], map: ScreenMap, signal?: AbortSignal): Promise<AgentRunResult>
 }
 
 export const macDesktopEnvironment: DesktopEnvironment = {
   capture: (desktopKey) => captureForAgent(desktopKey),
-  act: (token, steps, map) => runAgentSteps(token, steps, map)
+  act: (token, steps, map, signal) => runAgentSteps(token, steps, map, signal)
 }
 
 /**
@@ -38,7 +38,8 @@ export class ReplayDesktopEnvironment implements DesktopEnvironment {
     return item
   }
 
-  async act(_token: string, _steps: AgentStep[], _map: ScreenMap): Promise<AgentRunResult> {
+  async act(_token: string, _steps: AgentStep[], _map: ScreenMap, signal?: AbortSignal): Promise<AgentRunResult> {
+    if (signal?.aborted) return { ok: false, done: 0, results: [], error: '用户已停止' }
     const item = this.actions[Math.min(this.actionCursor, this.actions.length - 1)]
     this.actionCursor++
     return item ?? { ok: false, done: 0, results: [], error: '回放环境没有动作结果' }

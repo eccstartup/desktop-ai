@@ -84,6 +84,71 @@ export function AnswerSettings({ settings, patch }: BaseProps) {
   )
 }
 
+export function GreetingCardSettings({ settings, patch }: BaseProps) {
+  const g = settings.greeting
+  return (
+    <section className="sec">
+      <h2>招呼卡</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">启用招呼卡</div>
+          <div className="row-desc">在左上 / 右上角弹出小卡片，打招呼、提示新消息，点一下就能问我</div>
+        </div>
+        <Toggle value={g.enabled} onChange={(v) => void patch({ greeting: { ...g, enabled: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">出现位置</div>
+          <div className="row-desc">默认在右上角、宠物左侧，避免挡住宠物</div>
+        </div>
+        <select
+          className="select"
+          value={g.position}
+          onChange={(e) =>
+            void patch({ greeting: { ...g, position: e.target.value as Settings['greeting']['position'] } })
+          }
+        >
+          <option value="top-right">右上角</option>
+          <option value="top-left">左上角</option>
+        </select>
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">启动时打招呼</div>
+          <div className="row-desc">知了启动后，按当前时间问好</div>
+        </div>
+        <Toggle value={g.onStartup} onChange={(v) => void patch({ greeting: { ...g, onStartup: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">新消息时轻提示</div>
+          <div className="row-desc">有新提醒 / 简报时弹一次招呼卡；安静时段和正在看面板时不会打扰</div>
+        </div>
+        <Toggle value={g.onNewInfo} onChange={(v) => void patch({ greeting: { ...g, onNewInfo: v } })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">显示能力建议</div>
+          <div className="row-desc">把 Skills / MCP / 脚本 / 关注任务等变成可点的具体任务</div>
+        </div>
+        <Toggle
+          value={g.showSuggestions}
+          onChange={(v) => void patch({ greeting: { ...g, showSuggestions: v } })}
+        />
+      </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">预览</div>
+          <div className="row-desc">立即弹一次当前招呼卡</div>
+        </div>
+        <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.greetingShow()}>
+          弹一下
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export function VoiceSettings({ settings, patch }: BaseProps) {
   const [voices, setVoices] = useState<VoiceInfo[]>([])
 
@@ -211,17 +276,44 @@ const SHORTCUTS: Array<[string, string]> = [
   ['⌥ A', '看屏幕（给建议 / 操作计划）'],
   ['⌥ V', '开始 / 结束语音'],
   ['⌥ Z', '展开 / 收起面板'],
-  ['⌥ ⇧ Esc', '停止当前桌面工作'],
   ['⌥ ⇧ M', '在指针所在桌面打开智能体菜单'],
   ['Esc', '收起面板 / 取消框选'],
   ['Enter', '发送'],
   ['Shift Enter', '换行']
 ]
 
-export function ShortcutsSettings() {
+const STOP_SHORTCUTS: Array<{ value: string; label: string }> = [
+  { value: 'Alt+Shift+Escape', label: '⌥⇧Esc（默认）' },
+  { value: 'CommandOrControl+Shift+Period', label: '⌘⇧.（冲突更少）' },
+  { value: 'CommandOrControl+Shift+Backspace', label: '⌘⇧⌫' }
+]
+
+export function ShortcutsSettings({ settings, patch }: BaseProps) {
+  const current = settings.stopShortcut || 'Alt+Shift+Escape'
+  const known = STOP_SHORTCUTS.some((x) => x.value === current)
   return (
     <section className="sec">
       <h2>快捷键</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">停止 / 打断</div>
+          <div className="row-desc">
+            立即停止当前桌面的任务、结束所有运行中的脚本（含循环脚本）并结束语音；桌面失控时按它。
+          </div>
+        </div>
+        <select
+          className="select"
+          value={current}
+          onChange={(e) => void patch({ stopShortcut: e.target.value })}
+        >
+          {STOP_SHORTCUTS.map((x) => (
+            <option key={x.value} value={x.value}>
+              {x.label}
+            </option>
+          ))}
+          {known ? null : <option value={current}>{current}（当前自定义）</option>}
+        </select>
+      </div>
       <div className="keys">
         {SHORTCUTS.map(([k, d]) => (
           <div className="krow" key={k}>

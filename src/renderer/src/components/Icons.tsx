@@ -166,6 +166,16 @@ export function StopIcon({ size = 16, className }: IconProps) {
   )
 }
 
+export function ScriptIcon({ size = 17, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.6" />
+      <path d="m8 9 3 3-3 3" />
+      <path d="M13 15h4" />
+    </svg>
+  )
+}
+
 export function RefreshIcon({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>

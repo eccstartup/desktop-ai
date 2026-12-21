@@ -4,6 +4,8 @@ import type { AppEvent } from '../../../shared/api'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
+import type { ManagedScript } from '../../../shared/scripts'
+import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
@@ -11,6 +13,7 @@ import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
 import { BriefingView } from '../components/BriefingView'
 import { InboxView } from '../components/InboxView'
+import { ScriptsView } from '../components/ScriptsView'
 import {
   BriefingIcon,
   CloseIcon,
@@ -348,6 +351,11 @@ export function ChatApp() {
   const [briefingUnread, setBriefingUnread] = useState(0)
   const [inboxOpen, setInboxOpen] = useState(false)
   const [inboxCount, setInboxCount] = useState(0)
+  const [scriptsOpen, setScriptsOpen] = useState(false)
+  const [scripts, setScripts] = useState<ManagedScript[]>([])
+  const [suggestions, setSuggestions] = useState<CapabilitySuggestion[]>(() =>
+    CAPABILITY_SUGGESTIONS.slice(0, 3)
+  )
   const modeEventSeenRef = useRef(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
@@ -953,6 +961,37 @@ export function ChatApp() {
         setMode('panel')
       })
       .catch(() => undefined)
+    void window.zhiliao
+      .scriptsTakeOpen()
+      .then((open) => {
+        if (!alive || !open) return
+        setScriptsOpen(true)
+        setInboxOpen(false)
+        setTodayOpen(false)
+        setMode('panel')
+      })
+      .catch(() => undefined)
+    void window.zhiliao
+      .chatTakePrefill()
+      .then((text) => {
+        if (!alive || !text) return
+        setInput(text)
+        setMode('panel')
+        window.setTimeout(() => inputRef.current?.focus(), 120)
+      })
+      .catch(() => undefined)
+    void window.zhiliao
+      .scriptsList()
+      .then((list) => {
+        if (alive) setScripts(list)
+      })
+      .catch(() => undefined)
+    void window.zhiliao
+      .capabilitySuggestions(3)
+      .then((list) => {
+        if (alive && list.length) setSuggestions(list)
+      })
+      .catch(() => undefined)
     refreshInboxCount()
     return () => {
       alive = false
@@ -976,9 +1015,31 @@ export function ChatApp() {
         case 'inbox:open':
           setInboxOpen(true)
           setTodayOpen(false)
+          setScriptsOpen(false)
           setMode('panel')
           setHistoryOpen(false)
           void window.zhiliao.inboxTakeOpen()
+          break
+        case 'scripts:open':
+          setScriptsOpen(true)
+          setInboxOpen(false)
+          setTodayOpen(false)
+          setMode('panel')
+          setHistoryOpen(false)
+          void window.zhiliao.scriptsTakeOpen()
+          break
+        case 'scripts:changed':
+          setScripts(evt.scripts)
+          break
+        case 'chat:prefill':
+          setMode('panel')
+          setScriptsOpen(false)
+          setInboxOpen(false)
+          setTodayOpen(false)
+          setHistoryOpen(false)
+          setInput(evt.text)
+          void window.zhiliao.chatTakePrefill()
+          window.setTimeout(() => inputRef.current?.focus(), 120)
           break
         case 'notification:new':
           refreshInboxCount()
@@ -988,6 +1049,7 @@ export function ChatApp() {
             evt.briefingId && evt.briefingId !== 'latest' ? evt.briefingId : null
           )
           setTodayOpen(true)
+          setScriptsOpen(false)
           setMode('panel')
           setHistoryOpen(false)
           void window.zhiliao.briefingTakeOpen()
@@ -1004,6 +1066,9 @@ export function ChatApp() {
         case 'call:toggle':
           if (callRef.current) endCallRef.current()
           else void startCallRef.current()
+          break
+        case 'call:end':
+          if (callRef.current) endCallRef.current()
           break
         case 'chat:delta': {
           streamRef.current.set(evt.id, (streamRef.current.get(evt.id) ?? '') + evt.text)
@@ -1807,6 +1872,7 @@ export function ChatApp() {
         : '回答好了'
   const isCall = callPhase !== 'off'
   const canSend = Boolean(input.trim() || image)
+  const runningScripts = scripts.filter((s) => s.status === 'running')
 
   const toggleRecording = useCallback(async () => {
     if (recorder.recording) {
@@ -2087,6 +2153,7 @@ export function ChatApp() {
     setTodayBriefingId(id ?? null)
     setTodayOpen(true)
     setInboxOpen(false)
+    setScriptsOpen(false)
     setMode('panel')
     setHistoryOpen(false)
     refreshBriefingUnread()
@@ -2097,6 +2164,7 @@ export function ChatApp() {
   const openInbox = (): void => {
     setInboxOpen(true)
     setTodayOpen(false)
+    setScriptsOpen(false)
     setMode('panel')
     setHistoryOpen(false)
     refreshInboxCount()
@@ -2357,6 +2425,7 @@ export function ChatApp() {
               else {
                 refreshBriefingUnread()
                 setInboxOpen(false)
+                setScriptsOpen(false)
                 setTodayOpen(true)
               }
             }}
@@ -2371,7 +2440,10 @@ export function ChatApp() {
             title={inboxCount ? `收件箱（${inboxCount} 条待处理）` : '收件箱'}
             onClick={() => {
               if (inboxOpen) setInboxOpen(false)
-              else openInbox()
+              else {
+                setScriptsOpen(false)
+                openInbox()
+              }
             }}
           >
             <InboxIcon />
@@ -2402,7 +2474,9 @@ export function ChatApp() {
         </div>
       </header>
 
-      {inboxOpen ? (
+      {scriptsOpen ? (
+        <ScriptsView onClose={() => setScriptsOpen(false)} />
+      ) : inboxOpen ? (
         <InboxView
           onClose={() => {
             setInboxOpen(false)
@@ -2420,7 +2494,7 @@ export function ChatApp() {
       <main className="thread" ref={threadRef}>
         {turns.length === 0 && (
           <div className="empty">
-            <div className="empty-title">想弄明白什么？</div>
+            <div className="empty-title">想弄明白什么，或者让我做点什么？</div>
             <ul className="hints">
               <li>
                 <kbd>⌥ Space</kbd> 选中文字，直接问
@@ -2433,13 +2507,9 @@ export function ChatApp() {
               </li>
             </ul>
             <div className="chips">
-              {[
-                '用生活里的例子解释「边际成本」',
-                '帮我读懂这段话在说什么',
-                '这个词为什么突然火了？'
-              ].map((t) => (
-                <button key={t} className="chip" onClick={() => setInput(t)}>
-                  {t}
+              {suggestions.slice(0, 3).map((s) => (
+                <button key={s.id} className="chip" title={s.prompt} onClick={() => setInput(s.prompt)}>
+                  {s.label}
                 </button>
               ))}
             </div>
@@ -2706,6 +2776,19 @@ export function ChatApp() {
             >
               深度
             </button>
+            {runningScripts.length > 0 && (
+              <button
+                className="chip chip--on"
+                title="查看并停止正在运行的命令 / 循环脚本"
+                onClick={() => {
+                  setInboxOpen(false)
+                  setTodayOpen(false)
+                  setScriptsOpen(true)
+                }}
+              >
+                脚本 {runningScripts.length > 9 ? '9+' : runningScripts.length}
+              </button>
+            )}
             {(autoRunning || autoPaused) && (
               <>
                 {autoRunning ? (

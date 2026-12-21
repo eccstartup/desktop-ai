@@ -21,6 +21,7 @@ const DEFAULTS: Settings = {
   openAtLogin: false,
   showTray: true,
   orbSize: 132,
+  stopShortcut: 'Alt+Shift+Escape',
   stepDelay: 900,
   roundDelay: 1500,
   jevEnabled: false,
@@ -131,6 +132,13 @@ const DEFAULTS: Settings = {
     maxThreadsPerPair: 12,
     maxDepth: 6,
     finishedRetentionDays: 30
+  },
+  greeting: {
+    enabled: true,
+    position: 'top-right',
+    onStartup: true,
+    onNewInfo: true,
+    showSuggestions: true
   }
 }
 

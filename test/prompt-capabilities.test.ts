@@ -69,6 +69,9 @@ describe('agent capability prompt', () => {
       expect(system).toContain('oauth_login')
       expect(system).toContain('finish 的 checks')
       expect(system).toContain('任务运行中引导')
+      expect(system).toContain('桌面术语对齐')
+      expect(system).toContain('start_script')
+      expect(system).toContain('lookup_desktop_term')
     } finally {
       globalThis.fetch = original
     }

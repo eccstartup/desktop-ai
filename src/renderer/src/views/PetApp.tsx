@@ -3,7 +3,7 @@ import type { AppEvent } from '../../../shared/api'
 import type { AgentIdentity } from '../../../shared/agents'
 import { Mascot } from '../components/Mascot'
 import { PetAvatar } from '../components/Avatar'
-import { BriefingIcon } from '../components/Icons'
+import { BriefingIcon, ScriptIcon } from '../components/Icons'
 
 /**
  * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
@@ -15,6 +15,7 @@ export function PetApp() {
   const [dragging, setDragging] = useState(false)
   const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const [briefing, setBriefing] = useState<{ id: string; count: number } | null>(null)
+  const [scriptCount, setScriptCount] = useState(0)
   const drag = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
   const suppress = useRef(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -29,6 +30,22 @@ export function PetApp() {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
       if (evt.type === 'call:state') setCall(evt.active)
       if (evt.type === 'agents:changed') loadAgent()
+    })
+    return off
+  }, [])
+
+  useEffect(() => {
+    const load = (): void => {
+      void window.zhiliao
+        .scriptsList()
+        .then((list) => setScriptCount(list.filter((s) => s.status === 'running').length))
+        .catch(() => undefined)
+    }
+    load()
+    const off = window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'scripts:changed') {
+        setScriptCount(evt.scripts.filter((s) => s.status === 'running').length)
+      }
     })
     return off
   }, [])
@@ -174,6 +191,20 @@ export function PetApp() {
         >
           <BriefingIcon size={12} />
           <span>{briefing.count > 9 ? '9+' : briefing.count}</span>
+        </button>
+      )}
+
+      {scriptCount > 0 && (
+        <button
+          className="pet-scripts"
+          title={`${scriptCount} 个脚本在运行，点击查看 / 停止`}
+          onClick={(e) => {
+            e.stopPropagation()
+            void window.zhiliao.scriptsOpen()
+          }}
+        >
+          <ScriptIcon size={11} />
+          <span>{scriptCount > 9 ? '9+' : scriptCount}</span>
         </button>
       )}
 

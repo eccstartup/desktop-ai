@@ -1,12 +1,9 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type { CustomToolConfig, GlobalConfig, RuntimeParams, ToolOverride } from '../../shared/config'
 import type { ToolSpec } from '../../shared/agent'
 import type { ToolOutput, ToolRegistry } from '../agent/tools/registry'
 import { readSecretMap } from '../store'
 import { getConfig } from './index'
-
-const execFileAsync = promisify(execFile)
+import { scriptManager } from '../processes'
 
 function fillTemplate(template: string, args: Record<string, unknown>): string {
   return template.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_m, key: string) => {
@@ -80,20 +77,25 @@ function registerCustomTool(registry: ToolRegistry, custom: CustomToolConfig, pa
       ZHILIAO_TASK_ID: ctx.taskId,
       ZHILIAO_GOAL: ctx.goal
     }
-    try {
-      const { stdout, stderr } = await execFileAsync(custom.run.command, cmdArgs, {
-        cwd: custom.run.cwd,
-        env,
-        timeout,
-        maxBuffer: 8 * 1024 * 1024,
-        shell: custom.run.shell === true
-      })
-      return parseOutput(stdout, stderr)
-    } catch (err) {
-      const e = err as { message?: string; stderr?: string; stdout?: string; code?: number | string }
-      const detail = (e.stderr ?? '').trim() || (e.stdout ?? '').trim() || e.message || String(e.code ?? '执行失败')
+    const res = await scriptManager.run({
+      command: `${custom.run.command} ${cmdArgs.join(' ')}`.trim(),
+      label: `自定义工具 ${custom.title || custom.name}`,
+      kind: 'custom',
+      file: custom.run.command,
+      args: cmdArgs,
+      cwd: custom.run.cwd,
+      env,
+      shell: custom.run.shell === true,
+      timeoutMs: timeout,
+      taskId: ctx.taskId,
+      agentId: ctx.agentId,
+      signal: ctx.signal
+    })
+    if (!res.ok) {
+      const detail = (res.error ?? res.output ?? '执行失败').trim()
       return { ok: false, content: '', error: `自定义工具 ${custom.name} 失败：${detail.slice(0, 400)}` }
     }
+    return parseOutput(res.output, '')
   })
 }
 

@@ -16,6 +16,7 @@ import appIcon from '../assets/app-icon.png'
 import {
   AnswerSettings,
   DesktopSettings,
+  GreetingCardSettings,
   ShortcutsSettings,
   VoiceSettings
 } from '../components/settings/AppearanceSections'
@@ -202,12 +203,14 @@ export function SettingsApp() {
     switch (target.section) {
       case 'appearance/desktop':
         return <DesktopSettings settings={settings!} patch={patch} />
+      case 'appearance/greeting':
+        return <GreetingCardSettings settings={settings!} patch={patch} />
       case 'appearance/answer':
         return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
         return <VoiceSettings settings={settings!} patch={patch} />
       case 'appearance/shortcuts':
-        return <ShortcutsSettings />
+        return <ShortcutsSettings settings={settings!} patch={patch} />
       case 'models/keys':
         return <ModelKeysSettings onNote={flash} settings={settings!} patch={patch} />
       case 'models/jev':

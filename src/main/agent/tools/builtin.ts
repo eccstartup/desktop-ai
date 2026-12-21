@@ -1,6 +1,7 @@
 import type { ToolRegistry, ToolContext } from './registry'
 import type { RuntimeHooks } from '../hooks'
 import type { VerificationCheckInput } from '../../../shared/agent'
+import { lookupDesktopTerm } from '../../../shared/desktop-glossary'
 
 function hooks(ctx: ToolContext): RuntimeHooks {
   return ctx.hooks as unknown as RuntimeHooks
@@ -131,7 +132,8 @@ const ACTIONS: Array<{
   {
     name: 'shell',
     title: '运行命令',
-    description: '在用户机器上执行 shell 命令（危险命令会被拦截）。',
+    description:
+      '在用户机器上执行 shell 命令并等待结果（危险命令会被拦截）。需要循环、后台或并行运行时改用 start_script；运行中的命令可在「运行中的脚本」里停止。',
     properties: {
       command: { type: 'string' },
       cwd: { type: 'string' },
@@ -436,6 +438,31 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
         typeof args['maxChars'] === 'number' ? (args['maxChars'] as number) : undefined
       )
       return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'lookup_desktop_term',
+      title: '查桌面术语',
+      description:
+        '把用户口语（如状态栏、顶部菜单、底下一排、红绿灯、托盘、Dock、调度中心）对齐到 macOS 的系统部件，返回统一叫法、常见意图、操作要点和易混淆点。用户描述桌面某个部件时先查再操作，尤其当“状态栏 / 桌面 / 全屏 / 最大化”等说法可能有歧义时。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '用户原话或术语，例如“右上角状态栏”“下面那一排”' }
+        },
+        required: ['query']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      maxOutputChars: 4000,
+      guidance:
+        '用户说“状态栏 / 菜单栏 / 托盘 / 下面那一排 / 红绿灯 / 程序坞 / 桌面 / 全屏 / 最大化”等桌面口语时，调用 lookup_desktop_term 确认对应部件；不要把自己的猜测当成 macOS 官方叫法。'
+    },
+    async (args) => {
+      const result = lookupDesktopTerm(String(args['query'] ?? ''))
+      return { ok: true, content: result.text }
     }
   )
 }

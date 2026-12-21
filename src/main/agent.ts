@@ -11,6 +11,7 @@ import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
 import { isDangerousCommand } from './agent/policy'
 import { displayForDesktopKey } from './agents/desktop'
 import { hideLinesForCapture } from './lines'
+import { scriptManager } from './processes'
 import type {
   AgentCapture,
   AgentStep,
@@ -292,8 +293,10 @@ function stepLabel(step: AgentStep): string {
 async function execStep(
   step: AgentStep,
   ctx: SnapshotCtx | undefined,
-  map: ScreenMap
+  map: ScreenMap,
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; error?: string; verified?: boolean; output?: string }> {
+  if (signal?.aborted) return { ok: false, error: '用户已停止' }
   if (step.action === 'press' || step.action === 'focus' || step.action === 'set_value') {
     if (!ctx?.pid) return { ok: false, error: '这次没有无障碍快照，无法按控件操作' }
     const path = ctx.paths.get(step.id)
@@ -341,7 +344,17 @@ async function execStep(
   }
 
   if (step.action === 'wait') {
-    await new Promise((r) => setTimeout(r, Math.min(10000, Math.max(100, step.ms))))
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, Math.min(10000, Math.max(100, step.ms)))
+      if (!signal) return
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    })
+    if (signal?.aborted) return { ok: false, error: '用户已停止' }
     return { ok: true, verified: true }
   }
 
@@ -349,14 +362,21 @@ async function execStep(
     if (isDangerousCommand(step.command)) {
       return { ok: false, error: `命令风险太高，自动模式不执行：${step.command.slice(0, 60)}` }
     }
-    const res = await execFileAsync('/bin/zsh', ['-lc', step.command], {
+    const res = await scriptManager.run({
+      command: step.command,
+      label: `界面操作：${step.command}`,
+      kind: 'shell',
       cwd: step.cwd || process.env.HOME,
-      timeout: 120000,
-      maxBuffer: 4 * 1024 * 1024
-    }).catch((err: { stdout?: string; stderr?: string; message?: string }) => {
-      throw new Error((err.stderr || err.stdout || err.message || '命令执行失败').trim().slice(0, 800))
+      timeoutMs: 120000,
+      ...(signal ? { signal } : {})
     })
-    const out = `${res.stdout ?? ''}${res.stderr ?? ''}`.trim()
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.aborted ? '用户已停止' : (res.error || '命令执行失败').slice(0, 800)
+      }
+    }
+    const out = res.output
     return { ok: true, verified: true, output: out.slice(0, 2000) }
   }
 
@@ -378,7 +398,8 @@ async function execStep(
 export async function runAgentSteps(
   token: string,
   steps: AgentStep[],
-  map: ScreenMap
+  map: ScreenMap,
+  signal?: AbortSignal
 ): Promise<AgentRunResult> {
   const results: AgentStepResult[] = []
   if (!Array.isArray(steps) || !steps.length) {
@@ -416,8 +437,11 @@ export async function runAgentSteps(
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]
+    if (signal?.aborted) {
+      return { ok: false, done: i, error: '用户已停止', results }
+    }
     try {
-      const r = await execStep(step, ctx, map)
+      const r = await execStep(step, ctx, map, signal)
       results.push({
         index: i,
         ok: r.ok,
@@ -430,6 +454,9 @@ export async function runAgentSteps(
       }
       // 等界面真的稳定再走下一步：优先用无障碍树指纹，读不到就退回固定等待
       const idle = await waitForUiIdle()
+      if (signal?.aborted) {
+        return { ok: false, done: i + 1, error: '用户已停止', results }
+      }
       if (!idle) await new Promise((r2) => setTimeout(r2, getSettings().stepDelay))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

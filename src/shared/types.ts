@@ -196,6 +196,18 @@ export interface CollaborationSettings {
   finishedRetentionDays: number
 }
 
+/** 桌面招呼卡：左上 / 右上角的小弹窗，打招呼、提示新消息并给可点击的能力建议。 */
+export interface GreetingSettings {
+  enabled: boolean
+  position: 'top-right' | 'top-left'
+  /** 启动时和用户打个招呼 */
+  onStartup: boolean
+  /** 有新提醒时在运行列表 / 收件箱之外轻提示一次 */
+  onNewInfo: boolean
+  /** 显示「现在可以让我做什么」的建议芯片 */
+  showSuggestions: boolean
+}
+
 export interface Settings {
   mode: AnswerMode
   model: string
@@ -219,6 +231,8 @@ export interface Settings {
   openAtLogin: boolean
   showTray: boolean
   orbSize: number
+  /** 打断当前桌面任务 / 所有运行中脚本 / 语音的全局快捷键（Electron accelerator） */
+  stopShortcut: string
   /** 自动执行时每步之间的等待（毫秒） */
   stepDelay: number
   /** 自动执行时每轮之间（重新抓屏前）的等待（毫秒） */
@@ -241,6 +255,7 @@ export interface Settings {
   im: ImSettings
   project: ProjectSettings
   collaboration: CollaborationSettings
+  greeting: GreetingSettings
 }
 
 export interface Permissions {

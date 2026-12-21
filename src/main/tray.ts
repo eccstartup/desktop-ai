@@ -1,7 +1,7 @@
 import { app, dialog, Menu, Tray } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
-import { openAbout, openBriefing, openInbox, openSettings, showChat, togglePanel } from './windows'
+import { openAbout, openBriefing, openInbox, openScripts, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
 import { currentTrayIcon, refreshTrayIcon, registerTrayIconTarget } from './tray-icon'
@@ -21,9 +21,12 @@ import {
   previewModeSwitch,
   setCurrentAgent,
   showAgentOnDesktop,
+  stopAllWork,
   stopCurrentDesktop,
   switchAgentMode
 } from './agents/coordinator'
+import { scriptManager } from './processes'
+import { effectiveStopShortcut } from './shortcuts'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -45,6 +48,7 @@ function buildMenu(): Menu {
   const identities = listAgents()
   const mode = presenceManager.mode
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
+  const runningScripts = scriptManager.listRunning()
 
   const confirmSwitchMode = async (targetMode: AgentUsageMode): Promise<void> => {
     const preview = previewModeSwitch(targetMode)
@@ -171,9 +175,27 @@ function buildMenu(): Menu {
       ]
     },
     {
-      label: '停止当前桌面工作',
-      accelerator: 'Alt+Shift+Escape',
+      label: '停止当前桌面任务与脚本',
+      accelerator: effectiveStopShortcut(),
       click: () => void stopCurrentDesktop()
+    },
+    {
+      label: `运行中的脚本 · ${runningScripts.length}`,
+      submenu: [
+        ...runningScripts.slice(0, 12).map((script) => ({
+          label: `${script.label}${script.loop ? `（循环已跑 ${script.loop.runCount} 次）` : ''}`.slice(0, 80),
+          click: () => scriptManager.stop(script.id)
+        })),
+        ...(runningScripts.length > 12
+          ? [{ label: `另有 ${runningScripts.length - 12} 个，打开面板查看`, click: () => openScripts() }]
+          : []),
+        ...(runningScripts.length ? [{ type: 'separator' as const }] : []),
+        { label: '全部停止', enabled: runningScripts.length > 0, click: () => scriptManager.stopAll() }
+      ]
+    },
+    {
+      label: '停止全部工作（所有桌面）',
+      click: () => void stopAllWork()
     },
     { type: 'separator' },
     { label: '打开面板', accelerator: 'Alt+Z', click: () => togglePanel() },

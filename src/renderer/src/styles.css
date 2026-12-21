@@ -2991,6 +2991,30 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   background: rgba(255, 178, 87, 0.2);
 }
 
+.pet-scripts {
+  position: absolute;
+  left: 3%;
+  top: 3%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 107, 107, 0.55);
+  background: rgba(34, 15, 15, 0.92);
+  color: #ff8a8a;
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.pet-scripts:hover {
+  background: rgba(255, 107, 107, 0.22);
+}
+
 /* 思考过程：结束后自动折叠成一行 */
 .tool-timeline-head {
   width: 100%;
@@ -3909,6 +3933,154 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   height: 100%;
   background: linear-gradient(90deg, #2bb6a3, #9ff3e4);
   transition: width 0.2s ease;
+}
+
+/* ---------------- 运行中的脚本 ---------------- */
+
+.pill--danger {
+  color: #ff9b9b;
+  background: rgba(255, 107, 107, 0.14);
+}
+
+.script-item {
+  align-items: flex-start;
+}
+
+.script-command,
+.script-output {
+  margin: 7px 0 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.script-command {
+  color: var(--text);
+}
+
+/* ---------------- 招呼卡 ---------------- */
+
+.greeting-window {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  display: flex;
+}
+
+.greeting-card {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 13px 14px 11px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(21, 22, 26, 0.97);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+}
+
+.greeting-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.greeting-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.greeting-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-right: 22px;
+}
+
+.greeting-orb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 178, 87, 0.12);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.greeting-copy {
+  min-width: 0;
+}
+
+.greeting-line {
+  font-size: 11px;
+  color: var(--accent);
+  line-height: 1.3;
+}
+
+.greeting-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.greeting-message {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.greeting-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.greeting-suggestions .chip {
+  font-size: 10.5px;
+  padding: 3px 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.greeting-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+.greeting-actions .btn {
+  padding: 4px 10px;
+  font-size: 11px;
 }
 
 @media (max-width: 760px) {
