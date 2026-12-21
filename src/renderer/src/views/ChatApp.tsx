@@ -191,6 +191,12 @@ const PHASE_LABEL: Record<CallPhase, string> = {
   speaking: '正在回答你…'
 }
 
+const VOICE_CALL_TASK_NOTE = [
+  '用户正在通过语音和你说话，你的最终答复会被直接念出来。',
+  '请先给结论，用口语短句，不要 Markdown 标题、长列表或代码块；需要展开时再问用户要不要听。',
+  '需要看屏幕或操作界面、读写文件、运行命令、查资料或记忆、联系其他智能体时，按正常流程使用工具。'
+].join('\n')
+
 interface Msg {
   id: string
   role: 'user' | 'assistant'
@@ -472,6 +478,11 @@ export function ChatApp() {
   const phaseRef = useRef<CallPhase>('off')
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
   const voiceRef = useRef<VoiceTurn>(newVoiceTurn())
+  /** 这一轮语音输入已经交给 Agent Runtime，等 agent:start 事件把 taskId 接回 voiceRef */
+  const voiceAwaitingAgentRef = useRef(false)
+  /** 正在用语音驱动的 Agent 任务 id；打断时要停止它，而不是 cancelChat */
+  const voiceAgentTaskIdsRef = useRef<Set<string>>(new Set())
+  const shouldUseAgentRef = useRef<(text: string) => Promise<boolean>>(async () => false)
   const realtimeRef = useRef(false)
   const realtimePlayerRef = useRef<PcmPlayer | null>(null)
   const realtimeMsgRef = useRef<Map<string, { userId: string; assistantId: string }>>(new Map())
@@ -857,7 +868,8 @@ export function ChatApp() {
     v.spoken = ''
     void window.zhiliao.stopSpeak()
     if (!id) return null
-    void window.zhiliao.cancelChat(id)
+    if (voiceAgentTaskIdsRef.current.has(id)) void window.zhiliao.agentStop(id)
+    else void window.zhiliao.cancelChat(id)
     setTurns((list) =>
       list.map((m) => (m.id === id ? { ...m, interrupted: true, spoken, pending: false } : m))
     )
@@ -956,6 +968,45 @@ export function ChatApp() {
                 : m
             )
           : turnsRef.current
+        // 打电话时和文字聊天一样：要动手、要用工具或要联系其他智能体的请求，
+        // 交给同一身份的 Agent Runtime；简单问答仍走原来的低延迟语音链路。
+        if (inCall && (await shouldUseAgentRef.current(text))) {
+          if (!callRef.current) return
+          voiceAwaitingAgentRef.current = true
+          let res: { taskId: string; error?: string }
+          try {
+            res = await window.zhiliao.agentStart(text, {
+              source: 'chat',
+              sessionId,
+              noMemory: tempChat,
+              deepPlan: agentDeep,
+              history: historyOf(historySource),
+              contextNote: VOICE_CALL_TASK_NOTE
+            })
+          } catch (err) {
+            voiceAwaitingAgentRef.current = false
+            if (!callRef.current) return
+            showToast(err instanceof Error ? err.message : String(err), 'warn')
+            await listenAgain()
+            return
+          }
+          if (!res.taskId) {
+            voiceAwaitingAgentRef.current = false
+            if (!callRef.current) return
+            showToast(res.error ?? '任务没有启动', 'warn')
+            await listenAgain()
+            return
+          }
+          if (!callRef.current) {
+            // 等 agentStart 返回的间隙用户已经挂断：别让任务在后台继续操作电脑
+            voiceAwaitingAgentRef.current = false
+            void window.zhiliao.agentStop(res.taskId)
+            return
+          }
+          // 任务正在跑：把麦克风开成监听，用户随时开口都能打断；taskId 会在 agent:start 里接上
+          void ensureMonitor(false)
+          return
+        }
         const userMsg: Msg = {
           id: `${id}-q`,
           role: 'user',
@@ -1004,7 +1055,18 @@ export function ChatApp() {
         if (!inCall) setTranscribing(false)
       }
     },
-    [abortVoiceTurn, ensureMonitor, listenAgain, resumeVoiceTurn, setPhase, showToast, startChat]
+    [
+      abortVoiceTurn,
+      agentDeep,
+      ensureMonitor,
+      listenAgain,
+      resumeVoiceTurn,
+      sessionId,
+      setPhase,
+      showToast,
+      startChat,
+      tempChat
+    ]
   )
 
   /** 主进程送来的一轮实时语音对话：写进聊天记录，并留一份给通话浮层显示 */
@@ -1310,6 +1372,7 @@ export function ChatApp() {
       setPhase('off')
       return
     }
+    voiceAwaitingAgentRef.current = false
     callRef.current = true
     const v = voiceRef.current
     v.session += 1
@@ -1352,6 +1415,7 @@ export function ChatApp() {
 
   const endCall = useCallback(() => {
     if (!callRef.current) return
+    voiceAwaitingAgentRef.current = false
     if (realtimeRef.current) {
       void window.zhiliao.realtimeStop()
       realtimeRef.current = false
@@ -1665,6 +1729,25 @@ export function ChatApp() {
                   { id: taskId, role: 'assistant', text: '', pending: true, taskId }
                 ]
           )
+          if (callRef.current && !realtimeRef.current && voiceAwaitingAgentRef.current) {
+            voiceAwaitingAgentRef.current = false
+            voiceAgentTaskIdsRef.current.add(taskId)
+            const vt = voiceRef.current
+            vt.session += 1
+            vt.id = taskId
+            vt.streaming = true
+            vt.done = false
+            vt.buffer.reset()
+            vt.queue = []
+            vt.current = ''
+            vt.lastSentence = ''
+            vt.spoken = ''
+            vt.paused = false
+            vt.pumping = false
+            vt.interrupted = false
+            vt.barge = null
+            setPhase('thinking')
+          }
           break
         }
         case 'agent:paused':
@@ -1694,11 +1777,25 @@ export function ChatApp() {
           break
         case 'agent:round':
           break
-        case 'agent:message-delta':
+        case 'agent:message-delta': {
           setTurns((list) =>
             list.map((m) => (m.id === evt.taskId ? { ...m, text: m.text + evt.text } : m))
           )
+          const vt = voiceRef.current
+          if (
+            callRef.current &&
+            !realtimeRef.current &&
+            vt.id === evt.taskId &&
+            !vt.interrupted
+          ) {
+            const sentences = vt.buffer.push(evt.text)
+            if (sentences.length) {
+              vt.queue.push(...sentences)
+              if (!vt.paused) void drainVoiceRef.current()
+            }
+          }
           break
+        }
         case 'agent:plan':
           setTurns((list) =>
             list.map((m) =>
@@ -1836,6 +1933,30 @@ export function ChatApp() {
           setAgentConfirm((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          {
+            const vt = voiceRef.current
+            if (
+              callRef.current &&
+              !realtimeRef.current &&
+              vt.id === evt.taskId &&
+              !vt.interrupted
+            ) {
+              vt.streaming = false
+              vt.done = true
+              if (evt.status === 'done') {
+                const rest = vt.buffer.finish()
+                if (rest.length) vt.queue.push(...rest)
+                if (!vt.paused) {
+                  if (vt.queue.length) void drainVoiceRef.current()
+                  else void listenAgainRef.current()
+                }
+              } else {
+                vt.buffer.reset()
+                vt.queue = []
+                if (!vt.paused) void listenAgainRef.current()
+              }
+            }
+          }
           if (agentTaskRef.current === evt.taskId) {
             if (evt.returnedMessages?.length && evt.status !== 'stopped') {
               const returned = evt.returnedMessages
@@ -1912,6 +2033,7 @@ export function ChatApp() {
     },
     [autoMode, ACTION_HINT, CAPABILITY_HINT]
   )
+  shouldUseAgentRef.current = shouldUseAgent
 
   /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，预算可配置 */
   /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
@@ -2463,7 +2585,7 @@ export function ChatApp() {
     <div className="agent-card-stack">
       {agentAsk && (
         <div className="agent-card">
-          <div className="agent-card-title">知了在等你回答</div>
+          <div className="agent-card-title">{agent?.name ?? '知了'}在等你回答</div>
           <div className="agent-card-body">{agentAsk.request.question}</div>
           {agentAsk.request.options?.length ? (
             <div className="agent-card-actions">
@@ -3469,7 +3591,7 @@ export function ChatApp() {
         {shown.length ? (
           shown.map((line) => (
             <div key={line.key} className={`call-line call-line--${line.role}`}>
-              <b>{line.role === 'user' ? '你' : '知了'}</b>
+              <b>{line.role === 'user' ? '你' : agent?.name ?? '知了'}</b>
               {line.text}
             </div>
           ))

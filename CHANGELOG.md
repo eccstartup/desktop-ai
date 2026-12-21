@@ -1,5 +1,13 @@
 # 更新日志
 
+## 未发布
+
+- 修复多智能体打电话时都自称「知了」：实时语音提示词和通话字幕 / 待回答卡片改用窗口所属身份；通话与 Agent Runtime 任务也按该身份执行
+- 打电话时也能操作界面、使用工具和联系其他智能体：实时语音会话新增 `run_agent_task` 函数调用，把需要动手的请求交给同一身份的 Agent Runtime（看屏幕 / 点界面 / 文件 / 命令 / 资料 / 记忆 / 对等消息），结果回填后继续语音回答
+- 普通语音链路（未启用千问实时语音）同样把动手 / 工具 / 对等协作请求交给 Agent Runtime，并把流式回复按句朗读；打断或挂断会停止对应任务。实时语音开口打断 / 挂断也会取消正在执行的工具任务
+- 实时语音轮次归并会把一次 function call 和工具结果后的后续回答合并成同一轮，避免聊天记录里出现空的助手气泡；用户开口打断时正确关闭等待工具的旧轮次并开始新轮
+- 新增实时语音身份 / 工具 / 任务中断和 function call 轮次归并测试；`npm test`（60 个文件 / 263 个测试）与 `npm run typecheck`、`npm run build` 通过
+
 ## 0.11.7（模型接入统一到 routerplus）
 
 - 引入并内嵌 [routerplus](https://github.com/eccstartup/routerplus) TypeScript 源码（`vendor/routerplus`，commit `cb9463e`）；聊天、Agent、判断、连通测试和模型列表全部改由 routerplus 解析 URL、认证头、协议与流式事件

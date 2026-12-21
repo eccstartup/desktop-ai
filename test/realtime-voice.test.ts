@@ -220,4 +220,127 @@ describe('realtime turn tracker', () => {
       error: undefined
     })
   })
+
+  it('keeps a function-call turn open and merges the tool follow-up reply into it', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '帮我打开日历'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({
+        type: 'response.output_item.added',
+        response_id: 'r1',
+        item: { type: 'function_call', call_id: 'c1', name: 'run_agent_task' }
+      })
+    )
+    tracker.push(
+      event({
+        type: 'response.function_call_arguments.done',
+        response_id: 'r1',
+        call_id: 'c1',
+        name: 'run_agent_task',
+        arguments: '{"task":"打开日历"}'
+      })
+    )
+    const afterCall = tracker.push(
+      event({
+        type: 'response.done',
+        response: {
+          id: 'r1',
+          status: 'completed',
+          output: [{ type: 'function_call', call_id: 'c1', name: 'run_agent_task' }]
+        }
+      })
+    )
+    expect(afterCall.some((e) => e.kind === 'turn')).toBe(false)
+
+    tracker.push(event({ type: 'response.created', response: { id: 'r2' } }))
+    tracker.push(
+      event({
+        type: 'response.audio_transcript.delta',
+        response_id: 'r2',
+        delta: '已经帮你打开了。'
+      })
+    )
+    const final = tracker.push(
+      event({ type: 'response.done', response: { id: 'r2', status: 'completed' } })
+    )
+    expect(final).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '帮我打开日历',
+      assistant: '已经帮你打开了。',
+      interrupted: undefined,
+      error: undefined
+    })
+    expect(final.filter((e) => e.kind === 'turn')).toHaveLength(1)
+  })
+
+  it('closes a tool-waiting turn before a new spoken request starts a new turn', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '帮我打开日历'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({
+        type: 'response.function_call_arguments.done',
+        response_id: 'r1',
+        call_id: 'c1',
+        name: 'run_agent_task',
+        arguments: '{}'
+      })
+    )
+    tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r1', status: 'completed', output: [{ type: 'function_call' }] }
+      })
+    )
+
+    const interrupted = tracker.push(
+      event({ type: 'input_audio_buffer.speech_started', item_id: 'u2' })
+    )
+    expect(interrupted).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '帮我打开日历',
+      assistant: '',
+      interrupted: true,
+      error: undefined
+    })
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u2',
+        transcript: '算了，先不用了'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r2' } }))
+    tracker.push(
+      event({ type: 'response.audio_transcript.delta', response_id: 'r2', delta: '好的。' })
+    )
+    const second = tracker.push(
+      event({ type: 'response.done', response: { id: 'r2', status: 'completed' } })
+    )
+    expect(second).toContainEqual({
+      kind: 'turn',
+      id: 'u2',
+      user: '算了，先不用了',
+      assistant: '好的。',
+      interrupted: undefined,
+      error: undefined
+    })
+  })
 })

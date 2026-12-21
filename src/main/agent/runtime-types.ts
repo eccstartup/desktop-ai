@@ -86,6 +86,28 @@ export interface TaskCompletion {
   error?: string
 }
 
+export interface VoiceTaskOptions {
+  /** 使用哪个身份执行；不传由 startTask 回退主身份 */
+  agentId?: string
+  originDesktopKey?: string
+  /** 最近几轮语音对话，交给任务作为上下文参考 */
+  history?: AgentStartOptions['history']
+  contextNote?: string
+  /** 是否在任务开始时观察屏幕；语音请求默认保留这个行为 */
+  observe?: boolean
+  /** 用户开口打断 / 挂断 / 手动停止时用来取消正在执行的任务 */
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export interface VoiceTaskResult {
+  ok: boolean
+  status: AgentTask['status'] | 'timeout' | 'error'
+  taskId?: string
+  summary?: string
+  error?: string
+}
+
 export interface UiAccess {
   ok: boolean
   desktopKey?: string

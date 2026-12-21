@@ -113,6 +113,9 @@ Electron 主进程
      → 误报（漏音/噪声）→ 接着读下一句
 上下文：被打断的回答只把真正念出来的部分带进下一轮（对应 Realtime 的 item.truncate），
        生成中被打断的直接作废
+接通 Agent Runtime：语音里需要操作界面 / 使用工具 / 联系其他智能体的请求，和文字输入一样经
+     shouldUseAgent 交给当前身份的 Agent Runtime；agent:message-delta 同样流式分句朗读，
+     打断或挂断时停止对应任务（不是 cancelChat）
 ```
 
 录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
@@ -134,6 +137,13 @@ Electron 主进程
      response.done cancelled → 该轮标记 interrupted，写入聊天记录
 归并：RealtimeTurnTracker 按 item_id / response_id 把输入转写、助手字幕、
      response.done 组成一轮；迟到的最终转写用 turn-update 补齐
+身份：会话按 WindowContext.agentId 取该身份的提示词（不是固定读主身份）
+工具：session.update 带上 run_agent_task 函数；实时语音模型判断需要动手时调用它，
+     Agent Runtime 用同一身份启动 source=chat 任务并等结果，再把 function_call_output
+     写回会话并 response.create 让模型继续生成语音回复；权限、确认、对等协作、任务记录
+     与文字聊天完全一致
+打断：用户开口 / 手动打断 / 挂断会 abort 正在执行的语音工具任务；含工具调用的那一轮
+     在追踪器里保持未结算，工具结果的后续 reply 会接回同一轮
 ```
 
 ---

@@ -87,7 +87,15 @@ import {
   stepFromArgs,
   wrapExternal
 } from './runtime-utils'
-import type { LiveTask, Source, SourceRef, TaskCompletion, UiAccess } from './runtime-types'
+import type {
+  LiveTask,
+  Source,
+  SourceRef,
+  TaskCompletion,
+  UiAccess,
+  VoiceTaskOptions,
+  VoiceTaskResult
+} from './runtime-types'
 import { MaterialCitationRegistry } from '../materials/citations'
 import { buildMaterialHooks } from './runtime-materials'
 import {
@@ -612,6 +620,70 @@ export class AgentRuntime {
 
     this.launchForeground(state)
     return { taskId }
+  }
+
+  /**
+   * 语音通话专用入口：用当前身份启动一个普通 chat 任务并等它完成。
+   * 提示词、权限、工具、对等协作、确认与任务记录都走和文字聊天一样的 Agent Runtime；
+   * 实时语音模型只负责听 / 说，真正“动手”的部分由这里完成。
+   */
+  async runVoiceTask(goal: string, opts: VoiceTaskOptions = {}): Promise<VoiceTaskResult> {
+    const started = await this.startTask(goal, {
+      source: 'chat',
+      ...(opts.agentId ? { agentId: opts.agentId } : {}),
+      ...(opts.originDesktopKey ? { originDesktopKey: opts.originDesktopKey } : {}),
+      ...(opts.history?.length ? { history: opts.history } : {}),
+      ...(opts.contextNote ? { contextNote: opts.contextNote } : {}),
+      ...(opts.observe !== undefined ? { observe: opts.observe } : {})
+    })
+    if (started.error || !started.taskId) {
+      return { ok: false, status: 'error', error: started.error ?? '任务没有启动' }
+    }
+    const taskId = started.taskId
+    const signal = opts.signal
+    const stop = (): void => {
+      void this.stopTask(taskId)
+    }
+    if (signal?.aborted) {
+      await this.stopTask(taskId)
+      return { ok: false, status: 'stopped', taskId, error: '用户打断了这次操作，任务已停止' }
+    }
+    signal?.addEventListener('abort', stop, { once: true })
+    const timeoutMs = Math.max(5_000, Math.min(600_000, opts.timeoutMs ?? 300_000))
+    try {
+      const completion = await this.waitForTaskCompletion(taskId, timeoutMs)
+      const done = completion.status === 'done'
+      const interrupted = signal?.aborted === true
+      return {
+        ok: done,
+        status: completion.status,
+        taskId,
+        summary: completion.summary,
+        ...(done
+          ? {}
+          : {
+              error:
+                interrupted
+                  ? '用户打断了这次操作，任务已停止'
+                  : completion.error ??
+                    (completion.summary || `任务没有完成（${completion.status}）`)
+            })
+      }
+    } catch (err) {
+      // 超时 / 中断后不要把任务留在后台继续操作电脑
+      if (this.live.has(taskId)) await this.stopTask(taskId)
+      const message = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        status: signal?.aborted ? 'stopped' : 'timeout',
+        taskId,
+        error: signal?.aborted
+          ? '用户打断了这次操作，任务已停止'
+          : `等任务完成时出错：${message}`
+      }
+    } finally {
+      signal?.removeEventListener('abort', stop)
+    }
   }
 
   private runLoop(state: LiveTask): void {
