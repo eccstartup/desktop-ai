@@ -11,7 +11,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      electron: resolve(dirname(fileURLToPath(import.meta.url)), 'test/electron-mock.ts')
+      electron: resolve(dirname(fileURLToPath(import.meta.url)), 'test/electron-mock.ts'),
+      routerplus: resolve(dirname(fileURLToPath(import.meta.url)), 'vendor/routerplus/typescript/src/index.ts')
     }
   }
 })

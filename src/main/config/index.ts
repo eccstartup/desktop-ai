@@ -7,10 +7,12 @@ import type {
   ModelPricing,
   ProviderConfig,
   ProviderPaths,
+  RouterPlusConnectionConfig,
   RuntimeParams,
   ToolOverride,
   ToolsConfig
 } from '../../shared/config'
+import { parseProviderConfig, providerToJson } from 'routerplus'
 import type { ToolRisk } from '../../shared/agent'
 import type { VoiceRealtimeConfig } from '../../shared/realtime'
 import { DEFAULT_VOICE_REALTIME, validWorkspaceId } from '../../shared/realtime'
@@ -21,6 +23,7 @@ import {
   DEFAULT_TOOLS,
   defaultModelConfig
 } from './defaults'
+import { resolveRouterPlusConnection } from './routerplus'
 
 const RISKS: ToolRisk[] = ['safe', 'ui', 'write', 'exec', 'network']
 const CONFIRMS = ['never', 'ask', 'always'] as const
@@ -307,6 +310,77 @@ function normalizeModelProfile(v: unknown, fallback: ModelProfile | undefined, l
   return out
 }
 
+function normalizeRouterPlusConnection(
+  v: unknown,
+  label: string,
+  ctx: Ctx
+): RouterPlusConnectionConfig | undefined {
+  if (v === null) return undefined
+  if (!isPlainObject(v)) {
+    fail(ctx, `${label} 应为对象`)
+    return undefined
+  }
+  const providerRaw = v['provider']
+  let provider: string | Record<string, unknown>
+  if (typeof providerRaw === 'string') {
+    if (!providerRaw.trim()) {
+      fail(ctx, `${label}.provider 不能为空`)
+      return undefined
+    }
+    provider = providerRaw.trim()
+  } else if (isPlainObject(providerRaw)) {
+    try {
+      provider = providerToJson(parseProviderConfig(providerRaw))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      fail(ctx, `${label}.provider 不合法：${message}`)
+      return undefined
+    }
+  } else {
+    fail(ctx, `${label}.provider 应为供应商 id 或 routerplus 供应商预设对象`)
+    return undefined
+  }
+
+  let endpoint: string | undefined
+  if (v['endpoint'] !== undefined) {
+    if (typeof v['endpoint'] === 'string' && v['endpoint'].trim()) endpoint = v['endpoint'].trim()
+    else {
+      fail(ctx, `${label}.endpoint 应为非空字符串`)
+      return undefined
+    }
+  }
+  const params = v['params'] === undefined ? undefined : pickRecord(v['params'], {}, `${label}.params`, ctx)
+  const extraHeadersRaw = v['extraHeaders'] ?? v['extra_headers']
+  const extraHeaders =
+    extraHeadersRaw === undefined
+      ? undefined
+      : pickRecord(extraHeadersRaw, {}, `${label}.extraHeaders`, ctx)
+  const out: RouterPlusConnectionConfig = {
+    provider,
+    ...(endpoint ? { endpoint } : {}),
+    ...(params ? { params } : {}),
+    ...(extraHeaders ? { extraHeaders } : {})
+  }
+
+  try {
+    resolveRouterPlusConnection(
+      {
+        id: 'routerplus-validation',
+        baseUrl: undefined,
+        routerplus: out,
+        models: []
+      },
+      'routerplus-validation-key',
+      'routerplus-validation-model'
+    )
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    fail(ctx, `${label} 不合法：${message}`)
+    return undefined
+  }
+  return out
+}
+
 function normalizeProvider(
   id: string,
   v: unknown,
@@ -322,8 +396,18 @@ function normalizeProvider(
     fail(ctx, `${label} 应为对象`)
     return fallback ?? null
   }
+  const routerplusRaw = v['routerplus']
+  let routerplus: RouterPlusConnectionConfig | undefined
+  if (routerplusRaw === null) {
+    routerplus = undefined
+  } else if (routerplusRaw !== undefined) {
+    routerplus = normalizeRouterPlusConnection(routerplusRaw, `${label}.routerplus`, ctx)
+  } else {
+    routerplus = fallback?.routerplus
+  }
+
   const baseUrlRaw = v['baseUrl']
-  let baseUrl = fallback?.baseUrl ?? ''
+  let baseUrl = fallback?.baseUrl
   if (typeof baseUrlRaw === 'string') {
     try {
       const u = new URL(baseUrlRaw)
@@ -332,12 +416,19 @@ function normalizeProvider(
     } catch {
       fail(ctx, `${label}.baseUrl 必须是 http(s) 地址`)
     }
-  } else {
+  } else if (baseUrlRaw !== undefined) {
     fail(ctx, `${label}.baseUrl 必须是 http(s) 地址`)
   }
-  if (!baseUrl) return fallback ?? null
+  if (!baseUrl && !routerplus) {
+    fail(ctx, `${label} 需要 baseUrl 或 routerplus 连接配置`)
+    return fallback ?? null
+  }
 
-  const out: ProviderConfig = { ...(fallback ?? { id, baseUrl, models: [] }), id, baseUrl }
+  const out: ProviderConfig = { ...(fallback ?? { id, models: [] }), id }
+  if (baseUrl) out.baseUrl = baseUrl
+  else delete out.baseUrl
+  if (routerplus) out.routerplus = routerplus
+  else delete out.routerplus
   if (v['name'] !== undefined) out.name = pick(v['name'], fallback?.name ?? id, `${label}.name`, ctx, 200)
 
   const apiKeyRefRaw = v['apiKeyRef']

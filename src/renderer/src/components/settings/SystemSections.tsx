@@ -590,7 +590,7 @@ export function DataSettings({ onNote }: SystemProps) {
 }
 
 export function UpdateSettings({ onNote }: SystemProps) {
-  const [version, setVersion] = useState('')
+  const [version, setVersion] = useState(__APP_VERSION__)
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<UpdateCheckResult | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -676,7 +676,7 @@ export function UpdateSettings({ onNote }: SystemProps) {
         <div className="row-main">
           <div className="row-label">
             当前版本
-            <span className="pill">v{version || '0.11.3'}</span>
+            <span className="pill">v{version}</span>
           </div>
           <div className="row-desc">
             从 GitHub Releases 检查最新版本；升级会下载安装包并在 Finder 中打开 DMG，覆盖后重启知了即可。

@@ -56,8 +56,8 @@ Electron 主进程
 
 ## 四、模型调用
 
-- 默认主模型 `deepseek-flash`：OpenAI 兼容 `/chat/completions`，SSE 流式，`thinking: disabled`（要快）
-- 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`
+- 所有模型请求（聊天 / Agent / 判断 / 连通测试 / 模型列表）统一交给 routerplus：供应商、端点、认证头、协议与 URL 由它解析，应用只负责统一消息与流式事件。旧版 `baseUrl` / `paths` 会被适配成内联供应商预设，默认 `deepseek-flash` 仍走 OpenAI 兼容 `/chat/completions` 并保持 `thinking: disabled`（要快）
+- 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`；`asr` / `tts` / `search` / `fetch` 仍是知了自己的工具服务
 - 提示词按「口径」和「意图」分层：
   - 口径：秒懂 / 展开 / 往外挖（生成结构）
   - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）
@@ -198,14 +198,14 @@ Electron 主进程
 
 ## 九、Jev 判断层（可选）
 
-判断模型可以用 TypeSafe 的 System One（默认）或任意 OpenAI 兼容 Chat 模型，输出同一种判断结果：
+判断模型可以用 TypeSafe 的 System One（默认）或任意 routerplus 模型，输出同一种判断结果：
 
 - `noul`：目标完成了吗（≥0.85 判定完成，直接停）
 - `choice`：加载中 / 待输入 / 已完成 / 出错（加载中就等，不重复点）
 
 TypeSafe 默认端点 `https://api.typesafe.ai/v1/systemone`，设置里可改；它只接收文本，所以喂给它的是「无障碍树文本 + 已执行动作」，不是截图。
 
-如果 `models.roles.judge` 指向其他供应商，`resolveModelRole('judge')` 会标记 `judgeProtocol = 'chat'` 并使用该供应商的 Chat Completions 路径（默认 `/chat/completions`）。`judge.ts` 会把问题与 criteria 转成只返回 JSON 的提示词，解析 `choices[0].message.content`（支持代码块包裹），把 `noul` / `choice` / `confidence` 归一化为同一套 `answers`；Key、端点、请求头与模型都走统一模型配置。设置页的自动判断页可以选择已配置的供应商、从内置预设添加供应商、保存供应商 Key 并测试当前判断模型。
+如果 `models.roles.judge` 指向其他供应商，`resolveModelRole('judge')` 会标记 `judgeProtocol = 'chat'`，但请求仍由 routerplus 按端点协议准备（Anthropic Messages / OpenAI Responses / Chat Completions / Gemini 等）。`judge.ts` 会把问题与 criteria 转成只返回 JSON 的提示词，从统一响应里取文本，把 `noul` / `choice` / `confidence` 归一化为同一套 `answers`；Key、端点、请求头与模型都走统一模型配置。设置页的自动判断页可以选择已配置的供应商、从内置预设添加供应商、保存供应商 Key 并测试当前判断模型。
 
 ---
 

@@ -25,7 +25,8 @@ import {
   setSettings
 } from './store'
 import { buildMessages } from './prompts'
-import { ApiError, friendlyError, streamChat } from './deepseek'
+import { friendlyError, streamChat } from './deepseek'
+import { callRouterPlusChat } from './routerplusClient'
 import { transcribe } from './asr'
 import { listVoices, speak, stopSpeaking } from './tts'
 import {
@@ -206,6 +207,7 @@ export function registerIpc(): void {
         headers: model.headers,
         pricing: model.pricing,
         chatPath: model.chatPath,
+        connection: model.connection,
         thinkingStyle: model.thinkingStyle,
         extraBody: model.extraBody,
         temperature: model.temperature,
@@ -439,22 +441,18 @@ export function registerIpc(): void {
     }
     if (model.requiresApiKey && !model.apiKey.trim()) return { ok: false, error: '还没填 Key' }
     try {
-      const body: Record<string, unknown> = {
+      await callRouterPlusChat({
+        connection: model.connection,
         model: model.modelId,
-        messages: [{ role: 'user', content: 'ping' }],
-        max_tokens: 1,
-        ...(model.thinkingStyle === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
-        ...(model.extraBody ?? {})
-      }
-      const res = await fetch(`${model.baseUrl}${model.chatPath}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...model.headers },
-        body: JSON.stringify(body)
+        user: 'ping',
+        signal: AbortSignal.timeout(30_000),
+        maxTokens: 8,
+        thinking: false,
+        omitTemperature: true,
+        thinkingStyle: model.thinkingStyle,
+        extraBody: model.extraBody,
+        pricing: model.pricing
       })
-      if (!res.ok) {
-        const body = await res.text()
-        return { ok: false, error: friendlyError(new ApiError(res.status, body.slice(0, 200))) }
-      }
       return { ok: true }
     } catch (err) {
       return { ok: false, error: friendlyError(err) }

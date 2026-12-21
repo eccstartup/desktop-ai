@@ -8,9 +8,11 @@ import type {
   ProviderKeyStatus,
   ServiceRole
 } from '../../shared/config'
+import type { Connection } from 'routerplus'
 import { getApiKey, getJevKey, getSettings } from '../store'
 import { DEFAULT_PRICING, ZERO_PRICING, defaultModelConfig } from './defaults'
 import { getConfig, getProviderKey } from './index'
+import { resolveRouterPlusConnection, type LegacyModelKind } from './routerplus'
 
 export interface ResolvedModel {
   role: ModelRole
@@ -22,15 +24,17 @@ export interface ResolvedModel {
   apiKey: string
   headers: Record<string, string>
   chatPath: string
+  /** 统一后的 routerplus 连接；聊天 / Agent / 判断都从这里取协议与端点。 */
+  connection: Connection
   pricing: ModelPricing
-  thinkingStyle: 'deepseek' | 'openai' | 'none'
+  thinkingStyle: 'deepseek' | 'openai' | 'none' | 'auto'
   extraBody?: Record<string, unknown>
   requiresApiKey: boolean
   omitTemperature: boolean
   reasoningEffort: string
   capabilities: { vision: boolean; tools: boolean; thinking: boolean }
   temperature: number
-  /** 判断模型的请求协议：typesafe = System One 专用 /v1/systemone；chat = OpenAI 兼容 Chat Completions */
+  /** 判断模型的请求协议：typesafe = System One；chat = 按 routerplus 解析出的聊天协议调用 */
   judgeProtocol: 'typesafe' | 'chat'
 }
 
@@ -58,6 +62,11 @@ function defaultKeyRef(providerId: string): string {
   return `provider:${providerId}`
 }
 
+/** 解析供应商当前的 API Key（inline / apiKeyRef / 环境变量）。 */
+export function providerApiKey(provider: ProviderConfig): string {
+  return resolveApiKey(provider)
+}
+
 function resolveApiKey(provider: ProviderConfig): string {
   if (provider.apiKey && provider.apiKey.trim()) return provider.apiKey.trim()
   const ref = provider.apiKeyRef || defaultKeyRef(provider.id)
@@ -83,6 +92,9 @@ export interface ProviderConnection {
 }
 
 export function resolveProviderConnection(provider: ProviderConfig): ProviderConnection {
+  if (!provider.baseUrl) {
+    throw new Error(`供应商「${provider.name ?? provider.id}」没有 baseUrl，不能用于语音 / 联网等服务角色`)
+  }
   const apiKey = resolveApiKey(provider)
   return {
     baseUrl: provider.baseUrl.replace(/\/+$/, ''),
@@ -123,7 +135,7 @@ function roleRef(config: GlobalConfig, role: ModelRole): string {
 }
 
 function syntheticProfile(id: string): ModelProfile {
-  // 没在模型清单里声明的模型按「多数 OpenAI 兼容模型」处理；
+  // 没在模型清单里声明的模型按「多数支持工具 / 视觉 / 思考的模型」处理；
   // 能力不对时可在 config.json 的 models 里显式声明。
   return { id, name: id, tools: true, vision: true, thinking: true }
 }
@@ -156,16 +168,16 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
   if (!providerId || !modelId) throw new Error(`模型角色「${role}」应写成 provider/model，当前是「${ref}」`)
   const provider = providerFor(config, providerId)
   const profile = provider.models.find((m) => m.id === modelId) ?? syntheticProfile(modelId)
-  const connection = resolveProviderConnection(provider)
+  const apiKey = resolveApiKey(provider)
+  const legacyKind: LegacyModelKind =
+    role === 'judge' && (provider.id === 'typesafe' || provider.paths?.judge) ? 'systemone' : 'chat'
+  const resolvedConnection = resolveRouterPlusConnection(provider, apiKey, modelId, {
+    role,
+    legacyKind
+  })
+  const connection = resolvedConnection.connection
   const judgeProtocol: ResolvedModel['judgeProtocol'] =
-    provider.paths?.judge || providerId === 'typesafe' ? 'typesafe' : 'chat'
-  const chatPath =
-    role === 'judge'
-      ? provider.paths?.judge ||
-        (judgeProtocol === 'chat'
-          ? provider.paths?.chat || '/chat/completions'
-          : '/v1/systemone')
-      : provider.paths?.chat || '/chat/completions'
+    connection.apiStyle === 'systemone' ? 'typesafe' : 'chat'
   return {
     role,
     providerId,
@@ -173,13 +185,16 @@ export function resolveModelRole(role: ModelRole, modelOverride?: string): Resol
     modelId,
     profile,
     baseUrl: connection.baseUrl,
-    apiKey: connection.apiKey,
+    apiKey: resolvedConnection.requiresApiKey ? apiKey.trim() : '',
     headers: connection.headers,
-    chatPath,
+    chatPath: connection.messagesPath,
+    connection,
     pricing: profile.pricing ?? (providerId === 'deepseek' ? DEFAULT_PRICING : ZERO_PRICING),
-    thinkingStyle: provider.thinkingStyle ?? 'none',
+    // routerplus 自己根据端点/auth 推导协议；旧的 thinkingStyle 只用于兼容
+    // OpenAI 兼容连接（deepseek thinking / reasoning_effort 这两种手工写法）。
+    thinkingStyle: provider.routerplus ? 'auto' : provider.thinkingStyle ?? 'none',
     extraBody: provider.extraBody,
-    requiresApiKey: connection.requiresApiKey,
+    requiresApiKey: resolvedConnection.requiresApiKey,
     omitTemperature: profile.omitTemperature === true,
     reasoningEffort: provider.reasoningEffort || 'medium',
     judgeProtocol,
@@ -244,7 +259,7 @@ export function providerKeyStatuses(config: GlobalConfig = getConfig()): Provide
   return Object.values(config.models.providers).map((provider) => {
     const ref = provider.apiKeyRef || defaultKeyRef(provider.id)
     const inline = Boolean(provider.apiKey && provider.apiKey.trim())
-    const requiresKey = provider.auth !== 'none'
+    const requiresKey = provider.routerplus ? true : provider.auth !== 'none'
     const managedBy: ProviderKeyStatus['managedBy'] =
       !requiresKey
         ? 'none'

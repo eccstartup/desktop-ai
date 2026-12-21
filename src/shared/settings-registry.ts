@@ -132,8 +132,8 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'models/keys',
     group: 'models',
     label: '模型与密钥',
-    description: 'DeepSeek Key、默认模型、供应商密钥、模型角色、本地配置文件与高级 JSON。',
-    aliases: ['api key', 'key', '密钥', 'deepseek', '模型', '供应商', '模型角色', '配置文件', 'config', 'json']
+    description: 'DeepSeek Key、默认模型、routerplus 供应商与端点、模型角色、本地配置文件与高级 JSON。',
+    aliases: ['api key', 'key', '密钥', 'deepseek', '模型', '供应商', '模型角色', 'routerplus', '配置文件', 'config', 'json']
   },
   {
     id: 'models/jev',

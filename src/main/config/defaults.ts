@@ -168,6 +168,9 @@ export const ZERO_PRICING: ModelPricing = {
  * plan/summary/review 继续读设置里的角色模型（为空则沿用主模型）；
  * Jev 继续读 jevBaseUrl / jevModel / Jev Key；
  * ASR / TTS / 联网继续走主供应商的 DeepSeek 工具接口。
+ *
+ * 默认配置保留旧版字段以兼容已有设置；运行时由 routerplus 适配层转换成
+ * 内联供应商预设，聊天 / Agent / 判断仍统一走 routerplus。
  */
 export function defaultModelConfig(settings: Settings) {
   const roleModel = (value: string): string | undefined =>

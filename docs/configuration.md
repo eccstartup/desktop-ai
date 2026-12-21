@@ -25,13 +25,15 @@
 | `plan` | 任务首轮规划 | 留空时跟随旧版 `planModel` 或 `agent` |
 | `summary` | 上下文压缩摘要 | 留空时跟随旧版 `summaryModel` 或 `agent` |
 | `review` | 子代理复核 | 留空时跟随旧版 `reviewModel` 或 `agent` |
-| `judge` | 判断「做完了吗 / 还在加载吗」 | TypeSafe Jev（也可填任意 OpenAI 兼容模型，如 `deepseek/deepseek-flash`） |
+| `judge` | 判断「做完了吗 / 还在加载吗」 | TypeSafe Jev（也可填任意 routerplus 模型，如 `deepseek/deepseek-flash`） |
 | `asr` | 语音识别（按供应商） | `deepseek` |
 | `tts` | 语音合成（按供应商） | `deepseek` |
 | `search` | 联网搜索（按供应商） | `deepseek` |
 | `fetch` | 网页抓取（按供应商） | `deepseek` |
 
 模型角色写成 `供应商id/模型id`；服务角色只写供应商 id；留空表示跟随默认。
+
+聊天 / Agent / 判断 / 连通测试 / 模型列表都通过 routerplus 解析供应商、端点、认证头和协议；`asr` / `tts` / `search` / `fetch` 是知了自己的工具服务，仍使用供应商的 `baseUrl` + `paths`。
 
 ### 语音通话的千问实时模型
 
@@ -59,69 +61,109 @@
 
 #### 引导式添加（推荐）
 
-在「设置 → 模型与配置 → 添加模型 / 供应商」里：
+在「设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型」里：
 
-1. 从预设里选供应商：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、Kimi、智谱 GLM、通义千问、OpenRouter、SiliconFlow、Groq、Together、xAI、Mistral、Ollama（本地）、LM Studio（本地），或「自定义」
-2. 填 API Key（已有 Key 可以留空保持；也可以选直接写进 `config.json`），本地服务选「无需认证」
-3. 默认模型已勾好；也可以点「从接口获取模型列表」按 `/models` 拉取该供应商当前可用的模型再勾选，或手动填写模型 ID
-4. 选择是否同时把普通问答 / Agent 主模型切到这个模型，保存即可
+1. 从供应商列表选一个。列表由 routerplus 内置目录提供（DeepSeek、OpenAI、Anthropic、Google AI Studio、Moonshot Kimi、阿里云百炼、智谱、OpenRouter、xAI、Ollama、MiniMax、火山方舟 等 28 家），另保留 SiliconFlow、Groq、Together、Mistral、LM Studio 等 OpenAI 兼容扩展。
+2. 选端点（一个供应商可能有按量 / 订阅 / 国内 / 国际等多个端点）。有 `url_params` 的端点（例如 Cloudflare 的 `account_id` / `gateway_id`）会显示对应输入框。
+3. 填 API Key（已有 Key 可以留空保持；也可以选直接写进 `config.json`）。需要 OAuth 的供应商（如 ChatGPT / Kiro）在这里填 Access Token。
+4. 模型清单可从 routerplus 的推荐模型里勾选，也可以点「从接口获取模型列表」按该供应商的模型发现配置拉取，或手动填写模型 ID。
+5. 选择是否同时把普通问答 / Agent 主模型切到这个模型，保存即可。
 
 同一供应商已经存在时会保留原有配置，只补充/更新模型。API Key 可以加密保存在本机，也可以直接写在 `config.json` 的 `apiKey` 字段。
 
-#### 手动编辑
+#### 手动编辑（routerplus 标准配置）
 
-也可以直接编辑 `config.json`，在 `models.providers` 下加一项，再把角色指过去：
+在 `config.json` 的 `models.providers` 下加一项，把角色指过去。`routerplus` 字段就是规范化的连接配置：
 
 ```json
 {
   "models": {
     "providers": {
-      "openai": {
-        "id": "openai",
-        "name": "OpenAI",
-        "baseUrl": "https://api.openai.com/v1",
-        "apiKey": "sk-你的Key",
-        "thinkingStyle": "openai",
+      "claude": {
+        "id": "claude",
+        "name": "Claude",
+        "routerplus": {
+          "provider": "anthropic",
+          "endpoint": "api_paygo"
+        },
+        "apiKeyRef": "env:ANTHROPIC_API_KEY",
         "models": [
           {
-            "id": "gpt-4.1-mini",
-            "name": "GPT-4.1 mini",
+            "id": "claude-sonnet-4-5",
+            "name": "Claude Sonnet 4.5",
             "vision": true,
             "tools": true,
-            "thinking": false
+            "thinking": true,
+            "omitTemperature": true
           }
         ]
       }
     },
     "roles": {
-      "chat": "openai/gpt-4.1-mini",
-      "agent": "openai/gpt-4.1-mini"
+      "chat": "claude/claude-sonnet-4-5",
+      "agent": "claude/claude-sonnet-4-5"
     }
   }
 }
 ```
 
-也可以不在 JSON 里写 Key，改为：
+`routerplus` 字段：
 
-- 在配置里写 `"apiKeyRef": "provider:openai"`，然后在「模型与配置 → 供应商密钥」保存专属 Key（加密存在本机）
-- 或 `"apiKeyRef": "env:OPENAI_API_KEY"`，从环境变量读取
-- 或 `"apiKeyRef": "main"`，复用设置里的主 Key
+- `provider`：routerplus 内置供应商 id（如 `anthropic`、`deepseek`、`openai`、`cloudflare`），或一个完整的内联 Provider Preset 对象（自定义供应商 / 私有网关）。内联预设使用 routerplus 的 snake_case 字段（`display_name`、`endpoints`、`auth`、`required_headers` 等），保存时会校验并规范化。
+- `endpoint`：端点 id；省略时使用供应商预设的 `default_endpoint`。可在 routerplus 的供应商目录里查看每个供应商有哪些端点。
+- `params`：端点的 URL 参数，例如 Cloudflare 的 `{ "account_id": "...", "gateway_id": "..." }`。routerplus 会校验必填参数和格式。
+- `extraHeaders`：额外请求头，支持 `{api_key}` / `{url_param}` 占位符；会和旧字段 `headers` 合并。
+
+密钥不放在 `routerplus` 里，仍用：
+
+- `"apiKeyRef": "provider:claude"`，然后在「模型与判断 → 供应商密钥」保存专属 Key（加密存在本机）
+- `"apiKeyRef": "env:ANTHROPIC_API_KEY"`，从环境变量读取
+- `"apiKeyRef": "main"` / `"jev"` 复用设置里的主 Key / Jev Key
+- 或直接写 `"apiKey": "sk-..."`（明文，优先级高于 `apiKeyRef`）
+
+聊天请求的 URL、认证头、协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）、思考参数和模型列表地址，都由 routerplus 根据 `provider` + `endpoint` 解析，不需要再手写 `baseUrl` 或 `paths`。
+
+#### 旧版 / 自定义 OpenAI 兼容配置（继续兼容）
+
+旧配置文件里的 `baseUrl`、`auth`、`paths`、`thinkingStyle` 仍然有效；运行时会被自动转换成一个 routerplus 内联供应商预设，聊天 / Agent / 判断 / 模型列表同样走 routerplus。新加的 OpenAI 兼容自定义服务仍可以用这种方式：
+
+```json
+{
+  "models": {
+    "providers": {
+      "my-relay": {
+        "id": "my-relay",
+        "name": "My Relay",
+        "baseUrl": "https://relay.example.com/v1",
+        "apiKey": "sk-你的Key",
+        "thinkingStyle": "openai",
+        "models": [{ "id": "gpt-4.1-mini", "tools": true, "vision": true }]
+      }
+    },
+    "roles": {
+      "chat": "my-relay/gpt-4.1-mini"
+    }
+  }
+}
+```
 
 供应商字段：
 
 - `id`：供应商 id，字母数字下划线连字符，例如 `openai`
-- `baseUrl`：API 根地址，只支持 http/https
+- `routerplus`：routerplus 标准化连接（见上）。有它时不需要 `baseUrl`。
+- `baseUrl`：旧版 OpenAI 兼容根地址，只支持 http/https；也继续用于 `asr` / `tts` / `search` / `fetch` 这些自有工具服务。只填 `routerplus` 的供应商如果被服务角色引用，需要补 `baseUrl` + `paths`
 - `apiKey`：直接写在配置里的 Key；非空时优先于 `apiKeyRef`
 - `apiKeyRef`：`main` / `jev` / `provider:<id>` / `env:<变量名>`
-- `auth`：`bearer`（默认）或 `none`（本地/免 Key 服务）
-- `reasoningEffort`：`thinkingStyle: openai` 时开启思考发送的 `reasoning_effort`，默认 `medium`（例如 Kimi 预设用 `high`）
-- `paths`：相对 `baseUrl` 的接口路径，默认：
+- `auth`：旧版认证方式 `bearer`（默认）或 `none`（本地/免 Key 服务）；routerplus 连接由预设的 `auth` 决定
+- `reasoningEffort`：开启思考时发送的推理强度（`minimal` / `low` / `medium` / `high` / `xhigh` / `max`）。对 routerplus 连接会按目标协议转换；旧版 `thinkingStyle: openai` 也会使用它，默认 `medium`
+- `headers`：旧版额外请求头，会与 `routerplus.extraHeaders` 合并
+- `paths`：旧版相对 `baseUrl` 的接口路径，默认：
   - 聊天 `/chat/completions`
   - 语音识别 `/v1/tools/asr`、语音合成 `/v1/tools/tts`
   - 搜索 `/v1/tools/search`、抓取 `/v1/tools/fetch`、判断 `/v1/systemone`
-  - 模型列表 `/models`（向导的「从接口获取模型列表」使用）
-- `thinkingStyle`：`deepseek` 发 `thinking: {type}`；`openai` 发 `reasoning_effort`；`none` 不发思考参数
-- `extraBody`：合并进聊天请求体的额外参数
+  - 模型列表 `/models`
+- `thinkingStyle`：旧版思考参数写法（`deepseek` 发 `thinking: {type}`；`openai` 发 `reasoning_effort`；`none` 不发）。有 `routerplus` 时以 routerplus 协议为准，该字段被忽略
+- `extraBody`：合并进聊天请求体的额外参数（routerplus 生成请求体后再合并）
 - `models`：模型清单。`vision` / `tools` / `thinking` 是能力声明；`tools: false` 时自动改用 ```actions 文本协议，`thinking: false` 时忽略深度思考设置
 - 模型上可设 `omitTemperature: true`，请求里不发送 `temperature`（OpenAI GPT-5、Claude 等推理模型常用）
 - `pricing`：每百万 token 美元价，用来记花费
@@ -137,9 +179,9 @@
   ```
   `peak*` 不写则高峰和平时同价；都不写时按 0 计。
 
-### 常见 OpenAI 兼容供应商的 baseUrl
+### 旧版 OpenAI 兼容供应商的 baseUrl
 
-填好后把 `models[].id` 换成该供应商实际提供的模型名：
+只有在使用旧版字段或自有工具服务时才需要手写 baseUrl；有 routerplus 目录的供应商直接选预设即可。填好后把 `models[].id` 换成该供应商实际提供的模型名：
 
 | 供应商 | baseUrl |
 | --- | --- |
@@ -157,7 +199,7 @@
 | Ollama（本地） | `http://localhost:11434/v1` |
 | LM Studio（本地） | `http://localhost:1234/v1` |
 
-只要对方提供 OpenAI 兼容的 `/chat/completions` 接口，就可以按上面的格式添加。不同服务对 `thinking` / tools 的支持不同，按实际情况配置 `thinkingStyle` 和模型的 `tools` / `thinking` 即可。
+只要对方提供 OpenAI 兼容的 `/chat/completions` 接口，就可以按上面的旧格式添加；也可以直接用 `routerplus.provider` 内联一个自定义 Provider Preset。模型服务的 URL、认证头、协议细节交给 routerplus，`tools` / `thinking` / `vision` 仍按实际模型声明。
 
 ### 默认供应商的 API Key
 
@@ -304,7 +346,7 @@ MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` �
 
 - 默认值就是旧版行为，不配置也能正常启动和使用。
 - 旧字段继续兼容：主 API Key、`baseUrl`、`model`、`planModel` / `summaryModel` / `reviewModel`、Jev 设置会作为默认值写入首次生成的配置。
-- `judge` 角色默认是 `typesafe/<jevModel>`，使用 System One 专用协议；把它改成其他供应商的 `provider/model`（例如 `deepseek/deepseek-flash`）后，判断层会改用 OpenAI 兼容 Chat Completions 并要求模型只返回 JSON 判断。
+- `judge` 角色默认是 `typesafe/<jevModel>`，使用 System One 专用协议；把它改成其他供应商的 `provider/model`（例如 `anthropic/claude-sonnet-4-5`）后，判断层会按 routerplus 解析出的协议调用，并要求模型只返回 JSON 判断。
 - `config.json` 写错时保存会被拒绝；如果是手动改坏了文件，应用不会覆盖它，修好 JSON 后重新读取即可。
 - 配置文件里可以写 `apiKey`，这是明文；不想把 Key 放进文件时，请用 `apiKeyRef`（`main` / `jev` / `provider:<id>` / `env:NAME`）。
 - 自定义工具命令和 Skill 脚本拥有当前用户权限，只使用自己信任的内容。

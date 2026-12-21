@@ -1,5 +1,7 @@
 import { getSettings } from './store'
 import { resolveModelRole, type ResolvedModel } from './config/models'
+import { callRouterPlusChat, callRouterPlusSystemOne } from './routerplusClient'
+import { friendlyError } from './modelSupport'
 
 /**
  * 判断模型：对界面状态做高频小判断。
@@ -9,8 +11,8 @@ import { resolveModelRole, type ResolvedModel } from './config/models'
  *
  * 支持两种协议：
  *   - TypeSafe Jev（System One，/v1/systemone）：只下判断、不生成正文；
- *   - 任意 OpenAI 兼容 Chat 模型（DeepSeek / OpenAI / Claude / Gemini / 自定义）：
- *     通过提示词要求只返回判断 JSON，再解析成同一套 answers 结构。
+ *   - 任意 routerplus 模型（DeepSeek / OpenAI / Claude / Gemini / 自定义）：
+ *     通过提示词要求只返回判断 JSON，协议与请求由 routerplus 适配，再解析成同一套 answers 结构。
  */
 
 export interface JevAnswer {
@@ -58,21 +60,6 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
     }
   }
   return null
-}
-
-function contentText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((part) => {
-      if (typeof part === 'string') return part
-      if (part && typeof part === 'object') {
-        const text = (part as Record<string, unknown>)['text']
-        return typeof text === 'string' ? text : ''
-      }
-      return ''
-    })
-    .join('')
 }
 
 function normalizeChatAnswers(
@@ -155,85 +142,45 @@ function buildChatJudgePrompt(
   return { system, user }
 }
 
-async function requestJudge(
-  model: ResolvedModel,
-  endpoint: string,
-  body: Record<string, unknown>,
-  signal: AbortSignal
-): Promise<{ ok: boolean; json?: Record<string, unknown>; error?: string }> {
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...model.headers
-    },
-    body: JSON.stringify(body),
-    signal
-  })
-  if (!res.ok) {
-    let detail = ''
-    try {
-      detail = (await res.text()).slice(0, 200)
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, error: `Jev ${res.status}：${detail}` }
-  }
-  try {
-    return { ok: true, json: (await res.json()) as Record<string, unknown> }
-  } catch {
-    return { ok: false, error: '判断模型返回的内容不是 JSON' }
-  }
-}
-
 async function chatJudge(
   model: ResolvedModel,
-  endpoint: string,
   state: string,
   questions: Record<string, unknown>,
   signal: AbortSignal
 ): Promise<JevResult> {
   const prompt = buildChatJudgePrompt(state, questions)
-  const body: Record<string, unknown> = {
-    model: model.modelId,
-    messages: [
-      { role: 'system', content: prompt.system },
-      { role: 'user', content: prompt.user }
-    ],
-    stream: false,
-    ...(model.omitTemperature ? {} : { temperature: 0 }),
-    ...(model.extraBody ?? {})
+  try {
+    const res = await callRouterPlusChat({
+      connection: model.connection,
+      model: model.modelId,
+      system: prompt.system,
+      user: prompt.user,
+      signal,
+      temperature: 0,
+      omitTemperature: model.omitTemperature,
+      thinkingStyle: 'none',
+      maxTokens: 512,
+      extraBody: model.extraBody,
+      pricing: model.pricing
+    })
+    const text = res.text
+    if (!text.trim()) return { ok: false, error: '判断模型没有返回内容' }
+    const parsed = parseJsonObject(text)
+    if (!parsed) return { ok: false, error: '判断模型没有返回可解析的判断 JSON' }
+    const answers = normalizeChatAnswers(parsed, questions)
+    if (!answers) return { ok: false, error: '判断模型返回的格式不正确（缺少 answers）' }
+    return {
+      ok: true,
+      answers,
+      tokens: res.usage ? res.usage.promptTokens + res.usage.completionTokens : 0
+    }
+  } catch (err) {
+    return { ok: false, error: friendlyError(err) }
   }
-  const res = await requestJudge(model, endpoint, body, signal)
-  if (!res.ok || !res.json) return { ok: false, error: res.error ?? '判断模型请求失败' }
-  const choices = res.json['choices']
-  const first =
-    Array.isArray(choices) && choices[0] && typeof choices[0] === 'object'
-      ? (choices[0] as Record<string, unknown>)
-      : undefined
-  const message =
-    first && first['message'] && typeof first['message'] === 'object'
-      ? (first['message'] as Record<string, unknown>)
-      : undefined
-  const text = contentText(message?.['content'])
-  if (!text.trim()) return { ok: false, error: '判断模型没有返回内容' }
-  const parsed = parseJsonObject(text)
-  if (!parsed) return { ok: false, error: '判断模型没有返回可解析的判断 JSON' }
-  const answers = normalizeChatAnswers(parsed, questions)
-  if (!answers) return { ok: false, error: '判断模型返回的格式不正确（缺少 answers）' }
-  const usage =
-    res.json['usage'] && typeof res.json['usage'] === 'object'
-      ? (res.json['usage'] as Record<string, unknown>)
-      : {}
-  const promptTokens = Number(usage['prompt_tokens'] ?? usage['input_tokens'] ?? 0) || 0
-  const completionTokens =
-    Number(usage['completion_tokens'] ?? usage['output_tokens'] ?? 0) || 0
-  return { ok: true, answers, tokens: promptTokens + completionTokens }
 }
 
 async function typesafeJudge(
   model: ResolvedModel,
-  endpoint: string,
   state: string,
   questions: Record<string, unknown>,
   signal: AbortSignal
@@ -244,20 +191,27 @@ async function typesafeJudge(
     questions,
     ...(model.extraBody ?? {})
   }
-  const res = await requestJudge(model, endpoint, body, signal)
-  if (!res.ok || !res.json) return { ok: false, error: res.error ?? 'Jev 请求失败' }
-  const answers = res.json['answers']
-  const usage =
-    res.json['usage'] && typeof res.json['usage'] === 'object'
-      ? (res.json['usage'] as Record<string, unknown>)
-      : {}
-  return {
-    ok: true,
-    answers:
-      answers && typeof answers === 'object' && !Array.isArray(answers)
-        ? (answers as Record<string, JevAnswer>)
-        : {},
-    tokens: Number(usage['input_tokens'] ?? usage['prompt_tokens'] ?? 0) || 0
+  try {
+    const result = await callRouterPlusSystemOne(model.connection, body, signal)
+    const root =
+      result && typeof result === 'object' && !Array.isArray(result)
+        ? (result as Record<string, unknown>)
+        : {}
+    const answers = root['answers']
+    const usage =
+      root['usage'] && typeof root['usage'] === 'object'
+        ? (root['usage'] as Record<string, unknown>)
+        : {}
+    return {
+      ok: true,
+      answers:
+        answers && typeof answers === 'object' && !Array.isArray(answers)
+          ? (answers as Record<string, JevAnswer>)
+          : {},
+      tokens: Number(usage['input_tokens'] ?? usage['prompt_tokens'] ?? 0) || 0
+    }
+  } catch (err) {
+    return { ok: false, error: friendlyError(err) }
   }
 }
 
@@ -278,10 +232,10 @@ export async function jevDecide(
   const timer = setTimeout(() => ctrl.abort(), 30000)
   try {
     return model.judgeProtocol === 'chat'
-      ? await chatJudge(model, endpoint, state, questions, ctrl.signal)
-      : await typesafeJudge(model, endpoint, state, questions, ctrl.signal)
+      ? await chatJudge(model, state, questions, ctrl.signal)
+      : await typesafeJudge(model, state, questions, ctrl.signal)
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
+    const msg = friendlyError(err)
     return { ok: false, error: `连不上 ${endpoint}：${msg.slice(0, 120)}` }
   } finally {
     clearTimeout(timer)

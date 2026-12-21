@@ -296,7 +296,8 @@ export function ModelKeysSettings({
           <section className="sec">
             <h2>本地配置文件</h2>
             <p className="row-desc">
-              所有可替换项都在这一个文件里：供应商、模型清单、模型角色、API Key、身份提示词、工具和运行参数。
+              所有可替换项都在这一个文件里：供应商（routerplus 连接 / 端点 / 参数）、模型清单、
+              模型角色、API Key、身份提示词、工具和运行参数。
               默认配置就是当前版本的行为；应用首次启动会自动生成这份完整文件，已有 API Key 不需要重新填写。
             </p>
             <div className="config-file-box">
@@ -406,8 +407,9 @@ export function ModelKeysSettings({
           <details className="set-advanced">
             <summary>高级配置（JSON）</summary>
             <p className="row-desc">
-              这里就是本地 config.json 的完整内容：可以改供应商（baseUrl / apiKey / 模型清单 /
-              接口路径 / 请求头）、模型角色、身份提示词、工具（禁用、覆盖、自定义命令工具）和运行时参数。
+              这里就是本地 config.json 的完整内容：可以改供应商（routerplus 连接 / endpoint /
+              params，或旧版 baseUrl / apiKey，以及模型清单和请求头）、模型角色、身份提示词、
+              工具（禁用、覆盖、自定义命令工具）和运行时参数。
               保存前会校验，改错不会生效；保存 JSON 会把整份配置写入 config.json。
             </p>
             <textarea
@@ -571,7 +573,16 @@ export function JevSettings({
     const provider: ProviderConfig = {
       id: preset.id,
       name: preset.name,
-      baseUrl: preset.baseUrl,
+      ...(preset.source === 'routerplus' && preset.routerplus
+        ? {
+            routerplus: {
+              provider: preset.id,
+              ...(preset.routerplus.defaultEndpoint
+                ? { endpoint: preset.routerplus.defaultEndpoint }
+                : {})
+            }
+          }
+        : { baseUrl: preset.baseUrl }),
       apiKeyRef: `provider:${preset.id}`,
       auth: preset.auth ?? 'bearer',
       ...(preset.thinkingStyle ? { thinkingStyle: preset.thinkingStyle } : {}),
@@ -653,8 +664,8 @@ export function JevSettings({
         <div className="row-main">
           <div className="row-label">判断提供商</div>
           <div className="row-desc">
-            TypeSafe Jev 走 System One 专用协议；其他提供商走 OpenAI 兼容 Chat 接口，返回的判断
-            JSON 会解析成同一套结果。选择后会写入模型角色「判断模型（Jev）」。
+            TypeSafe Jev 走 System One 专用协议；其他提供商按 routerplus 解析出的协议调用，
+            返回的判断 JSON 会解析成同一套结果。选择后会写入模型角色「判断模型（Jev）」。
           </div>
         </div>
         <select

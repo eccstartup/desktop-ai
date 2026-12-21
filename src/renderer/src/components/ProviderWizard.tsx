@@ -3,11 +3,13 @@ import type {
   GlobalConfig,
   ModelProfile,
   ProviderConfig,
-  ProviderKeyStatus
+  ProviderKeyStatus,
+  RouterPlusConnectionConfig
 } from '../../../shared/config'
 import {
   PROVIDER_PRESETS,
   getProviderPreset,
+  type ProviderPreset,
   type ProviderPresetModel
 } from '../../../shared/providerPresets'
 
@@ -32,9 +34,15 @@ interface WizardForm {
   thinkingStyle: 'deepseek' | 'openai' | 'none'
   reasoningEffort: string
   keyUrl?: string
+  source: 'routerplus' | 'legacy'
+  endpoint: string
+  params: Record<string, string>
 }
 
 type RoleTarget = 'chat+agent' | 'chat' | 'agent' | 'none'
+type ProviderPatch = Omit<ProviderConfig, 'routerplus'> & {
+  routerplus?: RouterPlusConnectionConfig | null
+}
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
@@ -86,6 +94,43 @@ function tagsFor(c: Candidate): string[] {
   return tags
 }
 
+function candidatesFor(
+  preset: ProviderPreset | undefined,
+  existing: ProviderConfig | undefined
+): Candidate[] {
+  const map = new Map<string, Candidate>()
+  for (const m of existing?.models ?? []) map.set(m.id, candidateFromProfile(m))
+  const presetModels =
+    preset?.models.length && preset.models.length > 0
+      ? preset.models
+      : (preset?.routerplus?.endpoints.find((e) => e.id === preset.routerplus?.defaultEndpoint)
+          ?.exampleModels ?? []).map((id) => ({ id, name: id, tools: true, vision: false, thinking: false }))
+  for (const m of presetModels) {
+    if (!map.has(m.id)) map.set(m.id, toCandidate(m, { checked: true, source: 'preset' }))
+  }
+  return [...map.values()]
+}
+
+function compactParams(params: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(params)) {
+    const trimmed = value.trim()
+    if (trimmed) out[key] = trimmed
+  }
+  return out
+}
+
+function sameParams(a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean {
+  const left = compactParams(a ?? {})
+  const right = compactParams(b ?? {})
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key) => right[key] !== undefined && left[key] === right[key])
+  )
+}
+
 export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Props) {
   const [show, setShow] = useState(false)
   const [presetId, setPresetId] = useState('')
@@ -105,7 +150,14 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   const preset = presetId && presetId !== '__custom__' ? getProviderPreset(presetId) : undefined
   const keyStatus = form ? providerKeys.find((s) => s.provider === form.id) : undefined
   const existingHasKey = Boolean(existing?.apiKey?.trim()) || Boolean(keyStatus?.hasKey)
-  const requiresKey = form?.auth !== 'none'
+  const requiresKey = form ? form.source === 'routerplus' || form.auth !== 'none' : false
+  const meta = preset?.routerplus
+  const endpoints = meta?.endpoints ?? []
+  const selectedEndpoint = endpoints.find((endpoint) => endpoint.id === form?.endpoint)
+  const endpointParams = useMemo(
+    () => (meta?.urlParams ?? []).filter((param) => selectedEndpoint?.params.includes(param.id)),
+    [meta, selectedEndpoint]
+  )
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -118,12 +170,17 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
     [candidates]
   )
 
+  const visiblePresets = useMemo(
+    () => PROVIDER_PRESETS.filter((p) => p.source === 'legacy' || p.routerplus?.chatCapable),
+    []
+  )
+
   useEffect(() => {
     if (!selectedIds.length) {
       if (roleModel) setRoleModel('')
       return
     }
-    if (!selectedIds.includes(roleModel)) setRoleModel(selectedIds[0])
+    if (!selectedIds.includes(roleModel)) setRoleModel(selectedIds[0] ?? '')
   }, [selectedIds, roleModel])
 
   const clearForm = (): void => {
@@ -163,7 +220,10 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
         auth: 'bearer',
         thinkingStyle: 'openai',
         reasoningEffort: '',
-        keyUrl: undefined
+        keyUrl: undefined,
+        source: 'legacy',
+        endpoint: '',
+        params: {}
       })
       setKeyStorage('encrypted')
       return
@@ -171,26 +231,49 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
     const p = getProviderPreset(value)
     if (!p) return
     const ex = config.models.providers[p.id]
+    const meta = p.routerplus
+    const sameRoute = Boolean(meta && ex?.routerplus?.provider === p.id)
+    const endpoint = sameRoute
+      ? ex?.routerplus?.endpoint ?? meta?.defaultEndpoint ?? ''
+      : meta?.defaultEndpoint ?? ''
     setPresetId(p.id)
     setForm({
       id: p.id,
       name: ex?.name ?? p.name,
-      baseUrl: ex?.baseUrl ?? p.baseUrl,
+      baseUrl: ex?.baseUrl ?? p.baseUrl ?? '',
       auth: ex?.auth ?? p.auth ?? 'bearer',
       thinkingStyle: ex?.thinkingStyle ?? p.thinkingStyle ?? 'none',
       reasoningEffort: ex?.reasoningEffort ?? p.reasoningEffort ?? '',
-      keyUrl: p.keyUrl
+      keyUrl: p.keyUrl,
+      source: p.source,
+      endpoint,
+      params: sameRoute ? { ...(ex?.routerplus?.params ?? {}) } : {}
     })
     setKeyStorage(ex?.apiKey ? 'inline' : 'encrypted')
     setRoleTarget(ex ? 'none' : 'chat+agent')
+    setCandidates(candidatesFor(p, ex))
+    setRoleModel(ex?.models?.[0]?.id ?? p.models[0]?.id ?? candidatesFor(p, ex)[0]?.id ?? '')
+  }
 
-    const map = new Map<string, Candidate>()
-    for (const m of ex?.models ?? []) map.set(m.id, candidateFromProfile(m))
-    for (const m of p.models) {
-      if (!map.has(m.id)) map.set(m.id, toCandidate(m, { checked: true, source: 'preset' }))
-    }
-    setCandidates([...map.values()])
-    setRoleModel(ex?.models?.[0]?.id ?? p.models[0]?.id ?? '')
+  const changeEndpoint = (endpoint: string): void => {
+    if (!preset) return
+    const nextMeta = preset.routerplus
+    const nextEndpoint = nextMeta?.endpoints.find((entry) => entry.id === endpoint)
+    setForm((cur) =>
+      cur
+        ? {
+            ...cur,
+            endpoint,
+            params: Object.fromEntries(
+              Object.entries(cur.params).filter(([key]) =>
+                nextEndpoint?.params.includes(key)
+              )
+            )
+          }
+        : cur
+    )
+    setCandidates(candidatesFor(preset, existing))
+    setError(null)
   }
 
   const addCustomModel = (): void => {
@@ -217,52 +300,103 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   const fetchRemoteModels = async (): Promise<void> => {
     if (!form) return
     setError(null)
+    const key = keyInput.trim()
+    if (form.source === 'routerplus' && preset?.routerplus) {
+      const meta = preset.routerplus
+      const endpoint = form.endpoint || meta.defaultEndpoint
+      const params = compactParams(form.params)
+      const sameRoute =
+        existing?.routerplus?.provider === preset.id &&
+        (existing.routerplus.endpoint ?? meta.defaultEndpoint) === endpoint &&
+        sameParams(existing.routerplus.params, params)
+      if (!sameRoute && requiresKey && !key) {
+        setError('端点或 URL 参数改了，需要重新输入这个供应商的 API Key 才能获取模型列表（或先保存再获取）')
+        return
+      }
+      if (!existing && requiresKey && !key) {
+        setError('先填写 API Key / Access Token')
+        return
+      }
+      setFetching(true)
+      try {
+        const res = await window.zhiliao.probeModels({
+          ...(sameRoute ? { providerId: form.id } : {}),
+          routerplus: {
+            provider: preset.id,
+            ...(endpoint ? { endpoint } : {}),
+            ...(Object.keys(params).length ? { params } : {})
+          },
+          apiKey: key || undefined,
+          auth: form.auth
+        })
+        if (!res.ok) {
+          setError(res.error ?? '获取模型列表失败')
+          return
+        }
+        applyRemoteModels(res.models)
+      } finally {
+        setFetching(false)
+      }
+      return
+    }
+
     const baseUrl = form.baseUrl.trim()
     if (!baseUrl) {
       setError('先填写 Base URL')
       return
     }
-    const differsFromExisting = Boolean(existing && baseUrl.replace(/\/+$/, '') !== existing.baseUrl.replace(/\/+$/, ''))
-    if (differsFromExisting && requiresKey && !keyInput.trim()) {
+    const differsFromExisting = Boolean(
+      existing &&
+        baseUrl.replace(/\/+$/, '') !== (existing.baseUrl ?? '').replace(/\/+$/, '')
+    )
+    if (differsFromExisting && requiresKey && !key) {
       setError('Base URL 改了，需要重新输入这个供应商的 API Key 才能获取模型列表（或先保存再获取）')
+      return
+    }
+    if (!existing && requiresKey && !key) {
+      setError('先填写 API Key')
       return
     }
     setFetching(true)
     try {
-      const providerId = existing && (keyInput.trim() || !differsFromExisting) ? form.id : undefined
+      const providerId = existing && (key || !differsFromExisting) ? form.id : undefined
       const res = await window.zhiliao.probeModels({
         providerId,
         baseUrl,
-        apiKey: keyInput.trim() || undefined,
+        apiKey: key || undefined,
         auth: form.auth
       })
       if (!res.ok) {
         setError(res.error ?? '获取模型列表失败')
         return
       }
-      setCandidates((cur) => {
-        const known = new Set(cur.map((c) => c.id))
-        const next = [...cur]
-        for (const id of res.models) {
-          if (known.has(id)) continue
-          known.add(id)
-          const presetModel = preset?.models.find((m) => m.id === id)
-          const model: ProviderPresetModel = presetModel ?? {
-            id,
-            name: id,
-            tools: true,
-            vision: false,
-            thinking: false
-          }
-          next.push(toCandidate(model, { checked: false, source: 'remote' }))
-        }
-        return next
-      })
-      setFilter('')
-      onNote(`已获取 ${res.models.length} 个模型，请勾选要添加的`)
+      applyRemoteModels(res.models)
     } finally {
       setFetching(false)
     }
+  }
+
+  const applyRemoteModels = (ids: string[]): void => {
+    setCandidates((cur) => {
+      const known = new Set(cur.map((c) => c.id))
+      const next = [...cur]
+      for (const id of ids) {
+        if (known.has(id)) continue
+        known.add(id)
+        const presetModel = preset?.models.find((m) => m.id === id)
+        const model: ProviderPresetModel = presetModel ?? {
+          id,
+          name: id,
+          tools: true,
+          vision: false,
+          thinking: false
+        }
+        next.push(toCandidate(model, { checked: false, source: 'remote' }))
+      }
+      return next
+    })
+    setFilter('')
+    onNote(`已获取 ${ids.length} 个模型，请勾选要添加的`)
   }
 
   const save = async (): Promise<void> => {
@@ -273,46 +407,85 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
       setError('供应商 id 只能用字母、数字、下划线和连字符，且以字母或数字开头')
       return
     }
-    const baseUrlRaw = form.baseUrl.trim()
-    try {
-      const u = new URL(baseUrlRaw)
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
-    } catch {
-      setError('Base URL 必须是 http(s) 地址')
-      return
+    if (form.source === 'legacy') {
+      const baseUrlRaw = form.baseUrl.trim()
+      try {
+        const u = new URL(baseUrlRaw)
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
+      } catch {
+        setError('Base URL 必须是 http(s) 地址')
+        return
+      }
+    }
+    if (form.source === 'routerplus' && preset?.routerplus) {
+      for (const param of endpointParams) {
+        if (!(form.params[param.id] ?? '').trim()) {
+          setError(`先填写 ${param.label}（${param.id}）`)
+          return
+        }
+      }
     }
     const selected = candidates.filter((c) => c.checked)
     if (!selected.length) {
-      setError('至少勾选一个模型；本机服务可以先点「获取模型列表」，或手动填写模型 ID')
+      setError('至少勾选一个模型；本机服务可以先点「获取接口模型列表」，或手动填写模型 ID')
       return
     }
     const key = keyInput.trim()
-    if (form.auth !== 'none' && !key && !existingHasKey) {
-      setError('这个供应商需要 API Key，请粘贴 Key；如果是本机无需 Key 的服务，请把认证方式改成「无需认证」')
+    if (requiresKey && !key && !existingHasKey) {
+      setError(
+        form.source === 'routerplus'
+          ? '这个供应商需要 API Key / Access Token，请粘贴后再保存'
+          : '这个供应商需要 API Key，请粘贴 Key；如果是本机无需 Key 的服务，请把认证方式改成「无需认证」'
+      )
       return
     }
-    const baseUrl = baseUrlRaw.replace(/\/+$/, '')
     const current = config.models.providers[id]
     const models = new Map<string, ModelProfile>()
     for (const m of current?.models ?? []) models.set(m.id, m)
     for (const c of selected) {
       if (!models.has(c.id)) models.set(c.id, profileFromCandidate(c))
     }
-    const provider: ProviderConfig = {
-      ...(current ?? { id, models: [] }),
-      id,
-      name: form.name.trim() || id,
-      baseUrl,
-      auth: form.auth,
-      thinkingStyle: form.thinkingStyle,
-      models: [...models.values()]
+
+    let provider: ProviderPatch
+    if (form.source === 'routerplus' && preset?.routerplus) {
+      const endpoint = form.endpoint || preset.routerplus.defaultEndpoint
+      const params = compactParams(form.params)
+      provider = {
+        ...(current ?? { id, models: [] }),
+        id,
+        name: form.name.trim() || id,
+        models: [...models.values()],
+        routerplus: {
+          ...(current?.routerplus?.extraHeaders
+            ? { extraHeaders: current.routerplus.extraHeaders }
+            : {}),
+          provider: preset.id,
+          ...(endpoint ? { endpoint } : {}),
+          ...(Object.keys(params).length ? { params } : {})
+        }
+      }
+      delete provider.thinkingStyle
+      if (form.reasoningEffort.trim()) provider.reasoningEffort = form.reasoningEffort.trim()
+      else delete provider.reasoningEffort
+    } else {
+      const baseUrl = form.baseUrl.trim().replace(/\/+$/, '')
+      provider = {
+        ...(current ?? { id, models: [] }),
+        id,
+        name: form.name.trim() || id,
+        baseUrl,
+        auth: form.auth,
+        thinkingStyle: form.thinkingStyle,
+        models: [...models.values()],
+        routerplus: null
+      }
+      if (form.reasoningEffort.trim()) provider.reasoningEffort = form.reasoningEffort.trim()
+      else delete provider.reasoningEffort
+      if (!current && preset?.extraBody) provider.extraBody = preset.extraBody
     }
-    if (form.reasoningEffort.trim()) provider.reasoningEffort = form.reasoningEffort.trim()
-    else delete provider.reasoningEffort
-    if (!current && preset?.extraBody) provider.extraBody = preset.extraBody
 
     let keyToStore: string | null = null
-    if (form.auth !== 'none' && key) {
+    if (requiresKey && key) {
       provider.apiKeyRef = `provider:${id}`
       if (keyStorage === 'inline') {
         provider.apiKey = key
@@ -322,7 +495,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
       }
     }
 
-    const target = selected.find((c) => c.id === roleModel)?.id ?? selected[0].id
+    const target = selected.find((c) => c.id === roleModel)?.id ?? selected[0]!.id
     const rolePatch: Record<string, string> = {}
     if (roleTarget === 'chat' || roleTarget === 'chat+agent') rolePatch['chat'] = `${id}/${target}`
     if (roleTarget === 'agent' || roleTarget === 'chat+agent') rolePatch['agent'] = `${id}/${target}`
@@ -359,12 +532,17 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   }
 
   const selectedCount = selectedIds.length
+  const requiresOAuth = preset?.routerplus?.requiresOAuth === true
+  const localOllama = preset?.id === 'ollama' && form?.source === 'routerplus'
+  const discoveryUnsupported =
+    form?.source === 'routerplus' && preset?.routerplus && !preset.routerplus.discovery
 
   return (
     <section className="sec" data-page="config">
       <h2>添加模型 / 供应商</h2>
       <p className="row-desc">
-        按步骤选择供应商、填 Key、勾选模型并保存。已有供应商会保留原配置，只补充新模型；本地服务可以选「无需认证」。
+        按步骤选择供应商、填 Key、勾选模型并保存。内置目录来自 routerplus，聊天 / Agent /
+        判断请求都会统一走 routerplus 协议适配；旧版 OpenAI 兼容供应商仍可继续添加。
       </p>
       {!show ? (
         <div className="row-actions">
@@ -390,7 +568,12 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
               <div className="wizard-selected">
                 <div className="wizard-selected-main">
                   <strong>{preset?.name ?? '自定义供应商'}</strong>
-                  <span>{preset?.description ?? 'OpenAI 兼容接口，手动填写地址和模型'}</span>
+                  <span>
+                    {preset?.description ??
+                      (form.source === 'routerplus'
+                        ? 'routerplus 内置供应商'
+                        : 'OpenAI 兼容接口，手动填写地址和模型')}
+                  </span>
                 </div>
                 <button className="btn btn--ghost btn--sm" onClick={clearForm}>
                   更换供应商
@@ -398,14 +581,19 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
               </div>
             ) : (
               <div className="wizard-presets">
-                {PROVIDER_PRESETS.map((p) => (
+                {visiblePresets.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     className={`wizard-preset ${presetId === p.id ? 'wizard-preset--on' : ''}`}
                     onClick={() => choosePreset(p.id)}
                   >
-                    <strong>{p.name}</strong>
+                    <strong>
+                      {p.name}
+                      {p.source === 'routerplus' && p.routerplus?.requiresOAuth ? (
+                        <span className="wizard-tag">OAuth</span>
+                      ) : null}
+                    </strong>
                     <span>{p.description}</span>
                   </button>
                 ))}
@@ -448,90 +636,184 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                       onChange={(e) => setForm({ ...form, name: e.target.value })}
                     />
                   </label>
-                  <label className="wizard-field">
-                    Base URL
-                    <input
-                      className="input"
-                      value={form.baseUrl}
-                      placeholder="https://api.example.com/v1"
-                      onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-                    />
-                  </label>
-                  <label className="wizard-field">
-                    认证方式
-                    <select
-                      className="select"
-                      value={form.auth}
-                      onChange={(e) =>
-                        setForm({ ...form, auth: e.target.value as 'bearer' | 'none' })
-                      }
-                    >
-                      <option value="bearer">需要 API Key（Bearer）</option>
-                      <option value="none">无需认证（本地/免 Key 服务）</option>
-                    </select>
-                  </label>
-                  {form.auth !== 'none' && (
-                    <label className="wizard-field">
-                      API Key
-                      <input
-                        className="input"
-                        type="password"
-                        value={keyInput}
-                        placeholder={existingHasKey ? '已保存，留空保持不变' : '粘贴供应商的 API Key'}
-                        onChange={(e) => setKeyInput(e.target.value)}
-                      />
-                    </label>
-                  )}
-                  {form.auth !== 'none' && keyInput.trim() && (
-                    <label className="wizard-field">
-                      Key 保存方式
-                      <select
-                        className="select"
-                        value={keyStorage}
-                        onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
-                      >
-                        <option value="encrypted">加密保存到本机</option>
-                        <option value="inline">明文写进 config.json</option>
-                      </select>
-                    </label>
-                  )}
-                  <label className="wizard-field">
-                    思考参数
-                    <select
-                      className="select"
-                      value={form.thinkingStyle}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          thinkingStyle: e.target.value as 'deepseek' | 'openai' | 'none'
-                        })
-                      }
-                    >
-                      <option value="none">不发送</option>
-                      <option value="openai">OpenAI / reasoning_effort</option>
-                      <option value="deepseek">DeepSeek / thinking</option>
-                    </select>
-                  </label>
-                  {form.thinkingStyle === 'openai' && (
-                    <label className="wizard-field">
-                      reasoning_effort
-                      <input
-                        className="input"
-                        value={form.reasoningEffort}
-                        placeholder="medium / high / low / max"
-                        onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
-                      />
-                    </label>
+                  {form.source === 'routerplus' && meta ? (
+                    <>
+                      {endpoints.length > 1 ? (
+                        <label className="wizard-field">
+                          端点
+                          <select
+                            className="select"
+                            value={form.endpoint}
+                            onChange={(e) => changeEndpoint(e.target.value)}
+                          >
+                            {endpoints.map((endpoint) => (
+                              <option key={endpoint.id} value={endpoint.id}>
+                                {endpoint.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <div className="wizard-field">
+                          端点
+                          <span>{selectedEndpoint?.label ?? endpoints[0]?.label ?? '默认端点'}</span>
+                        </div>
+                      )}
+                      {selectedEndpoint?.description && (
+                        <div className="wizard-field wizard-field--wide">
+                          端点说明
+                          <span className="wizard-note">{selectedEndpoint.description}</span>
+                        </div>
+                      )}
+                      {endpointParams.map((param) => (
+                        <label className="wizard-field" key={param.id}>
+                          {param.label}
+                          <input
+                            className="input"
+                            value={form.params[param.id] ?? ''}
+                            placeholder={param.placeholder ?? param.id}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                params: { ...form.params, [param.id]: e.target.value }
+                              })
+                            }
+                          />
+                        </label>
+                      ))}
+                      {requiresKey && (
+                        <label className="wizard-field">
+                          {requiresOAuth ? 'OAuth Access Token' : 'API Key'}
+                          <input
+                            className="input"
+                            type="password"
+                            value={keyInput}
+                            placeholder={
+                              existingHasKey
+                                ? '已保存，留空保持不变'
+                                : localOllama
+                                  ? '本地 Ollama 可填 ollama'
+                                  : requiresOAuth
+                                    ? '粘贴 Access Token'
+                                    : '粘贴供应商的 API Key'
+                            }
+                            onChange={(e) => setKeyInput(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      {requiresKey && keyInput.trim() && (
+                        <label className="wizard-field">
+                          Key 保存方式
+                          <select
+                            className="select"
+                            value={keyStorage}
+                            onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
+                          >
+                            <option value="encrypted">加密保存到本机</option>
+                            <option value="inline">明文写进 config.json</option>
+                          </select>
+                        </label>
+                      )}
+                      <label className="wizard-field">
+                        推理强度
+                        <input
+                          className="input"
+                          value={form.reasoningEffort}
+                          placeholder="默认 medium（minimal / low / medium / high / xhigh / max）"
+                          onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
+                        />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="wizard-field">
+                        Base URL
+                        <input
+                          className="input"
+                          value={form.baseUrl}
+                          placeholder="https://api.example.com/v1"
+                          onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+                        />
+                      </label>
+                      <label className="wizard-field">
+                        认证方式
+                        <select
+                          className="select"
+                          value={form.auth}
+                          onChange={(e) =>
+                            setForm({ ...form, auth: e.target.value as 'bearer' | 'none' })
+                          }
+                        >
+                          <option value="bearer">需要 API Key（Bearer）</option>
+                          <option value="none">无需认证（本地/免 Key 服务）</option>
+                        </select>
+                      </label>
+                      {form.auth !== 'none' && (
+                        <label className="wizard-field">
+                          API Key
+                          <input
+                            className="input"
+                            type="password"
+                            value={keyInput}
+                            placeholder={existingHasKey ? '已保存，留空保持不变' : '粘贴供应商的 API Key'}
+                            onChange={(e) => setKeyInput(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      {form.auth !== 'none' && keyInput.trim() && (
+                        <label className="wizard-field">
+                          Key 保存方式
+                          <select
+                            className="select"
+                            value={keyStorage}
+                            onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
+                          >
+                            <option value="encrypted">加密保存到本机</option>
+                            <option value="inline">明文写进 config.json</option>
+                          </select>
+                        </label>
+                      )}
+                      <label className="wizard-field">
+                        思考参数
+                        <select
+                          className="select"
+                          value={form.thinkingStyle}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              thinkingStyle: e.target.value as 'deepseek' | 'openai' | 'none'
+                            })
+                          }
+                        >
+                          <option value="none">不发送</option>
+                          <option value="openai">OpenAI / reasoning_effort</option>
+                          <option value="deepseek">DeepSeek / thinking</option>
+                        </select>
+                      </label>
+                      {form.thinkingStyle === 'openai' && (
+                        <label className="wizard-field">
+                          reasoning_effort
+                          <input
+                            className="input"
+                            value={form.reasoningEffort}
+                            placeholder="medium / high / low / max"
+                            onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
+                          />
+                        </label>
+                      )}
+                    </>
                   )}
                 </div>
-                {form.keyUrl && form.auth !== 'none' && (
+                {form.keyUrl && requiresKey && (
                   <div className="wizard-toolbar">
-                    <span className="wizard-note">还没有 Key？</span>
+                    <span className="wizard-note">
+                      {requiresOAuth ? 'OAuth 授权完成后拿到 Access Token？' : '还没有 Key？'}
+                    </span>
                     <button
                       className="btn btn--ghost btn--sm"
                       onClick={() => void window.zhiliao.openExternal(form.keyUrl!)}
                     >
-                      去申请 API Key
+                      {requiresOAuth ? '去授权' : '去申请 API Key'}
                     </button>
                   </div>
                 )}
@@ -546,7 +828,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                 <div className="wizard-toolbar">
                   <button
                     className="btn btn--ghost btn--sm"
-                    disabled={fetching}
+                    disabled={fetching || Boolean(discoveryUnsupported)}
                     onClick={() => void fetchRemoteModels()}
                   >
                     {fetching ? '获取中…' : '从接口获取模型列表'}
@@ -558,6 +840,9 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                     onChange={(e) => setFilter(e.target.value)}
                   />
                 </div>
+                {discoveryUnsupported && (
+                  <span className="wizard-note">该供应商 / 端点不支持自动获取模型列表，请手动填写模型 ID。</span>
+                )}
 
                 <div className="wizard-models">
                   {filtered.length === 0 ? (

@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.11.7（模型接入统一到 routerplus）
+
+- 引入并内嵌 [routerplus](https://github.com/eccstartup/routerplus) TypeScript 源码（`vendor/routerplus`，commit `cb9463e`）；聊天、Agent、判断、连通测试和模型列表全部改由 routerplus 解析 URL、认证头、协议与流式事件
+- `config.json` 的供应商新增规范化字段 `routerplus`（`provider` / `endpoint` / `params` / `extraHeaders`），支持 routerplus 内置 28 家目录、端点选择、URL 参数（如 Cloudflare `account_id`）和内联自定义 Provider Preset；没有 `baseUrl` 也能保存并调用
+- 旧版 `baseUrl` / `auth` / `paths` / `thinkingStyle` / `headers` 配置会自动转换成 routerplus 内联预设，原有 Key 引用、模型角色和自定义 OpenAI 兼容服务无需迁移
+- 供应商向导改用 routerplus 目录：显示端点与说明、只渲染当前端点需要的 URL 参数、按 routerplus 模型发现元数据拉取模型列表；判断模型页从预设添加供应商时也写入规范化的 `routerplus` 配置
+- 统一请求层新增 Anthropic Messages / OpenAI Chat / OpenAI Responses / Gemini 等协议的流式适配、工具调用与图片内容转换、思考参数和 usage 映射；模型列表支持 OpenAI / Gemini / Cloudflare 响应格式
+- 修复旧版 `apiKey` 缺失时可能把占位认证头带进请求的问题；新增 routerplus 配置、协议、判断和模型发现测试
+- 修复设置页在版本 IPC 尚未返回或失败时显示占位 `0.11.3` 的问题：设置页改用构建时 `package.json` 版本，关于页继续读取 `app.getVersion()`，发版时统一跟随 package.json
+- `npm test`（59 个文件 / 257 个测试）、`npm run typecheck`、`npm run build` 通过
+
 ## 0.11.6（可控脚本、随时打断与千问实时语音）
 
 - 语音通话补齐「随时打断」：整个通话期间麦克风保持监听，**思考中也能开口打断**；朗读时开口立刻停播、清空未读队列并取消还在生成的回答；打断时说的话直接作为下一轮输入（不用重说），ASR 只用于排除喇叭漏音/噪声，误报则接着读
