@@ -107,6 +107,7 @@ import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
 import { scheduleLinesUpdate } from './lines'
+import { openSpeechBubbleForSender, speechBubbleForSender } from './speech'
 import { scriptManager } from './processes'
 import { listCapabilitySuggestions } from './capabilities'
 import { greetingManager } from './proactive/greeting'
@@ -1101,6 +1102,8 @@ export function registerIpc(): void {
     scheduleLinesUpdate()
     return { ok: true }
   })
+  handle('speech:state', (event) => speechBubbleForSender(event.sender.id))
+  handle('speech:open', (event) => openSpeechBubbleForSender(event.sender.id))
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))

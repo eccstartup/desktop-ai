@@ -118,6 +118,7 @@ import {
   type PeerAwarenessThread
 } from './runtime-peer-awareness'
 import { scriptManager } from '../processes'
+import { showSpeechBubble as showSpeechBubbleWindow } from '../speech'
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -1743,6 +1744,19 @@ export class AgentRuntime {
               ? '已记录任务结论（没有提供可验证的完成条件，标记为未验证）'
               : '已记录任务结论并通过验证',
           verification
+        }
+      },
+      showSpeechBubble: async (args) => {
+        const result = showSpeechBubbleWindow(
+          state.task.agentId,
+          String(args['text'] ?? ''),
+          state.task.originDesktopKey
+        )
+        if (!result.ok) return { ok: false, content: '', error: result.error ?? '说话气泡显示失败' }
+        return {
+          ok: true,
+          content:
+            '说话气泡已经出现在用户桌面；会一直留到用户点击（点击会展开这个身份的对话面板）。'
         }
       },
       askUser: (question, options, allowFreeText) => this.askUser(state, question, options, allowFreeText),

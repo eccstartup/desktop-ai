@@ -22,6 +22,7 @@ import { stopSpaceMonitor } from './agents/desktop-space'
 import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './lines'
 import { scriptManager } from './processes'
 import { greetingManager } from './proactive/greeting'
+import { pruneSpeechBubbles } from './speech'
 
 app.setName('知了')
 let scriptsStoppingForQuit = false
@@ -63,6 +64,7 @@ if (!locked) {
     onAgentStateChange(() => {
       refreshTray()
       scheduleLinesUpdate()
+      pruneSpeechBubbles()
     })
     startForegroundTracker()
     registerIpc()

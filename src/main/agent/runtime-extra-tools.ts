@@ -8,6 +8,39 @@ import type { ProactivePolicyRule } from '../../shared/agent'
  * 工具本身只做参数校验与钩子转发，实际实现仍在 Runtime 中。
  */
 export function registerExtraTools(registry: ToolRegistry, source: Source): void {
+  if (source === 'chat') {
+    registry.register(
+      {
+        name: 'speech_bubble',
+        title: '在桌面显示说话气泡',
+        description:
+          '在桌面左上 / 右上角弹出属于你这个身份的说话气泡，展示一两句想对用户说的话。用户会在桌面上看到「谁在说 + 这句话」，点一下气泡就会展开你的完整对话窗口。适合任务进行中简短播报进展、提醒、确认或表达态度；它不是最终答复，气泡会一直留到用户点击。',
+        guidance:
+          '当用户没在看对话窗口、但有一两句值得让 TA 马上看见的话时，用 speech_bubble 主动在桌面说一句（例如开始前说明打算、发现关键点、遇到阻碍或完成时的一句话）。每次只写 1–2 句、最多 120 字，口语、具体，不要 Markdown、代码块或长清单；不要在短时间里连发多条。最终结论仍然用 finish 给出。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: '要在说话气泡里显示的 1–2 句口语，最多 120 字。'
+            }
+          },
+          required: ['text']
+        },
+        source: 'builtin',
+        risk: 'safe',
+        confirm: 'never',
+        maxOutputChars: 500
+      },
+      async (args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.showSpeechBubble) {
+          return { ok: false, content: '', error: '当前任务不支持说话气泡' }
+        }
+        return h.showSpeechBubble({ text: String(args['text'] ?? '') })
+      }
+    )
+  }
   if (source === 'chat' || source === 'peer') {
     registry.register(
       {

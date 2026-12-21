@@ -7,6 +7,7 @@ import type { ManagedScript } from './scripts'
 import type { CapabilitySuggestion } from './capabilities'
 import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
+import type { SpeechBubbleContent } from './speech'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -46,6 +47,7 @@ export type AppEvent =
   | { type: 'scripts:open' }
   | { type: 'chat:prefill'; text: string }
   | { type: 'greeting:show'; content: GreetingContent }
+  | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
@@ -389,6 +391,10 @@ export interface ZhiliaoApi {
   channelSetSecrets(id: string, patch: Record<string, string>): Promise<{ ok: boolean }>
   /** 连线窗口挂载后主动拉一次当前状态，避免 did-finish-load 时事件订阅还没建立 */
   linesRefresh(): Promise<{ ok: boolean }>
+  /** 当前说话气泡窗口对应的气泡内容（窗口挂载后主动拉一次） */
+  speechState(): Promise<SpeechBubbleContent | null>
+  /** 点击说话气泡：收起气泡并展开这个身份的完整对话面板 */
+  speechOpen(): Promise<{ ok: boolean; error?: string }>
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>

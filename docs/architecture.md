@@ -292,6 +292,13 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer threads 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及此刻所有活动协作线程（方向 + 类型 + 状态）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
 - 仅 `chat` / `peer` 来源、全局协作开启、多智能体模式且该任务允许对等工具时注入；不会把私有 context、记忆或环境写给别的身份。
 
+### 说话气泡（speech_bubble）
+
+- **工具入口**：`registerExtraTools` 只给 `source=chat` 的任务注册 `speech_bubble({ text })`（`risk: safe`、免确认）。它调用 Runtime hook，再到 `src/main/speech.ts` 的 `showSpeechBubble`；内容由 `normalizeSpeechBubbleText` 压成一行、最多 120 字，同身份重复说话只更新最新一条。
+- **窗口**：每个「身份 + 桌面」一个透明小窗，出现在左上 / 右上角（同侧有招呼卡时自动放到对侧，避免重叠）；同一桌面的多个气泡纵向排开，底部溢出换列。窗口 `showInactive`，尺寸 392×172（只比卡片略大）；CSS 里用手写风字体、纸色、描边和尾巴做成英语课本式的对话气泡。气泡一直留到用户点击，不自动消失。
+- **点击展开**：气泡按钮走 `speech:open` → `openSpeechBubbleForSender` 销毁气泡窗口（其它气泡重新排位），再 `showChatFor(同 identity/桌面 context, 'panel')` 打开并聚焦该身份的完整对话面板；气泡挂载后 `speech:state` 拉当前内容，兼容 did-finish-load 与订阅的竞态。
+- **清理**：`onAgentStateChange` 触发 `pruneSpeechBubbles`（身份隐藏 / 模式切换）；`registerCaptureHider` 注册截图前隐藏，防止 agent 观察屏幕时看到自己的气泡。窗口关闭时从 `bubbles` / `bySender` 双表移除。
+
 ---
 
 ## 十三、已知技术债

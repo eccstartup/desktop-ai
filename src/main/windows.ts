@@ -43,6 +43,8 @@ const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
 const moveTimers = new Map<string, NodeJS.Timeout>()
 const floatingListeners = new Set<() => void>()
+/** 其它浮层（如智能体说话气泡）注册的截图前隐藏钩子，返回恢复函数 */
+const captureHideHooks = new Set<() => () => void>()
 let settingsWin: BrowserWindow | null = null
 let aboutWin: BrowserWindow | null = null
 let quitting = false
@@ -137,6 +139,11 @@ export interface PetWindowBounds {
 export function onFloatingChange(cb: () => void): () => void {
   floatingListeners.add(cb)
   return () => floatingListeners.delete(cb)
+}
+
+export function registerCaptureHider(hide: () => () => void): () => void {
+  captureHideHooks.add(hide)
+  return () => captureHideHooks.delete(hide)
 }
 
 function notifyFloatingChange(): void {
@@ -1063,6 +1070,7 @@ export function applyTopLevel(): void {
 
 /** 截图 / 录屏 / 自动化前隐藏本应用所有宠物、浮层与调用方处理舞台 */
 export function hideAllFloatingForCapture(): () => void {
+  const restoreExtra = [...captureHideHooks].map((hide) => hide())
   const shownPets: BrowserWindow[] = []
   const shownChats: BrowserWindow[] = []
   const greetingWasVisible = Boolean(
@@ -1098,6 +1106,7 @@ export function hideAllFloatingForCapture(): () => void {
       greetingWin.showInactive()
       applyWindowSpacePolicy(greetingWin, targetDesktopKey())
     }
+    for (const restore of restoreExtra) restore()
   }
 }
 
