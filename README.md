@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本：**0.11.8**（语音能动手，协作看得见）。新版本说明见 [0.11.8 发布说明](docs/release-notes-v0.11.8.md)。
+当前版本：**0.11.9**（模型配置统一到 routerplus）。新版本说明见 [0.11.9 发布说明](docs/release-notes-v0.11.9.md)。
 
 知了不是另一个需要你复制粘贴的聊天窗口。它常驻在 macOS 桌面顶端：选中文字按 `⌥Space`、框一块屏幕按 `⌥⇧Space`、点它一下或者直接开口，它就在你正在用的应用里回答问题。需要动手时，它也能通过无障碍树、鼠标键盘、文件系统和终端去点按钮、填表单、整理文件、跑命令——写入和删除前有备份，高风险操作有确认和硬边界。
 
@@ -209,11 +209,11 @@
 
 常见用法：
 
-- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 [routerplus](https://github.com/eccstartup/routerplus) 的 48 家供应商目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也可以直接从接口拉取模型列表；SiliconFlow、Groq、Together、Mistral、LM Studio 也都在目录里
+- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 [routerplus](https://github.com/eccstartup/routerplus) 的 49 家供应商目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也可以直接从接口拉取模型列表；SiliconFlow、Groq、Together、Mistral、LM Studio 也都在目录里
 - 模型接入规范化：供应商用 `routerplus` 字段描述 catalog 提供商、端点、参数和额外请求头；旧版 `baseUrl` / `paths` / `thinkingStyle` 会自动转换成 routerplus 内联预设，已有配置不用迁移
 - 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试和模型列表都由 routerplus 解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立
-- 模型 API 配置交给 routerplus Connection Catalog：`~/.config/routerplus/config.json` 里一条 connection 一个 id，保存 provider / endpoint / URL / API Key（可为空），同一个模型多把 Key 写多条不同 id；知了 config.json 只选模型与模型参数。可用 routerplus 内置 48 家 provider × 331 个 endpoint 的常用模板；见 [docs/configuration.md](docs/configuration.md)
+- 模型 API 配置交给 routerplus Connection Catalog：`~/.config/routerplus/config.json` 里一条 connection 一个 id，保存 provider / endpoint / URL / API Key（可为空），同一个模型多把 Key 写多条不同 id；知了 config.json 只选模型与模型参数。可用 routerplus 内置 49 家 provider × 337 个 endpoint 的常用模板；见 [docs/configuration.md](docs/configuration.md)
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
 
@@ -278,6 +278,7 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [0.11.9 发布说明](docs/release-notes-v0.11.9.md)
 - [0.11.8 发布说明](docs/release-notes-v0.11.8.md)
 - [0.11.7 发布说明](docs/release-notes-v0.11.7.md)
 - [0.11.6 发布说明](docs/release-notes-v0.11.6.md)
