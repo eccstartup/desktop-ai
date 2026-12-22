@@ -16,9 +16,11 @@ const configFile = path.join(os.tmpdir(), `zhiliao-config-${process.pid}-${Date.
 process.env['ZHILIAO_CONFIG_PATH'] = configFile
 const originalMainKey = process.env['DEEPSEEK_API_KEY']
 const originalCustomKey = process.env['ZHILIAO_TEST_MODEL_KEY']
+const catalogFile = process.env['ROUTERPLUS_CONFIG_PATH']!
 
 function clearConfig(): void {
   fs.rmSync(configFile, { force: true })
+  fs.rmSync(catalogFile, { force: true })
 }
 
 function context() {
@@ -40,6 +42,7 @@ describe('global configuration', () => {
   afterAll(() => {
     try {
       fs.rmSync(configFile, { force: true })
+      fs.rmSync(catalogFile, { force: true })
     } catch {
       /* ignore */
     }
@@ -151,7 +154,8 @@ describe('global configuration', () => {
     expect(model.modelId).toBe('my-model')
     expect(model.baseUrl).toBe('https://example.test/v1')
     expect(model.apiKey).toBe('sk-custom')
-    expect(model.thinkingStyle).toBe('openai')
+    // Connection Catalog 的连接经 routerplus 解析协议，thinkingStyle 为自动。
+    expect(model.thinkingStyle).toBe('auto')
     expect(model.pricing.outputPerMillion).toBe(3)
     expect(model.capabilities.vision).toBe(false)
 
@@ -309,9 +313,18 @@ describe('global configuration', () => {
 
     const file = fs.readFileSync(configFile, 'utf8')
     expect(file).toContain('https://custom.test/v1')
-    expect(file).toContain('sk-inline-test')
+    expect(file).not.toContain('sk-inline-test')
     expect(file).toContain('"providers"')
     expect(file).toContain('"params"')
+    // Key / 连接信息在 routerplus Connection Catalog，不在知了 config.json。
+    const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8')) as {
+      connections: Array<Record<string, unknown>>
+    }
+    const entry = catalog.connections.find((item) => item.id === 'custom')
+    expect(entry).toBeDefined()
+    expect(entry?.api_key).toBe('sk-inline-test')
+    expect(entry?.provider).toBeDefined()
+    expect(entry?.model).toBeUndefined()
 
     const moved = saveConfig({
       models: { providers: { custom: { baseUrl: 'https://moved.test/v1' } } }

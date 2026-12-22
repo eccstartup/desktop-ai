@@ -8,10 +8,12 @@ import { probeProviderModels } from '../src/main/config/probe'
 import { streamModel } from '../src/main/agent/model'
 import { jevDecide } from '../src/main/judge'
 import { getProviderPreset } from '../src/shared/providerPresets'
+import { updateConnectionInCatalogFile } from '../vendor/routerplus/typescript/src/config-file'
 
 const configFile = path.join(os.tmpdir(), `zhiliao-routerplus-${process.pid}-${Date.now()}.json`)
 process.env['ZHILIAO_CONFIG_PATH'] = configFile
 
+const catalogFile = process.env['ROUTERPLUS_CONFIG_PATH']!
 const savedEnv = {
   main: process.env['DEEPSEEK_API_KEY'],
   anthropic: process.env['ZHILIAO_TEST_ANTHROPIC_KEY'],
@@ -21,6 +23,7 @@ const savedEnv = {
 
 beforeEach(() => {
   fs.rmSync(configFile, { force: true })
+  fs.rmSync(catalogFile, { force: true })
   process.env['DEEPSEEK_API_KEY'] = 'sk-main-test'
   process.env['ZHILIAO_TEST_ANTHROPIC_KEY'] = 'sk-ant-test'
   process.env['ZHILIAO_TEST_CLOUDFLARE_KEY'] = 'cf-test-key'
@@ -33,6 +36,7 @@ afterEach(() => {
 
 afterAll(() => {
   fs.rmSync(configFile, { force: true })
+  fs.rmSync(catalogFile, { force: true })
   const restore = (name: string, value: string | undefined): void => {
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
@@ -98,7 +102,11 @@ describe('routerplus model configuration', () => {
     expect(model.headers['x-api-key']).toBe('sk-ant-test')
     expect(model.thinkingStyle).toBe('auto')
 
+    // Key 已经写进 routerplus Connection Catalog，环境变量变化不再影响它。
     delete process.env['ZHILIAO_TEST_ANTHROPIC_KEY']
+    expect(resolveModelRole('chat').apiKey).toBe('sk-ant-test')
+    // 把 Catalog 里这条 connection 的 api_key 清空后才会按未配置 Key 处理。
+    updateConnectionInCatalogFile(catalogFile, 'ant', { api_key: '' })
     const missingKey = resolveModelRole('chat')
     expect(missingKey.apiKey).toBe('')
     expect(missingKey.headers['x-api-key']).toBeUndefined()

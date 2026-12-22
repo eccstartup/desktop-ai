@@ -55,7 +55,7 @@ function legacyEndpoint(provider: ProviderConfig, kind: LegacyModelKind): Provid
  * 把旧版的 baseUrl / auth / paths 字段适配成 routerplus 的内联供应商预设。
  * 这样旧 config.json 不用迁移，模型调用也会统一走 routerplus。
  */
-function legacyProvider(provider: ProviderConfig, kind: LegacyModelKind): Provider {
+export function legacyProvider(provider: ProviderConfig, kind: LegacyModelKind): Provider {
   const baseUrl = provider.baseUrl?.replace(/\/+$/, '') ?? ''
   const endpoint = legacyEndpoint(provider, kind)
   const authNone = provider.auth === 'none'
@@ -131,7 +131,7 @@ export function resolveRouterPlusConnection(
   options: { role?: string; legacyKind?: LegacyModelKind } = {}
 ): ResolvedRouterPlusConnection {
   const configured = provider.routerplus
-  const authNone = !configured && provider.auth === 'none'
+  const authNone = provider.auth === 'none'
   const preserveAuthorization =
     !configured && !authNone && hasHeader(provider.headers, 'authorization')
   const useLocalAuth = authNone || preserveAuthorization

@@ -33,6 +33,7 @@ const api: ZhiliaoApi = {
   resetConfig: () => ipcRenderer.invoke('config:reset'),
   openConfigFile: () => ipcRenderer.invoke('config:open'),
   setProviderKey: (providerId, key) => ipcRenderer.invoke('config:setProviderKey', providerId, key),
+  syncConnectionCatalogTemplate: (ids) => ipcRenderer.invoke('connectionCatalog:syncTemplate', ids),
   probeModels: (input) => ipcRenderer.invoke('config:probeModels', input),
   setApiKey: (key) => ipcRenderer.invoke('settings:setKey', key),
   hasApiKey: () => ipcRenderer.invoke('settings:hasKey'),

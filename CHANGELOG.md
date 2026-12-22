@@ -1,5 +1,13 @@
 # 更新日志
 
+## 未发布
+
+- 接入 routerplus Connection Catalog：模型 API 的基础配置（provider / endpoint / URL / params / api_key）改由 `~/.config/routerplus/config.json` 的 `connections[]` 管理（用 `ROUTERPLUS_CONFIG_PATH` 可覆盖路径）。知了 `config.json` 只保留模型清单 / 能力 / 价格 / 思考参数和 `models.roles` 选择（`<connection id>/<model>`）；同一个 provider / 模型多把 Key 用多条不同 `id` 的 connection，角色按 id 选 Key
+- 升级首次启动自动迁移：旧 `config.json` 里的 provider `routerplus` / `apiKey` / `apiKeyRef` 与旧的单连接 `~/.config/routerplus/connection.json` 生成 Connection Catalog（`api_key` 来自旧加密存储解析后的值，空 Key 不会回退旧 Key），旧单连接文件改名为 `connection.json.bak`
+- 设置页「模型与密钥」显示 Connection Catalog 状态与条数；新增「加载 routerplus 常用模型 API 模板」按钮，把内置 28 家 provider × 60 个 endpoint 的模板 connection（`api_key: ""`、无 model）追加进来，不覆盖已有项
+- 设置页保存供应商连接 / Key 时写进 routerplus Connection Catalog（`setConnectionInCatalogFile` / `updateConnectionInCatalogFile` 等），不再写入知了 `config.json`；供应商 Key 输入框对 catalog connection 生效
+- 供应商加载同步 routerplus 最新 TS 源码（commit `b4deefd`，新增 Connection Catalog / 模板 API 与 0600 文件权限）
+
 ## 0.11.8（语音能动手，协作看得见）
 
 - 新增共享 routerplus 连接配置：读取 `~/.config/routerplus/connection.json`（可用 `ROUTERPLUS_CONFIG_PATH` 覆盖，标准 Connection Config，明文 `api_key`）；存在且有效时覆盖同名供应商的 routerplus 连接与 API Key，并把问答 / Agent 指向共享文件的 `model`。t+ 可用 `TPLUS_CONNECTION_CONFIG` 指向同一文件。设置页「模型与密钥」显示共享连接状态；共享连接不写入 `config.json`

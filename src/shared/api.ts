@@ -141,6 +141,7 @@ export interface ZhiliaoApi {
   resetConfig(): Promise<ConfigInfo>
   openConfigFile(): Promise<{ ok: boolean; path?: string; error?: string }>
   setProviderKey(providerId: string, key: string): Promise<{ ok: boolean; hasKey: boolean; error?: string; providerKeys?: ProviderKeyStatus[] }>
+  syncConnectionCatalogTemplate(ids?: string[]): Promise<{ ok: boolean; added?: number; error?: string; info?: ConfigInfo }>
   probeModels(input: ProbeModelsInput): Promise<ProbeModelsResult>
   setApiKey(key: string): Promise<{ ok: boolean; hasKey: boolean }>
   hasApiKey(): Promise<boolean>

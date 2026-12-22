@@ -90,7 +90,11 @@ import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
 import { webCache } from './web/cache'
-import { configPath, ensureConfigFile, getConfig, getConfigWithSharedRouterplus, resetConfig, saveConfig, setProviderKey } from './config'
+import { configPath, ensureConfigFile, getConfig, getConfigWithConnectionCatalog, resetConfig, saveConfig, setProviderKey } from './config'
+import {
+  setConnectionCatalogApiKey,
+  syncConnectionCatalogFromTemplate
+} from './config/connectionCatalog'
 import { modelOptions, providerKeyStatuses, resolveModelRole, resolveServiceRole } from './config/models'
 import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
@@ -430,6 +434,8 @@ export function registerIpc(): void {
   })
   handle('settings:setKey', (_e, key: string) => {
     setApiKey(key)
+    // Connection Catalog 是模型 API Key 的来源：主 Key 改动同步到迁移时的 deepseek connection。
+    setConnectionCatalogApiKey('deepseek', key.trim())
     return { ok: true, hasKey: hasApiKey() }
   })
   handle('settings:hasKey', () => hasApiKey())
@@ -464,13 +470,13 @@ export function registerIpc(): void {
   /* ---------------- 全局配置 ---------------- */
 
   const configInfo = (): ConfigInfo => {
-    const { config, sharedRouterplus } = getConfigWithSharedRouterplus()
+    const { config, connectionCatalog } = getConfigWithConnectionCatalog()
     return {
       path: configPath(),
       config,
       options: modelOptions(config),
       providerKeys: providerKeyStatuses(config),
-      sharedRouterplus
+      connectionCatalog
     }
   }
   handle('config:info', () => configInfo())
@@ -488,6 +494,18 @@ export function registerIpc(): void {
     const res = setProviderKey(providerId, key)
     return { ...res, providerKeys: providerKeyStatuses() }
   })
+  handle('connectionCatalog:syncTemplate', (_e, ids?: unknown) => {
+    try {
+      if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string'))) {
+        return { ok: false, error: 'ids 必须是字符串数组' }
+      }
+      const added = syncConnectionCatalogFromTemplate(ids as string[] | undefined)
+      return { ok: true, added, info: configInfo() }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   handle('config:probeModels', (_e, input: ProbeModelsInput): Promise<ProbeModelsResult> => {
     const safe = input && typeof input === 'object' ? input : {}
     return probeProviderModels(safe)
@@ -1160,6 +1178,7 @@ export function registerIpc(): void {
   })
   handle('settings:setJevKey', (_e, key: string) => {
     setJevKey(key)
+    setConnectionCatalogApiKey('typesafe', key.trim())
     return { ok: true, hasKey: hasJevKey() }
   })
   handle('settings:hasJevKey', () => hasJevKey())

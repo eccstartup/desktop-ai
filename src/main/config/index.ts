@@ -9,15 +9,15 @@ import type {
   ProviderPaths,
   RouterPlusConnectionConfig,
   RuntimeParams,
-  SharedRouterplusStatus,
+  ConnectionCatalogStatus,
   ToolOverride,
   ToolsConfig
 } from '../../shared/config'
-import { parseProviderConfig, providerToJson } from 'routerplus'
+import { parseConnectionConfig, parseProviderConfig, providerToJson } from 'routerplus'
 import type { ToolRisk } from '../../shared/agent'
 import type { VoiceRealtimeConfig } from '../../shared/realtime'
 import { DEFAULT_VOICE_REALTIME, validWorkspaceId } from '../../shared/realtime'
-import { dataPath, getSettings, readSecretMap, writeSecretMap } from '../store'
+import { dataPath, getApiKey, getJevKey, getSettings, readSecretMap, writeSecretMap } from '../store'
 import {
   DEFAULT_IDENTITY,
   DEFAULT_PARAMS,
@@ -25,7 +25,15 @@ import {
   defaultModelConfig
 } from './defaults'
 import { resolveRouterPlusConnection } from './routerplus'
-import { withSharedRouterplus } from './sharedRouterplus'
+import {
+  catalogEntryFromProvider,
+  connectionCatalogPath,
+  loadConnectionCatalog,
+  setConnectionCatalogApiKey,
+  upsertConnectionCatalogEntry,
+  withConnectionCatalog,
+  writeConnectionCatalogEntries
+} from './connectionCatalog'
 
 const RISKS: ToolRisk[] = ['safe', 'ui', 'write', 'exec', 'network']
 const CONFIRMS = ['never', 'ask', 'always'] as const
@@ -108,21 +116,117 @@ function getBaseConfig(): GlobalConfig {
 }
 
 /**
- * 生效配置 = 默认配置 + config.json 覆盖 + 共享 routerplus 连接。
- * 共享连接文件（默认 ~/.config/routerplus/connection.json）存在且有效时，
- * 会覆盖其供应商的连接 / API Key，并把问答和 Agent 指向共享文件里的 model。
+ * 生效配置 = 默认配置 + 知了 config.json 覆盖 + routerplus Connection Catalog。
+ * Catalog（默认 ~/.config/routerplus/config.json）是模型 API 基础配置（URL / Key）的来源：
+ * 它按 id 覆盖知了 provider 的 routerplus 连接与 apiKey，但不改 roles / 模型参数。
  */
 export function getConfig(): GlobalConfig {
-  return withSharedRouterplus(getBaseConfig()).config
+  return withConnectionCatalog(getBaseConfig()).config
 }
 
-/** 供 config:info 一次读出「生效配置 + 共享连接状态」，避免重复读共享文件。 */
-export function getConfigWithSharedRouterplus(): {
+/** 供 config:info 一次读出「生效配置 + Connection Catalog 状态」。 */
+export function getConfigWithConnectionCatalog(): {
   config: GlobalConfig
-  sharedRouterplus: SharedRouterplusStatus
+  connectionCatalog: ConnectionCatalogStatus
 } {
-  const { config, status } = withSharedRouterplus(getBaseConfig())
-  return { config, sharedRouterplus: status }
+  const { config, status } = withConnectionCatalog(getBaseConfig())
+  return { config, connectionCatalog: status }
+}
+
+/** 把旧 config.json 里 provider 的 URL / Key 迁到 routerplus Connection Catalog。 */
+function legacyProviderApiKey(provider: ProviderConfig): string {
+  if (provider.apiKey && provider.apiKey.trim()) return provider.apiKey.trim()
+  const ref = provider.apiKeyRef
+  if (!ref) return ''
+  if (ref === 'main') return getApiKey()
+  if (ref === 'jev') return getJevKey()
+  if (ref.startsWith('provider:')) return getProviderKey(ref.slice('provider:'.length))
+  if (ref.startsWith('env:')) return process.env[ref.slice('env:'.length)] ?? ''
+  return ''
+}
+
+/** 0.11.8 的 ~/.config/routerplus/connection.json（单连接）现在只在迁移时读一次。 */
+function readLegacySharedConnection(): {
+  providerId: string
+  model?: string
+  routerplus: RouterPlusConnectionConfig
+  apiKey: string
+} | null {
+  const legacyPath = path.join(path.dirname(connectionCatalogPath()), 'connection.json')
+  try {
+    const raw = fs.readFileSync(legacyPath, 'utf8')
+    const parsed = parseConnectionConfig(raw)
+    const providerId = typeof parsed.provider === 'string' ? parsed.provider : parsed.provider.id
+    const providerRef =
+      typeof parsed.provider === 'string' ? parsed.provider : providerToJson(parsed.provider)
+    return {
+      providerId,
+      ...(parsed.model ? { model: parsed.model } : {}),
+      apiKey: parsed.apiKey,
+      routerplus: {
+        provider: providerRef,
+        ...(parsed.endpoint ? { endpoint: parsed.endpoint } : {}),
+        ...(parsed.params && Object.keys(parsed.params).length ? { params: { ...parsed.params } } : {}),
+        ...(parsed.extraHeaders && Object.keys(parsed.extraHeaders).length
+          ? { extraHeaders: { ...parsed.extraHeaders } }
+          : {})
+      }
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 一次性迁移（routerplus Connection Catalog 上线后）：
+ * - 以 0.11.8 的生效配置（config.json + 旧单连接 connection.json）为准，为每个 provider
+ *   生成一条 Connection Catalog entry（provider / endpoint / params / api_key）。
+ * - 把 config.json 的 provider 里 routerplus / apiKey / apiKeyRef 删掉，只留模型清单、
+ *   能力、价格、思考参数等 App 侧资料。
+ * - 已有 Connection Catalog 时不做事。
+ */
+export function migrateToConnectionCatalog(): boolean {
+  if (fs.existsSync(connectionCatalogPath())) return false
+  const config = getBaseConfig()
+  const legacy = readLegacySharedConnection()
+  const entries = []
+  for (const [id, original] of Object.entries(config.models.providers)) {
+    let provider = original
+    let apiKey = legacyProviderApiKey(original)
+    if (legacy && legacy.providerId === id) {
+      provider = { ...original, routerplus: legacy.routerplus }
+      apiKey = legacy.apiKey
+    }
+    entries.push(catalogEntryFromProvider(provider, apiKey))
+  }
+  if (!entries.length) return false
+  writeConnectionCatalogEntries(entries)
+
+  const providers: Record<string, ProviderConfig> = {}
+  for (const [id, original] of Object.entries(config.models.providers)) {
+    const next = { ...original }
+    delete next.routerplus
+    delete next.apiKey
+    delete next.apiKeyRef
+    providers[id] = next
+  }
+  const roles = { ...config.models.roles }
+  if (legacy?.model) {
+    roles.chat = `${legacy.providerId}/${legacy.model}`
+    roles.agent = `${legacy.providerId}/${legacy.model}`
+  }
+  writeConfigFile({ ...config, models: { providers, roles } })
+  if (legacy) {
+    try {
+      fs.renameSync(
+        path.join(path.dirname(connectionCatalogPath()), 'connection.json'),
+        path.join(path.dirname(connectionCatalogPath()), 'connection.json.bak')
+      )
+    } catch {
+      /* 备份失败不影响迁移结果 */
+    }
+  }
+  return true
 }
 
 export function getConfigOverrides(): Record<string, unknown> {
@@ -135,6 +239,37 @@ export interface SaveResult {
   error?: string
 }
 
+const PROVIDER_CONNECTION_FIELDS = [
+  'routerplus',
+  'apiKey',
+  'apiKeyRef',
+  'baseUrl',
+  'auth',
+  'headers',
+  'paths',
+  'thinkingStyle'
+] as const
+
+function patchTouchesConnection(raw: unknown): boolean {
+  return (
+    isPlainObject(raw) &&
+    PROVIDER_CONNECTION_FIELDS.some((key) => Object.prototype.hasOwnProperty.call(raw, key))
+  )
+}
+
+/** 把 provider 上 routerplus 连接 / Key 字段从写回的 config.json 里删掉（它们属于 Connection Catalog）。 */
+function stripProviderConnectionFields<T extends GlobalConfig>(config: T, ids: Set<string>): T {
+  const copy = JSON.parse(JSON.stringify(config)) as T
+  for (const id of ids) {
+    const provider = copy.models.providers[id]
+    if (!provider) continue
+    delete provider.routerplus
+    delete provider.apiKey
+    delete provider.apiKeyRef
+  }
+  return copy
+}
+
 export function saveConfig(patch: unknown): SaveResult {
   if (!isPlainObject(patch)) return { ok: false, error: '配置必须是一个 JSON 对象' }
   const defaults = defaultConfig()
@@ -143,10 +278,34 @@ export function saveConfig(patch: unknown): SaveResult {
   try {
     const merged = mergePlain(defaults, overrides) as unknown
     const next = normalizeConfig(merged, defaults, true)
-    // 整份生效配置写回文件，用户打开 config.json 就能看到全部供应商、模型、身份、工具和参数。
-    // 共享 routerplus 连接不写进 config.json：它由独立文件维护，下一次 getConfig 会再叠加。
-    writeConfigFile(next)
-    return { ok: true, config: withSharedRouterplus(next).config }
+
+    // 用户在设置页 / ProviderWizard 里编辑 provider 的 URL / Key 时，把连接写进
+    // routerplus Connection Catalog；知了 config.json 只留下模型清单 / 能力 / 模型参数。
+    const patchedProviders =
+      isPlainObject(patch) && isPlainObject(patch['models']) && isPlainObject(patch['models']['providers'])
+        ? (patch['models']['providers'] as Record<string, unknown>)
+        : undefined
+    const synced = new Set<string>()
+    if (patchedProviders) {
+      for (const id of Object.keys(patchedProviders)) {
+        if (!patchTouchesConnection(patchedProviders[id])) continue
+        const provider = next.models.providers[id]
+        if (!provider) continue
+        try {
+          upsertConnectionCatalogEntry(catalogEntryFromProvider(provider, legacyProviderApiKey(provider)))
+          synced.add(id)
+        } catch (err) {
+          throw new Error(
+            `写入 routerplus Connection Catalog 失败：${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
+    }
+    const forDisk = synced.size ? stripProviderConnectionFields(next, synced) : next
+    // 整份生效配置写回文件，用户打开 config.json 能看到全部模型 / 角色 / 身份 / 工具 / 参数。
+    // 模型 API 的 URL 与 Key 不在 config.json：它们由 Connection Catalog 维护。
+    writeConfigFile(forDisk)
+    return { ok: true, config: withConnectionCatalog(forDisk).config }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
@@ -197,8 +356,13 @@ export function ensureConfigFile(): string {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') needWrite = true
   }
   if (needWrite) {
-    // 不把共享 routerplus 连接固化进 config.json，它有自己的共享文件。
+    // 不把 Connection Catalog 的连接固化进 config.json，它有自己的 routerplus 配置文件。
     writeConfigFile(getBaseConfig())
+  }
+  try {
+    migrateToConnectionCatalog()
+  } catch (err) {
+    console.warn('[知了] 迁移 model config 到 routerplus Connection Catalog 失败：', err)
   }
   return target
 }
@@ -213,8 +377,12 @@ export function getProviderKey(providerId: string): string {
 
 export function setProviderKey(providerId: string, key: string): { ok: boolean; hasKey: boolean; error?: string } {
   if (!ID_RE.test(providerId)) return { ok: false, hasKey: false, error: '供应商 id 不合法' }
-  const map = readSecretMap(PROVIDER_SECRETS)
   const k = key.trim()
+  if (setConnectionCatalogApiKey(providerId, k)) {
+    return { ok: true, hasKey: k.length > 0 }
+  }
+  // 没有对应 Connection Catalog 条目的旧配置才回退到旧的加密存储。
+  const map = readSecretMap(PROVIDER_SECRETS)
   if (k) map[providerId] = k
   else delete map[providerId]
   writeSecretMap(PROVIDER_SECRETS, map)
@@ -441,10 +609,9 @@ function normalizeProvider(
   } else if (baseUrlRaw !== undefined) {
     fail(ctx, `${label}.baseUrl 必须是 http(s) 地址`)
   }
-  if (!baseUrl && !routerplus) {
-    fail(ctx, `${label} 需要 baseUrl 或 routerplus 连接配置`)
-    return fallback ?? null
-  }
+  // 模型 API 的连接（URL / Key）现在由 routerplus Connection Catalog 提供：
+  // 知了 config.json 里的 provider 只保存模型清单 / 能力 / 费用等 App 侧资料。
+  // 旧的 baseUrl / routerplus 字段仍然接受（兼容旧文件），但不再强制。
 
   const out: ProviderConfig = { ...(fallback ?? { id, models: [] }), id }
   if (baseUrl) out.baseUrl = baseUrl
@@ -457,7 +624,7 @@ function normalizeProvider(
   const fallbackRef = fallback?.apiKeyRef ?? (id === 'deepseek' ? 'main' : id === 'typesafe' ? 'jev' : `provider:${id}`)
   if (apiKeyRefRaw === undefined) out.apiKeyRef = fallbackRef
   else if (typeof apiKeyRefRaw === 'string' && API_KEY_REF_RE.test(apiKeyRefRaw)) out.apiKeyRef = apiKeyRefRaw
-  else fail(ctx, `${label}.apiKeyRef 只能是 main / jev / provider:<id> / env:<变量名>`)
+  else fail(ctx, `${label}.apiKeyRef 只能是 main / jev / catalog / provider:<id> / env:<变量名>`)
   if (v['apiKey'] !== undefined) {
     out.apiKey = pick(v['apiKey'], fallback?.apiKey ?? '', `${label}.apiKey`, ctx, 8000)
   }
@@ -790,6 +957,8 @@ function normalizeModels(v: unknown, fallback: GlobalConfig['models'], ctx: Ctx)
 
   const rolesRaw = isPlainObject(v['roles']) ? v['roles'] : {}
   if (v['roles'] !== undefined && !isPlainObject(v['roles'])) fail(ctx, 'models.roles 应为对象')
+  // roles 可以引用 Connection Catalog 里的 connection id（即使 config.json 里还没有它的模型资料）。
+  const catalogIds = new Set((loadConnectionCatalog().entries ?? []).map((entry) => entry.id))
   const roles: GlobalConfig['models']['roles'] = {}
   for (const role of ROLE_KEYS) {
     const raw = rolesRaw[role]
@@ -814,7 +983,7 @@ function normalizeModels(v: unknown, fallback: GlobalConfig['models'], ctx: Ctx)
     const modelId = slash >= 0 ? ref.slice(slash + 1) : ''
     let bad = false
     if (!MODEL_ROLES.has(role) && !SERVICE_ROLES.has(role)) bad = true
-    if (!providers[providerId]) {
+    if (!providers[providerId] && !catalogIds.has(providerId)) {
       fail(ctx, `models.roles.${role} 引用了不存在的供应商：${providerId}`)
       bad = true
     }

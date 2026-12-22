@@ -213,7 +213,7 @@
 - 模型接入规范化：供应商用 `routerplus` 字段描述 catalog 提供商、端点、参数和额外请求头；旧版 `baseUrl` / `paths` / `thinkingStyle` 会自动转换成 routerplus 内联预设，已有配置不用迁移
 - 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试和模型列表都由 routerplus 解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立
-- 跨 App 共享 routerplus 连接：可把 routerplus 标准 Connection Config 放在 `~/.config/routerplus/connection.json`（或 `ROUTERPLUS_CONFIG_PATH`），知了和 t+ 等 App 共用同一个供应商 / 端点 / 模型 / API Key；见 [docs/configuration.md](docs/configuration.md#共享-routerplus-连接配置跨-app)
+- 模型 API 配置交给 routerplus Connection Catalog：`~/.config/routerplus/config.json` 里一条 connection 一个 id，保存 provider / endpoint / URL / API Key（可为空），同一个模型多把 Key 写多条不同 id；知了 config.json 只选模型与模型参数。可用 routerplus 内置 28 家 provider × 60 个 endpoint 的常用模板；见 [docs/configuration.md](docs/configuration.md)
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
 
