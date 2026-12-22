@@ -255,7 +255,7 @@ describe('routerplus Connection Catalog integration', () => {
     ensureConfigFile()
 
     const entry = loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')
-    expect(entry?.provider).toBe('alibaba')
+    expect(entry?.provider).toBe('qianwen')
     expect(entry?.endpoint).toBe('realtime_singapore')
     expect(entry?.apiKey).toBe('sk-realtime-test')
     expect(entry?.extraHeaders?.['X-DashScope-WorkSpace']).toBe('ws-legacy')
@@ -282,7 +282,7 @@ describe('routerplus Connection Catalog integration', () => {
       workspaceId: 'ws-legacy'
     })
     expect(info.url).toBe(
-      'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
+      'wss://ap-southeast-1.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
     )
     expect(info.models).toContain('qwen-audio-3.1-realtime-flash')
   })
@@ -292,7 +292,7 @@ describe('routerplus Connection Catalog integration', () => {
       {
         id: 'qwen-realtime',
         label: 'Qwen 实时语音',
-        provider: 'alibaba',
+        provider: 'qianwen',
         endpoint: 'realtime_beijing',
         api_key: 'sk-realtime-test',
         extra_headers: {}
@@ -311,7 +311,7 @@ describe('routerplus Connection Catalog integration', () => {
     expect(info.ready).toBe(true)
     expect(info.endpointId).toBe('realtime_singapore')
     expect(info.endpointLabel).toContain('新加坡')
-    expect(info.url).toContain('wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime')
+    expect(info.url).toContain('wss://ap-southeast-1.maas.qianwenaiapi.com/api-ws/v1/realtime')
     expect(info.models).toContain('qwen-audio-3.1-realtime-flash')
     expect(info.endpoints.map((item) => item.id)).toEqual([
       'realtime_beijing',
@@ -323,7 +323,7 @@ describe('routerplus Connection Catalog integration', () => {
     expect(Object.keys(cleared?.extraHeaders ?? {})).toEqual([])
 
     // 只有 qwen_realtime 的 WebSocket 端点可以选，对话端点会被拒绝。
-    const bad = configureRealtimeConnection({ endpoint: 'dashscope_beijing' })
+    const bad = configureRealtimeConnection({ endpoint: 'chat_beijing' })
     expect(bad.ok).toBe(false)
     expect(
       loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')?.endpoint
@@ -335,7 +335,7 @@ describe('routerplus Connection Catalog integration', () => {
     writeCatalog([
       {
         id: 'qwen-realtime',
-        provider: 'alibaba',
+        provider: 'qianwen',
         endpoint: 'realtime_beijing',
         api_key: ''
       }
@@ -346,7 +346,7 @@ describe('routerplus Connection Catalog integration', () => {
     expect(noKey.hasKey).toBe(false)
     expect(noKey.error).toBe('还没有设置千问实时语音 API Key')
     expect(noKey.url).toBe(
-      'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
+      'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
     )
 
     fs.rmSync(catalogFile, { force: true })

@@ -7,7 +7,7 @@ import type {
   RealtimeVoiceInfo,
   RealtimeVoicePhase
 } from '../shared/realtime'
-import { REALTIME_CONNECTION_ID } from '../shared/realtime'
+import { REALTIME_CATALOG_PROVIDER, REALTIME_CONNECTION_ID } from '../shared/realtime'
 import { RealtimeTurnTracker } from '../shared/realtimeTurns'
 import { getProvider, localizedText } from 'routerplus'
 import type { Connection } from 'routerplus'
@@ -482,7 +482,7 @@ export function resolveRealtimeVoice(): RealtimeVoiceResolution {
   const full = getConfig()
   const config = full.voiceRealtime
   const providerConfig = full.models.providers[REALTIME_CONNECTION_ID]
-  const fallbackEndpoints = qwenRealtimeEndpointOptions(getProvider('alibaba'))
+  const fallbackEndpoints = qwenRealtimeEndpointOptions(getProvider(REALTIME_CATALOG_PROVIDER))
   const base = {
     config,
     ready: false,

@@ -18,6 +18,7 @@ import type {
 } from '../../shared/config'
 import {
   DEFAULT_REALTIME_ENDPOINT,
+  REALTIME_CATALOG_PROVIDER,
   REALTIME_CONNECTION_ID,
   validWorkspaceId
 } from '../../shared/realtime'
@@ -253,12 +254,12 @@ export function ensureRealtimeConnection(options: RealtimeConnectionOptions = {}
   if (loaded.entries.some((entry) => entry.id === REALTIME_CONNECTION_ID)) return false
 
   const endpointId = options.endpoint?.trim() || DEFAULT_REALTIME_ENDPOINT
-  const provider = getProvider('alibaba')
+  const provider = getProvider(REALTIME_CATALOG_PROVIDER)
   const endpoint = provider?.endpoints.find(
     (item) => item.id === endpointId && isQwenRealtimeEndpoint(item)
   )
   if (!endpoint) {
-    throw new Error(`routerplus 的 alibaba 目录没有 Qwen-Audio-Realtime 端点「${endpointId}」`)
+    throw new Error(`routerplus 的 ${REALTIME_CATALOG_PROVIDER} 目录没有 Qwen-Audio-Realtime 端点「${endpointId}」`)
   }
   const workspaceId = options.workspaceId?.trim() ?? ''
   if (!validWorkspaceId(workspaceId)) throw new Error('业务空间 ID 格式不对')
@@ -267,7 +268,7 @@ export function ensureRealtimeConnection(options: RealtimeConnectionOptions = {}
     {
       id: REALTIME_CONNECTION_ID,
       label: 'Qwen 实时语音',
-      provider: 'alibaba',
+      provider: REALTIME_CATALOG_PROVIDER,
       endpoint: endpoint.id,
       api_key: options.apiKey?.trim() ?? '',
       ...(workspaceId ? { extra_headers: { 'X-DashScope-WorkSpace': workspaceId } } : {})

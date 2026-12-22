@@ -127,10 +127,10 @@ Electron 主进程
 ```
 配置：voiceRealtime（模型、音色、轮次检测、最大历史轮数）
 连接：routerplus Connection Catalog 的 qwen-realtime connection
-     （provider=alibaba、endpoint=realtime_beijing / realtime_singapore、api_key、
+     （provider=qianwen、endpoint=realtime_beijing / realtime_singapore、api_key、
        extra_headers.X-DashScope-WorkSpace；endpoint / URL / 认证头由 routerplus 解析）
 接入：主进程 voiceRealtime.ts 用 ws 连 Connection.url / headers
-     （wss://dashscope.aliyuncs.com 或 dashscope-intl.aliyuncs.com 的 /api-ws/v1/realtime?model=...）
+     （wss://cn-beijing.maas.qianwenaiapi.com 或 wss://ap-southeast-1.maas.qianwenaiapi.com 的 /api-ws/v1/realtime?model=...）
 上行：渲染进程 16kHz / 16bit / 单声道 PCM，40ms 一块经 realtime:audio 发给主进程
 下行：response.audio.delta 的 24kHz PCM（base64）转给渲染进程 PcmPlayer 排队播放
 打断：input_audio_buffer.speech_started → 立即停播/清缓冲；

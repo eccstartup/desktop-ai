@@ -5,7 +5,7 @@ import { RealtimeTurnTracker } from '../src/shared/realtimeTurns'
 describe('Qwen realtime endpoint comes from routerplus catalog', () => {
   it('resolves a Qwen-Audio-Realtime WebSocket connection from the catalog', () => {
     const connection = resolveConnection({
-      provider: 'alibaba',
+      provider: 'qianwen',
       apiKey: 'sk-test',
       endpoint: 'realtime_beijing',
       model: 'qwen-audio-3.1-realtime-flash'
@@ -14,7 +14,7 @@ describe('Qwen realtime endpoint comes from routerplus catalog', () => {
     expect(connection.transport).toBe('websocket')
     expect(connection.apiStyle).toBe('qwen_realtime')
     expect(connection.url).toBe(
-      'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
+      'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
     )
     expect(connection.headers.Authorization).toBe('Bearer sk-test')
     expect(connection.exampleModels).toContain('qwen-audio-3.1-realtime-flash')
@@ -22,23 +22,38 @@ describe('Qwen realtime endpoint comes from routerplus catalog', () => {
 
   it('resolves the Singapore endpoint and keeps chat endpoints out', () => {
     const singapore = resolveConnection({
-      provider: 'alibaba',
+      provider: 'qianwen',
       apiKey: 'sk-test',
       endpoint: 'realtime_singapore',
       model: 'qwen-audio-3.1-realtime-plus'
     })
     expect(singapore.url).toBe(
-      'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
+      'wss://ap-southeast-1.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
     )
 
     const chat = resolveConnection({
-      provider: 'alibaba',
+      provider: 'qianwen',
       apiKey: 'sk-test',
-      endpoint: 'dashscope_beijing',
-      model: 'qwen3-max'
+      endpoint: 'chat_beijing',
+      model: 'qwen3.8-flash'
     })
     expect(chat.family).toBe('chat')
-    expect(chat.apiStyle).not.toBe('qwen_realtime')
+    expect(chat.apiStyle).toBe('openai_chat_completions')
+    expect(chat.url).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions'
+    )
+
+    const anthropic = resolveConnection({
+      provider: 'qianwen',
+      apiKey: 'sk-test',
+      endpoint: 'anthropic_beijing',
+      model: 'qwen3.8-flash'
+    })
+    expect(anthropic.apiStyle).toBe('anthropic_messages')
+    expect(anthropic.url).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/apps/anthropic/v1/messages'
+    )
+    expect(anthropic.headers['anthropic-version']).toBe('2023-06-01')
   })
 })
 

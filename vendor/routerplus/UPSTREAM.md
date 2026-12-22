@@ -1,7 +1,7 @@
 # routerplus vendored copy
 
 - Upstream: https://github.com/eccstartup/routerplus
-- Commit: 81542ff
+- Commit: 3b1ed69
 - Imported: 2026-12-22
 - Package: `typescript/src` (source only; bundled by electron-vite)
 

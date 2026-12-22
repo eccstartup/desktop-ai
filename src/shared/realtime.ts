@@ -31,6 +31,8 @@ export const REALTIME_CONNECTION_ID = 'qwen-realtime'
 export const REALTIME_PROVIDER_ID = REALTIME_CONNECTION_ID
 
 export const DEFAULT_REALTIME_MODEL = 'qwen-audio-3.1-realtime-flash'
+/** routerplus 目录里千问AI平台 provider 的 id（realtime 端点在其下）。 */
+export const REALTIME_CATALOG_PROVIDER = 'qianwen'
 /** 新建 qwen-realtime connection 时默认选的 routerplus 端点（华北2·北京）。 */
 export const DEFAULT_REALTIME_ENDPOINT = 'realtime_beijing'
 
