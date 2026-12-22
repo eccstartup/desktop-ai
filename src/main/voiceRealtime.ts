@@ -2,13 +2,17 @@ import { WebSocket } from 'ws'
 import { MAIN_AGENT_ID, type WindowContext } from '../shared/agents'
 import type {
   VoiceRealtimeConfig,
+  RealtimeEndpointOption,
   RealtimeVoiceEvent,
   RealtimeVoiceInfo,
   RealtimeVoicePhase
 } from '../shared/realtime'
-import { REALTIME_PROVIDER_ID, realtimeUrl, validWorkspaceId } from '../shared/realtime'
+import { REALTIME_CONNECTION_ID } from '../shared/realtime'
 import { RealtimeTurnTracker } from '../shared/realtimeTurns'
-import { getConfig, getProviderKey } from './config'
+import { getProvider, localizedText } from 'routerplus'
+import type { Connection } from 'routerplus'
+import { getConfig } from './config'
+import { resolveRouterPlusConnection } from './config/routerplus'
 import { getPromptSetForIdentity } from './config/prompts'
 import { DEFAULT_VOICE_PROMPT } from './config/defaults'
 import { emitChat } from './windows'
@@ -177,7 +181,7 @@ function settleStart(session: RealtimeSession, ok: boolean, error?: string): voi
 function friendlySocketError(err: Error): string {
   const message = err.message || String(err)
   if (/401|403/.test(message)) return 'API Key 无效，或没有这个模型的权限'
-  if (/404/.test(message)) return '模型或接口地址不存在，检查模型名和地域'
+  if (/404/.test(message)) return '模型或接口地址不存在，检查模型名和 routerplus 的 qwen-realtime 端点'
   if (/ENOTFOUND|getaddrinfo|EAI_AGAIN/i.test(message)) return '连不上千问AI平台，检查网络和地域'
   if (/timeout/i.test(message)) return message
   return `实时语音连接失败：${message}`
@@ -434,48 +438,155 @@ function parseMessage(data: unknown): Record<string, unknown> | null {
   }
 }
 
-export function realtimeInfo(): RealtimeVoiceInfo {
-  const config = getConfig().voiceRealtime
-  const key = getProviderKey(REALTIME_PROVIDER_ID).trim()
-  return {
+export interface RealtimeVoiceResolution {
+  config: VoiceRealtimeConfig
+  connection?: Connection
+  ready: boolean
+  hasKey: boolean
+  error?: string
+  providerLabel: string
+  endpointId: string
+  endpointLabel: string
+  models: string[]
+  endpoints: RealtimeEndpointOption[]
+  workspaceId: string
+}
+
+function qwenRealtimeEndpointOptions(provider: Connection['provider'] | undefined): RealtimeEndpointOption[] {
+  if (!provider) return []
+  return provider.endpoints
+    .filter(
+      (endpoint) =>
+        endpoint.family === 'realtime' &&
+        endpoint.transport === 'websocket' &&
+        endpoint.apiStyle === 'qwen_realtime'
+    )
+    .map((endpoint) => ({
+      id: endpoint.id,
+      label: localizedText(endpoint.label, 'zh') || endpoint.id
+    }))
+}
+
+function workspaceFromHeaders(headers: Readonly<Record<string, string>>): string {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'x-dashscope-workspace') return value.trim()
+  }
+  return ''
+}
+
+/**
+ * 解析 `qwen-realtime` connection：routerplus 负责 provider / endpoint / URL /
+ * 认证头 / 业务空间 extra_headers，知了只提供模型名和通话参数。
+ */
+export function resolveRealtimeVoice(): RealtimeVoiceResolution {
+  const full = getConfig()
+  const config = full.voiceRealtime
+  const providerConfig = full.models.providers[REALTIME_CONNECTION_ID]
+  const fallbackEndpoints = qwenRealtimeEndpointOptions(getProvider('alibaba'))
+  const base = {
     config,
-    hasKey: key.length > 0,
-    url: realtimeUrl(config, key)
+    ready: false,
+    hasKey: false,
+    providerLabel: '',
+    endpointId: providerConfig?.routerplus?.endpoint ?? '',
+    endpointLabel: '',
+    models: [],
+    endpoints: fallbackEndpoints,
+    workspaceId: ''
+  }
+  if (!providerConfig) {
+    return {
+      ...base,
+      error: 'routerplus Connection Catalog 里还没有 qwen-realtime 连接'
+    }
+  }
+
+  const apiKey = (providerConfig.apiKey ?? '').trim()
+  let resolved: ReturnType<typeof resolveRouterPlusConnection>
+  try {
+    resolved = resolveRouterPlusConnection(providerConfig, apiKey, config.model)
+  } catch (err) {
+    return {
+      ...base,
+      hasKey: apiKey.length > 0,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+  const connection = resolved.connection
+  const endpoints = qwenRealtimeEndpointOptions(connection.provider)
+  const info: RealtimeVoiceResolution = {
+    ...base,
+    connection,
+    hasKey: apiKey.length > 0,
+    providerLabel: localizedText(connection.providerName, 'zh') || connection.providerId,
+    endpointId: connection.endpointId,
+    endpointLabel: localizedText(connection.endpoint.label, 'zh') || connection.endpointId,
+    models: [...connection.exampleModels],
+    endpoints: endpoints.length ? endpoints : base.endpoints,
+    workspaceId: workspaceFromHeaders(connection.headers)
+  }
+
+  let error: string | undefined
+  if (
+    connection.family !== 'realtime' ||
+    connection.transport !== 'websocket' ||
+    connection.apiStyle !== 'qwen_realtime'
+  ) {
+    error = `qwen-realtime 连接的端点「${connection.endpointId}」不是 Qwen-Audio-Realtime 端点`
+  } else if (resolved.missingApiKey || !apiKey) {
+    error = '还没有设置千问实时语音 API Key'
+  }
+  return { ...info, ready: !error, ...(error ? { error } : {}) }
+}
+
+export function realtimeInfo(): RealtimeVoiceInfo {
+  const resolved = resolveRealtimeVoice()
+  return {
+    config: resolved.config,
+    connectionId: REALTIME_CONNECTION_ID,
+    ready: resolved.ready,
+    hasKey: resolved.hasKey,
+    url: resolved.connection?.url ?? '',
+    ...(resolved.error ? { error: resolved.error } : {}),
+    providerLabel: resolved.providerLabel,
+    endpointId: resolved.endpointId,
+    endpointLabel: resolved.endpointLabel,
+    models: resolved.models,
+    endpoints: resolved.endpoints,
+    workspaceId: resolved.workspaceId
   }
 }
 
 export function startRealtimeVoice(
   context: WindowContext | null
 ): Promise<{ ok: boolean; error?: string }> {
-  const config = getConfig().voiceRealtime
+  const resolved = resolveRealtimeVoice()
+  const config = resolved.config
   if (!config.enabled) return Promise.resolve({ ok: false, error: '实时语音未启用' })
   if (!config.model.trim()) return Promise.resolve({ ok: false, error: '没有填写实时语音模型' })
-  if (!validWorkspaceId(config.workspaceId)) {
-    return Promise.resolve({ ok: false, error: '业务空间 ID 格式不对' })
+  if (!resolved.ready || !resolved.connection) {
+    return Promise.resolve({ ok: false, error: resolved.error ?? '实时语音连接还没有配置好' })
   }
-  const apiKey = getProviderKey(REALTIME_PROVIDER_ID).trim()
-  if (!apiKey) {
-    return Promise.resolve({
-      ok: false,
-      error: '还没有设置千问实时语音 API Key'
-    })
-  }
+  const connection = resolved.connection
 
   // 同一个应用同时只保持一条语音通话
   if (active) closeSession(active, { notify: true, reason: 'replaced' })
   stopSpeaking()
 
+  const headers: Record<string, string> = {}
+  for (const [key, value] of Object.entries(connection.headers)) {
+    if (key.toLowerCase() === 'content-type') continue
+    headers[key] = value
+  }
+  if (!Object.keys(headers).some((key) => key.toLowerCase() === 'user-agent')) {
+    headers['User-Agent'] = 'zhiliao-desktop'
+  }
+
   return new Promise((resolve) => {
     let ws: WebSocket
     try {
-      ws = new WebSocket(realtimeUrl(config, apiKey), {
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          ...(config.workspaceId.trim()
-            ? { 'X-DashScope-WorkSpace': config.workspaceId.trim() }
-            : {}),
-          'User-Agent': 'zhiliao-desktop'
-        },
+      ws = new WebSocket(connection.url, {
+        headers,
         perMessageDeflate: false,
         handshakeTimeout: 10_000
       })
@@ -506,7 +617,7 @@ export function startRealtimeVoice(
 
     session.startTimer = setTimeout(() => {
       if (session.startSettled) return
-      const message = '实时语音连接超时，请检查网络、地域和业务空间 ID'
+      const message = '实时语音连接超时，请检查网络和 routerplus 里的 qwen-realtime 连接（端点 / 业务空间）'
       settleStart(session, false, message)
       closeSession(session, { notify: true, error: message, reason: 'connect_timeout' })
     }, 12_000)

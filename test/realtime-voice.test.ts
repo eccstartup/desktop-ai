@@ -1,28 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import { realtimeHost, realtimeUrl } from '../src/shared/realtime'
+import { resolveConnection } from 'routerplus'
 import { RealtimeTurnTracker } from '../src/shared/realtimeTurns'
 
-describe('Qwen realtime endpoint', () => {
-  it('uses the Qianwen AI platform regional domains, not a workspace hostname', () => {
-    expect(realtimeHost({ region: 'beijing' })).toBe('cn-beijing.maas.qianwenaiapi.com')
-    expect(realtimeHost({ region: 'singapore' })).toBe('ap-southeast-1.maas.qianwenaiapi.com')
-    expect(
-      realtimeUrl({ region: 'beijing', model: 'qwen-audio-3.1-realtime-flash' })
-    ).toBe(
-      'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
+describe('Qwen realtime endpoint comes from routerplus catalog', () => {
+  it('resolves a Qwen-Audio-Realtime WebSocket connection from the catalog', () => {
+    const connection = resolveConnection({
+      provider: 'alibaba',
+      apiKey: 'sk-test',
+      endpoint: 'realtime_beijing',
+      model: 'qwen-audio-3.1-realtime-flash'
+    })
+    expect(connection.family).toBe('realtime')
+    expect(connection.transport).toBe('websocket')
+    expect(connection.apiStyle).toBe('qwen_realtime')
+    expect(connection.url).toBe(
+      'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
     )
+    expect(connection.headers.Authorization).toBe('Bearer sk-test')
+    expect(connection.exampleModels).toContain('qwen-audio-3.1-realtime-flash')
   })
 
-  it('routes Token Plan keys to the Token Plan domain', () => {
-    expect(realtimeHost({ region: 'beijing' }, 'sk-sp-abc')).toBe(
-      'token-plan.maas.qianwenaiapi.com'
+  it('resolves the Singapore endpoint and keeps chat endpoints out', () => {
+    const singapore = resolveConnection({
+      provider: 'alibaba',
+      apiKey: 'sk-test',
+      endpoint: 'realtime_singapore',
+      model: 'qwen-audio-3.1-realtime-plus'
+    })
+    expect(singapore.url).toBe(
+      'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
     )
-    expect(realtimeHost({ region: 'singapore' }, 'sk-sp-abc')).toBe(
-      'token-plan.maas.qianwenaiapi.com'
-    )
-    expect(realtimeHost({ region: 'singapore' }, 'sk-ws-abc')).toBe(
-      'ap-southeast-1.maas.qianwenaiapi.com'
-    )
+
+    const chat = resolveConnection({
+      provider: 'alibaba',
+      apiKey: 'sk-test',
+      endpoint: 'dashscope_beijing',
+      model: 'qwen3-max'
+    })
+    expect(chat.family).toBe('chat')
+    expect(chat.apiStyle).not.toBe('qwen_realtime')
   })
 })
 

@@ -22,6 +22,7 @@ const api: ZhiliaoApi = {
   voiceToggle: () => ipcRenderer.invoke('voice:toggle'),
   callState: (active, phase) => ipcRenderer.invoke('call:state', active, phase),
   realtimeInfo: () => ipcRenderer.invoke('realtime:info'),
+  configureRealtimeConnection: (patch) => ipcRenderer.invoke('realtime:configure', patch),
   realtimeStart: () => ipcRenderer.invoke('realtime:start'),
   realtimeAudio: (chunk) => ipcRenderer.invoke('realtime:audio', chunk),
   realtimeStop: () => ipcRenderer.invoke('realtime:stop'),

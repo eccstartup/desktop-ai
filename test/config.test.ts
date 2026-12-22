@@ -92,34 +92,42 @@ describe('global configuration', () => {
     expect(typed[0].content as string).toContain('这次要「讲清楚」')
   })
 
-  it('stores Qwen realtime voice settings and rejects a malformed workspace id', () => {
+  it('stores only Qwen realtime call params, not connection fields', () => {
     const defaults = getConfig().voiceRealtime
     expect(defaults.model).toBe('qwen-audio-3.1-realtime-flash')
-    expect(defaults.region).toBe('beijing')
+    expect(defaults).toEqual({
+      enabled: true,
+      model: 'qwen-audio-3.1-realtime-flash',
+      voice: '',
+      turnDetection: 'smart_turn_v2',
+      maxHistoryTurns: 20
+    })
 
     const saved = saveConfig({
       voiceRealtime: {
         enabled: true,
         model: 'qwen-audio-3.1-realtime-plus',
-        region: 'singapore',
-        workspaceId: 'ws-default',
         voice: 'longanqian_v3.1',
         turnDetection: 'server_vad',
-        maxHistoryTurns: 30
+        maxHistoryTurns: 30,
+        // 旧字段仍然接受但不进 config.json：连接信息属于 routerplus Connection Catalog。
+        region: 'singapore',
+        workspaceId: 'ws-default'
       }
     })
     expect(saved.ok).toBe(true)
-    expect(saved.config?.voiceRealtime).toMatchObject({
+    expect(saved.config?.voiceRealtime).toEqual({
+      enabled: true,
       model: 'qwen-audio-3.1-realtime-plus',
-      region: 'singapore',
-      workspaceId: 'ws-default',
       voice: 'longanqian_v3.1',
       turnDetection: 'server_vad',
       maxHistoryTurns: 30
     })
-
-    const bad = saveConfig({ voiceRealtime: { workspaceId: 'not a workspace' } })
-    expect(bad.ok).toBe(false)
+    const raw = JSON.parse(fs.readFileSync(configFile, 'utf8')) as {
+      voiceRealtime: Record<string, unknown>
+    }
+    expect(raw.voiceRealtime.region).toBeUndefined()
+    expect(raw.voiceRealtime.workspaceId).toBeUndefined()
   })
 
   it('allows replacing providers and model roles', () => {

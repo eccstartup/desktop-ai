@@ -44,19 +44,18 @@
 "voiceRealtime": {
   "enabled": true,
   "model": "qwen-audio-3.1-realtime-flash",
-  "region": "beijing",
-  "workspaceId": "",
   "voice": "",
   "turnDetection": "smart_turn_v2",
   "maxHistoryTurns": 20
 }
 ```
 
-- `region`：`beijing` / `singapore`；API Key 和地域要对应。`sk-sp-` 开头的 Token Plan Key 会自动走 `token-plan.maas.qianwenaiapi.com`。
-- `workspaceId`：默认业务空间可留空；子业务空间的 Key 才需要，会放到 `X-DashScope-WorkSpace` 请求头。
+- 连接信息不在 `voiceRealtime` 里：它走 routerplus Connection Catalog 的 `qwen-realtime` connection。`provider=alibaba`，`endpoint` 选 `realtime_beijing` / `realtime_singapore`（地域），`api_key` 是千问 AI 平台的 Key，`extra_headers` 可放 `X-DashScope-WorkSpace`（默认业务空间不用填）。设置页可以改端点、业务空间和 Key，都会写回 Connection Catalog。
+- 旧的 `voiceRealtime.region` / `voiceRealtime.workspaceId` 与加密存储里的 `qwen-realtime` Key 会在首次启动时迁到这条 connection（北京 → `realtime_beijing`、新加坡 → `realtime_singapore`，workspace 写进 `extra_headers`）；之后 `config.json` 只留上面这些通话参数，不再读旧字段。
 - `voice`：留空使用服务端默认（3.1 为 `longanqian_v3.1`）。
-- API Key 在设置页保存到加密的 `provider-secrets.bin`（provider id `qwen-realtime`），不写进 `config.json`。
-- 关闭、没有 Key 或连接失败时自动回退到普通语音链路。
+- 启动时如果 Connection Catalog 可用，会自动补一条空的 `qwen-realtime` connection（默认 `realtime_beijing`）；也可以删掉它 / 改成别的 qwen realtime 端点。
+- 目前 routerplus 目录里的 `qwen_realtime` 端点只有 `alibaba` 的北京 / 新加坡按量付费两个（`dashscope.aliyuncs.com` / `dashscope-intl.aliyuncs.com`）。旧版 `sk-sp-` 自动切 Token Plan 域名的逻辑没有对应目录端点；要用 Token Plan 实时语音需等 routerplus 目录补上，或在 Connection Catalog 里用内联 Provider Preset 自建。
+- 关闭、没有 Key / 没有可用连接或连接失败时自动回退到普通语音链路。
 
 ### 添加一个供应商
 
@@ -64,7 +63,7 @@
 
 在「设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型」里：
 
-1. 从供应商列表选一个。列表由 routerplus 内置目录提供（DeepSeek、OpenAI、Anthropic、Google AI Studio、Moonshot Kimi、阿里云百炼、智谱、OpenRouter、xAI、Ollama、MiniMax、火山方舟 等 28 家），另保留 SiliconFlow、Groq、Together、Mistral、LM Studio 等 OpenAI 兼容扩展。
+1. 从供应商列表选一个。列表由 routerplus 内置目录提供（DeepSeek、OpenAI、Anthropic、Google AI Studio、Moonshot Kimi、阿里云百炼、智谱、OpenRouter、xAI、Ollama、MiniMax、火山方舟 等 48 家）；SiliconFlow、Groq、Together、Mistral、LM Studio 等也已进入目录。这里只列 `family=chat` 的端点，realtime / tts / embeddings 等留给对应功能页。
 2. 选端点（一个供应商可能有按量 / 订阅 / 国内 / 国际等多个端点）。有 `url_params` 的端点（例如 Cloudflare 的 `account_id` / `gateway_id`）会显示对应输入框。
 3. 填 API Key（已有 Key 可以留空保持；也可以选直接写进 `config.json`）。需要 OAuth 的供应商（如 ChatGPT / Kiro）在这里填 Access Token。
 4. 模型清单可从 routerplus 的推荐模型里勾选，也可以点「从接口获取模型列表」按该供应商的模型发现配置拉取，或手动填写模型 ID。
@@ -274,7 +273,7 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
   `~/.config/routerplus/connection.json` 迁成 Connection Catalog；旧文件改名为
   `connection.json.bak`。已有 Connection Catalog 时不会覆盖。
 - 设置页「模型与密钥」显示 Connection Catalog 状态与条数，也可以点
-  「加载 routerplus 常用模型 API 模板」：把 routerplus 内置的 28 家 provider × 60 个 endpoint
+  「加载 routerplus 常用模型 API 模板」：把 routerplus 内置的 48 家 provider × 331 个 endpoint
   常用 API 模板追加进来（`api_key: ""`，不覆盖已有项）。模板也随 routerplus 版本更新。
 - 也可以直接写 Connection Catalog；改完在设置页点「重新读取」。
 - 旧的单个 Connection Config 文件（`~/.config/routerplus/connection.json`）与

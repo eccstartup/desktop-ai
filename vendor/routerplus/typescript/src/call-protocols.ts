@@ -2439,6 +2439,13 @@ function createKiroDecoder(connection: Connection, model: string): ChatStreamDec
 // Dispatch
 // ---------------------------------------------------------------------------
 
+function unsupportedApiStyleMessage(connection: Connection): string {
+  if (connection.family !== 'chat') {
+    return `Endpoint family "${connection.family}" has API style "${String(connection.apiStyle)}"; callModel only handles chat requests. Use callEndpoint for non-chat HTTP endpoints`;
+  }
+  return `Unsupported API style: ${String(connection.apiStyle)}`;
+}
+
 export function prepareProtocolRequest(
   connection: Connection,
   request: ChatRequest,
@@ -2466,7 +2473,7 @@ export function prepareProtocolRequest(
     case 'kiro_codewhisperer':
       return prepareKiro(connection, request, model, stream);
     default:
-      throw new ModelConfigError('UNSUPPORTED_API_STYLE', `Unsupported API style: ${String(connection.apiStyle)}`);
+      throw new ModelConfigError('UNSUPPORTED_API_STYLE', unsupportedApiStyleMessage(connection));
   }
 }
 
@@ -2498,7 +2505,7 @@ export function parseProtocolResponse(connection: Connection, body: unknown): Ch
         'System One endpoints do not return chat responses; use callSystemOne',
       );
     default:
-      throw new ModelConfigError('UNSUPPORTED_API_STYLE', `Unsupported API style: ${String(connection.apiStyle)}`);
+      throw new ModelConfigError('UNSUPPORTED_API_STYLE', unsupportedApiStyleMessage(connection));
   }
 }
 
@@ -2523,7 +2530,7 @@ export function createProtocolDecoder(connection: Connection, model?: string): C
         'System One endpoints do not return chat streams; use callSystemOne',
       );
     default:
-      throw new ModelConfigError('UNSUPPORTED_API_STYLE', `Unsupported API style: ${String(connection.apiStyle)}`);
+      throw new ModelConfigError('UNSUPPORTED_API_STYLE', unsupportedApiStyleMessage(connection));
   }
 }
 

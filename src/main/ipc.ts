@@ -36,6 +36,7 @@ import {
   startRealtimeVoice,
   stopRealtimeVoice
 } from './voiceRealtime'
+import { configureRealtimeConnection } from './config/connectionCatalog'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { diagnoseSelection } from './selection'
@@ -341,6 +342,13 @@ export function registerIpc(): void {
     contextForSender(event.sender) ?? targetContextForPoint()
 
   handle('realtime:info', () => realtimeInfo())
+  handle('realtime:configure', (_e, patch: unknown) => {
+    const input = patch && typeof patch === 'object' ? (patch as Record<string, unknown>) : {}
+    const next: { endpoint?: string; workspaceId?: string } = {}
+    if (typeof input['endpoint'] === 'string') next.endpoint = input['endpoint']
+    if (typeof input['workspaceId'] === 'string') next.workspaceId = input['workspaceId']
+    return configureRealtimeConnection(next)
+  })
   handle('realtime:start', (event) =>
     startRealtimeVoice(senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null)
   )

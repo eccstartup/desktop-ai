@@ -125,11 +125,12 @@ Electron 主进程
 设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
 
 ```
-配置：voiceRealtime（模型、地域、业务空间、音色、轮次检测、最大历史轮数）
-密钥：provider-secrets.bin 的 qwen-realtime 条目（不写进 config.json）
-接入：主进程 voiceRealtime.ts 用 ws 连
-     wss://{cn-beijing|ap-southeast-1}.maas.qianwenaiapi.com/api-ws/v1/realtime?model=...
-     sk-sp- 开头的 Token Plan Key 自动走 token-plan.maas.qianwenaiapi.com
+配置：voiceRealtime（模型、音色、轮次检测、最大历史轮数）
+连接：routerplus Connection Catalog 的 qwen-realtime connection
+     （provider=alibaba、endpoint=realtime_beijing / realtime_singapore、api_key、
+       extra_headers.X-DashScope-WorkSpace；endpoint / URL / 认证头由 routerplus 解析）
+接入：主进程 voiceRealtime.ts 用 ws 连 Connection.url / headers
+     （wss://dashscope.aliyuncs.com 或 dashscope-intl.aliyuncs.com 的 /api-ws/v1/realtime?model=...）
 上行：渲染进程 16kHz / 16bit / 单声道 PCM，40ms 一块经 realtime:audio 发给主进程
 下行：response.audio.delta 的 24kHz PCM（base64）转给渲染进程 PcmPlayer 排队播放
 打断：input_audio_buffer.speech_started → 立即停播/清缓冲；

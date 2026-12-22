@@ -16,7 +16,7 @@ import type {
 import { parseConnectionConfig, parseProviderConfig, providerToJson } from 'routerplus'
 import type { ToolRisk } from '../../shared/agent'
 import type { VoiceRealtimeConfig } from '../../shared/realtime'
-import { DEFAULT_VOICE_REALTIME, validWorkspaceId } from '../../shared/realtime'
+import { DEFAULT_VOICE_REALTIME, REALTIME_CONNECTION_ID } from '../../shared/realtime'
 import { dataPath, getApiKey, getJevKey, getSettings, readSecretMap, writeSecretMap } from '../store'
 import {
   DEFAULT_IDENTITY,
@@ -28,8 +28,10 @@ import { resolveRouterPlusConnection } from './routerplus'
 import {
   catalogEntryFromProvider,
   connectionCatalogPath,
+  ensureRealtimeConnection,
   loadConnectionCatalog,
   setConnectionCatalogApiKey,
+  updateRealtimeConnectionWorkspace,
   upsertConnectionCatalogEntry,
   withConnectionCatalog,
   writeConnectionCatalogEntries
@@ -229,6 +231,64 @@ export function migrateToConnectionCatalog(): boolean {
   return true
 }
 
+/**
+ * 0.11.8 → Connection Catalog 的实时语音迁移：
+ * voiceRealtime 的 region / workspaceId / Key 迁到 routerplus 的 qwen-realtime connection，
+ * 知了 config.json 只留 enabled / model / voice / turnDetection / maxHistoryTurns。
+ *
+ * 每次启动都可以调；connection 已存在时只补齐旧 secret 里没迁走的 Key / 业务空间。
+ */
+export function migrateVoiceRealtimeToConnectionCatalog(legacyInput?: unknown): boolean {
+  if (!fs.existsSync(connectionCatalogPath())) return false
+  const loaded = loadConnectionCatalog()
+  if (!loaded.entries) return false
+
+  const stored = readStored().value
+  const storedVoice = stored['voiceRealtime']
+  const savedLegacy = isPlainObject(legacyInput) ? legacyInput : undefined
+  const legacy = savedLegacy ?? (isPlainObject(storedVoice) ? storedVoice : {})
+  const hasLegacyFields =
+    Object.prototype.hasOwnProperty.call(legacy, 'region') ||
+    Object.prototype.hasOwnProperty.call(legacy, 'workspaceId')
+  const legacyKey = getProviderKey(REALTIME_CONNECTION_ID).trim()
+  const legacyRegion = legacy['region'] === 'singapore' ? 'realtime_singapore' : 'realtime_beijing'
+  const legacyWorkspace = typeof legacy['workspaceId'] === 'string' ? legacy['workspaceId'].trim() : ''
+
+  const existing = loaded.entries.find((entry) => entry.id === REALTIME_CONNECTION_ID)
+  let changed = false
+  if (!existing) {
+    changed = ensureRealtimeConnection({
+      endpoint: legacyRegion,
+      apiKey: legacyKey,
+      workspaceId: legacyWorkspace
+    })
+  } else {
+    if (!existing.apiKey.trim() && legacyKey) {
+      setConnectionCatalogApiKey(REALTIME_CONNECTION_ID, legacyKey)
+      changed = true
+    }
+    if (legacyWorkspace) {
+      const hasWorkspaceHeader = Object.keys(existing.extraHeaders ?? {}).some(
+        (key) => key.toLowerCase() === 'x-dashscope-workspace'
+      )
+      if (!hasWorkspaceHeader) {
+        updateRealtimeConnectionWorkspace(legacyWorkspace)
+        changed = true
+      }
+    }
+  }
+
+  // 旧字段只属于 Connection Catalog：从 config.json 里删掉（不重新 merge 默认值，
+  // 避免把已经迁走的 provider 连接字段又写回 config.json）。
+  if (isPlainObject(storedVoice) && hasLegacyFields) {
+    const next = { ...storedVoice }
+    delete next['region']
+    delete next['workspaceId']
+    writeConfigFile({ ...stored, voiceRealtime: next })
+  }
+  return changed || hasLegacyFields
+}
+
 export function getConfigOverrides(): Record<string, unknown> {
   return readStored().value
 }
@@ -355,6 +415,9 @@ export function ensureConfigFile(): string {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') needWrite = true
   }
+  // 先留一份旧版 voiceRealtime 快照：下面的 model 迁移会用 normalize 后的配置重写
+  // config.json，旧版 region / workspaceId 会被 normalize 丢掉。
+  const legacyVoiceRealtime = readStored().value['voiceRealtime']
   if (needWrite) {
     // 不把 Connection Catalog 的连接固化进 config.json，它有自己的 routerplus 配置文件。
     writeConfigFile(getBaseConfig())
@@ -363,6 +426,11 @@ export function ensureConfigFile(): string {
     migrateToConnectionCatalog()
   } catch (err) {
     console.warn('[知了] 迁移 model config 到 routerplus Connection Catalog 失败：', err)
+  }
+  try {
+    migrateVoiceRealtimeToConnectionCatalog(legacyVoiceRealtime)
+  } catch (err) {
+    console.warn('[知了] 迁移实时语音配置到 routerplus Connection Catalog 失败：', err)
   }
   return target
 }
@@ -847,34 +915,16 @@ function normalizeVoiceRealtime(
     typeof v['enabled'] === 'boolean'
       ? v['enabled']
       : (fail(ctx, 'voiceRealtime.enabled 应为布尔值'), fallback.enabled)
-  const region =
-    v['region'] === 'beijing' || v['region'] === 'singapore'
-      ? v['region']
-      : v['region'] === undefined
-        ? fallback.region
-        : (fail(ctx, 'voiceRealtime.region 应为 beijing 或 singapore'), fallback.region)
   const turnDetection =
     v['turnDetection'] === 'smart_turn_v2' || v['turnDetection'] === 'server_vad'
       ? v['turnDetection']
       : v['turnDetection'] === undefined
         ? fallback.turnDetection
         : (fail(ctx, 'voiceRealtime.turnDetection 应为 smart_turn_v2 或 server_vad'), fallback.turnDetection)
-  const workspaceId = pick(
-    v['workspaceId'],
-    fallback.workspaceId,
-    'voiceRealtime.workspaceId',
-    ctx,
-    100
-  ).trim()
-  if (!validWorkspaceId(workspaceId)) {
-    fail(ctx, 'voiceRealtime.workspaceId 应为 1-63 位字母、数字或连字符')
-  }
   const model = pick(v['model'], fallback.model, 'voiceRealtime.model', ctx, 200).trim()
   return {
     enabled,
     model: model || fallback.model,
-    region,
-    workspaceId: validWorkspaceId(workspaceId) ? workspaceId : fallback.workspaceId,
     voice: pick(v['voice'], fallback.voice, 'voiceRealtime.voice', ctx, 200).trim(),
     turnDetection,
     maxHistoryTurns: pickNum(

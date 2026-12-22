@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { getProvider, parseConnectionCatalog, providerToJson } from 'routerplus'
-import type { ConnectionCatalogEntry, Provider } from 'routerplus'
+import type { ConnectionCatalogEntry, Provider, ProviderEndpoint } from 'routerplus'
 import {
   setConnectionInCatalogFile,
   syncConnectionCatalogFileWithTemplate,
@@ -16,6 +16,11 @@ import type {
   ProviderConfig,
   RouterPlusConnectionConfig
 } from '../../shared/config'
+import {
+  DEFAULT_REALTIME_ENDPOINT,
+  REALTIME_CONNECTION_ID,
+  validWorkspaceId
+} from '../../shared/realtime'
 
 /** 共享 Connection Catalog 的路径覆盖环境变量（沿用 0.11.8 的名字）。 */
 export const CONNECTION_CATALOG_ENV = 'ROUTERPLUS_CONFIG_PATH'
@@ -208,4 +213,132 @@ export function syncConnectionCatalogFromTemplate(ids?: readonly string[]): numb
     ids === undefined ? {} : { ids }
   )
   return Math.max(0, next.length - before)
+}
+
+
+/* ------------------------------------------------------------------ *
+ * 实时语音（Qwen-Audio-Realtime）connection
+ * ------------------------------------------------------------------ */
+
+function isQwenRealtimeEndpoint(endpoint: ProviderEndpoint): boolean {
+  // family=realtime 还有 OpenAI Realtime / Gemini Live 等协议，知了的通话层只会说
+  // Qwen 的 WebSocket 事件；必须认 api_style，不能只看 family。
+  return (
+    endpoint.family === 'realtime' &&
+    endpoint.transport === 'websocket' &&
+    endpoint.apiStyle === 'qwen_realtime'
+  )
+}
+
+function catalogProviderForEntry(entry: ConnectionCatalogEntry): Provider | undefined {
+  return typeof entry.provider === 'string' ? getProvider(entry.provider) : entry.provider
+}
+
+export interface RealtimeConnectionOptions {
+  endpoint?: string
+  apiKey?: string
+  workspaceId?: string
+}
+
+/**
+ * 在 Connection Catalog 里创建 `qwen-realtime` connection（已存在则不动）。
+ *
+ * 旧版知了把 region / workspaceId / Key 存在自己的 config 与密钥表里；这里把它
+ * 们迁进 routerplus：端点决定地域，X-DashScope-WorkSpace 放 extra_headers，
+ * api_key 写 Connection Catalog。返回是否真的新建了 connection。
+ */
+export function ensureRealtimeConnection(options: RealtimeConnectionOptions = {}): boolean {
+  const loaded = loadConnectionCatalog()
+  if (!loaded.entries) return false
+  if (loaded.entries.some((entry) => entry.id === REALTIME_CONNECTION_ID)) return false
+
+  const endpointId = options.endpoint?.trim() || DEFAULT_REALTIME_ENDPOINT
+  const provider = getProvider('alibaba')
+  const endpoint = provider?.endpoints.find(
+    (item) => item.id === endpointId && isQwenRealtimeEndpoint(item)
+  )
+  if (!endpoint) {
+    throw new Error(`routerplus 的 alibaba 目录没有 Qwen-Audio-Realtime 端点「${endpointId}」`)
+  }
+  const workspaceId = options.workspaceId?.trim() ?? ''
+  if (!validWorkspaceId(workspaceId)) throw new Error('业务空间 ID 格式不对')
+
+  const entry = parseConnectionCatalog([
+    {
+      id: REALTIME_CONNECTION_ID,
+      label: 'Qwen 实时语音',
+      provider: 'alibaba',
+      endpoint: endpoint.id,
+      api_key: options.apiKey?.trim() ?? '',
+      ...(workspaceId ? { extra_headers: { 'X-DashScope-WorkSpace': workspaceId } } : {})
+    }
+  ])[0]
+  upsertConnectionCatalogEntry(entry)
+  return true
+}
+
+/** 切换 qwen-realtime connection 的 endpoint（地域写回 Connection Catalog）。 */
+export function updateRealtimeConnectionEndpoint(endpointId: string): void {
+  const loaded = loadConnectionCatalog()
+  if (!loaded.entries) throw new Error('routerplus Connection Catalog 不存在或无效')
+  const entry = loaded.entries.find((item) => item.id === REALTIME_CONNECTION_ID)
+  if (!entry) throw new Error('Connection Catalog 里还没有 qwen-realtime 连接')
+  const provider = catalogProviderForEntry(entry)
+  const endpoint = provider?.endpoints.find((item) => item.id === endpointId)
+  if (!endpoint || !isQwenRealtimeEndpoint(endpoint)) {
+    throw new Error(`qwen-realtime connection 不能用这个端点：${endpointId}`)
+  }
+  updateConnectionInCatalogFile(connectionCatalogPath(), REALTIME_CONNECTION_ID, { endpoint: endpoint.id })
+}
+
+/** 设置 / 清除 qwen-realtime connection 的业务空间请求头。 */
+export function updateRealtimeConnectionWorkspace(workspaceId: string): void {
+  const value = workspaceId.trim()
+  if (!validWorkspaceId(value)) throw new Error('业务空间 ID 应为 1-63 位字母、数字或连字符')
+  const loaded = loadConnectionCatalog()
+  if (!loaded.entries) throw new Error('routerplus Connection Catalog 不存在或无效')
+  const entry = loaded.entries.find((item) => item.id === REALTIME_CONNECTION_ID)
+  if (!entry) throw new Error('Connection Catalog 里还没有 qwen-realtime 连接')
+
+  const header = 'X-DashScope-WorkSpace'
+  const patch: Record<string, string | null> = {}
+  for (const key of Object.keys(entry.extraHeaders ?? {})) {
+    if (key.toLowerCase() === header.toLowerCase()) patch[key] = null
+  }
+  if (value) patch[header] = value
+  updateConnectionInCatalogFile(connectionCatalogPath(), REALTIME_CONNECTION_ID, {
+    extra_headers: patch
+  })
+}
+
+
+export interface RealtimeConnectionPatch {
+  endpoint?: string
+  workspaceId?: string
+}
+
+/**
+ * 设置页修改 qwen-realtime connection：地域（endpoint）与业务空间写回
+ * Connection Catalog；connection 还不在时按目录的实时端点新建。
+ */
+export function configureRealtimeConnection(patch: RealtimeConnectionPatch): {
+  ok: boolean
+  error?: string
+} {
+  try {
+    const loaded = loadConnectionCatalog()
+    if (!loaded.entries) {
+      return { ok: false, error: 'routerplus Connection Catalog 不存在或无效' }
+    }
+    const existing = loaded.entries.find((entry) => entry.id === REALTIME_CONNECTION_ID)
+    if (!existing) {
+      ensureRealtimeConnection(patch)
+    } else {
+      if (patch.endpoint !== undefined) updateRealtimeConnectionEndpoint(patch.endpoint)
+      if (patch.workspaceId !== undefined) updateRealtimeConnectionWorkspace(patch.workspaceId)
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
 }

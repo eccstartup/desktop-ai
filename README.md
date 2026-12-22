@@ -99,7 +99,7 @@
 
 - **点右耳 / `⌥V`**：打电话。它听你说、用 DeepSeek ASR 转写，回答边生成边用语音读出来；**它正在想或正在说时你直接开口就能打断**，打断前会做一次 ASR 确认避免被漏音/噪音误触；确认后你刚说的话直接成为下一轮，不用重说
 - **打电话也能动手**：每个身份打电话仍是自己；要操作界面、用工具或联系其他智能体时，通话会交给同一身份的 Agent Runtime 去办（和文字聊天共用权限、对等协作与任务记录）
-- **千问实时语音（可选）**：设置 → 外观与交互 → 语音与朗读 → 实时语音（千问），填入 platform.qianwenai.com 的 API Key；默认模型 `qwen-audio-3.1-realtime-flash`，支持 `smart_turn_v2` 语义轮次与服务端自动打断，Token Plan 的 `sk-sp-` Key 自动走专属域名；没填 Key 时自动回到上面的 DeepSeek 语音链路
+- **千问实时语音（可选）**：设置 → 外观与交互 → 语音与朗读 → 实时语音（千问），连接（端点 / 业务空间 / API Key）由 routerplus Connection Catalog 的 `qwen-realtime` connection 管理；默认模型 `qwen-audio-3.1-realtime-flash`，支持 `smart_turn_v2` 语义轮次与服务端自动打断；没配置好时自动回到上面的 DeepSeek 语音链路
 - 朗读引擎可切：macOS 系统语音（免费离线）/ DeepSeek 语音（Stella、Tide，约 ¥0.3/千字）
 
 ### 4. 看屏幕 & 动手
@@ -209,11 +209,11 @@
 
 常见用法：
 
-- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 [routerplus](https://github.com/eccstartup/routerplus) 的 28 家供应商目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也可以直接从接口拉取模型列表；SiliconFlow、Groq、Together、Mistral、LM Studio 等 OpenAI 兼容服务仍可添加
+- 引导式添加：设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型，内置 [routerplus](https://github.com/eccstartup/routerplus) 的 48 家供应商目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也可以直接从接口拉取模型列表；SiliconFlow、Groq、Together、Mistral、LM Studio 也都在目录里
 - 模型接入规范化：供应商用 `routerplus` 字段描述 catalog 提供商、端点、参数和额外请求头；旧版 `baseUrl` / `paths` / `thinkingStyle` 会自动转换成 routerplus 内联预设，已有配置不用迁移
 - 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试和模型列表都由 routerplus 解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立
-- 模型 API 配置交给 routerplus Connection Catalog：`~/.config/routerplus/config.json` 里一条 connection 一个 id，保存 provider / endpoint / URL / API Key（可为空），同一个模型多把 Key 写多条不同 id；知了 config.json 只选模型与模型参数。可用 routerplus 内置 28 家 provider × 60 个 endpoint 的常用模板；见 [docs/configuration.md](docs/configuration.md)
+- 模型 API 配置交给 routerplus Connection Catalog：`~/.config/routerplus/config.json` 里一条 connection 一个 id，保存 provider / endpoint / URL / API Key（可为空），同一个模型多把 Key 写多条不同 id；知了 config.json 只选模型与模型参数。可用 routerplus 内置 48 家 provider × 331 个 endpoint 的常用模板；见 [docs/configuration.md](docs/configuration.md)
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示
 - 换工具：按名字禁用、改描述/风险/超时，或用外部命令注册新工具、同名替换内置工具
 

@@ -1281,10 +1281,14 @@ export function ChatApp() {
       return
     }
     if (info?.config.enabled) {
-      if (!info.hasKey) {
+      if (!info.ready) {
         if (!realtimeKeyToastRef.current) {
           realtimeKeyToastRef.current = true
-          showToast('千问实时语音还没设置 API Key，先用原来的语音链路', 'warn', 3600)
+          showToast(
+            `千问实时语音还没配置好：${info.error ?? '请在设置里配置 routerplus 的 qwen-realtime 连接'}，先用原来的语音链路`,
+            'warn',
+            3600
+          )
         }
       } else {
         realtimeRef.current = true

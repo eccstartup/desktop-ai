@@ -4,9 +4,13 @@
 
 - 接入 routerplus Connection Catalog：模型 API 的基础配置（provider / endpoint / URL / params / api_key）改由 `~/.config/routerplus/config.json` 的 `connections[]` 管理（用 `ROUTERPLUS_CONFIG_PATH` 可覆盖路径）。知了 `config.json` 只保留模型清单 / 能力 / 价格 / 思考参数和 `models.roles` 选择（`<connection id>/<model>`）；同一个 provider / 模型多把 Key 用多条不同 `id` 的 connection，角色按 id 选 Key
 - 升级首次启动自动迁移：旧 `config.json` 里的 provider `routerplus` / `apiKey` / `apiKeyRef` 与旧的单连接 `~/.config/routerplus/connection.json` 生成 Connection Catalog（`api_key` 来自旧加密存储解析后的值，空 Key 不会回退旧 Key），旧单连接文件改名为 `connection.json.bak`
-- 设置页「模型与密钥」显示 Connection Catalog 状态与条数；新增「加载 routerplus 常用模型 API 模板」按钮，把内置 28 家 provider × 60 个 endpoint 的模板 connection（`api_key: ""`、无 model）追加进来，不覆盖已有项
+- 设置页「模型与密钥」显示 Connection Catalog 状态与条数；新增「加载 routerplus 常用模型 API 模板」按钮，把内置的常用模型 API 模板 connection（`api_key: ""`、无 model）追加进来，不覆盖已有项（升级到 81542ff 后目录是 48 家 provider × 331 个 endpoint）
 - 设置页保存供应商连接 / Key 时写进 routerplus Connection Catalog（`setConnectionInCatalogFile` / `updateConnectionInCatalogFile` 等），不再写入知了 `config.json`；供应商 Key 输入框对 catalog connection 生效
 - 供应商加载同步 routerplus 最新 TS 源码（commit `b4deefd`，新增 Connection Catalog / 模板 API 与 0600 文件权限）
+- 升级 routerplus 源码到 `81542ff`：目录扩到 48 家 provider × 331 个 endpoint（新增 realtime / ASR / TTS / embeddings / rerank / 图像等 family），新增 `callEndpoint` 通用调用与静态目录刷新；「添加供应商」只列 `chat` 端点
+- 千问实时语音接进 routerplus Connection Catalog：新增 `qwen-realtime` connection（`provider=alibaba`，endpoint 为 `realtime_beijing` / `realtime_singapore`），URL / 认证头 / 业务空间头都由 routerplus 解析；`voiceRealtime` 只留 enabled / model / voice / turnDetection / maxHistoryTurns。首次启动把旧 `region` / `workspaceId` 和加密的 `qwen-realtime` Key 迁进这条 connection，设置页的端点、业务空间、Key 都写回 Connection Catalog
+- 设置页实时语音区块显示 routerplus connection 状态、解析后的 URL、目录 example_models，并可在北京 / 新加坡端点间切换；实时语音连接不再有旧的自拼 qianwenaiapi.com 域名 / sk-sp 自动切 Token Plan 域名逻辑（routerplus 目录目前只有 aliyun 按量端点）
+- 验证：`npm test`（63 个文件 / 286 个测试）、`npm run typecheck`
 
 ## 0.11.8（语音能动手，协作看得见）
 

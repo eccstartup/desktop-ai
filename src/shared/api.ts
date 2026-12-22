@@ -6,7 +6,7 @@ import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } fro
 import type { ManagedScript } from './scripts'
 import type { CapabilitySuggestion } from './capabilities'
 import type { GreetingAction, GreetingContent } from './nudge'
-import type { RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
+import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
 import type {
   AgentEnvironmentUpdate,
@@ -130,6 +130,7 @@ export interface ZhiliaoApi {
   voiceToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
   realtimeInfo(): Promise<RealtimeVoiceInfo>
+  configureRealtimeConnection(patch: RealtimeConnectionPatch): Promise<{ ok: boolean; error?: string }>
   realtimeStart(): Promise<{ ok: boolean; error?: string }>
   realtimeAudio(chunk: ArrayBuffer): Promise<{ ok: boolean }>
   realtimeStop(): Promise<{ ok: boolean }>

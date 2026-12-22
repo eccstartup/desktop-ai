@@ -33,21 +33,29 @@ function legacyEndpoint(provider: ProviderConfig, kind: LegacyModelKind): Provid
       `供应商「${provider.name ?? provider.id}」既没有 routerplus 连接，也没有可用的 baseUrl`
     )
   }
+  const messagesPath =
+    kind === 'systemone'
+      ? provider.paths?.judge || '/v1/systemone'
+      : provider.paths?.chat || '/chat/completions'
   return {
     id: kind === 'systemone' ? 'systemone' : 'chat',
     label: loc(kind === 'systemone' ? 'System One' : 'Chat'),
     description: null,
+    family: 'chat',
+    transport: 'http',
     baseUrl,
-    messagesPath:
-      kind === 'systemone'
-        ? provider.paths?.judge || '/v1/systemone'
-        : provider.paths?.chat || '/chat/completions',
+    path: messagesPath,
+    messagesPath,
     region: null,
     billing: null,
     protocol: kind === 'systemone' ? 'systemone' : 'messages',
+    apiStyle: null,
+    auth: null,
     exampleModels: [],
     headers: {},
-    systemoneWire: 'standard'
+    systemoneWire: 'standard',
+    sourceUrl: null,
+    verifiedAt: null
   }
 }
 

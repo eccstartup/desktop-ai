@@ -2,6 +2,9 @@ import {
   localizedText,
   paramsUsed,
   providers as ROUTERPLUS_PROVIDERS,
+  type EndpointFamily,
+  type EndpointProtocol,
+  type EndpointTransport,
   type Provider as RouterPlusProvider
 } from 'routerplus'
 import type { ModelPricing } from './config'
@@ -23,7 +26,9 @@ export interface ProviderPresetEndpoint {
   description?: string
   baseUrl: string
   messagesPath: string
-  protocol: 'messages' | 'systemone'
+  protocol: EndpointProtocol
+  family: EndpointFamily
+  transport: EndpointTransport
   exampleModels: string[]
   /** 所选端点实际引用到的 url_params id，配置页面只渲染这些。 */
   params: string[]
@@ -149,9 +154,12 @@ const CATALOG_REASONING_EFFORT: Record<string, string> = {
 function catalogExampleModels(provider: RouterPlusProvider): string[] {
   const ids: string[] = []
   const seen = new Set<string>()
+  // 「添加模型 / 供应商」只用来配对话模型：目录现在带 realtime / tts / embeddings 等
+  // 多 family 端点，别把非 chat 的 example_models 混进聊天模型下拉框。
+  const chatEndpoints = provider.endpoints.filter((endpoint) => endpoint.family === 'chat')
   for (const id of [
     ...provider.modelDiscovery.exampleModels,
-    ...provider.endpoints.flatMap((endpoint) => endpoint.exampleModels)
+    ...chatEndpoints.flatMap((endpoint) => endpoint.exampleModels)
   ]) {
     if (seen.has(id)) continue
     seen.add(id)
@@ -168,6 +176,8 @@ function metaFor(provider: RouterPlusProvider): RouterPlusPresetMeta {
     baseUrl: endpoint.baseUrl,
     messagesPath: endpoint.messagesPath,
     protocol: endpoint.protocol,
+    family: endpoint.family,
+    transport: endpoint.transport,
     exampleModels: [...endpoint.exampleModels],
     params: paramsUsed(provider, endpoint)
   }))
@@ -185,7 +195,7 @@ function metaFor(provider: RouterPlusProvider): RouterPlusPresetMeta {
       pattern: param.pattern
     })),
     discovery: provider.modelDiscovery.enabled && !requiresOAuth,
-    chatCapable: endpoints.some((endpoint) => endpoint.protocol === 'messages'),
+    chatCapable: endpoints.some((endpoint) => endpoint.family === 'chat'),
     requiresOAuth
   }
 }
@@ -212,80 +222,13 @@ function catalogPreset(provider: RouterPlusProvider): ProviderPreset {
   }
 }
 
-/**
- * routerplus 目录之外的 OpenAI 兼容供应商，保留原预设；
- * 运行时仍会被适配成 routerplus 的内联供应商预设。
- */
-const LEGACY_ONLY_PRESETS: ProviderPreset[] = [
-  {
-    id: 'siliconflow',
-    name: 'SiliconFlow（硅基流动）',
-    description: '国内模型的 OpenAI 兼容入口',
-    source: 'legacy',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    keyUrl: 'https://cloud.siliconflow.cn/account/ak',
-    thinkingStyle: 'none',
-    models: [
-      M('deepseek-ai/DeepSeek-V4-Flash', { vision: true, thinking: true }),
-      M('deepseek-ai/DeepSeek-V4-Pro', { thinking: true }),
-      M('Qwen/Qwen3.6-35B-A3B', { thinking: true }),
-      M('Qwen/Qwen3.5-35B-A3B', { vision: true, thinking: true })
-    ]
-  },
-  {
-    id: 'groq',
-    name: 'Groq',
-    description: '低延迟推理服务',
-    source: 'legacy',
-    baseUrl: 'https://api.groq.com/openai/v1',
-    keyUrl: 'https://console.groq.com/keys',
-    thinkingStyle: 'none',
-    models: [
-      M('llama-3.3-70b-versatile'),
-      M('openai/gpt-oss-120b', { thinking: true }),
-      M('openai/gpt-oss-20b', { thinking: true })
-    ]
-  },
-  {
-    id: 'together',
-    name: 'Together AI',
-    description: '开源模型托管',
-    source: 'legacy',
-    baseUrl: 'https://api.together.xyz/v1',
-    keyUrl: 'https://api.together.ai/settings/api-keys',
-    thinkingStyle: 'none',
-    models: [M('meta-llama/Llama-3.3-70B-Instruct-Turbo')]
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral',
-    description: 'Mistral Large / Medium / Codestral',
-    source: 'legacy',
-    baseUrl: 'https://api.mistral.ai/v1',
-    keyUrl: 'https://console.mistral.ai/api-keys',
-    thinkingStyle: 'none',
-    models: [
-      M('mistral-large-latest', { contextWindow: 262_144, vision: true }),
-      M('mistral-medium-latest'),
-      M('codestral-latest')
-    ]
-  },
-  {
-    id: 'lmstudio',
-    name: 'LM Studio（本地）',
-    description: '本机 LM Studio 服务，无需 API Key；模型请从 /models 获取',
-    source: 'legacy',
-    baseUrl: 'http://localhost:1234/v1',
-    auth: 'none',
-    thinkingStyle: 'none',
-    models: []
-  }
-]
+// 原来在知了里手写的 legacy 预设（SiliconFlow / Groq / Together / Mistral / LM Studio）
+// 已全部进入 routerplus 目录，统一从目录生成。
 
 const catalogPresets = ROUTERPLUS_PROVIDERS.map(catalogPreset)
 
 /** 内置供应商预设：routerplus catalog + 少量本地扩展。 */
-export const PROVIDER_PRESETS: ProviderPreset[] = [...catalogPresets, ...LEGACY_ONLY_PRESETS]
+export const PROVIDER_PRESETS: ProviderPreset[] = [...catalogPresets]
 
 export function getProviderPreset(id: string): ProviderPreset | undefined {
   return PROVIDER_PRESETS.find((p) => p.id === id)

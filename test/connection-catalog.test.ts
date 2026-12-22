@@ -11,11 +11,13 @@ import {
 } from '../src/main/config'
 import { resolveModelRole } from '../src/main/config/models'
 import {
+  configureRealtimeConnection,
   connectionCatalogPath,
   loadConnectionCatalog,
   setConnectionCatalogApiKey,
   syncConnectionCatalogFromTemplate
 } from '../src/main/config/connectionCatalog'
+import { realtimeInfo } from '../src/main/voiceRealtime'
 import { writeConnectionCatalogFile } from '../vendor/routerplus/typescript/src/config-file'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-connection-catalog-'))
@@ -33,11 +35,14 @@ function writeCatalog(entries: unknown[]): void {
   writeConnectionCatalogFile(catalogFile, entries)
 }
 
-function writeRawConfig(models: Record<string, unknown>): void {
+function writeRawConfig(
+  models: Record<string, unknown>,
+  extra: Record<string, unknown> = {}
+): void {
   fs.mkdirSync(path.dirname(configFile), { recursive: true })
   fs.writeFileSync(
     configFile,
-    JSON.stringify({ version: 1, identity: {}, models, tools: {}, params: {} }),
+    JSON.stringify({ version: 1, identity: {}, models, tools: {}, params: {}, ...extra }),
     'utf8'
   )
 }
@@ -187,7 +192,11 @@ describe('routerplus Connection Catalog integration', () => {
     const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8')) as {
       connections: Array<Record<string, unknown>>
     }
-    expect(catalog.connections.map((item) => item.id).sort()).toEqual(['deepseek', 'typesafe'])
+    expect(catalog.connections.map((item) => item.id).sort()).toEqual([
+      'deepseek',
+      'qwen-realtime',
+      'typesafe'
+    ])
     const deepseek = catalog.connections.find((item) => item.id === 'deepseek')
     expect(deepseek?.api_key).toBe('sk-shared-test')
     expect(deepseek?.provider).toBe('deepseek')
@@ -224,6 +233,126 @@ describe('routerplus Connection Catalog integration', () => {
     expect(entries.every((entry) => entry.id === 'deepseek' || entry.apiKey === '')).toBe(true)
     expect(syncConnectionCatalogFromTemplate()).toBe(0)
     expect(connectionCatalogPath()).toBe(catalogFile)
+  })
+
+  it('migrates legacy voiceRealtime region / workspace / key into the qwen-realtime connection', () => {
+    writeRawConfig(
+      { providers: {}, roles: {} },
+      {
+        voiceRealtime: {
+          enabled: true,
+          model: 'qwen-audio-3.1-realtime-plus',
+          region: 'singapore',
+          workspaceId: 'ws-legacy',
+          voice: 'longanqian_v3.1',
+          turnDetection: 'server_vad',
+          maxHistoryTurns: 30
+        }
+      }
+    )
+    // 旧版把 qwen-realtime 的 API Key 存在加密的 provider 密钥表里。
+    expect(setProviderKey('qwen-realtime', 'sk-realtime-test').ok).toBe(true)
+    ensureConfigFile()
+
+    const entry = loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')
+    expect(entry?.provider).toBe('alibaba')
+    expect(entry?.endpoint).toBe('realtime_singapore')
+    expect(entry?.apiKey).toBe('sk-realtime-test')
+    expect(entry?.extraHeaders?.['X-DashScope-WorkSpace']).toBe('ws-legacy')
+
+    const raw = JSON.parse(fs.readFileSync(configFile, 'utf8')) as {
+      voiceRealtime: Record<string, unknown>
+    }
+    expect(raw.voiceRealtime).toMatchObject({
+      enabled: true,
+      model: 'qwen-audio-3.1-realtime-plus',
+      voice: 'longanqian_v3.1',
+      turnDetection: 'server_vad',
+      maxHistoryTurns: 30
+    })
+    expect(raw.voiceRealtime.region).toBeUndefined()
+    expect(raw.voiceRealtime.workspaceId).toBeUndefined()
+
+    const info = realtimeInfo()
+    expect(info).toMatchObject({
+      connectionId: 'qwen-realtime',
+      ready: true,
+      hasKey: true,
+      endpointId: 'realtime_singapore',
+      workspaceId: 'ws-legacy'
+    })
+    expect(info.url).toBe(
+      'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
+    )
+    expect(info.models).toContain('qwen-audio-3.1-realtime-flash')
+  })
+
+  it('updates the qwen-realtime connection endpoint and workspace in routerplus, not config.json', () => {
+    writeCatalog([
+      {
+        id: 'qwen-realtime',
+        label: 'Qwen 实时语音',
+        provider: 'alibaba',
+        endpoint: 'realtime_beijing',
+        api_key: 'sk-realtime-test',
+        extra_headers: {}
+      }
+    ])
+    writeRawConfig({ providers: {}, roles: {} })
+
+    expect(configureRealtimeConnection({ endpoint: 'realtime_singapore', workspaceId: 'ws-9' })).toEqual({
+      ok: true
+    })
+    const entry = loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')
+    expect(entry?.endpoint).toBe('realtime_singapore')
+    expect(entry?.extraHeaders?.['X-DashScope-WorkSpace']).toBe('ws-9')
+
+    const info = realtimeInfo()
+    expect(info.ready).toBe(true)
+    expect(info.endpointId).toBe('realtime_singapore')
+    expect(info.endpointLabel).toContain('新加坡')
+    expect(info.url).toContain('wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime')
+    expect(info.models).toContain('qwen-audio-3.1-realtime-flash')
+    expect(info.endpoints.map((item) => item.id)).toEqual([
+      'realtime_beijing',
+      'realtime_singapore'
+    ])
+
+    expect(configureRealtimeConnection({ workspaceId: '' }).ok).toBe(true)
+    const cleared = loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')
+    expect(Object.keys(cleared?.extraHeaders ?? {})).toEqual([])
+
+    // 只有 qwen_realtime 的 WebSocket 端点可以选，对话端点会被拒绝。
+    const bad = configureRealtimeConnection({ endpoint: 'dashscope_beijing' })
+    expect(bad.ok).toBe(false)
+    expect(
+      loadConnectionCatalog().entries?.find((item) => item.id === 'qwen-realtime')?.endpoint
+    ).toBe('realtime_singapore')
+    expect(fs.readFileSync(configFile, 'utf8')).not.toContain('X-DashScope-WorkSpace')
+  })
+
+  it('reports a missing key / missing connection without using legacy plaintext paths', () => {
+    writeCatalog([
+      {
+        id: 'qwen-realtime',
+        provider: 'alibaba',
+        endpoint: 'realtime_beijing',
+        api_key: ''
+      }
+    ])
+    writeRawConfig({ providers: {}, roles: {} })
+    const noKey = realtimeInfo()
+    expect(noKey.ready).toBe(false)
+    expect(noKey.hasKey).toBe(false)
+    expect(noKey.error).toBe('还没有设置千问实时语音 API Key')
+    expect(noKey.url).toBe(
+      'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
+    )
+
+    fs.rmSync(catalogFile, { force: true })
+    const missing = realtimeInfo()
+    expect(missing.ready).toBe(false)
+    expect(missing.error).toContain('qwen-realtime')
   })
 
   it('reports an invalid catalog without breaking config.json resolution', () => {
