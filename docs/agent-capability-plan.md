@@ -1300,7 +1300,6 @@ export interface Automation {
 - 不先自研浏览器自动化：Playwright / Chrome DevTools 类 MCP Server 已成熟，接入后即可获得结构化 DOM 能力；内置 AX / CGEvent 继续负责桌面场景；检索与网页阅读由 §18 的 `web_search` / `web_fetch` 负责，需要登录态或交互的页面再走浏览器 MCP。
 - 专业应用（Office、邮件、日历、终端、代码仓库）优先做成 Skill + 脚本，或接入对应 MCP Server，不把所有逻辑塞进核心。
 - 建议提供「能力包」概念：一组 MCP 配置 + Skills + 使用说明，本地目录导入、用户自行启用；不做在线市场（§2 非目标）。
-- README 路线图里的「Office 结构化编辑」可作为第一个专业 Skill 包验证这条路。
 - 自建工具（tool synthesis）从 Skill 开始：Agent 写脚本 → 用户审阅 → 保存到 Skill → 通过 `run_skill_script` 调用（路径限制 + 可选确认 + 审计），不直接动态注册任意代码。
 
 ### 17.12 项目 / 工作区上下文（可选）△ P8
