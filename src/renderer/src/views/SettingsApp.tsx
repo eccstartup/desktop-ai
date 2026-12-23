@@ -44,6 +44,8 @@ import {
   WatchesSettings
 } from '../components/settings/ProactiveSections'
 import { AgentRuntimeSettings, EvidenceSettingsSection } from '../components/settings/RuntimeSections'
+import { SetupSettings } from '../components/settings/SetupSettings'
+import { VoiceModelSettings } from '../components/settings/VoiceModelSettings'
 import {
   DataSettings,
   PermissionsSettings,
@@ -58,9 +60,9 @@ const LEGACY_PAGE_STORAGE_KEY = 'zhiliao.settings.page'
 function initialTarget(): SettingsTarget {
   try {
     const saved = localStorage.getItem(PAGE_STORAGE_KEY) ?? localStorage.getItem(LEGACY_PAGE_STORAGE_KEY)
-    return parseSettingsPage(saved) ?? settingsTarget('models/keys')
+    return parseSettingsPage(saved) ?? settingsTarget('models/setup')
   } catch {
-    return settingsTarget('models/keys')
+    return settingsTarget('models/setup')
   }
 }
 
@@ -208,13 +210,17 @@ export function SettingsApp() {
       case 'appearance/answer':
         return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
-        return <VoiceSettings settings={settings!} patch={patch} onNote={flash} />
+        return <VoiceSettings settings={settings!} patch={patch} />
       case 'appearance/shortcuts':
         return <ShortcutsSettings settings={settings!} patch={patch} />
       case 'models/keys':
         return <ModelKeysSettings onNote={flash} settings={settings!} patch={patch} />
+      case 'models/setup':
+        return <SetupSettings settings={settings!} patch={patch} onNote={flash} onNavigate={selectSection} />
       case 'models/jev':
         return <JevSettings {...common} onNavigate={selectSection} />
+      case 'models/voice':
+        return <VoiceModelSettings {...common} />
       case 'agents/usage':
         return (
           <AgentUsageSettings settings={settings!} onPatch={patch} onNote={flash} />
@@ -293,7 +299,7 @@ export function SettingsApp() {
           <div className="settings-search">
             <input
               className="input"
-              placeholder="搜索设置：简报 / 记忆 / Key / MCP"
+              placeholder="搜索设置"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="搜索设置"
@@ -322,6 +328,11 @@ export function SettingsApp() {
               </div>
             ) : null}
           </div>
+          {target.section !== 'models/setup' && (
+            <button className="settings-setup-link link" onClick={() => selectSection('models/setup')}>
+              快速设置
+            </button>
+          )}
           <nav className="settings-nav">
             {SETTINGS_GROUPS.map((group) => {
               const active = group.id === target.group
@@ -338,7 +349,6 @@ export function SettingsApp() {
                     aria-expanded={active}
                   >
                     <span className="settings-nav-group-label">{group.label}</span>
-                    <span className="settings-nav-group-summary">{group.summary}</span>
                   </button>
                   {active ? (
                     <div className="settings-subnav">
@@ -368,10 +378,6 @@ export function SettingsApp() {
 
         <main className="settings-main">
           <header className="settings-header">
-            <div className="settings-header-main">
-              <div className="settings-group-title">{activeGroup.label}</div>
-              <div className="settings-group-summary">{activeGroup.summary}</div>
-            </div>
             <div className="settings-section-head">
               <h2>{activeSection.label}</h2>
               <p>{activeSection.description}</p>
@@ -399,10 +405,6 @@ export function SettingsApp() {
             <div className="settings-section" key={target.section}>
               {renderSection()}
             </div>
-            <footer className="set-foot">
-              <span>知了 v{appVersion}</span>
-              <span>按「这是什么 → 影响 → 控件」排列；历史记录在右侧抽屉里查看</span>
-            </footer>
           </div>
         </main>
       </div>

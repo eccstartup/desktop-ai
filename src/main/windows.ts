@@ -332,13 +332,13 @@ export function consumePendingChatPrefill(): string | null {
   return text
 }
 
-export function openChatWithPrefill(text: string, context?: WindowContext | null): void {
+export function openChatWithPrefill(text: string, context?: WindowContext | null, preserveDraft = false): void {
   const value = text.slice(0, 4000)
   pendingChatPrefill = value
   const ctx = context ?? currentContext()
   if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
   else showChat('panel')
-  emitChat({ type: 'chat:prefill', text: value }, ctx ?? undefined)
+  emitChat({ type: 'chat:prefill', text: value, preserveDraft }, ctx ?? undefined)
 }
 
 /* ---------------- 招呼卡（左上 / 右上角的小弹窗） ---------------- */
@@ -1306,6 +1306,12 @@ export function openAbout(): void {
 
 export function notifySettings(): void {
   emitChat({ type: 'settings:changed', settings: getSettings() })
+}
+
+export function notifySkillsChanged(): void {
+  const event = { type: 'skills:changed' }
+  emitChat(event)
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('app:event', event)
 }
 
 export function markPetFocused(context: WindowContext, mode: AgentUsageMode = presenceManager.mode): void {

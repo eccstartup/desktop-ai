@@ -160,6 +160,7 @@ export interface AgentTask {
   minConfidence?: number
   digestOnly?: boolean
   requireConfirm?: boolean
+  automationConfirmPolicy?: AutomationConfirmPolicy
   deepPlan?: boolean
   nativeTools?: boolean
   quietHours?: ProactiveTimeWindow
@@ -189,6 +190,14 @@ export interface ConfirmRequest {
   source: ToolSource
   risk: ToolRisk
   args: unknown
+}
+
+export const SAVE_SKILL_TOOL = 'save_skill'
+
+export interface SkillDraft {
+  name: string
+  description: string
+  body: string
 }
 
 export interface AskRequest {
@@ -260,6 +269,8 @@ export interface AgentStartOptions {
   digestOnly?: boolean
   /** 关注任务的执行模式：写入 / 执行 / 界面动作逐次请求确认 */
   requireConfirm?: boolean
+  /** 自动化的工具确认策略，子任务和恢复任务沿用。 */
+  automationConfirmPolicy?: AutomationConfirmPolicy
   /** 深度规划：首轮尝试启用 thinking（模型不支持时自动回退） */
   deepPlan?: boolean
   /** 附加给模型的上下文说明（如上次运行摘要、基线） */
@@ -873,6 +884,8 @@ export type AutomationTrigger =
   | { type: 'app'; app: string; event: 'activate' | 'launch' }
   | { type: 'hotkey'; accelerator: string }
 
+export type AutomationConfirmPolicy = 'block' | 'notify' | 'preapproved'
+
 export interface Automation {
   id: string
   name: string
@@ -881,7 +894,7 @@ export interface Automation {
   goal: string
   skill?: string
   allowTools: string[]
-  confirmPolicy: 'block' | 'notify' | 'preapproved'
+  confirmPolicy: AutomationConfirmPolicy
   budget: Partial<AgentBudget>
   workspace?: string
   notify: 'always' | 'failures-only' | 'off'

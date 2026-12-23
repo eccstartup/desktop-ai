@@ -34,7 +34,7 @@ function requireKey(): boolean {
   showChat('bubble')
   emitChat({ type: 'toast', text: '先填一个模型 API Key，才能开始问', kind: 'warn' })
   emitChat({ type: 'need-key' })
-  openSettings({ group: 'models', section: 'models/keys', highlight: 'api-key' })
+  openSettings({ group: 'models', section: 'models/setup' })
   return false
 }
 

@@ -1,84 +1,50 @@
-/** 极简 5 字段 cron（分 时 日 月 周），本地时区；支持星号、星号步长、a-b、a,b。 */
-function matchField(field: string, value: number, min: number, max: number): boolean {
-  if (field === '*') return true
+/** 五字段 cron（分 时 日 月 周），使用本地时区。 */
+function parseField(field: string, min: number, max: number): Set<number> | null {
+  const values = new Set<number>()
   for (const part of field.split(',')) {
-    const p = part.trim()
-    if (!p) continue
-    if (p.includes('/')) {
-      const [range, stepStr] = p.split('/')
-      const step = Math.max(1, Number(stepStr) || 1)
-      let start = min
-      let end = max
-      if (range !== '*') {
-        const [a, b] = range.split('-')
-        start = Number(a)
-        end = b !== undefined ? Number(b) : max
-      }
-      if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-      for (let v = start; v <= end; v += step) if (v === value) return true
-    } else if (p.includes('-')) {
-      const [a, b] = p.split('-').map(Number)
-      if (Number.isFinite(a) && Number.isFinite(b) && value >= a && value <= b) return true
-    } else {
-      const n = Number(p)
-      if (Number.isFinite(n) && n === value) return true
-    }
+    const match = /^(\*|\d+)(?:-(\d+))?(?:\/(\d+))?$/.exec(part)
+    if (!match) return null
+    const [, first, last, stride] = match
+    if (first === '*' && last !== undefined) return null
+    const start = first === '*' ? min : Number(first)
+    const end = last !== undefined ? Number(last) : first === '*' || stride !== undefined ? max : start
+    const step = stride === undefined ? 1 : Number(stride)
+    if (start < min || end > max || start > end || !Number.isSafeInteger(step) || step < 1) return null
+    for (let value = start; value <= end; value += step) values.add(value)
   }
-  return false
+  return values
 }
 
-function validField(field: string, min: number, max: number): boolean {
-  if (!field) return false
-  for (const part of field.split(',')) {
-    const p = part.trim()
-    if (!p) return false
-    const [range, stepStr, extra] = p.split('/')
-    if (extra !== undefined) return false
-    if (stepStr !== undefined) {
-      const step = Number(stepStr)
-      if (!Number.isInteger(step) || step < 1) return false
-    }
-    if (range === '*') continue
-    const [a, b, more] = range.split('-')
-    if (more !== undefined) return false
-    const start = Number(a)
-    const end = b === undefined ? start : Number(b)
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return false
-    if (start < min || end > max || start > end) return false
-  }
-  return true
+function parseCron(expr: string) {
+  const parts = (expr ?? '').trim().split(/\s+/)
+  if (parts.length !== 5) return null
+  const [min, hour, dom, month, dow] = parts
+  const minutes = parseField(min, 0, 59)
+  const hours = parseField(hour, 0, 23)
+  const days = parseField(dom, 1, 31)
+  const months = parseField(month, 1, 12)
+  const weekdays = parseField(dow, 0, 7)
+  if (!minutes || !hours || !days || !months || !weekdays) return null
+  return { minutes, hours, days, months, weekdays, anyDay: dom === '*', anyWeekday: dow === '*' }
 }
 
 export function validateCron(expr: string): boolean {
-  const parts = (expr ?? '').trim().split(/\s+/)
-  if (parts.length !== 5) return false
-  return (
-    validField(parts[0], 0, 59) &&
-    validField(parts[1], 0, 23) &&
-    validField(parts[2], 1, 31) &&
-    validField(parts[3], 1, 12) &&
-    validField(parts[4], 0, 7)
-  )
+  return parseCron(expr) !== null
+}
+
+function matches(fields: NonNullable<ReturnType<typeof parseCron>>, d: Date): boolean {
+  if (!fields.minutes.has(d.getMinutes()) || !fields.hours.has(d.getHours()) || !fields.months.has(d.getMonth() + 1)) {
+    return false
+  }
+  const day = fields.days.has(d.getDate())
+  const weekday = d.getDay()
+  const week = fields.weekdays.has(weekday) || (weekday === 0 && fields.weekdays.has(7))
+  return fields.anyDay || fields.anyWeekday ? day && week : day || week
 }
 
 export function cronMatches(expr: string, d: Date): boolean {
-  const parts = (expr ?? '').trim().split(/\s+/)
-  if (parts.length !== 5) return false
-  const [min, hour, dom, month, dow] = parts
-  if (!matchField(min, d.getMinutes(), 0, 59)) return false
-  if (!matchField(hour, d.getHours(), 0, 23)) return false
-  if (!matchField(month, d.getMonth() + 1, 1, 12)) return false
-  // cron 里 0 和 7 都是周日
-  const weekday = d.getDay()
-  const domMatch = matchField(dom, d.getDate(), 1, 31)
-  const dowMatch = matchField(dow, weekday, 0, 7) || (weekday === 0 && matchField(dow, 7, 0, 7))
-  // 标准 cron：日期和星期都受限时满足任意一个即可
-  if (dom !== '*' && dow !== '*') {
-    if (!domMatch && !dowMatch) return false
-  } else if (!domMatch || !dowMatch) {
-    return false
-  }
-  return true
+  const fields = parseCron(expr)
+  return fields !== null && matches(fields, d)
 }
 
 /** Node 的 setTimeout 超过 2^31-1ms 会变成 1ms，长周期需要分段等待 */
@@ -86,12 +52,13 @@ export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 /** 从 from 之后第一分钟开始找下一次匹配（最多找 366 天） */
 export function nextCronTime(expr: string, from = Date.now()): number | null {
-  if (!validateCron(expr)) return null
+  const fields = parseCron(expr)
+  if (!fields) return null
   const d = new Date(from)
   d.setSeconds(0, 0)
   d.setMinutes(d.getMinutes() + 1)
   for (let i = 0; i < 366 * 24 * 60; i++) {
-    if (cronMatches(expr, d)) return d.getTime()
+    if (matches(fields, d)) return d.getTime()
     d.setMinutes(d.getMinutes() + 1)
   }
   return null

@@ -133,6 +133,7 @@ function sameParams(a: Record<string, string> | undefined, b: Record<string, str
 
 export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Props) {
   const [show, setShow] = useState(false)
+  const [showAllProviders, setShowAllProviders] = useState(false)
   const [presetId, setPresetId] = useState('')
   const [form, setForm] = useState<WizardForm | null>(null)
   const [candidates, setCandidates] = useState<Candidate[]>([])
@@ -176,6 +177,11 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
     []
   )
 
+  const commonProviders = ['deepseek', 'openai', 'anthropic', 'gemini', 'qianwen', 'ollama']
+    .map((id) => visiblePresets.find((provider) => provider.id === id))
+    .filter((provider): provider is ProviderPreset => provider !== undefined)
+  const shownProviders = showAllProviders || !commonProviders.length ? visiblePresets : commonProviders
+
   useEffect(() => {
     if (!selectedIds.length) {
       if (roleModel) setRoleModel('')
@@ -199,6 +205,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
 
   const reset = (): void => {
     setShow(false)
+    setShowAllProviders(false)
     clearForm()
     setFetching(false)
     setSaving(false)
@@ -541,10 +548,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   return (
     <section className="sec" data-page="config">
       <h2>添加模型 / 供应商</h2>
-      <p className="row-desc">
-        按步骤选择供应商、填 Key、勾选模型并保存。内置目录来自 routerplus，聊天 / Agent /
-        判断请求都会统一走 routerplus 协议适配；旧版 OpenAI 兼容供应商仍可继续添加。
-      </p>
+      <p className="row-desc">选择供应商，按提示填写 Key，再选择要用的模型。</p>
       {!show ? (
         <div className="row-actions">
           <button className="btn btn--primary btn--sm" onClick={() => setShow(true)}>
@@ -582,7 +586,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
               </div>
             ) : (
               <div className="wizard-presets">
-                {visiblePresets.map((p) => (
+                {shownProviders.map((p) => (
                   <button
                     key={p.id}
                     type="button"
@@ -608,6 +612,16 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                 </button>
               </div>
             )}
+            {!form && commonProviders.length > 0 && visiblePresets.length > commonProviders.length && (
+              <button
+                type="button"
+                className="link wizard-provider-toggle"
+                aria-expanded={showAllProviders}
+                onClick={() => setShowAllProviders((shown) => !shown)}
+              >
+                {showAllProviders ? '收起其他供应商' : '查看全部供应商'}
+              </button>
+            )}
           </div>
 
           {form && (
@@ -619,27 +633,20 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                   {existing && <span className="wizard-tag">已存在 · 保留原配置</span>}
                 </div>
                 <div className="wizard-grid">
-                  <label className="wizard-field">
-                    供应商 id
-                    <input
-                      className="input"
-                      value={form.id}
-                      placeholder="例如 openai"
-                      onChange={(e) => setForm({ ...form, id: e.target.value })}
-                    />
-                  </label>
-                  <label className="wizard-field">
-                    显示名称
-                    <input
-                      className="input"
-                      value={form.name}
-                      placeholder="例如 OpenAI"
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    />
-                  </label>
+                  {!preset && (
+                    <label className="wizard-field">
+                      供应商 id
+                      <input
+                        className="input"
+                        value={form.id}
+                        placeholder="例如 openai"
+                        onChange={(e) => setForm({ ...form, id: e.target.value })}
+                      />
+                    </label>
+                  )}
                   {form.source === 'routerplus' && meta ? (
                     <>
-                      {endpoints.length > 1 ? (
+                      {endpoints.length > 1 && (
                         <label className="wizard-field">
                           端点
                           <select
@@ -654,17 +661,6 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                             ))}
                           </select>
                         </label>
-                      ) : (
-                        <div className="wizard-field">
-                          端点
-                          <span>{selectedEndpoint?.label ?? endpoints[0]?.label ?? '默认端点'}</span>
-                        </div>
-                      )}
-                      {selectedEndpoint?.description && (
-                        <div className="wizard-field wizard-field--wide">
-                          端点说明
-                          <span className="wizard-note">{selectedEndpoint.description}</span>
-                        </div>
                       )}
                       {endpointParams.map((param) => (
                         <label className="wizard-field" key={param.id}>
@@ -702,33 +698,11 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                           />
                         </label>
                       )}
-                      {requiresKey && keyInput.trim() && (
-                        <label className="wizard-field">
-                          Key 保存方式
-                          <select
-                            className="select"
-                            value={keyStorage}
-                            onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
-                          >
-                            <option value="encrypted">加密保存到本机</option>
-                            <option value="inline">明文写进 config.json</option>
-                          </select>
-                        </label>
-                      )}
-                      <label className="wizard-field">
-                        推理强度
-                        <input
-                          className="input"
-                          value={form.reasoningEffort}
-                          placeholder="默认 medium（minimal / low / medium / high / xhigh / max）"
-                          onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
-                        />
-                      </label>
                     </>
                   ) : (
                     <>
                       <label className="wizard-field">
-                        Base URL
+                        连接地址（Base URL）
                         <input
                           className="input"
                           value={form.baseUrl}
@@ -761,50 +735,78 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                           />
                         </label>
                       )}
-                      {form.auth !== 'none' && keyInput.trim() && (
+                    </>
+                  )}
+                </div>
+                <details className="set-advanced wizard-advanced">
+                  <summary>供应商名称、存储和推理设置</summary>
+                  <div className="wizard-grid">
+                    {selectedEndpoint?.description && (
+                      <div className="wizard-field wizard-field--wide">
+                        <span>{selectedEndpoint.label}</span>
+                        <span className="wizard-note">{selectedEndpoint.description}</span>
+                      </div>
+                    )}
+                    {preset && (
                         <label className="wizard-field">
-                          Key 保存方式
-                          <select
-                            className="select"
-                            value={keyStorage}
-                            onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
-                          >
-                            <option value="encrypted">加密保存到本机</option>
-                            <option value="inline">明文写进 config.json</option>
-                          </select>
+                          供应商 id
+                          <input
+                            className="input"
+                            value={form.id}
+                            placeholder="例如 openai"
+                            onChange={(e) => setForm({ ...form, id: e.target.value })}
+                          />
                         </label>
-                      )}
+                    )}
+                    <label className="wizard-field">
+                      显示名称
+                      <input
+                        className="input"
+                        value={form.name}
+                        placeholder="例如 OpenAI"
+                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      />
+                    </label>
+                    {requiresKey && (
+                      <label className="wizard-field">
+                        Key 保存方式
+                        <select
+                          className="select"
+                          value={keyStorage}
+                          onChange={(e) => setKeyStorage(e.target.value as 'encrypted' | 'inline')}
+                        >
+                          <option value="encrypted">加密保存到本机</option>
+                          <option value="inline">明文写进 config.json</option>
+                        </select>
+                      </label>
+                    )}
+                    {form.source === 'legacy' && (
                       <label className="wizard-field">
                         思考参数
                         <select
                           className="select"
                           value={form.thinkingStyle}
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              thinkingStyle: e.target.value as 'deepseek' | 'openai' | 'none'
-                            })
-                          }
+                          onChange={(e) => setForm({ ...form, thinkingStyle: e.target.value as WizardForm['thinkingStyle'] })}
                         >
                           <option value="none">不发送</option>
                           <option value="openai">OpenAI / reasoning_effort</option>
                           <option value="deepseek">DeepSeek / thinking</option>
                         </select>
                       </label>
-                      {form.thinkingStyle === 'openai' && (
-                        <label className="wizard-field">
-                          reasoning_effort
-                          <input
-                            className="input"
-                            value={form.reasoningEffort}
-                            placeholder="medium / high / low / max"
-                            onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
-                          />
-                        </label>
-                      )}
-                    </>
-                  )}
-                </div>
+                    )}
+                    {(form.source === 'routerplus' || form.thinkingStyle === 'openai') && (
+                      <label className="wizard-field">
+                        推理强度
+                        <input
+                          className="input"
+                          value={form.reasoningEffort}
+                          placeholder="默认 medium"
+                          onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </details>
                 {form.keyUrl && requiresKey && (
                   <div className="wizard-toolbar">
                     <span className="wizard-note">
@@ -921,11 +923,10 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                 </div>
               </div>
 
-              <div className="wizard-step">
-                <div className="wizard-step-head">
-                  <span className="wizard-step-index">4</span>
-                  <strong>设为角色</strong>
-                </div>
+              <details className="wizard-step set-advanced wizard-advanced">
+                <summary>
+                  保存后的用途 · {roleTarget === 'none' ? '保留当前模型' : roleTarget === 'chat+agent' ? '问答和自动执行' : roleTarget === 'chat' ? '普通问答' : '自动执行'}
+                </summary>
                 <div className="wizard-grid">
                   <label className="wizard-field">
                     同时切换角色
@@ -960,13 +961,13 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
                 <p className="wizard-note">
                   规划 / 摘要 / 复核 / Jev / 语音 / 联网这些角色之后可以在「模型角色」里单独设置。
                 </p>
-              </div>
+              </details>
 
               {error && <div className="config-error">{error}</div>}
 
               <div className="wizard-footer">
                 <button className="btn btn--primary btn--sm" disabled={saving || fetching} onClick={() => void save()}>
-                  {saving ? '保存中…' : '保存到配置'}
+                  {saving ? '保存中…' : '保存模型'}
                 </button>
                 <button className="btn btn--ghost btn--sm" onClick={reset}>
                   取消

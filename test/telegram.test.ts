@@ -42,9 +42,9 @@ describe('Telegram adapter (mock Bot API)', () => {
                 {
                   update_id: 11,
                   message: {
-                    message_id: 2,
+                    message_id: 1,
                     from: { id: 42, is_bot: false },
-                    chat: { id: 42, type: 'private' },
+                    chat: { id: 43, type: 'private' },
                     caption: '看看这张图',
                     photo: [
                       { file_id: 'small', file_size: 100, width: 90, height: 90 },
@@ -100,8 +100,10 @@ describe('Telegram adapter (mock Bot API)', () => {
       saveOffset: () => undefined
     })
     const received: Array<{ text: string; chatId: string; chatType?: string; image?: string }> = []
+    const messageIds = new Set<string>()
     const got = new Promise<void>((resolve) => {
       adapter.onMessage((msg) => {
+        messageIds.add(msg.messageId)
         received.push({ text: msg.text, chatId: msg.chatId, chatType: msg.chatType, image: msg.image })
         if (received.length === 2) resolve()
       })
@@ -110,6 +112,7 @@ describe('Telegram adapter (mock Bot API)', () => {
     await got
     expect(received[0]).toEqual({ text: '你好', chatId: '42', chatType: 'private', image: undefined })
     expect(received[1]?.text).toBe('看看这张图')
+    expect(messageIds.size).toBe(2)
     expect(received[1]?.image).toBe(`data:image/jpeg;base64,${photoBytes.toString('base64')}`)
     await adapter.send('42', {
       text: '结果',

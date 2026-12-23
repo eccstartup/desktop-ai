@@ -288,7 +288,11 @@ export function SkillsSettings({ settings, patch, onNote }: CapProps) {
   }, [])
 
   useEffect(() => {
-    if (open) refresh()
+    if (!open) return
+    refresh()
+    return window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'skills:changed') refresh()
+    })
   }, [open, refresh])
 
   const setSkills = (p: Partial<Settings['skills']>): void => {
@@ -322,24 +326,33 @@ export function SkillsSettings({ settings, patch, onNote }: CapProps) {
         <h2>Skills</h2>
         <div className="row">
           <div className="row-main">
+            <div className="row-label">创建技能</div>
+            <div className="row-desc">
+              {!settings.skills.enabled
+                ? '开启下方 Skills 后可在聊天中创建。'
+                : !settings.agent.enabled
+                  ? '开启自动执行后可在聊天中创建。'
+                  : '告诉知了要做什么，或让它把刚才的流程整理成技能草稿。'}
+            </div>
+          </div>
+          <button
+            className="btn btn--primary btn--sm"
+            disabled={!settings.skills.enabled || !settings.agent.enabled}
+            onClick={() => void window.zhiliao.showPanel('帮我创建一个技能，用来')}
+          >
+            在聊天里创建
+          </button>
+        </div>
+        <div className="row">
+          <div className="row-main">
             <div className="row-label">启用 Skills</div>
             <div className="row-desc">
-              SKILL.md 渐进加载；用户目录 ~/Library/Application Support/知了/skills/
+              让知了使用已安装的技能。
             </div>
           </div>
           <Toggle
             value={settings.skills.enabled}
             onChange={(v) => setSkills({ enabled: v })}
-          />
-        </div>
-        <div className="row">
-          <div className="row-main">
-            <div className="row-label">脚本执行前确认</div>
-            <div className="row-desc">Skill 里带可执行脚本时先询问；目录名需与 SKILL.md 的 name 一致</div>
-          </div>
-          <Toggle
-            value={settings.skills.confirmScripts}
-            onChange={(v) => setSkills({ confirmScripts: v })}
           />
         </div>
         <div className="row">
@@ -360,12 +373,25 @@ export function SkillsSettings({ settings, patch, onNote }: CapProps) {
               })
             }
           >
-            导入 Skills
+            导入现有技能
           </button>
           <button className="btn btn--ghost btn--sm" onClick={() => setOpen(true)}>
             管理 Skills
           </button>
         </div>
+        <details className="set-advanced">
+          <summary>脚本与技能文件</summary>
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">脚本执行前确认</div>
+              <div className="row-desc">导入时选择包含 SKILL.md 的文件夹，文件夹名需与技能名一致。</div>
+            </div>
+            <Toggle
+              value={settings.skills.confirmScripts}
+              onChange={(v) => setSkills({ confirmScripts: v })}
+            />
+          </div>
+        </details>
       </section>
       <RecordsDrawer
         open={open}

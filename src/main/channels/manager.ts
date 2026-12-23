@@ -6,10 +6,13 @@ import type {
   OutboundMessage,
   PendingPrompt
 } from '../../shared/agent'
+import { SAVE_SKILL_TOOL } from '../../shared/agent'
+import type { Turn } from '../../shared/types'
 import type { ChannelAdapter, ChannelStatus } from './adapter'
 import { TelegramAdapter } from './telegram'
 import { FeishuAdapter } from './feishu'
 import { agentRuntime } from '../agent/runtime'
+import { redactText } from '../agent/audit'
 import { notificationManager } from '../proactive/notify'
 import { watchManager } from '../proactive/watches'
 import { getSettings, readDataJson, readSecretMap, writeDataJson, writeSecretMap } from '../store'
@@ -31,10 +34,18 @@ interface ChannelState {
     }
   >
   sessions?: Record<string, string>
+  history?: Record<string, Turn[]>
   chatTasks?: Record<string, string>
-  taskChat?: Record<string, { channelId: string; chatId: string }>
+  taskChat?: Record<string, {
+    channelId: string
+    chatId: string
+    conversation?: { sessionId: string; prompt: string }
+  }>
   meta?: Record<string, { username?: string }>
 }
+
+const MAX_HISTORY_MESSAGES = 8
+const MAX_HISTORY_CHARS = 1500
 
 interface ChannelView extends ChannelConfig {
   status: ChannelStatus
@@ -152,12 +163,16 @@ export class ChannelManager {
   }
 
   delete(id: string): { ok: boolean } {
-    const adapter = this.adapters.get(id)
-    void adapter?.disconnect()
-    this.adapters.delete(id)
-    this.statuses.delete(id)
-    this.saveConfigs(this.configs().filter((c) => c.id !== id))
+    void this.disconnectChannel(id)
+    const configs = this.configs()
+    this.saveConfigs(configs.filter((c) => c.id !== id))
     const state = this.state()
+    for (const chatId of configs.find((c) => c.id === id)?.pairedChats ?? []) {
+      const key = this.key(id, chatId)
+      delete state.sessions?.[key]
+      delete state.history?.[key]
+      delete state.chatTasks?.[key]
+    }
     for (const t of Object.keys(state.taskChat ?? {})) {
       if (state.taskChat?.[t]?.channelId === id) delete state.taskChat[t]
     }
@@ -244,15 +259,19 @@ export class ChannelManager {
   }
 
   private restart(id: string): void {
+    void this.disconnectChannel(id)
+    void this.connectChannel(id).catch(() => undefined)
+  }
+
+  private async disconnectChannel(id: string): Promise<void> {
     const adapter = this.adapters.get(id)
-    if (adapter) {
-      void adapter.disconnect()
-      this.adapters.delete(id)
-    }
-    if (this.started) void this.connectChannel(id)
+    this.adapters.delete(id)
+    this.statuses.delete(id)
+    await adapter?.disconnect().catch(() => undefined)
   }
 
   private async connectChannel(id: string): Promise<void> {
+    if (!this.started || !getSettings().im.enabled || this.adapters.has(id)) return
     const config = this.configs().find((c) => c.id === id)
     if (!config || !config.enabled) return
     const adapter = this.makeAdapter(config)
@@ -260,13 +279,18 @@ export class ChannelManager {
       this.setStatus(id, { state: 'error', error: '未配置凭据' })
       return
     }
-    adapter.onMessage((msg) => void this.handleInbound(msg))
-    adapter.onStatus((st) => this.setStatus(id, st))
+    adapter.onMessage((msg) => {
+      if (this.adapters.get(id) === adapter) void this.handleInbound(msg)
+    })
+    adapter.onStatus((st) => {
+      if (this.adapters.get(id) === adapter) this.setStatus(id, st)
+    })
     this.adapters.set(id, adapter)
     this.setStatus(id, { state: 'connecting' })
     try {
       await adapter.connect()
     } catch (err) {
+      if (this.adapters.get(id) !== adapter) return
       this.setStatus(id, {
         state: 'error',
         error: err instanceof Error ? err.message : String(err)
@@ -286,26 +310,30 @@ export class ChannelManager {
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
-    const settings = getSettings()
-    if (settings.im.enabled) {
-      for (const c of this.configs()) {
-        if (c.enabled) await this.connectChannel(c.id)
-      }
-    }
     this.unsubs.push(
       agentRuntime.onEvent((evt) => this.onAgentEvent(evt)),
       notificationManager.onNotification((n, queued) => {
         if (!queued) void this.routeNotification(n)
       })
     )
+    await this.refreshConnections()
+  }
+
+  async refreshConnections(): Promise<void> {
+    if (!this.started) return
+    if (!getSettings().im.enabled) {
+      this.statuses.clear()
+      await Promise.all([...this.adapters.keys()].map((id) => this.disconnectChannel(id)))
+      return
+    }
+    await Promise.all(this.configs().filter((c) => c.enabled).map((c) => this.connectChannel(c.id)))
   }
 
   async stop(): Promise<void> {
     this.started = false
     for (const u of this.unsubs) u()
     this.unsubs = []
-    for (const a of this.adapters.values()) await a.disconnect()
-    this.adapters.clear()
+    await Promise.all([...this.adapters.keys()].map((id) => this.disconnectChannel(id)))
   }
 
   private key(channelId: string, chatId: string): string {
@@ -361,16 +389,19 @@ export class ChannelManager {
     chatId: string,
     message: OutboundMessage
   ): Promise<boolean> {
+    if (!getSettings().im.enabled) return false
     const adapter = this.adapters.get(channelId)
     if (!adapter) return false
     try {
       await this.send(adapter, chatId, message)
       return true
     } catch (err) {
-      this.setStatus(channelId, {
-        state: 'error',
-        error: err instanceof Error ? err.message : String(err)
-      })
+      if (this.adapters.get(channelId) === adapter) {
+        this.setStatus(channelId, {
+          state: 'error',
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
       return false
     }
   }
@@ -491,7 +522,7 @@ export class ChannelManager {
         risk?: string
         args?: unknown
       }
-      if (!request) return
+      if (!request || request.tool === SAVE_SKILL_TOOL) return
       const promptId = `p${++this.promptSeq}`
       const owner = this.promptOwner(request.taskId)
       const state = this.state()
@@ -532,9 +563,19 @@ export class ChannelManager {
       }
       const key = this.key(chat.channelId, chat.chatId)
       if (state.chatTasks?.[key] === taskId) delete state.chatTasks[key]
-      this.saveState(state)
       const status = String(evt['status'] ?? 'done')
       const summary = String(evt['summary'] ?? '')
+      const conversation = chat.conversation
+      if (status === 'done' && summary.trim() && conversation && conversation.sessionId === state.sessions?.[key]) {
+        state.history ??= {}
+        const turns: Turn[] = [
+          ...(state.history[key] ?? []),
+          { role: 'user', text: conversation.prompt },
+          { role: 'assistant', text: redactText(summary).slice(0, MAX_HISTORY_CHARS) }
+        ]
+        state.history[key] = turns.slice(-MAX_HISTORY_MESSAGES)
+      }
+      this.saveState(state)
       const body =
         status === 'done'
           ? summary
@@ -632,32 +673,37 @@ export class ChannelManager {
     watchManager.onChannelMessage(msg)
     // 远程消息 → Agent Runtime
     const key = this.key(msg.channelId, msg.chatId)
-    const s = this.state()
-    s.sessions = s.sessions ?? {}
-    const sessionId = s.sessions[key] ?? crypto.randomUUID()
-    s.sessions[key] = sessionId
+    const sessionId = state.sessions?.[key] ?? crypto.randomUUID()
     const readOnly = getSettings().im.remoteReadOnly || config.readOnlyRemote === true
     const goal = text || '请查看我发来的这张图片，并告诉我你看到了什么。'
     const res = await agentRuntime.startTask(goal, {
       source: 'im',
       sessionId,
+      history: state.history?.[key],
       readOnly,
       observe: !readOnly,
       silentDone: true,
       imageDataUrl: msg.image,
       noMemory: !getSettings().im.writeMemory
+    }, undefined, (taskId) => {
+      const latest = this.state()
+      latest.sessions ??= {}
+      latest.sessions[key] ??= sessionId
+      latest.chatTasks ??= {}
+      latest.chatTasks[key] = taskId
+      latest.taskChat ??= {}
+      latest.taskChat[taskId] = {
+        channelId: msg.channelId,
+        chatId: msg.chatId,
+        conversation: { sessionId, prompt: redactText(goal).slice(0, MAX_HISTORY_CHARS) }
+      }
+      this.saveState(latest)
+      void this.sendToChannel(msg.channelId, msg.chatId, { text: '收到，正在本机处理…' })
     })
     if (res.error || !res.taskId) {
       void this.sendToChannel(msg.channelId, msg.chatId, { text: `任务没启动：${res.error ?? '未知错误'}` })
       return
     }
-    const s2 = this.state()
-    s2.chatTasks = s2.chatTasks ?? {}
-    s2.chatTasks[key] = res.taskId
-    s2.taskChat = s2.taskChat ?? {}
-    s2.taskChat[res.taskId] = { channelId: msg.channelId, chatId: msg.chatId }
-    this.saveState(s2)
-    void this.sendToChannel(msg.channelId, msg.chatId, { text: '收到，正在本机处理…' })
   }
 
   private async handlePromptAction(msg: InboundMessage): Promise<void> {
@@ -726,6 +772,7 @@ export class ChannelManager {
       case '/new': {
         state.sessions = state.sessions ?? {}
         state.sessions[key] = crypto.randomUUID()
+        delete state.history?.[key]
         this.saveState(state)
         reply('已开始新会话。')
         return

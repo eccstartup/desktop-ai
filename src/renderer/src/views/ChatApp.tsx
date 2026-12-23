@@ -4,10 +4,12 @@ import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
+import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
 import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
+import { settingsTarget } from '../../../shared/settings-registry'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import { CitationCards } from '../components/CitationCards'
@@ -1626,7 +1628,7 @@ export function ChatApp() {
           setInboxOpen(false)
           setTodayOpen(false)
           setHistoryOpen(false)
-          setInput(evt.text)
+          setInput((current) => evt.preserveDraft && current.trim() ? current : evt.text)
           void window.zhiliao.chatTakePrefill()
           window.setTimeout(() => inputRef.current?.focus(), 120)
           break
@@ -2111,12 +2113,13 @@ export function ChatApp() {
         deepPlan: agentDeep,
         history: priorHistory ?? historyOf(turnsRef.current)
       })
-      if (res.error) {
+      if (res.error || !res.taskId) {
         setAutoRunning(false)
-        if (res.error !== 'NO_KEY') showToast(res.error, 'warn')
-        return
+        if (res.error !== 'NO_KEY') showToast(res.error ?? '任务未启动', 'warn')
+        return false
       }
       agentTaskRef.current = res.taskId
+      return true
     },
     [sessionId, showToast, tempChat, agentDeep]
   )
@@ -2147,8 +2150,7 @@ export function ChatApp() {
 
     // 自动模式或明确的动手 / 能力配置意图：交给主进程 Agent Runtime
     if (await shouldUseAgent(text)) {
-      setInput('')
-      await runAuto(text)
+      if (await runAuto(text)) setInput((current) => current === input ? '' : current)
       return
     }
 
@@ -2643,6 +2645,9 @@ export function ChatApp() {
       </div>
     ) : null
 
+  const skillDraft = agentConfirm?.request.tool === SAVE_SKILL_TOOL
+    ? agentConfirm.request.args as SkillDraft
+    : null
   const agentCards = () => (
     <div className="agent-card-stack">
       {agentAsk && (
@@ -2742,11 +2747,20 @@ export function ChatApp() {
       )}
       {agentConfirm && (
         <div className="agent-card">
-          <div className="agent-card-title">需要你确认：{agentConfirm.request.title}</div>
-          <div className="agent-card-body">
-            {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
-            <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+          <div className="agent-card-title">
+            {skillDraft ? `技能草稿 · ${skillDraft.name}` : `需要你确认：${agentConfirm.request.title}`}
           </div>
+          {skillDraft ? (
+            <div className="agent-card-body">
+              {skillDraft.description}
+              <pre className="plan-output" tabIndex={0} aria-label="技能草稿正文">{skillDraft.body}</pre>
+            </div>
+          ) : (
+            <div className="agent-card-body">
+              {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
+              <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+            </div>
+          )}
           <div className="agent-card-actions">
             <button
               className="btn btn--primary btn--sm"
@@ -2760,7 +2774,7 @@ export function ChatApp() {
                 setAgentConfirm(null)
               }}
             >
-              允许
+              {skillDraft ? '确认添加' : '允许'}
             </button>
             <button
               className="btn btn--danger btn--sm"
@@ -2774,7 +2788,7 @@ export function ChatApp() {
                 setAgentConfirm(null)
               }}
             >
-              拒绝
+              {skillDraft ? '取消' : '拒绝'}
             </button>
           </div>
         </div>
@@ -2940,19 +2954,12 @@ export function ChatApp() {
         )}
         {bot?.error && (
           <div className="err">
-            {bot.error === 'NO_KEY' ? '还没填 API Key' : bot.error}
-            <button
-              className="link"
-              onClick={() =>
-                void window.zhiliao.openSettings({
-                  group: 'models',
-                  section: 'models/keys',
-                  highlight: 'api-key'
-                })
-              }
-            >
-              去设置
-            </button>
+            {bot.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : bot.error}
+            {bot.error === 'NO_KEY' && (
+              <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                快速设置
+              </button>
+            )}
           </div>
         )}
         {bot && agentPlanCard(bot)}
@@ -3203,6 +3210,9 @@ export function ChatApp() {
                 <kbd>⌥ V</kbd> 打电话，边聊边听
               </li>
             </ul>
+            <button className="link chat-setup-link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+              配置模型、语音与权限
+            </button>
             <div className="chips">
               {suggestions.slice(0, 3).map((s) => (
                 <button key={s.id} className="chip" title={s.prompt} onClick={() => setInput(s.prompt)}>
@@ -3239,19 +3249,12 @@ export function ChatApp() {
                 ))}
                 {m.error && (
                   <div className="err">
-                    {m.error === 'NO_KEY' ? '还没填 API Key' : m.error}
-                    <button
-                      className="link"
-                      onClick={() =>
-                        void window.zhiliao.openSettings({
-                          group: 'models',
-                          section: 'models/keys',
-                          highlight: 'api-key'
-                        })
-                      }
-                    >
-                      去设置
-                    </button>
+                    {m.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : m.error}
+                    {m.error === 'NO_KEY' && (
+                      <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                        快速设置
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

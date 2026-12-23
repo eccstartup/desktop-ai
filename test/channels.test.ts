@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { channelManager } from '../src/main/channels/manager'
+import { describe, expect, it, vi } from 'vitest'
+import { ChannelManager, channelManager } from '../src/main/channels/manager'
+import { TelegramAdapter } from '../src/main/channels/telegram'
 import { agentRuntime } from '../src/main/agent/runtime'
+import { getSettings, setSettings } from '../src/main/store'
 
 function sse(events: unknown[]): Response {
   const enc = new TextEncoder()
@@ -13,6 +15,95 @@ function sse(events: unknown[]): Response {
   })
   return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
 }
+
+describe('IM channel connection lifecycle', () => {
+  it('connects when enabled and disconnects without reconnecting while disabled', async () => {
+    const manager = new ChannelManager()
+    const id = 'telegram-lifecycle'
+    const originalSettings = getSettings().im
+    const connect = vi.spyOn(TelegramAdapter.prototype, 'connect').mockResolvedValue()
+    const disconnect = vi.spyOn(TelegramAdapter.prototype, 'disconnect')
+    try {
+      setSettings({ im: { ...originalSettings, enabled: false } })
+      manager.setSecrets(id, { token: 'test-token' })
+      manager.upsert({ id, enabled: true })
+      await manager.start()
+      expect(connect).not.toHaveBeenCalled()
+
+      setSettings({ im: { ...originalSettings, enabled: true } })
+      await manager.refreshConnections()
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      setSettings({ im: { ...originalSettings, enabled: false } })
+      await manager.refreshConnections()
+      expect(disconnect).toHaveBeenCalledTimes(1)
+      manager.upsert({ id, enabled: true })
+      expect(connect).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.stop()
+      manager.delete(id)
+      setSettings({ im: originalSettings })
+      connect.mockRestore()
+      disconnect.mockRestore()
+    }
+  })
+
+  it('sends completed exchanges to the model for the same chat and resets them with /new', async () => {
+    const manager = new ChannelManager()
+    const id = 'telegram-session'
+    const start = vi.spyOn(agentRuntime, 'startTask')
+    const requests: Array<Array<{ role: string; content: unknown }>> = []
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-mock-key')
+    vi.stubGlobal('fetch', async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: typeof requests[number] }
+      requests.push(body.messages)
+      return sse([{ choices: [{ delta: { content: `回复 ${requests.length}` } }] }])
+    })
+    try {
+      const chatId = `chat-${Date.now()}`
+      const otherChatId = `${chatId}-other`
+      manager.upsert({ id, enabled: true, pairedChats: [chatId, otherChatId] })
+      await manager.start()
+      const dispatch = (text: string, suffix: number, target = chatId) => manager.dispatchInbound({
+        channelId: id, chatId: target, userId: 'u1', messageId: `${target}:${suffix}`, text,
+        ts: Date.now(), chatType: 'private'
+      })
+      const exchange = async (text: string, suffix: number, target?: string): Promise<void> => {
+        await dispatch(text, suffix, target)
+        const result = start.mock.results.at(-1)
+        if (result?.type !== 'return') throw new Error('IM 任务没有启动')
+        const { taskId } = await result.value
+        expect((await agentRuntime.waitForTaskCompletion(taskId, 5000)).status).toBe('done')
+      }
+      await exchange('第一条', 1)
+      await manager.stop()
+      await manager.start()
+      await exchange('接着说', 2)
+      await exchange('另一个聊天', 3, otherChatId)
+      await dispatch('/new', 4)
+      await exchange('新会话', 5)
+      const [first, second, other, fresh] = start.mock.calls.map(([, options]) => options?.sessionId)
+      expect(first).toBeTruthy()
+      expect(second).toBe(first)
+      expect(other).not.toBe(first)
+      expect(fresh).toBeTruthy()
+      expect(fresh).not.toBe(first)
+      expect(requests[1]?.filter((msg) => msg.role !== 'system')).toEqual([
+        { role: 'user', content: '第一条' },
+        { role: 'assistant', content: '回复 1' },
+        { role: 'user', content: '接着说' }
+      ])
+      expect(requests[2]?.filter((msg) => msg.role !== 'system')).toEqual([{ role: 'user', content: '另一个聊天' }])
+      expect(requests[3]?.filter((msg) => msg.role !== 'system')).toEqual([{ role: 'user', content: '新会话' }])
+    } finally {
+      await manager.stop()
+      manager.delete(id)
+      start.mockRestore()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+})
 
 describe('IM channel pairing', () => {
   it('pairs a private chat once and ignores unpaired messages', async () => {

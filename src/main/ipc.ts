@@ -55,8 +55,10 @@ import {
   hideChatFor,
   isChatVisible,
   notifySettings,
+  notifySkillsChanged,
   openBriefing,
   openBriefingFor,
+  openChatWithPrefill,
   getChatMode,
   getGreetingContent,
   openInbox,
@@ -361,9 +363,10 @@ export function registerIpc(): void {
   handle('realtime:stop', () => stopRealtimeVoice())
   handle('realtime:cancel', () => realtimeCancelResponse())
 
-  handle('ui:panel', (event) => {
+  handle('ui:panel', (event, prefill?: string) => {
     const ctx = senderContext(event)
-    if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
+    if (typeof prefill === 'string' && prefill.trim()) openChatWithPrefill(prefill, ctx, true)
+    else if (ctx) showChatFor({ ...ctx, role: 'chat' }, 'panel')
     else showChat('panel')
     return { ok: true }
   })
@@ -426,6 +429,9 @@ export function registerIpc(): void {
       app.setLoginItemSettings({ openAtLogin: next.openAtLogin })
     }
     if (next.topLevel !== before.topLevel) applyTopLevel()
+    if (next.im.enabled !== before.im.enabled) {
+      void channelManager.refreshConnections().catch(() => undefined)
+    }
     if (next.orbSize !== before.orbSize) applyOrbSize()
     if (next.showTray !== before.showTray) {
       if (next.showTray) createTray()
@@ -544,7 +550,7 @@ export function registerIpc(): void {
     const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
-      openSettings({ group: 'models', section: 'models/keys', highlight: 'api-key' })
+      openSettings({ group: 'models', section: 'models/setup' })
       return { taskId: '', error: '还没填 API Key' }
     }
     return res
@@ -781,24 +787,24 @@ export function registerIpc(): void {
   })
   handle('skills:save', (_e, name: string, content: string) => {
     const r = skillManager.save(name, content)
-    if (r.ok) emitChat({ type: 'skills:changed' })
+    if (r.ok) notifySkillsChanged()
     return r
   })
   handle('skills:import', async () => {
     const picked = await dialog.showOpenDialog({ properties: ['openDirectory'] })
     if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
     const r = skillManager.importFolder(picked.filePaths[0])
-    if (r.ok) emitChat({ type: 'skills:changed' })
+    if (r.ok) notifySkillsChanged()
     return r
   })
   handle('skills:delete', (_e, name: string) => {
     const r = skillManager.delete(name)
-    emitChat({ type: 'skills:changed' })
+    if (r.ok) notifySkillsChanged()
     return r
   })
   handle('skills:toggle', (_e, name: string, enabled: boolean) => {
     skillManager.toggle(name, enabled)
-    emitChat({ type: 'skills:changed' })
+    notifySkillsChanged()
     return { ok: true }
   })
 
@@ -806,7 +812,7 @@ export function registerIpc(): void {
   handle('skills:candidates', () => listCandidates())
   handle('skills:acceptCandidate', (_e, id: string) => {
     const r = acceptCandidate(id)
-    if (r.ok) emitChat({ type: 'skills:changed' })
+    if (r.ok) notifySkillsChanged()
     return r
   })
   handle('skills:dismissCandidate', (_e, id: string) => dismissCandidate(id))

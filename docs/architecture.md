@@ -4,6 +4,24 @@
 
 ---
 
+## 代码导航
+
+| 层 | 入口 | 职责 |
+| --- | --- | --- |
+| Electron 主进程 | [main/index.ts](../src/main/index.ts)、[windows.ts](../src/main/windows.ts) | 应用生命周期、窗口和托盘、全局快捷键、后台服务 |
+| 界面与 IPC | [renderer/src/main.tsx](../src/renderer/src/main.tsx)、[preload/index.ts](../src/preload/index.ts)、[main/ipc.ts](../src/main/ipc.ts) | React 按 URL hash 选视图，界面经 `window.zhiliao` 调用主进程，主进程校验请求来源并推送事件 |
+| 智能体身份与桌面 | [agents/coordinator.ts](../src/main/agents/coordinator.ts)、[agents/presence.ts](../src/main/agents/presence.ts)、[native/](../native/) | 管理身份、桌面可见性、窗口归属与桌面切换 |
+| 智能体执行 | [agent/runtime.ts](../src/main/agent/runtime.ts)、[agent/tools/](../src/main/agent/tools/)、[agent/environment.ts](../src/main/agent/environment.ts) | 任务排队、工具策略与确认、桌面操作资格、执行验证与恢复 |
+| 模型与语音 | [config/](../src/main/config/)、[routerplusClient.ts](../src/main/routerplusClient.ts)、[voiceRealtime.ts](../src/main/voiceRealtime.ts) | 解析角色配置，用 RouterPlus 接入供应商，桥接流式模型和实时语音 |
+| 后台能力 | [automation/](../src/main/automation/)、[proactive/](../src/main/proactive/)、[channels/](../src/main/channels/)、[mcp/](../src/main/mcp/) | 定时触发、关注与通知、Telegram 和飞书、MCP 工具接入 |
+| 状态与契约 | [store.ts](../src/main/store.ts)、[agent/tasklog.ts](../src/main/agent/tasklog.ts)、[shared/](../src/shared/) | 本地设置和会话、任务检查点与事件日志、跨进程接口和数据类型 |
+
+普通对话从 `ChatApp` 经 preload 进入 `chat` IPC，由主进程解析模型配置并将流式回复送回对应窗口。需要工具时，入口改走 `agent:start`。语音工具调用、自动化和 IM 也会启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。
+
+自动化确认策略在工具白名单与全局权限之上生效。`preapproved` 沿用现有授权和强制确认，`notify` 对写入、执行、界面操作和联网逐次发出确认请求，`block` 只允许标为 `safe` 的工具。策略随任务检查点和子任务传递，试运行使用 `block`。
+
+Telegram 和飞书私聊按渠道和聊天保存最近四轮成功问答。下一条消息会将这些文本以原有角色交给模型。`/new` 清空该聊天的对话上下文，旧任务随后完成时也不会写入新会话。
+
 ## 一、进程与窗口
 
 ```
@@ -132,7 +150,7 @@ Electron 主进程
 
 ### 千问实时语音
 
-设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
+设置 → 模型与判断 → 语音模型 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
 
 ```
 配置：voiceRealtime（模型、音色、轮次检测、最大历史轮数）

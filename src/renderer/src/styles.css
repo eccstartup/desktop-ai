@@ -3718,6 +3718,100 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   min-height: 0;
 }
 
+.settings-setup-link {
+  align-self: flex-start;
+  margin: 0 2px 10px;
+}
+
+.setup-flow {
+  display: grid;
+  gap: 10px;
+}
+
+.setup-main,
+.setup-step {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.setup-main {
+  padding: 16px;
+}
+
+.setup-heading,
+.setup-step > summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setup-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.setup-heading p,
+.setup-step small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0 0;
+}
+
+.setup-step > summary {
+  cursor: pointer;
+  padding: 12px 16px;
+  list-style: none;
+}
+
+.setup-step > summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-step > summary::after {
+  content: '+';
+  color: var(--muted);
+}
+
+.setup-step[open] > summary::after {
+  content: '−';
+}
+
+.setup-step > summary > :first-child {
+  flex: 1;
+}
+
+.setup-step-body {
+  padding: 0 16px 14px;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.setup-key {
+  margin: 12px 0 6px;
+}
+
+.setup-permissions .row {
+  gap: 10px;
+}
+
+.chat-setup-link {
+  margin: 4px 0 10px;
+}
+
+.wizard-provider-toggle,
+.wizard-advanced {
+  margin-top: 8px;
+}
+
 .set-highlight {
   animation: set-highlight-pulse 1.5s ease-out;
   border-radius: 12px;

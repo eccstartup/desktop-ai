@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Skill, SkillMeta } from '../../shared/agent'
+import type { Skill, SkillDraft, SkillMeta } from '../../shared/agent'
 import { dataDir, readDataJson, writeDataJson } from '../store'
 import { BUILTIN_SKILLS } from './builtin'
 import { scriptManager } from '../processes'
@@ -250,6 +250,45 @@ export class SkillManager {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'SKILL.md'), content, { encoding: 'utf8', mode: 0o600 })
     return { ok: true }
+  }
+
+  hasDirectoryOrBuiltin(name: string): boolean {
+    if (!validateSkillName(name)) return false
+    if (BUILTIN_SKILLS.some((skill) => skill.name === name)) return true
+    try {
+      return Boolean(fs.lstatSync(path.join(this.userDir(), name), { throwIfNoEntry: false }))
+    } catch {
+      return false
+    }
+  }
+
+  create(draft: SkillDraft): { ok: boolean; error?: string } {
+    const { name, description, body } = draft
+    const content = `---\nname: ${name}\ndescription: ${description}\nversion: 1\n---\n\n${body}\n`
+    if (parseSkill(content, false)?.name !== name || !body.trim()) {
+      return { ok: false, error: 'Skill 草稿无效' }
+    }
+    const root = this.userDir()
+    const dir = path.join(root, name)
+    try {
+      if (this.hasDirectoryOrBuiltin(name)) return { ok: false, error: `Skill「${name}」已存在，请使用其他名称` }
+      fs.mkdirSync(root, { recursive: true })
+      if (!fs.lstatSync(root).isDirectory()) return { ok: false, error: 'Skills 目录无效' }
+      fs.mkdirSync(dir, { mode: 0o700 })
+      const temp = path.join(dir, 'SKILL.md.tmp')
+      try {
+        fs.writeFileSync(temp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        fs.renameSync(temp, path.join(dir, 'SKILL.md'))
+      } catch (err) {
+        fs.rmSync(temp, { force: true })
+        fs.rmdirSync(dir)
+        throw err
+      }
+      this.toggle(name, true)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   importFolder(srcDir: string): { ok: boolean; name?: string; error?: string } {

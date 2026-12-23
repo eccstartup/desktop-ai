@@ -1350,6 +1350,25 @@ export function GoalsSettings({ settings, onNote, onNavigate }: ProactiveProps) 
   )
 }
 
+function AutomationPolicySelect({ label, value, onChange }: {
+  label: string
+  value: Automation['confirmPolicy']
+  onChange: (value: Automation['confirmPolicy']) => void
+}) {
+  return (
+    <select
+      aria-label={label}
+      className="select"
+      value={value}
+      onChange={(e) => onChange(e.target.value as Automation['confirmPolicy'])}
+    >
+      <option value="preapproved">按现有授权执行</option>
+      <option value="notify">有副作用时请求确认</option>
+      <option value="block">仅允许只读工具</option>
+    </select>
+  )
+}
+
 export function AutomationsSettings({ onNote }: ProactiveProps) {
   const [automations, setAutomations] = useState<Automation[]>([])
   const [autoName, setAutoName] = useState('')
@@ -1357,6 +1376,7 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
   const [autoCron, setAutoCron] = useState('0 9 * * *')
   const [autoTools, setAutoTools] = useState('fs_search, web_search')
   const [autoDryRun, setAutoDryRun] = useState(false)
+  const [autoPolicy, setAutoPolicy] = useState<Automation['confirmPolicy']>('preapproved')
 
   const refresh = useCallback(() => {
     void window.zhiliao.automationsList().then(setAutomations).catch(() => undefined)
@@ -1385,6 +1405,16 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
               {a.dryRun ? ' · 试运行模式' : ''}
             </div>
           </div>
+          <AutomationPolicySelect
+            label={`${a.name}的确认策略`}
+            value={a.confirmPolicy ?? 'preapproved'}
+            onChange={(confirmPolicy) => {
+              void window.zhiliao.automationSave({ ...a, confirmPolicy }).then((r) => {
+                if (!r.ok) onNote(r.error ?? '确认策略保存失败')
+                refresh()
+              })
+            }}
+          />
           <button
             className="btn btn--ghost btn--sm"
             onClick={() =>
@@ -1443,10 +1473,11 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
           />
           <input
             className="input input--mini"
-            placeholder="允许工具（逗号分隔）"
+            placeholder="允许工具（逗号分隔，留空禁用）"
             value={autoTools}
             onChange={(e) => setAutoTools(e.target.value)}
           />
+          <AutomationPolicySelect label="新自动化的确认策略" value={autoPolicy} onChange={setAutoPolicy} />
           <label className="row-desc">
             <input
               type="checkbox"
@@ -1467,7 +1498,8 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
                     .split(',')
                     .map((x) => x.trim())
                     .filter(Boolean),
-                  dryRun: autoDryRun
+                  dryRun: autoDryRun,
+                  confirmPolicy: autoPolicy
                 })
                 .then((r) => {
                   onNote(r.ok ? '已保存自动化' : r.error ?? '失败')
