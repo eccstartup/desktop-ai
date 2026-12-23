@@ -30,6 +30,7 @@ import { effectiveStopShortcut } from './shortcuts'
 import { greetingManager } from './proactive/greeting'
 import { showSpeechBubble } from './speech'
 import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
+import { partitionAgentMenu } from '../shared/agent-menu'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -90,7 +91,7 @@ function buildMenu(): Menu {
           return fa - fb || a.name.localeCompare(b.name, 'zh-CN')
         })
 
-  const agentItems: Electron.MenuItemConstructorOptions[] = sortedIdentities.map((agent) => {
+  const agentItem = (agent: AgentIdentity): Electron.MenuItemConstructorOptions => {
     const visible = visibleIds.includes(agent.id)
     const current = presence.currentAgentId === agent.id && visible
     const mark = `${visible ? '●' : '○'} ${agent.name}${current ? '（当前）' : ''}`
@@ -144,13 +145,24 @@ function buildMenu(): Menu {
       submenu,
       click: toggle
     }
-  })
+  }
+  const { primary, more } = partitionAgentMenu(sortedIdentities)
+  const primaryAgentItems = primary.map(agentItem)
+  const moreAgentItems = more.map(agentItem)
 
   return Menu.buildFromTemplate([
     {
       label: '智能体',
       submenu: [
-        ...agentItems,
+        ...primaryAgentItems,
+        ...(moreAgentItems.length
+          ? [
+              {
+                label: `更多智能体 · ${moreAgentItems.length}`,
+                submenu: moreAgentItems
+              }
+            ]
+          : []),
         { type: 'separator' },
         {
           label: '使用方式',

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SUBAGENT_AVATAR_IDS } from '../src/shared/agent'
 import { MAIN_AGENT_ID, type PresenceSettings } from '../src/shared/agents'
 import {
   cloneAgent,
@@ -33,7 +34,7 @@ import {
   stopPeerThread,
   updatePeerThread
 } from '../src/main/agents/peer'
-import { getSettings, setSettings, saveSession, getSession } from '../src/main/store'
+import { getSettings, setSettings, saveSession, getSession, writeDataJson } from '../src/main/store'
 import { memoryManager } from '../src/main/memory/manager'
 import { ToolRegistry } from '../src/main/agent/tools/registry'
 import { registerFsTools } from '../src/main/agent/tools/fs-tools'
@@ -131,10 +132,12 @@ describe('agent identities and environments', () => {
     expect(memoryManager.search(`记忆-${id}`, { agentId: id, includeExpired: true }).length).toBe(0)
   })
 
-  it('seeds a few default peer identities once and keeps user deletions', () => {
+  it('seeds one default peer identity for every cat avatar once and keeps user deletions', () => {
     const added = seedDefaultAgents()
-    expect(added).toBe(3)
+    expect(added).toBe(15)
     const peers = listAgents().filter((a) => a.kind !== 'main')
+    expect(peers).toHaveLength(15)
+    expect(peers.map((a) => a.avatar).sort()).toEqual([...SUBAGENT_AVATAR_IDS].sort())
     expect(peers.map((a) => a.name)).toEqual(expect.arrayContaining(['小美', '小工', '小蜜']))
     expect(new Set(peers.map((a) => a.environment.workspaceRoot)).size).toBeGreaterThanOrEqual(3)
     for (const peer of peers) created.push(peer.id)
@@ -145,6 +148,17 @@ describe('agent identities and environments', () => {
     resetAgentRegistry()
     expect(seedDefaultAgents()).toBe(0)
     expect(getAgent(xiaomei.id)).toBeNull()
+  })
+
+  it('backfills the twelve new cat identities for a legacy seeded installation', () => {
+    writeDataJson('agents.json', { version: 1, agents: [], seededDefaults: true })
+    resetAgentRegistry()
+    expect(seedDefaultAgents()).toBe(12)
+    const peers = listAgents().filter((a) => a.kind !== 'main')
+    expect(peers).toHaveLength(12)
+    expect(peers.some((a) => a.id === 'xiaomei' || a.id === 'xiaogong' || a.id === 'xiaomi')).toBe(false)
+    for (const peer of peers) created.push(peer.id)
+    expect(seedDefaultAgents()).toBe(0)
   })
 })
 
