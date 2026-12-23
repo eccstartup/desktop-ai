@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本 **0.12.1**（十五只小猫，各就各位） · [发布说明](docs/release-notes-v0.12.1.md) · [更新日志](CHANGELOG.md)
+[最新版本与发布说明](https://github.com/eccstartup/desktop-ai/releases/latest) · [更新日志](CHANGELOG.md)
 
 ![桌面宠物](docs/screenshots/pet.png)
 
@@ -25,14 +25,6 @@
 - **一桌子的智能体**：直接说「让小美查一下」「让小工修一下」。消息、委托、工作进度、共享上下文和协作连线都有记录。
 - **不用你一直盯着**：关注任务按定时、应用、文件、网页、日历、邮件、剪贴板、窗口、IM 等触发；提醒进收件箱，能反馈、稍后提醒，也能「让他去做」。每天还有分好组的简报。
 - **会记住，也能扩展**：Memory 记住偏好，资料库沉淀长期材料，Skills / MCP 复用工作流，DeepSeek 联网搜索查最新信息，能力包方便换机与分享。
-
-### 0.12.1 新在哪
-
-- **十五只小猫，各有一个身份**：15 只小猫形象全部实例化为默认对等身份，每只都有自己的工作区、描述和提示词。
-- **菜单只留四个直达项**：知了、小美、小工、小蜜留在第一层，另外 12 只收进「更多智能体 · 12」二级菜单。
-- **旧安装自动补齐**：已经生成过默认身份的安装，升级后只补新增的 12 个；删除过的小猫不会被重新生成。
-
-更完整的变化见 [0.12.1 发布说明](docs/release-notes-v0.12.1.md)。
 
 ## 界面预览
 
@@ -307,6 +299,12 @@ npm run eval     # 脚本化桌面智能体行为评测
 
 开源自构建不需要 Apple Developer ID：`npm run pack` / `npm run dist` 使用本地固定自签名，并会自动构建原生 Space helper 与逐 Space 窗口绑定 addon。
 
+### 发布 macOS 版本
+
+应用版本以 `package.json` 为准。运行 `npm version patch --no-git-tag-version` 可同时更新项目版本和锁文件。设置页、关于页、更新检查和安装包文件名会自动使用这个版本。
+
+在 `docs/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
+
 不花钱跑通全链路：
 
 ```bash
@@ -359,7 +357,7 @@ docs/             使用指南、架构、截图
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [主动智能体方案](docs/proactive-agent-plan.md)：对照 Muse / Grok Bot / Super-agent 的差距与路线
-- [更新日志](CHANGELOG.md) · [最新发布说明](docs/release-notes-v0.12.1.md)
+- [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 
 ## 许可证
 
