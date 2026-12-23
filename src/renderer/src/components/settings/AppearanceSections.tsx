@@ -152,6 +152,17 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
           弹一下
         </button>
       </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">角落说话气泡</div>
+          <div className="row-desc">
+            智能体主动说一两句时在桌角弹出；留到点击后打开完整对话。这里可以手动试一条
+          </div>
+        </div>
+        <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.speechShow()}>
+          弹一下
+        </button>
+      </div>
     </section>
   )
 }
@@ -352,6 +363,34 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
           <div className="row-desc">用 ⌥V 问的问题，回答会自动读出来</div>
         </div>
         <Toggle value={settings.autoRead} onChange={(v) => void patch({ autoRead: v })} />
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">屏幕文字回答</div>
+          <div className="row-desc">
+            没有语音输出时，把回答以大字显示在屏幕中央；点击穿透、不抢焦点
+          </div>
+        </div>
+        <Toggle
+          value={settings.screenTextReplies}
+          onChange={(v) => void patch({ screenTextReplies: v })}
+        />
+      </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">试一下</div>
+          <div className="row-desc">立即在屏幕中央显示一条屏幕文字；挪开鼠标也不会挡住操作</div>
+        </div>
+        <button
+          className="btn btn--ghost btn--sm"
+          onClick={() =>
+            void window.zhiliao.screenTextShow(
+              '你好，我是知了。\n以后我回答你时，都会在屏幕上写出我说了什么。'
+            )
+          }
+        >
+          显示一下
+        </button>
       </div>
     </section>
 
@@ -577,7 +616,7 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
 const SHORTCUTS: Array<[string, string]> = [
   ['⌥ Space', '划词 / 剪贴板提问'],
   ['⌥ ⇧ Space', '框选屏幕提问'],
-  ['⌥ A', '看屏幕（给建议 / 操作计划）'],
+  ['⌥ A', '截取整个屏幕（挂到输入框）'],
   ['⌥ V', '开始 / 结束语音'],
   ['⌥ Z', '展开 / 收起面板'],
   ['⌥ ⇧ M', '在指针所在桌面打开智能体菜单'],

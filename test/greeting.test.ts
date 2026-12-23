@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { CAPABILITY_SUGGESTIONS } from '../src/shared/capabilities'
 import { buildGreetingContent, timeGreeting } from '../src/main/proactive/greeting'
+import { getSettings } from '../src/main/store'
 
 const suggestion = CAPABILITY_SUGGESTIONS[1]
 
 describe('desktop greeting card', () => {
+  it('keeps automatic greeting cards off by default', () => {
+    expect(getSettings().greeting.enabled).toBe(false)
+    expect(getSettings().greeting.onStartup).toBe(false)
+  })
+
   it('greets by local time of day', () => {
     expect(timeGreeting(new Date(2026, 0, 1, 7, 0))).toBe('早上好')
     expect(timeGreeting(new Date(2026, 0, 1, 13, 0))).toBe('中午好')

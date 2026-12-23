@@ -23,6 +23,7 @@ import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './line
 import { scriptManager } from './processes'
 import { greetingManager } from './proactive/greeting'
 import { pruneSpeechBubbles } from './speech'
+import { pruneScreenTexts } from './screenText'
 
 app.setName('知了')
 let scriptsStoppingForQuit = false
@@ -65,6 +66,7 @@ if (!locked) {
       refreshTray()
       scheduleLinesUpdate()
       pruneSpeechBubbles()
+      pruneScreenTexts()
     })
     startForegroundTracker()
     registerIpc()

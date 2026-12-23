@@ -58,7 +58,11 @@ function speechSide(): SpeechBubbleSide {
   return greeting.position === 'top-right' ? 'top-left' : 'top-right'
 }
 
-function contextForSpeech(agentId: string, originDesktopKey?: string): WindowContext | null {
+/** 给屏幕类浮层（说话气泡 / 屏幕文字）找一个当前可见的身份桌面上下文。 */
+export function overlayContextForAgent(
+  agentId: string,
+  originDesktopKey?: string
+): WindowContext | null {
   if (!presenceManager.isAgentActive(agentId)) return null
   const mode = presenceManager.mode
   if (isSynchronizedVisibility(mode)) {
@@ -201,7 +205,7 @@ export function showSpeechBubble(
 ): { ok: boolean; error?: string } {
   const text = normalizeSpeechBubbleText(rawText)
   if (!text) return { ok: false, error: '说话气泡的内容不能为空' }
-  const context = contextForSpeech(agentId, originDesktopKey)
+  const context = overlayContextForAgent(agentId, originDesktopKey)
   if (!context) return { ok: false, error: '这个身份当前在所有桌面都隐藏，不能显示说话气泡' }
   const agent = getAgentOrMain(agentId)
   const key = bubbleKey(agent.id, context.desktopKey ?? 'single')

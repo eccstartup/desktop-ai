@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.12.0（边做边说，屏幕作答）
+
+- 重排宠物点击热区：**点肚子**进入 / 退出 Skydive「边做边说」；左耳仍是手动框选截图，右耳仍是原语音通话。原来肚子的截取整个屏幕功能移到左耳框选遮罩上的「截取整个屏幕」按钮、对话气泡 / 面板标题栏的眼睛按钮、面板输入框旁新增的眼睛按钮、`⌥A` 和托盘菜单「截取整个屏幕（挂到输入框）」
+- 新增 Skydive「边做边说」模式：点肚子后进入语音自动模式，每一句语音都直接交给同一身份的 Agent Runtime（不再靠关键词判断）；优先沿用语音设置里的千问实时语音（`realtime:start` 带 skydive 标记，提示词改为每轮交给 `run_agent_task`）；不可用时回退普通连续语音链路并逐句朗读；`SKYDIVE_TASK_NOTE` 要求每轮先口语说明准备做什么、工具结果回来再说结果
+- Skydive 执行中再次开口会通过 `agentSteer` 变成对当前任务的引导并继续，保留已完成的工作，不直接停掉重来；steer 失败才回退打断重开。再点肚子、`Esc`、挂断或全局打断键结束；右耳原通话逻辑、左耳框选和截图按钮都保持原样
+- 新增「屏幕文字回答」：**没有语音输出时**把回答以大字显示在屏幕中央（黑底白字、圆角卡片、点击穿透、不抢焦点）；同一桌面只保留最新一条，默认按文字长度 6–30 秒自动收起，`durationMs: 0` 可留到被替换或清除
+- 新增 `screen_text({ text, durationMs? })` 工具（只对 chat 来源注册，`text: ""` 清除），由 `src/main/screenText.ts` 管理透明 `panel` 浮层（`#/screen-text`）与生命周期：截图前隐藏、身份隐藏 / 模式切换后清理；多智能体模式标出说话身份
+- 普通文字聊天回复、Agent Runtime 的 chat 任务结束（成功 / 失败）在没有语音输出时自动显示屏幕文字；语音通话 / 实时语音已有声音输出时不再重复显示（`suppressScreenText` + `hasVoiceOutput` 判断），`screen_text` 工具也明确要求有语音时不要调用；设置 → 外观与交互 → 语音与朗读 →「屏幕文字回答」可关
+- 补齐入口：菜单栏知了头像 / 右键宠物 →「让知了打个招呼」直接显示招呼卡与屏幕文字；「显示 / 收起完整对话窗口」「打开对话气泡」标签更明确；设置里「屏幕文字回答」旁新增「显示一下」预览；招呼卡自动显示关闭时，手动「打个招呼」和设置里的「弹一下」仍可显示
+- 补齐「角落说话气泡」入口：菜单栏知了头像 / 右键宠物 →「在桌角显示说话气泡」，设置 → 外观与交互 → 招呼卡与说话气泡 →「角落说话气泡」→「弹一下」；调用 `speech:show` IPC 用 `SPEECH_PREVIEW_TEXT` 弹一条可点击的气泡。设置分区改名为「招呼卡与说话气泡」并加搜索别名
+- 默认不自动弹招呼卡：`greeting.enabled` / `greeting.onStartup` 默认改为 false；菜单里「让知了打个招呼」和设置里的「弹一下」仍可手动显示（`show('manual')` 不受开关影响）
+- 自动模式使用界面时不再每次弹「选哪个桌面」：`ensureUiAccess` 优先用 `targetDesktopKey()` 当前屏幕的桌面（多个 Space 同时有同一只宠物也不问）；只有当前桌面不是当前宠物且仍有多个候选时才询问。另修复等待桌面选择期间任务被停止后遗留 UI 租约的竞态
+- 新增屏幕文字归一化、时长、工具转发、窗口状态 / 清理 / 自动收起、普通聊天 / Agent 任务 / 手动打招呼的测试
+- 新增 Skydive 提示词与语音引导判定测试
+- 验证：`npm test`（65 个文件 / 302 个测试）、`npm run typecheck`、`npm run build`、`npm run pack`、`npm run dist` 通过；本次发布 macOS arm64
+
 ## 0.11.9（模型配置统一到 routerplus）
 
 - 模型 API 的基础配置（provider / endpoint / URL / params / api_key）改由 `~/.config/routerplus/config.json` 的 `connections[]` 管理（`ROUTERPLUS_CONFIG_PATH` 可覆盖路径）。知了 `config.json` 只保留模型清单 / 能力 / 价格 / 思考参数和 `models.roles` 选择（`<connection id>/<model>`）；同一个 provider / 模型多把 Key 用多条不同 `id` 的 connection，角色按 id 选 Key

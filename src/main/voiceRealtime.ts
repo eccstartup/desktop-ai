@@ -20,6 +20,7 @@ import { stopSpeaking } from './tts'
 import { getAgentIdentityConfig } from './agents/identity-registry'
 import { getSettings } from './store'
 import { agentRuntime } from './agent/runtime'
+import { SKYDIVE_TASK_NOTE } from '../shared/skydive'
 
 /** 实时语音模型用来把需要实际动手的事交给同一身份桌面智能体的函数名 */
 export const REALTIME_AGENT_TOOL = 'run_agent_task'
@@ -52,6 +53,10 @@ interface RealtimeSession {
   toolCalls: Map<string, RealtimeToolCall[]>
   /** 正在执行的后台任务；开口打断 / 挂断时 abort 会停止运行时里的对应任务 */
   toolRuns: Set<AbortController>
+  /** Skydive：语音驱动的自动模式；用户中途开口会 steer 当前任务而不是取消 */
+  skydive: boolean
+  /** Skydive 当前正在跑的语音任务，用来承接中途插话的引导 */
+  skydiveTaskId: string | null
   ready: boolean
   closed: boolean
   phase: RealtimeVoicePhase
@@ -80,22 +85,30 @@ function str(value: unknown): string {
  * 实时语音模型的提示词。必须按窗口所属身份取提示词，不能固定读主身份：
  * 否则小美 / 小工打电话时都会自称「知了」。
  */
-export function buildRealtimeInstructions(agentId?: string | null): string {
+export function buildRealtimeInstructions(agentId?: string | null, skydive = false): string {
   const prompts = getPromptSetForIdentity(getAgentIdentityConfig(agentId))
   const extra = prompts.extraInstructions.trim()
   const toolsEnabled = getSettings().agent.enabled !== false
+  const toolInstructions = toolsEnabled
+    ? skydive
+      ? [
+          '现在处于 Skydive（边做边说）模式：用户在用语音实时指挥你操作电脑。',
+          `用户每次说完要求，都要调用 ${REALTIME_AGENT_TOOL}，把用户原话（补上必要上下文）完整写进 task，交给同一身份的桌面智能体执行；不要自己直接作答或说做不到。`,
+          '调用前先用一句简短口语告诉用户你准备做什么；任务执行期间用户可以继续开口补充，新要求也用 run_agent_task 交出去，它会作为当前任务的引导并保留已完成的工作。',
+          '工具返回结果后，用简短口语告诉用户结果；ok=false 时如实说哪里没办成，不要编造成功。'
+        ].join('\n')
+      : [
+          `你有一个 ${REALTIME_AGENT_TOOL} 工具：需要看屏幕或操作界面、读写文件、运行命令、联网查资料、使用记忆 / 资料库 / Skills / MCP，或者联系其他智能体（例如「让小美帮我查一下」）时，调用它，把用户的完整要求写进 task。`,
+          '不要说自己无法联系其他智能体或无法操作电脑；这些事可以交给同一身份的桌面智能体去办。纯闲聊、常识问答或你能直接回答的问题不用调用。',
+          '工具返回结果后，用简短口语把结果告诉用户；返回 ok=false 时如实说哪里没办成，不要编造成功。'
+        ].join('\n')
+    : ''
   return [
     `你是「${prompts.name}」，用户的桌面 AI 助手，现在正在和用户语音通话。`,
     `你就是「${prompts.name}」，保持这个身份，不要自称别的助手。`,
     '默认用简体中文回答；用户用其他语言时，跟着用那种语言。',
     DEFAULT_VOICE_PROMPT,
-    toolsEnabled
-      ? [
-          `你有一个 ${REALTIME_AGENT_TOOL} 工具：需要看屏幕或操作界面、读写文件、运行命令、联网查资料、使用记忆 / 资料库 / Skills / MCP，或者联系其他智能体（例如「让小美帮我查一下」）时，调用它，把用户的完整要求写进 task。`,
-          '不要说自己无法联系其他智能体或无法操作电脑；这些事可以交给同一身份的桌面智能体去办。纯闲聊、常识问答或你能直接回答的问题不用调用。',
-          '工具返回结果后，用简短口语把结果告诉用户；返回 ok=false 时如实说哪里没办成，不要编造成功。'
-        ].join('\n')
-      : '',
+    toolInstructions,
     extra
   ]
     .filter(Boolean)
@@ -130,14 +143,15 @@ export function buildRealtimeTools(): RealtimeFunctionTool[] {
 
 export function buildRealtimeSessionUpdate(
   agentId: string | null | undefined,
-  config: VoiceRealtimeConfig
+  config: VoiceRealtimeConfig,
+  skydive = false
 ): Record<string, unknown> {
   const tools = buildRealtimeTools()
   const session: Record<string, unknown> = {
     modalities: ['text', 'audio'],
     input_audio_format: 'pcm',
     output_audio_format: 'pcm',
-    instructions: buildRealtimeInstructions(agentId),
+    instructions: buildRealtimeInstructions(agentId, skydive),
     turn_detection: { type: config.turnDetection },
     max_history_turns: config.maxHistoryTurns,
     ...(tools.length ? { tools } : {})
@@ -197,6 +211,7 @@ const VOICE_TASK_NOTE = [
 function cancelSessionTools(session: RealtimeSession): void {
   session.toolCalls.clear()
   for (const controller of session.toolRuns) controller.abort()
+  session.skydiveTaskId = null
 }
 
 async function runRealtimeToolCall(
@@ -216,14 +231,32 @@ async function runRealtimeToolCall(
   const args = asRecord(parsed)
   const task = args && typeof args['task'] === 'string' ? args['task'].trim() : ''
   if (!task) return { ok: false, status: 'error', error: 'run_agent_task 需要非空的 task' }
+  // Skydive：任务还没结束时的下一句语音是「调整当前任务」，不是另起一个任务。
+  if (session.skydive && session.skydiveTaskId) {
+    const activeTask = agentRuntime.getTask(session.skydiveTaskId)
+    if (activeTask && ['running', 'queued', 'paused'].includes(activeTask.status)) {
+      const steered = await agentRuntime.steerTask(session.skydiveTaskId, task, 'steer')
+      return steered.ok
+        ? { ok: true, status: 'steered', message: '已作为当前任务的引导，保留已完成的工作继续执行' }
+        : { ok: false, status: 'error', error: steered.error ?? '当前任务无法接收引导' }
+    }
+  }
   const result = await agentRuntime.runVoiceTask(task, {
     agentId: session.agentId,
     originDesktopKey: session.context?.desktopKey,
     history: session.history.slice(-8),
     signal,
     timeoutMs: 5 * 60_000,
-    contextNote: VOICE_TASK_NOTE
+    contextNote: session.skydive ? SKYDIVE_TASK_NOTE : VOICE_TASK_NOTE,
+    ...(session.skydive
+      ? {
+          onTaskId: (taskId: string) => {
+            session.skydiveTaskId = taskId
+          }
+        }
+      : {})
   })
+  if (session.skydive && session.skydiveTaskId === result.taskId) session.skydiveTaskId = null
   return {
     ok: result.ok,
     status: result.status,
@@ -327,7 +360,8 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
     }
     case 'input_audio_buffer.speech_started': {
       session.suppressAudio = true
-      cancelSessionTools(session)
+      // Skydive 里边做边听：不要取消正在执行的任务，等新的话语跟进 steer。
+      if (!session.skydive) cancelSessionTools(session)
       emit(session, { kind: 'clear' })
       setPhase(session, 'listening')
       break
@@ -558,7 +592,8 @@ export function realtimeInfo(): RealtimeVoiceInfo {
 }
 
 export function startRealtimeVoice(
-  context: WindowContext | null
+  context: WindowContext | null,
+  opts?: { skydive?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const resolved = resolveRealtimeVoice()
   const config = resolved.config
@@ -595,6 +630,7 @@ export function startRealtimeVoice(
       return
     }
 
+    const skydive = opts?.skydive === true
     const session: RealtimeSession = {
       ws,
       context,
@@ -604,6 +640,8 @@ export function startRealtimeVoice(
       history: [],
       toolCalls: new Map(),
       toolRuns: new Set(),
+      skydive,
+      skydiveTaskId: null,
       ready: false,
       closed: false,
       phase: 'connecting',
@@ -625,7 +663,7 @@ export function startRealtimeVoice(
     ws.on('open', () => {
       sendJson(session, {
         type: 'session.update',
-        session: buildRealtimeSessionUpdate(session.agentId, config)
+        session: buildRealtimeSessionUpdate(session.agentId, config, skydive)
       })
     })
     ws.on('message', (data) => {

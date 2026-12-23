@@ -1,4 +1,5 @@
 import type { CapabilitySuggestion } from '../../shared/capabilities'
+import { MAIN_AGENT_ID } from '../../shared/agents'
 import type {
   GreetingAction,
   GreetingContent,
@@ -9,6 +10,8 @@ import { briefingManager } from './briefings'
 import { inQuietHours, notificationManager } from './notify'
 import { scriptManager } from '../processes'
 import { listCapabilitySuggestions } from '../capabilities'
+import { targetDesktopKey } from '../agents/desktop'
+import { showScreenText } from '../screenText'
 import {
   hideGreetingWindow,
   isChatVisible,
@@ -147,7 +150,8 @@ export class GreetingManager {
 
   show(reason: GreetingReason): boolean {
     const settings = getSettings().greeting
-    if (!settings.enabled) return false
+    // 「打个招呼」「弹一下」是用户明确点的，即使自动招呼卡关着也照样显示。
+    if (reason !== 'manual' && !settings.enabled) return false
     if (reason === 'startup' && !settings.onStartup) return false
     if (reason === 'new-info' && !settings.onNewInfo) return false
     const visible = isGreetingVisible()
@@ -164,6 +168,14 @@ export class GreetingManager {
     })
     const shown = showGreetingWindow(content)
     if (!shown) return false
+    if (getSettings().screenTextReplies) {
+      showScreenText(
+        MAIN_AGENT_ID,
+        `${content.greeting}\n${content.title}`,
+        targetDesktopKey(),
+        { durationMs: GREETING_HIDE_MS + 500 }
+      )
+    }
     this.lastShownAt = Date.now()
     this.scheduleHide()
     return true

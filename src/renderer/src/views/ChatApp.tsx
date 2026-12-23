@@ -37,6 +37,7 @@ import {
 import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
 import { PcmPlayer } from '../lib/pcmPlayer'
+import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask } from '../../../shared/skydive'
 
 const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
@@ -194,7 +195,8 @@ const PHASE_LABEL: Record<CallPhase, string> = {
 const VOICE_CALL_TASK_NOTE = [
   '用户正在通过语音和你说话，你的最终答复会被直接念出来。',
   '请先给结论，用口语短句，不要 Markdown 标题、长列表或代码块；需要展开时再问用户要不要听。',
-  '需要看屏幕或操作界面、读写文件、运行命令、查资料或记忆、联系其他智能体时，按正常流程使用工具。'
+  '需要看屏幕或操作界面、读写文件、运行命令、查资料或记忆、联系其他智能体时，按正常流程使用工具。',
+  '当前用户能听到你的语音，不要调用 screen_text 把回答重复贴到屏幕上。'
 ].join('\n')
 
 interface Msg {
@@ -475,6 +477,8 @@ export function ChatApp() {
   const imageRef = useRef<string | null>(null)
   imageRef.current = image
   const callRef = useRef(false)
+  const skydiveRef = useRef(false)
+  const [skydiveActive, setSkydiveActive] = useState(false)
   const phaseRef = useRef<CallPhase>('off')
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
   const voiceRef = useRef<VoiceTurn>(newVoiceTurn())
@@ -942,6 +946,35 @@ export function ChatApp() {
           }
           return
         }
+        // Skydive 里边做边听：用户开口是在调整正在执行的任务，不是要推倒重来。
+        const activeAgentTask = agentTaskRef.current
+        if (
+          activeAgentTask &&
+          shouldSteerSkydiveTask({
+            inCall,
+            barge: Boolean(v.barge),
+            skydive: skydiveRef.current,
+            hasAgentTask: true,
+            voiceTask: voiceAgentTaskIdsRef.current.has(activeAgentTask)
+          })
+        ) {
+          const steer = await window.zhiliao.agentSteer(activeAgentTask, text, 'steer')
+          if (steer.ok) {
+            v.barge = null
+            v.paused = false
+            v.queue = []
+            v.current = ''
+            v.buffer.reset()
+            setCallHint(text)
+            setTurns((prev) => [
+              ...prev,
+              { id: `${crypto.randomUUID()}-steer`, role: 'user', text, fromVoice: true }
+            ])
+            setPhase('thinking')
+            void ensureMonitor(false)
+            return
+          }
+        }
         // 确认是插话：作废旧回答，只保留用户真正听到的部分
         const interrupted = inCall && v.barge ? abortVoiceTurn() : null
         setCallHint(text)
@@ -977,11 +1010,12 @@ export function ChatApp() {
           try {
             res = await window.zhiliao.agentStart(text, {
               source: 'chat',
+              suppressScreenText: true,
               sessionId,
               noMemory: tempChat,
               deepPlan: agentDeep,
               history: historyOf(historySource),
-              contextNote: VOICE_CALL_TASK_NOTE
+              contextNote: skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE
             })
           } catch (err) {
             voiceAwaitingAgentRef.current = false
@@ -1172,6 +1206,8 @@ export function ChatApp() {
 
   const finishRealtimeCall = useCallback(() => {
     callRef.current = false
+    skydiveRef.current = false
+    setSkydiveActive(false)
     cleanupRealtimeLocal()
     setCallHint('')
     setPhase('off')
@@ -1249,6 +1285,8 @@ export function ChatApp() {
       }
       if (callRef.current) {
         callRef.current = false
+        skydiveRef.current = false
+        setSkydiveActive(false)
         abortVoiceRef.current()
         setPhase('off')
       }
@@ -1261,9 +1299,12 @@ export function ChatApp() {
   })
   recorderRef.current = recorder
 
-  const startCall = useCallback(async () => {
+  const startCall = useCallback(async (opts?: { skydive?: boolean }) => {
     if (callRef.current) return
+    const skydive = opts?.skydive === true
     callRef.current = true
+    skydiveRef.current = skydive
+    setSkydiveActive(skydive)
     // 通话接管麦克风：先把面板里正在进行的语音输入停掉，避免复用错采样率的录音上下文
     if (recorderRef.current?.recording) recorderRef.current.cancel()
     const s = settingsRef.current
@@ -1326,7 +1367,7 @@ export function ChatApp() {
             return
           }
           if (!mic) throw new Error('麦克风没被允许')
-          const started = await window.zhiliao.realtimeStart()
+          const started = await window.zhiliao.realtimeStart(skydive)
           if (!callRef.current || realtimePlayerRef.current !== player) {
             if (started.ok) void window.zhiliao.realtimeStop()
             player.close()
@@ -1373,6 +1414,8 @@ export function ChatApp() {
     if (s && !s.asrEnabled) {
       showToast('语音识别已经在设置里关掉了', 'warn')
       callRef.current = false
+      skydiveRef.current = false
+      setSkydiveActive(false)
       setPhase('off')
       return
     }
@@ -1420,6 +1463,8 @@ export function ChatApp() {
   const endCall = useCallback(() => {
     if (!callRef.current) return
     voiceAwaitingAgentRef.current = false
+    skydiveRef.current = false
+    setSkydiveActive(false)
     if (realtimeRef.current) {
       void window.zhiliao.realtimeStop()
       realtimeRef.current = false
@@ -1611,6 +1656,10 @@ export function ChatApp() {
           if (callRef.current) endCallRef.current()
           else void startCallRef.current()
           break
+        case 'skydive:toggle':
+          if (callRef.current) endCallRef.current()
+          else void startCallRef.current({ skydive: true })
+          break
         case 'call:end':
           if (callRef.current) endCallRef.current()
           break
@@ -1687,6 +1736,14 @@ export function ChatApp() {
             }
           } else if (!evt.error && full && target?.fromVoice && s?.autoRead && s?.ttsEnabled) {
             void window.zhiliao.speak(full)
+          }
+          // 已经有语音输出（通话朗读 / 实时语音）就不再重复贴屏幕文字；
+          // 没声音可听时才用屏幕文字兜底。
+          const hasVoiceOutput =
+            isVoiceTurn || Boolean(target?.fromVoice && s?.autoRead && s?.ttsEnabled)
+          if (!evt.error && s?.screenTextReplies && !hasVoiceOutput) {
+            const replyText = parsed?.text ?? full
+            if (replyText) void window.zhiliao.screenTextShow(replyText)
           }
           break
         }
@@ -2025,6 +2082,7 @@ export function ChatApp() {
   /** 这句话该不该交给 Agent Runtime：动手 / 能力配置 / 对等智能体协作 */
   const shouldUseAgent = useCallback(
     async (text: string): Promise<boolean> => {
+      if (skydiveRef.current) return settingsRef.current?.agent.enabled !== false
       if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
       if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
       if (!knownAgentsRef.current.length) {
@@ -2248,7 +2306,7 @@ export function ChatApp() {
     [answerMode, showToast, startChat]
   )
 
-  /** 点身体 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
+  /** 截取屏幕按钮 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
   const attachScreen = useCallback(async () => {
     if (capturing) return
     setCapturing(true)
@@ -2827,7 +2885,12 @@ export function ChatApp() {
               <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
-          <button className="icon-btn" title="看我的屏幕（⌥A）" onClick={() => void lookAtScreen()}>
+          <button
+            className="icon-btn"
+            title="截取整个屏幕（⌥A）"
+            aria-label="截取整个屏幕"
+            onClick={() => void lookAtScreen()}
+          >
             <EyeIcon />
           </button>
           <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
@@ -2871,7 +2934,9 @@ export function ChatApp() {
             </div>
           ) : null
         ) : (
-          <div className="bubble-empty">选中一段文字按 ⌥Space，或者点左耳截图</div>
+          <div className="bubble-empty">
+            选中一段文字按 ⌥Space；点左耳框选截图，点右上眼睛截取整个屏幕
+          </div>
         )}
         {bot?.error && (
           <div className="err">
@@ -3078,7 +3143,12 @@ export function ChatApp() {
               <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
-          <button className="icon-btn" title="看我的屏幕" onClick={() => void lookAtScreen()}>
+          <button
+            className="icon-btn"
+            title="截取整个屏幕（⌥A）"
+            aria-label="截取整个屏幕"
+            onClick={() => void lookAtScreen()}
+          >
             <EyeIcon />
           </button>
           <button className="icon-btn" title="历史对话" onClick={() => void openHistory()}>
@@ -3382,6 +3452,14 @@ export function ChatApp() {
               <FrameIcon />
             </button>
             <button
+              className="icon-btn"
+              title="截取整个屏幕（⌥A）"
+              aria-label="截取整个屏幕"
+              onClick={() => void lookAtScreen()}
+            >
+              <EyeIcon />
+            </button>
+            <button
               className={`icon-btn ${autoMode ? 'icon-btn--on' : ''}`}
               title={
                 autoMode
@@ -3563,7 +3641,10 @@ export function ChatApp() {
     if (!realtimeActive) {
       return (
         <div className="call-transcript">
-          {callHint || '说点什么，比如「解释一下边际成本」'}
+          {callHint ||
+            (skydiveActive
+              ? '把你想让我做的说出来，我会边做边说。'
+              : '说点什么，比如「解释一下边际成本」')}
         </div>
       )
     }
@@ -3612,7 +3693,9 @@ export function ChatApp() {
       <div className="call-art">
         <Mascot size={84} />
       </div>
-      <div className="call-phase">{PHASE_LABEL[callPhase]}</div>
+      <div className="call-phase">
+        {skydiveActive ? `Skydive · ${PHASE_LABEL[callPhase]}` : PHASE_LABEL[callPhase]}
+      </div>
       {renderCallTranscript()}
       <div className="call-actions">
         {(callPhase === 'speaking' || callPhase === 'thinking') && (
@@ -3625,7 +3708,11 @@ export function ChatApp() {
         </button>
       </div>
       <div className="call-hint">
-        {realtimeActive ? '千问实时语音 · 直接开口就能打断' : '随时开口就能打断，正在想的时候也可以'}
+        {skydiveActive
+          ? '说完就做、边做边说；随时开口插话调整，再点肚子或按 Esc 结束'
+          : realtimeActive
+            ? '千问实时语音 · 直接开口就能打断'
+            : '随时开口就能打断，正在想的时候也可以'}
       </div>
     </div>
   )

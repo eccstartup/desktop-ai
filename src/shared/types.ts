@@ -223,6 +223,8 @@ export interface Settings {
   dsVoice: 'stella' | 'tide'
   /** 用语音提问后，是否自动读出回答 */
   autoRead: boolean
+  /** 操作电脑 / 没有语音输出时，用屏幕中央的屏幕文字回答；也允许智能体主动调用 screen_text */
+  screenTextReplies: boolean
   asrEnabled: boolean
   /** 点击助手外边空白处是否收起 */
   collapseOnBlur: boolean

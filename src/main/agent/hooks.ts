@@ -38,6 +38,11 @@ export interface RuntimeHooks {
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
   /** 在桌面角落弹出一条这个身份的说话气泡；用户点击后展开完整对话 */
   showSpeechBubble?(input: { text: string }): Promise<{ ok: boolean; content: string; error?: string }>
+  /** 在屏幕中央用大字显示一条屏幕文字回答；传空 text 可清除 */
+  showScreenText?(input: {
+    text: string
+    durationMs?: number
+  }): Promise<{ ok: boolean; content: string; error?: string }>
   notify(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   getLatestScreen(): ScreenSnapshot | null
   /** 把本机图片或当前屏幕截图加入本次回复，由渠道发回给用户 */

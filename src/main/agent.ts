@@ -79,7 +79,7 @@ if (!app) { 'no' } else { app.activateWithOptions(1); 'ok' }`
   }
 }
 
-/** 每 2 秒记一下「不是知了」的前台应用，用户点身体时才知道他刚才在用什么 */
+/** 每 2 秒记一下「不是知了」的前台应用，用户截屏提问时才知道他刚才在用什么 */
 export function startForegroundTracker(): void {
   if (trackTimer) return
   const tick = async (): Promise<void> => {

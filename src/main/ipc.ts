@@ -75,7 +75,7 @@ import {
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
 import type { UpdateProgressEvent } from '../shared/update'
-import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from './actions'
+import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import { getPet } from './windows'
 import { clamp } from './util'
@@ -112,7 +112,9 @@ import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
 import { scheduleLinesUpdate } from './lines'
-import { openSpeechBubbleForSender, speechBubbleForSender } from './speech'
+import { openSpeechBubbleForSender, showSpeechBubble, speechBubbleForSender } from './speech'
+import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
+import { screenTextForSender, showScreenText } from './screenText'
 import { scriptManager } from './processes'
 import { listCapabilitySuggestions } from './capabilities'
 import { greetingManager } from './proactive/greeting'
@@ -349,8 +351,11 @@ export function registerIpc(): void {
     if (typeof input['workspaceId'] === 'string') next.workspaceId = input['workspaceId']
     return configureRealtimeConnection(next)
   })
-  handle('realtime:start', (event) =>
-    startRealtimeVoice(senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null)
+  handle('realtime:start', (event, skydive?: boolean) =>
+    startRealtimeVoice(
+      senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null,
+      { skydive: skydive === true }
+    )
   )
   handle('realtime:audio', (_e, chunk: ArrayBuffer | Uint8Array) => realtimeAppendAudio(chunk))
   handle('realtime:stop', () => stopRealtimeVoice())
@@ -395,6 +400,12 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
     toggleVoice()
+    return { ok: true }
+  })
+  handle('skydive:toggle', (event) => {
+    const ctx = senderContext(event)
+    if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
+    toggleSkydive()
     return { ok: true }
   })
   handle('call:state', (event, active: boolean, phase: string) => {
@@ -1134,6 +1145,21 @@ export function registerIpc(): void {
   })
   handle('speech:state', (event) => speechBubbleForSender(event.sender.id))
   handle('speech:open', (event) => openSpeechBubbleForSender(event.sender.id))
+  handle('speech:show', (event, text?: string) =>
+    showSpeechBubble(
+      senderAgentId(event),
+      typeof text === 'string' && text.trim() ? text : SPEECH_PREVIEW_TEXT,
+      desktopKeyForSender(event.sender) ?? undefined
+    )
+  )
+  handle('screen-text:state', (event) => screenTextForSender(event.sender.id))
+  handle(
+    'screen-text:show',
+    (event, text: string, durationMs?: number) =>
+      showScreenText(senderAgentId(event), text, desktopKeyForSender(event.sender) ?? undefined, {
+        ...(durationMs === undefined ? {} : { durationMs })
+      })
+  )
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))

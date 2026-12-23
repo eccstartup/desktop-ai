@@ -96,10 +96,12 @@ describe('realtime voice agent task bridge', () => {
       return finishToolCall('已经帮你在桌面打开了日历。')
     }) as typeof fetch
     try {
+      const startedIds: string[] = []
       const result = await agentRuntime.runVoiceTask('帮我打开日历', {
         observe: false,
         history: [{ role: 'user', text: '上一轮语音里说过的话' }],
         contextNote: '这是语音通话的上下文备注',
+        onTaskId: (taskId) => startedIds.push(taskId),
         timeoutMs: 5_000
       })
       expect(result).toMatchObject({
@@ -108,6 +110,7 @@ describe('realtime voice agent task bridge', () => {
         summary: '已经帮你在桌面打开了日历。'
       })
       expect(result.taskId).toBeTruthy()
+      expect(startedIds).toEqual([result.taskId])
       const prompt = bodies.join('\n')
       expect(prompt).toContain('上一轮语音里说过的话')
       expect(prompt).toContain('这是语音通话的上下文备注')

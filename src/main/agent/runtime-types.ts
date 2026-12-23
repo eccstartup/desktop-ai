@@ -97,6 +97,8 @@ export interface VoiceTaskOptions {
   contextNote?: string
   /** 是否在任务开始时观察屏幕；语音请求默认保留这个行为 */
   observe?: boolean
+  /** 任务真正启动后得到 taskId（实时语音需要在执行中 steer 当前任务） */
+  onTaskId?: (taskId: string) => void
   /** 用户开口打断 / 挂断 / 手动停止时用来取消正在执行的任务 */
   signal?: AbortSignal
   timeoutMs?: number

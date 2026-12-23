@@ -8,6 +8,7 @@ import type { CapabilitySuggestion } from './capabilities'
 import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
+import type { ScreenTextContent } from './screenText'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -37,6 +38,7 @@ export type AppEvent =
   | { type: 'chat:delta'; id: string; text: string }
   | { type: 'chat:done'; id: string; usage?: unknown; error?: string }
   | { type: 'voice:toggle' }
+  | { type: 'skydive:toggle' }
   | { type: 'speak:state'; speaking: boolean }
   | { type: 'toast'; text: string; kind?: 'info' | 'warn' | 'error'; timeout?: number }
   | { type: 'need-key' }
@@ -48,6 +50,7 @@ export type AppEvent =
   | { type: 'chat:prefill'; text: string }
   | { type: 'greeting:show'; content: GreetingContent }
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
+  | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
@@ -128,10 +131,12 @@ export interface ZhiliaoApi {
   chatMode(): Promise<'bubble' | 'panel'>
   chatTakePrefill(): Promise<string | null>
   voiceToggle(): Promise<{ ok: boolean }>
+  /** 肚子：进入 / 退出 Skydive 边做边说模式 */
+  skydiveToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
   realtimeInfo(): Promise<RealtimeVoiceInfo>
   configureRealtimeConnection(patch: RealtimeConnectionPatch): Promise<{ ok: boolean; error?: string }>
-  realtimeStart(): Promise<{ ok: boolean; error?: string }>
+  realtimeStart(skydive?: boolean): Promise<{ ok: boolean; error?: string }>
   realtimeAudio(chunk: ArrayBuffer): Promise<{ ok: boolean }>
   realtimeStop(): Promise<{ ok: boolean }>
   realtimeCancel(): Promise<{ ok: boolean }>
@@ -397,6 +402,12 @@ export interface ZhiliaoApi {
   speechState(): Promise<SpeechBubbleContent | null>
   /** 点击说话气泡：收起气泡并展开这个身份的完整对话面板 */
   speechOpen(): Promise<{ ok: boolean; error?: string }>
+  /** 在当前桌面角落弹出一个说话气泡；不传文字时用示例文字，供菜单 / 设置预览 */
+  speechShow(text?: string): Promise<{ ok: boolean; error?: string }>
+  /** 当前屏幕文字窗口对应的内容（窗口挂载后主动拉一次） */
+  screenTextState(): Promise<ScreenTextContent | null>
+  /** 以当前身份在屏幕中央显示大字；传空字符串清除，durationMs 省略时自动收起 */
+  screenTextShow(text: string, durationMs?: number): Promise<{ ok: boolean; error?: string }>
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>

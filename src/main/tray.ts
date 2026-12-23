@@ -1,6 +1,6 @@
 import { app, dialog, Menu, Tray } from 'electron'
 import { getStats } from './store'
-import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
+import { askFromScreen, askFromSelection, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import { openAbout, openBriefing, openInbox, openScripts, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
@@ -27,6 +27,9 @@ import {
 } from './agents/coordinator'
 import { scriptManager } from './processes'
 import { effectiveStopShortcut } from './shortcuts'
+import { greetingManager } from './proactive/greeting'
+import { showSpeechBubble } from './speech'
+import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -49,6 +52,10 @@ function buildMenu(): Menu {
   const mode = presenceManager.mode
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
   const runningScripts = scriptManager.listRunning()
+  const showSpeechPreview = (): void => {
+    const agentId = presenceManager.currentAgent(desktopKey) ?? MAIN_AGENT_ID
+    showSpeechBubble(agentId, SPEECH_PREVIEW_TEXT, desktopKey)
+  }
 
   const confirmSwitchMode = async (targetMode: AgentUsageMode): Promise<void> => {
     const preview = previewModeSwitch(targetMode)
@@ -198,13 +205,16 @@ function buildMenu(): Menu {
       click: () => void stopAllWork()
     },
     { type: 'separator' },
-    { label: '打开面板', accelerator: 'Alt+Z', click: () => togglePanel() },
-    { label: '对话气泡', click: () => showChat('bubble') },
+    { label: '显示 / 收起完整对话窗口', accelerator: 'Alt+Z', click: () => togglePanel() },
+    { label: '打开对话气泡', click: () => showChat('bubble') },
+    { label: '在桌角显示说话气泡', click: showSpeechPreview },
+    { label: '让知了打个招呼', click: () => greetingManager.show('manual') },
     { type: 'separator' },
     { label: '划词提问', accelerator: 'Alt+Space', click: () => void askFromSelection() },
     { label: '框选提问', accelerator: 'Alt+Shift+Space', click: () => void askFromScreen() },
-    { label: '看屏幕（给建议/操作）', accelerator: 'Alt+A', click: () => triggerLookAtScreen() },
+    { label: '截取整个屏幕（挂到输入框）', accelerator: 'Alt+A', click: () => triggerLookAtScreen() },
     { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
+    { label: 'Skydive · 边做边说（语音自动化）', click: () => toggleSkydive() },
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },

@@ -120,6 +120,16 @@ Electron 主进程
 
 录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
 
+### Skydive · 边做边说（点肚子）
+
+- **入口**：宠物肚子（`.pet-drag` 的点击；拖拽仍然是移动位置）和托盘菜单「Skydive · 边做边说（语音自动化）」→ `skydive:toggle` IPC → ChatApp `skydive:toggle`。不在通话中时用 `startCall({ skydive: true })` 进入；正在通话时再点会结束。右耳 `voice:toggle` 保持原样，左耳仍是 `capture()` 框选截图；框选遮罩新增「截取整个屏幕」按钮，用整屏矩形走同一个 `confirm`，原来的全屏功能也仍在对话气泡 / 面板标题栏眼睛按钮、面板输入框旁新增的眼睛按钮、`⌥A` 与托盘菜单「截取整个屏幕（挂到输入框）」。
+- **跟随用户的语音设置**：`startCall` 不再跳过千问实时分支，而是 `realtimeStart(skydive)` 把模式传给 `startRealtimeVoice(context, { skydive })`；`buildRealtimeSessionUpdate(agentId, config, true)` 的提示词改为一律通过 `run_agent_task` 交给同一身份 Agent Runtime，`runRealtimeToolCall` 的 `contextNote` 用 `SKYDIVE_TASK_NOTE`。实时链路里 `runVoiceTask` 通过 `onTaskId` 把 taskId 交给 session：用户中途开口时 `input_audio_buffer.speech_started` 不再 `cancelSessionTools`，下一轮 `run_agent_task` 会调用 `agentRuntime.steerTask(当前 taskId, 新要求, 'steer')`，保留正在做的任务。千问未配置 / 未就绪时自动回退普通连续链路（`startCall` 里 `skydiveRef` + `skydiveActive` 记住模式，`agent:message-delta` 分句 TTS，原 `handleAudio` 的 steer 逻辑保留）。
+- **每句语音都进自动模式**：`shouldUseAgent` 在 Skydive 下直接放行（只要 agent.enabled），不再靠「帮我 / 点击 / 打开」等关键词或先点 ⚡；`agentStart` 的 `contextNote` 改用 `SKYDIVE_TASK_NOTE`，明确要求每轮调用工具前先口语说明准备做什么、工具结果回来再说结果，并优先遵循用户的新语音引导。Agent Runtime 仍逐步 `observe` 看屏幕、操作并复核。
+- **有声音时不再贴屏幕文字**：Skydive 的语音链路会朗读（普通链路逐句 `speak`；实时语音模型自己发出音频），所以不再对 agent 文本或实时字幕调用 `screenTextShow`。`ChatApp` 的 `chat:done` 用 `hasVoiceOutput = isVoiceTurn || (fromVoice && autoRead && ttsEnabled)` 判断，有语音就不显示屏幕文字；`runtime.finalize` 用 `suppressScreenText` 阻止语音任务结束时自动显示。`runVoiceTask` 固定传 `suppressScreenText: true`，普通语音里的 `agentStart` 也传它。Agent 的流式文本仍在对话气泡 / 面板里显示并朗读。提示词还明确告诉 agent 有声音时不要调用 `screen_text`。没有语音输出（例如文字聊天、关掉自动朗读）时才显示屏幕文字。
+- **边做边听（引导不重来）**：Skydive 执行 agent 任务时用户再开口，ASR 确认后在 `handleAudio` 里发现 `v.barge + skydiveRef + agentTaskRef` 就直接 `agentSteer(taskId, text, 'steer')`，清掉 barge / paused / 队列 / 分句缓冲区后继续听、继续做，保留已完成部分；不再走 `abortVoiceTurn` 停任务。steer 失败才回退到原来的打断并重新开会话。任务提示词还要求把新语音当成最优先的当前任务引导。
+- **结束**：再点肚子、`Esc`、挂断、右耳通话切换、UI 隐藏、全局打断键都会进入 `endCall` / `abortVoiceTurn` 并清掉 Skydive 状态；停止任务仍通过 `voiceAgentTaskIdsRef` 调 `agentStop`。Skydive 不写入设置，下一次点击重新进入。
+- **当前桌面优先**：`ensureUiAccess` 仍先看发起桌面是否有效；否则先看 `targetDesktopKey()`（当前屏幕 / 指针所在 Space）是不是该身份的当前宠物桌面，是就直接用并 `registerDesktop`，不再因为多 Space 全显示同一宠物而弹 `agent:ui-desktop` 选择。只有当前桌面也不可用且多个候选时才询问；询问等待期间任务被停止（`state.abort.signal.aborted` / 不在 `live` 中）会直接返回，不抢一个已经结束任务的遗留 UI 租约。
+
 ### 千问实时语音
 
 设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
@@ -299,6 +309,17 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **窗口**：每个「身份 + 桌面」一个透明小窗，出现在左上 / 右上角（同侧有招呼卡时自动放到对侧，避免重叠）；同一桌面的多个气泡纵向排开，底部溢出换列。窗口 `showInactive`，尺寸 392×172（只比卡片略大）；CSS 里用手写风字体、纸色、描边和尾巴做成英语课本式的对话气泡。气泡一直留到用户点击，不自动消失。
 - **点击展开**：气泡按钮走 `speech:open` → `openSpeechBubbleForSender` 销毁气泡窗口（其它气泡重新排位），再 `showChatFor(同 identity/桌面 context, 'panel')` 打开并聚焦该身份的完整对话面板；气泡挂载后 `speech:state` 拉当前内容，兼容 did-finish-load 与订阅的竞态。
 - **清理**：`onAgentStateChange` 触发 `pruneSpeechBubbles`（身份隐藏 / 模式切换）；`registerCaptureHider` 注册截图前隐藏，防止 agent 观察屏幕时看到自己的气泡。窗口关闭时从 `bubbles` / `bySender` 双表移除。
+
+### 屏幕文字（screen_text）
+
+- **是什么**：屏幕中央的大字回答（不是角落里的说话气泡）。`src/shared/screenText.ts` 负责归一化：保留换行、去掉 Markdown 装饰、最多 320 字（尽量在标点 / 换行处截断）；默认按字数停留 6–30 秒，`durationMs: 0` 表示留到被替换或清除。`screenTextReplies` 设置（默认开）控制自动显示。
+- **工具入口**：`registerExtraTools` 只给 `source=chat` 注册 `screen_text({ text, durationMs? })`（`risk: safe`、免确认）。Runtime hook 到 `src/main/screenText.ts` 的 `showScreenText(agentId, text, desktopKey, ...)`；`text: ""` 清除当前桌面这一条。智能体在任务中随时可以主动告诉用户结论。
+- **自动回答（只在没有语音输出时）**：`finalize` 在 `source=chat`、状态 done / failed、`!state.opts.suppressScreenText` 且 `screenTextReplies` 设置开启时，把 summary 显示到 `uiDesktopKey ?? originDesktopKey` 对应桌面的屏幕中央；普通流式聊天的 `chat:done` 在 `ChatApp` 里用 `parsed.text ?? full` 调 `screenTextShow`，但 `hasVoiceOutput`（正在通话朗读或 `fromVoice && autoRead && ttsEnabled`）为 true 时不显示。`runVoiceTask` 和普通语音 `agentStart` 都传 `suppressScreenText: true`，所以朗读 / 实时语音的答案不再自动重复成屏幕文字。`GreetingManager.show` 仍能把「问候 + 标题」用 25.5 秒屏幕文字显示；但默认 `greeting.enabled=false`、`greeting.onStartup=false`，启动不再自动弹招呼卡（手动「让知了打个招呼」走 `show('manual')`，仍可显示）。
+- **窗口**：每个桌面一个铺满 workArea 的透明 `panel` 窗（单智能体 / 所有桌面一致时是 `single`），`focusable: false`、`setIgnoreMouseEvents(true, { forward: true })`、`showInactive()`，所以不抢焦点也不挡鼠标；Render 路由是 `#/screen-text`（`ScreenTextApp`），CSS 用黑底白字的大圆角卡片，多智能体模式在文字上方标出身份。同一桌面新文字替换旧文字并重新计时，不堆叠。
+- **生命周期**：`screen-text:show` / `screen-text:state` 推拉当前内容；`screen-text:show` IPC 供渲染端在无语音的回答完成时主动显示，以及设置里的「显示一下」预览。`pruneScreenTexts` 随 `onAgentStateChange` 清掉隐藏身份 / 模式切换后的文字；`registerCaptureHider` 截图前隐藏它（避免 agent 观察时看到自己）；计时器到点销毁窗口。
+- **入口**：托盘菜单（也就是菜单栏知了头像 / 右键宠物）新增「让知了打个招呼」，同时把「打开面板 / 对话气泡」改成「显示 / 收起完整对话窗口 / 打开对话气泡」，并保留 `⌥Z`；`GreetingManager.show('manual')` 对用户主动调用绕过 `greeting.enabled`（手动预览在关闭自动招呼卡时也可用）；设置里的「屏幕文字回答」旁有「显示一下」预览按钮。这样屏幕文字、招呼卡和对话窗都有明确入口，不必猜。
+- **说话气泡的手动入口**：`speech:show` IPC（preload `speechShow`）用 `showSpeechBubble(senderAgentId, 示例文字, desktopKey)` 弹出当前身份的说话气泡；托盘菜单同样有「在桌角显示说话气泡」，设置 → 外观与交互 → 招呼卡与说话气泡 →「角落说话气泡」有「弹一下」。不传文字时用 `SPEECH_PREVIEW_TEXT`（我在这儿。点一下这个气泡，就能打开我们的对话。）。智能体在任务中调用 `speech_bubble` 的路径不变。
+- **和数据验证的区分**：`finish` 的 checks 里也有个 `screen_text` 验证类型，那是核对屏幕上的文字，和这个工具无关。
 
 ---
 

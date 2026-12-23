@@ -119,6 +119,7 @@ import {
 } from './runtime-peer-awareness'
 import { scriptManager } from '../processes'
 import { showSpeechBubble as showSpeechBubbleWindow } from '../speech'
+import { showScreenText as showScreenTextWindow } from '../screenText'
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -638,6 +639,7 @@ export class AgentRuntime {
   async runVoiceTask(goal: string, opts: VoiceTaskOptions = {}): Promise<VoiceTaskResult> {
     const started = await this.startTask(goal, {
       source: 'chat',
+      suppressScreenText: true,
       ...(opts.agentId ? { agentId: opts.agentId } : {}),
       ...(opts.originDesktopKey ? { originDesktopKey: opts.originDesktopKey } : {}),
       ...(opts.history?.length ? { history: opts.history } : {}),
@@ -648,6 +650,7 @@ export class AgentRuntime {
       return { ok: false, status: 'error', error: started.error ?? '任务没有启动' }
     }
     const taskId = started.taskId
+    opts.onTaskId?.(taskId)
     const signal = opts.signal
     const stop = (): void => {
       void this.stopTask(taskId)
@@ -1759,6 +1762,24 @@ export class AgentRuntime {
             '说话气泡已经出现在用户桌面；会一直留到用户点击（点击会展开这个身份的对话面板）。'
         }
       },
+      showScreenText: async (args) => {
+        const text = String(args['text'] ?? '')
+        const durationMs =
+          typeof args['durationMs'] === 'number' ? args['durationMs'] : undefined
+        const result = showScreenTextWindow(
+          state.task.agentId,
+          text,
+          state.task.uiDesktopKey ?? state.task.originDesktopKey,
+          durationMs === undefined ? undefined : { durationMs }
+        )
+        if (!result.ok) return { ok: false, content: '', error: result.error ?? '屏幕文字显示失败' }
+        return {
+          ok: true,
+          content: text.trim()
+            ? '屏幕文字已经显示在用户屏幕中央（点击穿透、不抢焦点）；会按设定时间自动收起。'
+            : '屏幕文字已清除。'
+        }
+      },
       askUser: (question, options, allowFreeText) => this.askUser(state, question, options, allowFreeText),
       notify: (input) => this.notify(state, input),
       getLatestScreen: () => state.screen,
@@ -2647,22 +2668,34 @@ export class AgentRuntime {
       // 只要目标在该桌面仍是当前宠物，就沿用发起桌面，不再让用户重复选择。
       if (origin && currentKeys.includes(origin)) {
         desktopKey = origin
-      } else if (currentKeys.length > 1) {
-        return {
-          ok: false,
-          needsChoice: true,
-          retryable: false,
-          options: currentKeys.map((key) => {
-            const display = displayForDesktopKey(key)
-            const displayId = (display as unknown as { id?: number } | null)?.id
-            return {
-              desktopKey: key,
-              label: displayId ? `显示器 ${displayId} · ${key}` : key
-            }
-          })
-        }
       } else {
-        desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
+        // 「当前屏幕」优先：语音从哪儿说、鼠标在哪块屏，就操作那一块；
+        // 不要因为同一只宠物在多个 Space 都是当前宠物，就让用户每次重新选桌面。
+        const pointerDesktop = targetDesktopKey()
+        const pointerIsCurrent =
+          presenceManager.isAgentActive(agentId) &&
+          presenceManager.currentAgent(pointerDesktop) === agentId &&
+          presenceManager.isVisibleOn(agentId, pointerDesktop)
+        if (pointerIsCurrent) {
+          desktopKey = pointerDesktop
+          presenceManager.registerDesktop(pointerDesktop)
+        } else if (currentKeys.length > 1) {
+          return {
+            ok: false,
+            needsChoice: true,
+            retryable: false,
+            options: currentKeys.map((key) => {
+              const display = displayForDesktopKey(key)
+              const displayId = (display as unknown as { id?: number } | null)?.id
+              return {
+                desktopKey: key,
+                label: displayId ? `显示器 ${displayId} · ${key}` : key
+              }
+            })
+          }
+        } else {
+          desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
+        }
       }
       if (!desktopKey) {
         const fallback = targetDesktopKey()
@@ -2786,6 +2819,10 @@ export class AgentRuntime {
     for (let guard = 0; guard < 4; guard++) {
       if (access.needsChoice && access.options?.length) {
         const chosen = await this.askUiDesktop(state, access.options)
+        // 等用户选择期间任务可能已被停止：不能再用已结束的 state 去申请 UI 租约。
+        if (state.abort.signal.aborted || !this.live.has(state.task.id)) {
+          return { ok: false, error: '任务已停止' }
+        }
         const pick =
           chosen && access.options.some((o) => o.desktopKey === chosen)
             ? chosen
@@ -4499,6 +4536,20 @@ ${text}`
       else this.pausedForegroundByAgent.delete(agentId)
     }
     this.releaseUiLease(state.task.id)
+    // 知了和用户交互时，把最终回答直接写到屏幕中央；同一桌面只保留最新一条。
+    if (
+      source === 'chat' &&
+      (status === 'done' || status === 'failed') &&
+      !state.opts.suppressScreenText &&
+      getSettings().screenTextReplies
+    ) {
+      const shown = showScreenTextWindow(
+        agentId,
+        summary,
+        state.task.uiDesktopKey ?? state.task.originDesktopKey
+      )
+      if (!shown.ok) console.warn('[知了] 结束时的屏幕文字没有显示：', shown.error)
+    }
     this.updatePeerThreadFromTask(state, status, summary)
     const wasBackground =
       source === 'automation' || source === 'watch' || source === 'notification'

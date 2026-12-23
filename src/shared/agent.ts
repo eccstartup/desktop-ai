@@ -220,6 +220,8 @@ export interface AgentStartOptions {
   observe?: boolean
   /** 关闭记忆写入（临时对话） */
   noMemory?: boolean
+  /** 当前回答会由语音朗读 / 实时语音说出，不再自动重复显示屏幕文字 */
+  suppressScreenText?: boolean
   /** 子代理模式下父任务 id */
   parentTaskId?: string
   /** 子代理自身 id（用于宠物网和消息路由） */

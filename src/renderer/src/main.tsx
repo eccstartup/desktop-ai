@@ -9,6 +9,7 @@ import { StageApp } from './views/StageApp'
 import { LinesApp } from './views/LinesApp'
 import { GreetingApp } from './views/GreetingApp'
 import { SpeechApp } from './views/SpeechApp'
+import { ScreenTextApp } from './views/ScreenTextApp'
 
 const view = (location.hash.replace(/^#\/?/, '') || 'assistant').split('?')[0]
 document.body.dataset.view = view
@@ -21,6 +22,7 @@ function Root() {
   if (view === 'lines') return <LinesApp />
   if (view === 'greeting') return <GreetingApp />
   if (view === 'speech') return <SpeechApp />
+  if (view === 'screen-text') return <ScreenTextApp />
   return <ChatApp />
 }
 
