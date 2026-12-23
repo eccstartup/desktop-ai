@@ -26,6 +26,8 @@ import { stopWindowsHelper } from './platform/win/helper'
 import { setAutoLaunch } from './platform/autostart'
 import { scriptManager } from './processes'
 import { greetingManager } from './proactive/greeting'
+import { pruneSpeechBubbles } from './speech'
+import { pruneScreenTexts } from './screenText'
 
 app.setName(IS_WINDOWS ? 'Zhiliao' : '知了')
 if (IS_WINDOWS) {
@@ -74,7 +76,12 @@ if (!locked) {
 
     initializeAgentCoordination()
     startLinesManager()
-    onAgentStateChange(() => refreshTray())
+    onAgentStateChange(() => {
+      refreshTray()
+      scheduleLinesUpdate()
+      pruneSpeechBubbles()
+      pruneScreenTexts()
+    })
     startForegroundTracker()
     registerIpc()
     scriptManager.onChange((scripts) => {

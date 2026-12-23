@@ -1,5 +1,46 @@
 # 更新日志
 
+## 0.12.0（边做边说，屏幕作答）
+
+- 重排宠物点击热区：**点肚子**进入 / 退出 Skydive「边做边说」；左耳仍是手动框选截图，右耳仍是原语音通话。原来肚子的截取整个屏幕功能移到左耳框选遮罩上的「截取整个屏幕」按钮、对话气泡 / 面板标题栏的眼睛按钮、面板输入框旁新增的眼睛按钮、`⌥A` 和托盘菜单「截取整个屏幕（挂到输入框）」
+- 新增 Skydive「边做边说」模式：点肚子后进入语音自动模式，每一句语音都直接交给同一身份的 Agent Runtime（不再靠关键词判断）；优先沿用语音设置里的千问实时语音（`realtime:start` 带 skydive 标记，提示词改为每轮交给 `run_agent_task`）；不可用时回退普通连续语音链路并逐句朗读；`SKYDIVE_TASK_NOTE` 要求每轮先口语说明准备做什么、工具结果回来再说结果
+- Skydive 执行中再次开口会通过 `agentSteer` 变成对当前任务的引导并继续，保留已完成的工作，不直接停掉重来；steer 失败才回退打断重开。再点肚子、`Esc`、挂断或全局打断键结束；右耳原通话逻辑、左耳框选和截图按钮都保持原样
+- 新增「屏幕文字回答」：**没有语音输出时**把回答以大字显示在屏幕中央（黑底白字、圆角卡片、点击穿透、不抢焦点）；同一桌面只保留最新一条，默认按文字长度 6–30 秒自动收起，`durationMs: 0` 可留到被替换或清除
+- 新增 `screen_text({ text, durationMs? })` 工具（只对 chat 来源注册，`text: ""` 清除），由 `src/main/screenText.ts` 管理透明 `panel` 浮层（`#/screen-text`）与生命周期：截图前隐藏、身份隐藏 / 模式切换后清理；多智能体模式标出说话身份
+- 普通文字聊天回复、Agent Runtime 的 chat 任务结束（成功 / 失败）在没有语音输出时自动显示屏幕文字；语音通话 / 实时语音已有声音输出时不再重复显示（`suppressScreenText` + `hasVoiceOutput` 判断），`screen_text` 工具也明确要求有语音时不要调用；设置 → 外观与交互 → 语音与朗读 →「屏幕文字回答」可关
+- 补齐入口：菜单栏知了头像 / 右键宠物 →「让知了打个招呼」直接显示招呼卡与屏幕文字；「显示 / 收起完整对话窗口」「打开对话气泡」标签更明确；设置里「屏幕文字回答」旁新增「显示一下」预览；招呼卡自动显示关闭时，手动「打个招呼」和设置里的「弹一下」仍可显示
+- 补齐「角落说话气泡」入口：菜单栏知了头像 / 右键宠物 →「在桌角显示说话气泡」，设置 → 外观与交互 → 招呼卡与说话气泡 →「角落说话气泡」→「弹一下」；调用 `speech:show` IPC 用 `SPEECH_PREVIEW_TEXT` 弹一条可点击的气泡。设置分区改名为「招呼卡与说话气泡」并加搜索别名
+- 默认不自动弹招呼卡：`greeting.enabled` / `greeting.onStartup` 默认改为 false；菜单里「让知了打个招呼」和设置里的「弹一下」仍可手动显示（`show('manual')` 不受开关影响）
+- 自动模式使用界面时不再每次弹「选哪个桌面」：`ensureUiAccess` 优先用 `targetDesktopKey()` 当前屏幕的桌面（多个 Space 同时有同一只宠物也不问）；只有当前桌面不是当前宠物且仍有多个候选时才询问。另修复等待桌面选择期间任务被停止后遗留 UI 租约的竞态
+- 新增屏幕文字归一化、时长、工具转发、窗口状态 / 清理 / 自动收起、普通聊天 / Agent 任务 / 手动打招呼的测试
+- 新增 Skydive 提示词与语音引导判定测试
+- 验证：`npm test`（65 个文件 / 302 个测试）、`npm run typecheck`、`npm run build`、`npm run pack`、`npm run dist` 通过；本次发布 macOS arm64
+
+## 0.11.9（模型配置统一到 routerplus）
+
+- 模型 API 的基础配置（provider / endpoint / URL / params / api_key）改由 `~/.config/routerplus/config.json` 的 `connections[]` 管理（`ROUTERPLUS_CONFIG_PATH` 可覆盖路径）。知了 `config.json` 只保留模型清单 / 能力 / 价格 / 思考参数和 `models.roles` 选择（`<connection id>/<model>`）；同一个 provider / 模型多把 Key 用多条不同 `id` 的 connection，角色按 id 选 Key
+- 升级首次启动自动迁移：旧 `config.json` 里的 provider `routerplus` / `apiKey` / `apiKeyRef` 与旧的单连接 `~/.config/routerplus/connection.json` 生成 Connection Catalog（`api_key` 来自旧加密存储解析后的值，空 Key 不会回退旧 Key），旧单连接文件改名为 `connection.json.bak`
+- 设置页「模型与密钥」显示 Connection Catalog 状态与条数；新增「加载 routerplus 常用模型 API 模板」按钮，把内置 49 家 provider × 337 个 endpoint 的模板 connection（`api_key: ""`、无 model）追加进来，不覆盖已有项
+- 设置页保存供应商连接 / Key 时写进 routerplus Connection Catalog（`setConnectionInCatalogFile` / `updateConnectionInCatalogFile` 等），不再写入知了 `config.json`；供应商 Key 输入框对 catalog connection 生效
+- 千问实时语音接进 routerplus Connection Catalog：新增 `qwen-realtime` connection（`provider=qianwen`，endpoint 为 `realtime_beijing` / `realtime_singapore`），URL / 认证头 / 业务空间头都由 routerplus 解析；`voiceRealtime` 只留 enabled / model / voice / turnDetection / maxHistoryTurns。首次启动把旧 `region` / `workspaceId` 和加密的 `qwen-realtime` Key 迁进这条 connection，设置页的端点、业务空间、Key 都写回 Connection Catalog
+- 设置页实时语音区块显示 routerplus connection 状态、解析后的 URL、目录 example_models，并可在北京 / 新加坡端点间切换；模型列表来自目录 `example_models`
+- routerplus 源码同步到 `3b1ed69`：目录扩到 49 家 provider × 337 个 endpoint（新增 realtime / ASR / TTS / embeddings / rerank / 图像等 family），新增 `callEndpoint` 通用调用与静态目录刷新；新增 `qianwen`（千问AI平台）provider，收录北京 / 新加坡的 Anthropic 兼容（`/apps/anthropic`）、OpenAI 兼容（`/compatible-mode/v1`）和 Qwen-Audio-Realtime WebSocket 端点
+- 「添加供应商」只列 `chat` 端点，聊天模型候选只取 chat 端点 / 模型发现的示例；SiliconFlow、Groq、Together、Mistral、LM Studio 等旧手写预设已进入 routerplus 目录，不再单独维护
+- 已知边界：routerplus 目录还没有 Token Plan（`sk-sp-`）的实时语音端点，Token Plan 实时语音会回退普通语音链路
+- 验证：`npm test`（63 个文件 / 286 个测试）、`npm run typecheck`、`npm run build`、`npm run pack`、`npm run dist` 通过；本次发布 macOS arm64
+
+## 0.11.8（语音能动手，协作看得见）
+
+- 新增共享 routerplus 连接配置：读取 `~/.config/routerplus/connection.json`（可用 `ROUTERPLUS_CONFIG_PATH` 覆盖，标准 Connection Config，明文 `api_key`）；存在且有效时覆盖同名供应商的 routerplus 连接与 API Key，并把问答 / Agent 指向共享文件的 `model`。t+ 可用 `TPLUS_CONNECTION_CONFIG` 指向同一文件。设置页「模型与密钥」显示共享连接状态；共享连接不写入 `config.json`
+- 修复多智能体打电话时都自称「知了」：实时语音提示词和通话字幕 / 待回答卡片改用窗口所属身份；通话与 Agent Runtime 任务也按该身份执行
+- 打电话时也能操作界面、使用工具和联系其他智能体：实时语音会话新增 `run_agent_task` 函数调用，把需要动手的请求交给同一身份的 Agent Runtime（看屏幕 / 点界面 / 文件 / 命令 / 资料 / 记忆 / 对等消息），结果回填后继续语音回答
+- 普通语音链路（未启用千问实时语音）同样把动手 / 工具 / 对等协作请求交给 Agent Runtime，并把流式回复按句朗读；打断或挂断会停止对应任务。实时语音开口打断 / 挂断也会取消正在执行的工具任务
+- 实时语音轮次归并会把一次 function call 和工具结果后的后续回答合并成同一轮，避免聊天记录里出现空的助手气泡；用户开口打断时正确关闭等待工具的旧轮次并开始新轮
+- 修复多智能体协作连线“看不到”：不再等有线程时才临时建窗口，桌面有 ≥2 个可见宠物时保留透明点击穿透的连线层；连线窗口挂载后主动拉状态；线程结束后保留 12 秒 afterglow（✓ / ✕），活动连线流动高亮。之前真实消息线程平均只有 1–2 秒，临时窗口加载完线程就结束了
+- 加深对等智能体感知：任务开始与每一轮模型请求前注入「对等智能体实时状态」（忙碌 / 空闲 / 等用户、当前宠物桌面、允许公开的目标、活动协作线程）；状态变化自动补发，上下文压缩后重新注入；`list_peer_agents` 返回 `busy` / `activity` / `currentGoal`（受 shareWork 限制）
+- 新增智能体说话气泡：`speech_bubble` 工具（只对 `source=chat` 注册）让每个智能体在桌面左上 / 右上角弹出一两句口语（120 字上限、自动避开招呼卡、多个智能体纵向堆叠）；气泡一直保留直到用户点击，点击后销毁气泡并展开该身份的完整对话面板；截图前自动隐藏，身份隐藏 / 模式切换后清理
+- 验证：`npm test`（63 个文件 / 286 个测试）、`npm run typecheck`、`npm run build`、`npm run pack` 通过
+
 ## 0.11.7（模型接入统一到 routerplus）
 
 - 引入并内嵌 [routerplus](https://github.com/eccstartup/routerplus) TypeScript 源码（`vendor/routerplus`，commit `cb9463e`）；聊天、Agent、判断、连通测试和模型列表全部改由 routerplus 解析 URL、认证头、协议与流式事件

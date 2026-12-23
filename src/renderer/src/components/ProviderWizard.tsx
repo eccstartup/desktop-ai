@@ -152,7 +152,8 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   const existingHasKey = Boolean(existing?.apiKey?.trim()) || Boolean(keyStatus?.hasKey)
   const requiresKey = form ? form.source === 'routerplus' || form.auth !== 'none' : false
   const meta = preset?.routerplus
-  const endpoints = meta?.endpoints ?? []
+  // 「添加模型 / 供应商」只配对话模型；各 provider 的 realtime / tts / embeddings 等端点留给对应的功能页。
+  const endpoints = meta?.endpoints.filter((endpoint) => endpoint.family === 'chat') ?? []
   const selectedEndpoint = endpoints.find((endpoint) => endpoint.id === form?.endpoint)
   const endpointParams = useMemo(
     () => (meta?.urlParams ?? []).filter((param) => selectedEndpoint?.params.includes(param.id)),

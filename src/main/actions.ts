@@ -154,6 +154,13 @@ export function toggleVoice(): void {
   emitChat({ type: 'call:toggle' })
 }
 
+/** 肚子 / 菜单：Skydive 边做边说 —— 语音控制自动模式 */
+export function toggleSkydive(): void {
+  if (!requireKey()) return
+  if (!isChatVisible()) showChat('bubble')
+  emitChat({ type: 'skydive:toggle' })
+}
+
 /** 头：点一下展开面板，再点收起 */
 export function toggleChatPanel(): void {
   if (isChatVisible() && getChatMode() === 'panel') hideChat()

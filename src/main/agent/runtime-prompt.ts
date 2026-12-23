@@ -64,7 +64,7 @@ export function buildPeerPrompt(state: LiveTask, specs: ToolSpec[]): string {
   const usage: string[] = []
   if (toolNames.has('list_peer_agents')) {
     usage.push(
-      '- 需要确认此刻还有谁在线，或用户提到的名字不在下面时 → list_peer_agents。'
+      '- 需要确认此刻还有谁在线、对方忙不忙 / 在哪张桌面 / 当前目标，或用户提到的名字不在下面时 → list_peer_agents。状态变化时系统也会自动补发「对等智能体实时状态」，不用反复查询。'
     )
   }
   if (toolNames.has('message_agent')) {
@@ -121,6 +121,7 @@ export function buildPeerPrompt(state: LiveTask, specs: ToolSpec[]): string {
     '- 每个身份有自己的 context、工作区、工具和权限：你只能用上面的协作工具联系它，不能调用它的工具、读它的工作区或替它审批；它也拿不到你的。',
     '- 子智能体不是对等身份，不能对子智能体使用这些工具；对等身份之间的对话按线程隔离，不要混进用户与你的日常对话。',
     `- 只列出了此刻可见的对等身份；用户提到的名字不在其中时，它可能已被隐藏，${toolNames.has('list_peer_agents') ? '先 list_peer_agents 确认，或' : ''}请用户把它调出来，不要假装已联系或自行调用隐藏身份。`,
+    '- 系统自动补发的「对等智能体实时状态」会告诉你对方是空闲、正在工作、在等用户回答，以及此刻有哪些活动协作线程；按它决定直接联系、排队或等结果。对方正在忙不代表它不存在，也不要绕过忙碌状态反复催问。',
     '- 没有合适对等、对方不可呼叫 / 不可读工作内容，或已经委托失败时，直接告诉用户原因或自己完成，不要反复尝试。'
   ].join('\n')
 }

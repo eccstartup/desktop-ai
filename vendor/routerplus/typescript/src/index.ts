@@ -8,7 +8,20 @@ export {
   normalizeProviderId,
   localizedText,
   findModels,
+  catalogSnapshot,
+  installProviderCatalog,
+  resetProviderCatalog,
+  type CatalogSource,
+  type CatalogSnapshot,
+  type CatalogInstallMeta,
 } from './catalog.js';
+export {
+  DEFAULT_CATALOG_URL,
+  refreshProviderCatalog,
+  type CatalogFetchLike,
+  type CatalogFetchResponseLike,
+  type RefreshProviderCatalogOptions,
+} from './remote-catalog.js';
 export {
   RESERVED_MODEL,
   RESERVED_API_KEY,
@@ -33,6 +46,10 @@ export {
   parseProviderConfig,
   parseProviderCatalog,
   parseConnectionConfig,
+  parseConnectionCatalog,
+  connectionCatalogToJson,
+  resolveConnectionFromCatalog,
+  listModelsFromCatalog,
   resolveConnectionFromConfig,
   listModelsFromConfig,
   providerToJson,
@@ -45,7 +62,9 @@ export {
   type ConnectionConfigInput,
   type ConnectionConfigPatch,
   type ProviderCatalogJsonOptions,
+  type ConnectionCatalogEntry,
 } from './config.js';
+export { listConnectionCatalogTemplate } from './connection-template.js';
 export {
   parseChatRequest,
   validateChatRequest,
@@ -91,3 +110,11 @@ export {
   streamModelFromConfig,
   callSystemOneFromConfig,
 } from './call.js';
+export {
+  callEndpoint,
+  type EndpointRequest,
+  type EndpointResponse,
+  type EndpointCallOptions,
+  type EndpointFetchLike,
+  type EndpointFetchResponseLike,
+} from './endpoint-call.js';

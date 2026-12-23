@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   ttsEngine: 'say',
   dsVoice: 'stella',
   autoRead: true,
+  screenTextReplies: true,
   asrEnabled: true,
   collapseOnBlur: false,
   topLevel: 'floating',
@@ -135,9 +136,9 @@ const DEFAULTS: Settings = {
     finishedRetentionDays: 30
   },
   greeting: {
-    enabled: true,
+    enabled: false,
     position: 'top-right',
-    onStartup: true,
+    onStartup: false,
     onNewInfo: true,
     showSuggestions: true
   }

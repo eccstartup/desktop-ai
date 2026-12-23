@@ -947,6 +947,17 @@ kbd {
   pointer-events: none;
 }
 
+.ovl-full {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(24, 25, 30, 0.9);
+}
+
 .ovl-marker {
   position: absolute;
   width: 14px;
@@ -4008,6 +4019,213 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
 
 .script-command {
   color: var(--text);
+}
+
+/* ---------------- 智能体说话气泡 ---------------- */
+
+.speech-window {
+  width: 100%;
+  height: 100%;
+  padding: 6px 6px 14px;
+  display: flex;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.speech-window--top-left {
+  justify-content: flex-start;
+}
+
+.speech-window--top-right {
+  justify-content: flex-end;
+}
+
+.speech-bubble {
+  --speech-paper: #fffaf0;
+  --speech-ink: #322c23;
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px 12px;
+  border: 1.5px solid #3a332a;
+  border-radius: 20px 20px 20px 8px;
+  background: linear-gradient(180deg, #fffdf6, #fff7e8);
+  color: var(--speech-ink);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.28), 3px 3px 0 rgba(58, 51, 42, 0.12);
+  text-align: left;
+  font-family: 'Kaiti SC', 'STKaiti', 'Comic Sans MS', var(--font);
+  cursor: pointer;
+  appearance: none;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  animation: speech-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.speech-window--top-right .speech-bubble {
+  border-radius: 20px 20px 8px 20px;
+}
+
+.speech-bubble:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.32), 3px 3px 0 rgba(58, 51, 42, 0.14);
+}
+
+.speech-bubble:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.speech-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -9px;
+  width: 16px;
+  height: 16px;
+  background: #fff7e8;
+  border-right: 1.5px solid #3a332a;
+  border-bottom: 1.5px solid #3a332a;
+  transform: rotate(45deg);
+}
+
+.speech-window--top-right .speech-bubble::after {
+  right: 36px;
+}
+
+.speech-window--top-left .speech-bubble::after {
+  left: 36px;
+}
+
+.speech-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font);
+  line-height: 1.2;
+}
+
+.speech-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1.5px solid var(--agent-color, #d7a765);
+  background: rgba(58, 51, 42, 0.06);
+}
+
+.speech-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--speech-ink);
+}
+
+.speech-open {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #8e806d;
+  white-space: nowrap;
+}
+
+.speech-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.48;
+  word-break: break-word;
+  white-space: normal;
+}
+
+@keyframes speech-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9) translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------------- 屏幕文字 ---------------- */
+
+/* 一整块透明的屏幕窗口：只显示中央的大字卡片，鼠标完全穿透。 */
+.screen-text-window {
+  width: 100%;
+  height: 100%;
+  padding: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+}
+
+.screen-text-card {
+  max-width: min(760px, 82vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 26px 34px 28px;
+  overflow: hidden;
+  border-radius: 28px;
+  background: rgba(8, 8, 9, 0.93);
+  color: #fff;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.34);
+  text-align: center;
+  animation: screen-text-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+.screen-text-author {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.screen-text-author i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.screen-text-body {
+  font-size: clamp(24px, 2.4vw, 40px);
+  font-weight: 500;
+  line-height: 1.46;
+  letter-spacing: 0.01em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-wrap: balance;
+}
+
+.screen-text-body--long {
+  font-size: clamp(19px, 1.8vw, 28px);
+  line-height: 1.5;
+}
+
+@keyframes screen-text-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* ---------------- 招呼卡 ---------------- */

@@ -1,6 +1,7 @@
 import { BrowserWindow, screen } from 'electron'
-import { isMultiAgentMode, type LinesState, type LineEdge, type LineNode } from '../shared/agents'
+import { isMultiAgentMode, type LinesState, type LineNode } from '../shared/agents'
 import { listPeerThreads } from './agents/peer'
+import { buildLineEdges } from './agents/line-activity'
 import { presenceManager } from './agents/presence'
 import { activeDesktopKeys, displayForDesktopKey, parseDesktopKey } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
@@ -61,35 +62,6 @@ function desktopBounds(key: string): Electron.Rectangle | null {
   return { x, y, width: right - x, height: bottom - y }
 }
 
-function activeEdgesFor(nodeIds: Set<string>): LineEdge[] {
-  const edges = new Map<string, LineEdge & { count: number }>()
-  for (const thread of listPeerThreads()) {
-    if (!['queued', 'running', 'pending-confirm', 'waiting-user'].includes(thread.status)) continue
-    if (!nodeIds.has(thread.callerAgentId) || !nodeIds.has(thread.targetAgentId)) continue
-    const pair = [thread.callerAgentId, thread.targetAgentId].sort().join('|')
-    const edgeKind = thread.kind === 'delegation' ? 'delegation' : thread.sharedContext ? 'shared' : 'message'
-    const key = `${pair}|${edgeKind}`
-    const existing = edges.get(key)
-    if (existing) {
-      existing.count += 1
-      if (thread.status === 'running') existing.status = 'running'
-      continue
-    }
-    edges.set(key, {
-      id: key,
-      from: thread.callerAgentId,
-      to: thread.targetAgentId,
-      kind: edgeKind,
-      status: thread.status,
-      label: edgeKind === 'delegation' ? '委托' : edgeKind === 'shared' ? '共享' : '消息',
-      count: 1
-    })
-  }
-  return [...edges.values()].map(({ count, ...edge }) =>
-    count > 1 ? { ...edge, label: `${edge.label} ×${count}` } : edge
-  )
-}
-
 function buildStates(): Map<string, LinesState & { bounds: Electron.Rectangle }> {
   const out = new Map<string, LinesState & { bounds: Electron.Rectangle }>()
   if (!isMultiAgentMode(presenceManager.mode)) return out
@@ -109,8 +81,9 @@ function buildStates(): Map<string, LinesState & { bounds: Electron.Rectangle }>
         height: p.height
       }))
     if (nodes.length < 2) continue
-    const edges = activeEdgesFor(new Set(nodes.map((n) => n.agentId)))
-    if (!edges.length) continue
+    // 即使暂时没有连接也保留透明的连线窗口，避免消息一来才临时建窗口、
+    // 加载期间线程已经结束而完全看不到线。没有边时 LinesApp 什么都不画。
+    const edges = buildLineEdges(listPeerThreads(), new Set(nodes.map((n) => n.agentId)))
     out.set(desktopKey, {
       desktopKey,
       width: bounds.width,

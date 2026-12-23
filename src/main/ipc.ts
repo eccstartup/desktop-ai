@@ -36,6 +36,7 @@ import {
   startRealtimeVoice,
   stopRealtimeVoice
 } from './voiceRealtime'
+import { configureRealtimeConnection } from './config/connectionCatalog'
 import { cancelOverlay, diagScreen, overlayConfirm, overlayReady } from './screenshot'
 import { getPermissions, openPermissionPane, requestMicrophone, type PermPane } from './permissions'
 import { accessibilityTrusted, diagnoseSelection } from './selection'
@@ -76,7 +77,7 @@ import {
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
 import type { UpdateProgressEvent } from '../shared/update'
-import { askFromScreen, toggleChatPanel, toggleVoice, triggerLookAtScreen } from './actions'
+import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import { getPet } from './windows'
 import { clamp } from './util'
@@ -92,7 +93,11 @@ import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
 import { webCache } from './web/cache'
-import { configPath, ensureConfigFile, getConfig, resetConfig, saveConfig, setProviderKey } from './config'
+import { configPath, ensureConfigFile, getConfig, getConfigWithConnectionCatalog, resetConfig, saveConfig, setProviderKey } from './config'
+import {
+  setConnectionCatalogApiKey,
+  syncConnectionCatalogFromTemplate
+} from './config/connectionCatalog'
 import { modelOptions, providerKeyStatuses, resolveModelRole, resolveServiceRole } from './config/models'
 import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
@@ -108,6 +113,10 @@ import { setPetIcon } from './tray-icon'
 import { automationManager } from './automation/manager'
 import { channelManager } from './channels/manager'
 import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSender } from './stage'
+import { scheduleLinesUpdate } from './lines'
+import { openSpeechBubbleForSender, showSpeechBubble, speechBubbleForSender } from './speech'
+import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
+import { screenTextForSender, showScreenText } from './screenText'
 import { scriptManager } from './processes'
 import { listCapabilitySuggestions } from './capabilities'
 import { greetingManager } from './proactive/greeting'
@@ -339,8 +348,18 @@ export function registerIpc(): void {
     contextForSender(event.sender) ?? targetContextForPoint()
 
   handle('realtime:info', () => realtimeInfo())
-  handle('realtime:start', (event) =>
-    startRealtimeVoice(senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null)
+  handle('realtime:configure', (_e, patch: unknown) => {
+    const input = patch && typeof patch === 'object' ? (patch as Record<string, unknown>) : {}
+    const next: { endpoint?: string; workspaceId?: string } = {}
+    if (typeof input['endpoint'] === 'string') next.endpoint = input['endpoint']
+    if (typeof input['workspaceId'] === 'string') next.workspaceId = input['workspaceId']
+    return configureRealtimeConnection(next)
+  })
+  handle('realtime:start', (event, skydive?: boolean) =>
+    startRealtimeVoice(
+      senderContext(event) ? { ...senderContext(event)!, role: 'chat' } : null,
+      { skydive: skydive === true }
+    )
   )
   handle('realtime:audio', (_e, chunk: ArrayBuffer | Uint8Array) => realtimeAppendAudio(chunk))
   handle('realtime:stop', () => stopRealtimeVoice())
@@ -385,6 +404,12 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
     toggleVoice()
+    return { ok: true }
+  })
+  handle('skydive:toggle', (event) => {
+    const ctx = senderContext(event)
+    if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
+    toggleSkydive()
     return { ok: true }
   })
   handle('call:state', (event, active: boolean, phase: string) => {
@@ -432,6 +457,8 @@ export function registerIpc(): void {
   })
   handle('settings:setKey', (_e, key: string) => {
     setApiKey(key)
+    // Connection Catalog 是模型 API Key 的来源：主 Key 改动同步到迁移时的 deepseek connection。
+    setConnectionCatalogApiKey('deepseek', key.trim())
     return { ok: true, hasKey: hasApiKey() }
   })
   handle('settings:hasKey', () => hasApiKey())
@@ -465,12 +492,16 @@ export function registerIpc(): void {
 
   /* ---------------- 全局配置 ---------------- */
 
-  const configInfo = (): ConfigInfo => ({
-    path: configPath(),
-    config: getConfig(),
-    options: modelOptions(),
-    providerKeys: providerKeyStatuses()
-  })
+  const configInfo = (): ConfigInfo => {
+    const { config, connectionCatalog } = getConfigWithConnectionCatalog()
+    return {
+      path: configPath(),
+      config,
+      options: modelOptions(config),
+      providerKeys: providerKeyStatuses(config),
+      connectionCatalog
+    }
+  }
   handle('config:info', () => configInfo())
   handle('config:set', (_e, patch: unknown): ConfigSaveResult => saveConfig(patch))
   handle('config:open', async () => {
@@ -486,6 +517,18 @@ export function registerIpc(): void {
     const res = setProviderKey(providerId, key)
     return { ...res, providerKeys: providerKeyStatuses() }
   })
+  handle('connectionCatalog:syncTemplate', (_e, ids?: unknown) => {
+    try {
+      if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string'))) {
+        return { ok: false, error: 'ids 必须是字符串数组' }
+      }
+      const added = syncConnectionCatalogFromTemplate(ids as string[] | undefined)
+      return { ok: true, added, info: configInfo() }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   handle('config:probeModels', (_e, input: ProbeModelsInput): Promise<ProbeModelsResult> => {
     const safe = input && typeof input === 'object' ? input : {}
     return probeProviderModels(safe)
@@ -1100,6 +1143,27 @@ export function registerIpc(): void {
 
   /* ---------------- 子代理宠物网舞台 ---------------- */
   handle('stage:state', (event) => stageStateForSender(event.sender.id))
+  handle('lines:refresh', () => {
+    scheduleLinesUpdate()
+    return { ok: true }
+  })
+  handle('speech:state', (event) => speechBubbleForSender(event.sender.id))
+  handle('speech:open', (event) => openSpeechBubbleForSender(event.sender.id))
+  handle('speech:show', (event, text?: string) =>
+    showSpeechBubble(
+      senderAgentId(event),
+      typeof text === 'string' && text.trim() ? text : SPEECH_PREVIEW_TEXT,
+      desktopKeyForSender(event.sender) ?? undefined
+    )
+  )
+  handle('screen-text:state', (event) => screenTextForSender(event.sender.id))
+  handle(
+    'screen-text:show',
+    (event, text: string, durationMs?: number) =>
+      showScreenText(senderAgentId(event), text, desktopKeyForSender(event.sender) ?? undefined, {
+        ...(durationMs === undefined ? {} : { durationMs })
+      })
+  )
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))
@@ -1152,6 +1216,7 @@ export function registerIpc(): void {
   })
   handle('settings:setJevKey', (_e, key: string) => {
     setJevKey(key)
+    setConnectionCatalogApiKey('typesafe', key.trim())
     return { ok: true, hasKey: hasJevKey() }
   })
   handle('settings:hasJevKey', () => hasJevKey())

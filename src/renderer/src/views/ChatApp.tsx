@@ -38,6 +38,7 @@ import {
 import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
 import { PcmPlayer } from '../lib/pcmPlayer'
+import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask } from '../../../shared/skydive'
 
 const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
@@ -191,6 +192,13 @@ const PHASE_LABEL: Record<CallPhase, string> = {
   thinking: '正在想…',
   speaking: '正在回答你…'
 }
+
+const VOICE_CALL_TASK_NOTE = [
+  '用户正在通过语音和你说话，你的最终答复会被直接念出来。',
+  '请先给结论，用口语短句，不要 Markdown 标题、长列表或代码块；需要展开时再问用户要不要听。',
+  '需要看屏幕或操作界面、读写文件、运行命令、查资料或记忆、联系其他智能体时，按正常流程使用工具。',
+  '当前用户能听到你的语音，不要调用 screen_text 把回答重复贴到屏幕上。'
+].join('\n')
 
 interface Msg {
   id: string
@@ -470,9 +478,16 @@ export function ChatApp() {
   const imageRef = useRef<string | null>(null)
   imageRef.current = image
   const callRef = useRef(false)
+  const skydiveRef = useRef(false)
+  const [skydiveActive, setSkydiveActive] = useState(false)
   const phaseRef = useRef<CallPhase>('off')
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
   const voiceRef = useRef<VoiceTurn>(newVoiceTurn())
+  /** 这一轮语音输入已经交给 Agent Runtime，等 agent:start 事件把 taskId 接回 voiceRef */
+  const voiceAwaitingAgentRef = useRef(false)
+  /** 正在用语音驱动的 Agent 任务 id；打断时要停止它，而不是 cancelChat */
+  const voiceAgentTaskIdsRef = useRef<Set<string>>(new Set())
+  const shouldUseAgentRef = useRef<(text: string) => Promise<boolean>>(async () => false)
   const realtimeRef = useRef(false)
   const realtimePlayerRef = useRef<PcmPlayer | null>(null)
   const realtimeMsgRef = useRef<Map<string, { userId: string; assistantId: string }>>(new Map())
@@ -858,7 +873,8 @@ export function ChatApp() {
     v.spoken = ''
     void window.zhiliao.stopSpeak()
     if (!id) return null
-    void window.zhiliao.cancelChat(id)
+    if (voiceAgentTaskIdsRef.current.has(id)) void window.zhiliao.agentStop(id)
+    else void window.zhiliao.cancelChat(id)
     setTurns((list) =>
       list.map((m) => (m.id === id ? { ...m, interrupted: true, spoken, pending: false } : m))
     )
@@ -931,6 +947,35 @@ export function ChatApp() {
           }
           return
         }
+        // Skydive 里边做边听：用户开口是在调整正在执行的任务，不是要推倒重来。
+        const activeAgentTask = agentTaskRef.current
+        if (
+          activeAgentTask &&
+          shouldSteerSkydiveTask({
+            inCall,
+            barge: Boolean(v.barge),
+            skydive: skydiveRef.current,
+            hasAgentTask: true,
+            voiceTask: voiceAgentTaskIdsRef.current.has(activeAgentTask)
+          })
+        ) {
+          const steer = await window.zhiliao.agentSteer(activeAgentTask, text, 'steer')
+          if (steer.ok) {
+            v.barge = null
+            v.paused = false
+            v.queue = []
+            v.current = ''
+            v.buffer.reset()
+            setCallHint(text)
+            setTurns((prev) => [
+              ...prev,
+              { id: `${crypto.randomUUID()}-steer`, role: 'user', text, fromVoice: true }
+            ])
+            setPhase('thinking')
+            void ensureMonitor(false)
+            return
+          }
+        }
         // 确认是插话：作废旧回答，只保留用户真正听到的部分
         const interrupted = inCall && v.barge ? abortVoiceTurn() : null
         setCallHint(text)
@@ -957,6 +1002,46 @@ export function ChatApp() {
                 : m
             )
           : turnsRef.current
+        // 打电话时和文字聊天一样：要动手、要用工具或要联系其他智能体的请求，
+        // 交给同一身份的 Agent Runtime；简单问答仍走原来的低延迟语音链路。
+        if (inCall && (await shouldUseAgentRef.current(text))) {
+          if (!callRef.current) return
+          voiceAwaitingAgentRef.current = true
+          let res: { taskId: string; error?: string }
+          try {
+            res = await window.zhiliao.agentStart(text, {
+              source: 'chat',
+              suppressScreenText: true,
+              sessionId,
+              noMemory: tempChat,
+              deepPlan: agentDeep,
+              history: historyOf(historySource),
+              contextNote: skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE
+            })
+          } catch (err) {
+            voiceAwaitingAgentRef.current = false
+            if (!callRef.current) return
+            showToast(err instanceof Error ? err.message : String(err), 'warn')
+            await listenAgain()
+            return
+          }
+          if (!res.taskId) {
+            voiceAwaitingAgentRef.current = false
+            if (!callRef.current) return
+            showToast(res.error ?? '任务没有启动', 'warn')
+            await listenAgain()
+            return
+          }
+          if (!callRef.current) {
+            // 等 agentStart 返回的间隙用户已经挂断：别让任务在后台继续操作电脑
+            voiceAwaitingAgentRef.current = false
+            void window.zhiliao.agentStop(res.taskId)
+            return
+          }
+          // 任务正在跑：把麦克风开成监听，用户随时开口都能打断；taskId 会在 agent:start 里接上
+          void ensureMonitor(false)
+          return
+        }
         const userMsg: Msg = {
           id: `${id}-q`,
           role: 'user',
@@ -1005,7 +1090,18 @@ export function ChatApp() {
         if (!inCall) setTranscribing(false)
       }
     },
-    [abortVoiceTurn, ensureMonitor, listenAgain, resumeVoiceTurn, setPhase, showToast, startChat]
+    [
+      abortVoiceTurn,
+      agentDeep,
+      ensureMonitor,
+      listenAgain,
+      resumeVoiceTurn,
+      sessionId,
+      setPhase,
+      showToast,
+      startChat,
+      tempChat
+    ]
   )
 
   /** 主进程送来的一轮实时语音对话：写进聊天记录，并留一份给通话浮层显示 */
@@ -1111,6 +1207,8 @@ export function ChatApp() {
 
   const finishRealtimeCall = useCallback(() => {
     callRef.current = false
+    skydiveRef.current = false
+    setSkydiveActive(false)
     cleanupRealtimeLocal()
     setCallHint('')
     setPhase('off')
@@ -1188,6 +1286,8 @@ export function ChatApp() {
       }
       if (callRef.current) {
         callRef.current = false
+        skydiveRef.current = false
+        setSkydiveActive(false)
         abortVoiceRef.current()
         setPhase('off')
       }
@@ -1200,9 +1300,12 @@ export function ChatApp() {
   })
   recorderRef.current = recorder
 
-  const startCall = useCallback(async () => {
+  const startCall = useCallback(async (opts?: { skydive?: boolean }) => {
     if (callRef.current) return
+    const skydive = opts?.skydive === true
     callRef.current = true
+    skydiveRef.current = skydive
+    setSkydiveActive(skydive)
     // 通话接管麦克风：先把面板里正在进行的语音输入停掉，避免复用错采样率的录音上下文
     if (recorderRef.current?.recording) recorderRef.current.cancel()
     const s = settingsRef.current
@@ -1220,10 +1323,14 @@ export function ChatApp() {
       return
     }
     if (info?.config.enabled) {
-      if (!info.hasKey) {
+      if (!info.ready) {
         if (!realtimeKeyToastRef.current) {
           realtimeKeyToastRef.current = true
-          showToast('千问实时语音还没设置 API Key，先用原来的语音链路', 'warn', 3600)
+          showToast(
+            `千问实时语音还没配置好：${info.error ?? '请在设置里配置 routerplus 的 qwen-realtime 连接'}，先用原来的语音链路`,
+            'warn',
+            3600
+          )
         }
       } else {
         realtimeRef.current = true
@@ -1261,7 +1368,7 @@ export function ChatApp() {
             return
           }
           if (!mic) throw new Error('麦克风没被允许')
-          const started = await window.zhiliao.realtimeStart()
+          const started = await window.zhiliao.realtimeStart(skydive)
           if (!callRef.current || realtimePlayerRef.current !== player) {
             if (started.ok) void window.zhiliao.realtimeStop()
             player.close()
@@ -1308,9 +1415,12 @@ export function ChatApp() {
     if (s && !s.asrEnabled) {
       showToast('语音识别已经在设置里关掉了', 'warn')
       callRef.current = false
+      skydiveRef.current = false
+      setSkydiveActive(false)
       setPhase('off')
       return
     }
+    voiceAwaitingAgentRef.current = false
     callRef.current = true
     const v = voiceRef.current
     v.session += 1
@@ -1353,6 +1463,9 @@ export function ChatApp() {
 
   const endCall = useCallback(() => {
     if (!callRef.current) return
+    voiceAwaitingAgentRef.current = false
+    skydiveRef.current = false
+    setSkydiveActive(false)
     if (realtimeRef.current) {
       void window.zhiliao.realtimeStop()
       realtimeRef.current = false
@@ -1544,6 +1657,10 @@ export function ChatApp() {
           if (callRef.current) endCallRef.current()
           else void startCallRef.current()
           break
+        case 'skydive:toggle':
+          if (callRef.current) endCallRef.current()
+          else void startCallRef.current({ skydive: true })
+          break
         case 'call:end':
           if (callRef.current) endCallRef.current()
           break
@@ -1621,6 +1738,14 @@ export function ChatApp() {
           } else if (!evt.error && full && target?.fromVoice && s?.autoRead && s?.ttsEnabled) {
             void window.zhiliao.speak(full)
           }
+          // 已经有语音输出（通话朗读 / 实时语音）就不再重复贴屏幕文字；
+          // 没声音可听时才用屏幕文字兜底。
+          const hasVoiceOutput =
+            isVoiceTurn || Boolean(target?.fromVoice && s?.autoRead && s?.ttsEnabled)
+          if (!evt.error && s?.screenTextReplies && !hasVoiceOutput) {
+            const replyText = parsed?.text ?? full
+            if (replyText) void window.zhiliao.screenTextShow(replyText)
+          }
           break
         }
         case 'speak:state':
@@ -1666,6 +1791,25 @@ export function ChatApp() {
                   { id: taskId, role: 'assistant', text: '', pending: true, taskId }
                 ]
           )
+          if (callRef.current && !realtimeRef.current && voiceAwaitingAgentRef.current) {
+            voiceAwaitingAgentRef.current = false
+            voiceAgentTaskIdsRef.current.add(taskId)
+            const vt = voiceRef.current
+            vt.session += 1
+            vt.id = taskId
+            vt.streaming = true
+            vt.done = false
+            vt.buffer.reset()
+            vt.queue = []
+            vt.current = ''
+            vt.lastSentence = ''
+            vt.spoken = ''
+            vt.paused = false
+            vt.pumping = false
+            vt.interrupted = false
+            vt.barge = null
+            setPhase('thinking')
+          }
           break
         }
         case 'agent:paused':
@@ -1695,11 +1839,25 @@ export function ChatApp() {
           break
         case 'agent:round':
           break
-        case 'agent:message-delta':
+        case 'agent:message-delta': {
           setTurns((list) =>
             list.map((m) => (m.id === evt.taskId ? { ...m, text: m.text + evt.text } : m))
           )
+          const vt = voiceRef.current
+          if (
+            callRef.current &&
+            !realtimeRef.current &&
+            vt.id === evt.taskId &&
+            !vt.interrupted
+          ) {
+            const sentences = vt.buffer.push(evt.text)
+            if (sentences.length) {
+              vt.queue.push(...sentences)
+              if (!vt.paused) void drainVoiceRef.current()
+            }
+          }
           break
+        }
         case 'agent:plan':
           setTurns((list) =>
             list.map((m) =>
@@ -1837,6 +1995,30 @@ export function ChatApp() {
           setAgentConfirm((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
+          {
+            const vt = voiceRef.current
+            if (
+              callRef.current &&
+              !realtimeRef.current &&
+              vt.id === evt.taskId &&
+              !vt.interrupted
+            ) {
+              vt.streaming = false
+              vt.done = true
+              if (evt.status === 'done') {
+                const rest = vt.buffer.finish()
+                if (rest.length) vt.queue.push(...rest)
+                if (!vt.paused) {
+                  if (vt.queue.length) void drainVoiceRef.current()
+                  else void listenAgainRef.current()
+                }
+              } else {
+                vt.buffer.reset()
+                vt.queue = []
+                if (!vt.paused) void listenAgainRef.current()
+              }
+            }
+          }
           if (agentTaskRef.current === evt.taskId) {
             if (evt.returnedMessages?.length && evt.status !== 'stopped') {
               const returned = evt.returnedMessages
@@ -1901,6 +2083,7 @@ export function ChatApp() {
   /** 这句话该不该交给 Agent Runtime：动手 / 能力配置 / 对等智能体协作 */
   const shouldUseAgent = useCallback(
     async (text: string): Promise<boolean> => {
+      if (skydiveRef.current) return settingsRef.current?.agent.enabled !== false
       if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
       if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
       if (!knownAgentsRef.current.length) {
@@ -1913,6 +2096,7 @@ export function ChatApp() {
     },
     [autoMode, ACTION_HINT, CAPABILITY_HINT]
   )
+  shouldUseAgentRef.current = shouldUseAgent
 
   /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，预算可配置 */
   /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
@@ -2123,7 +2307,7 @@ export function ChatApp() {
     [answerMode, showToast, startChat]
   )
 
-  /** 点身体 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
+  /** 截取屏幕按钮 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
   const attachScreen = useCallback(async () => {
     if (capturing) return
     setCapturing(true)
@@ -2464,7 +2648,7 @@ export function ChatApp() {
     <div className="agent-card-stack">
       {agentAsk && (
         <div className="agent-card">
-          <div className="agent-card-title">知了在等你回答</div>
+          <div className="agent-card-title">{agent?.name ?? '知了'}在等你回答</div>
           <div className="agent-card-body">{agentAsk.request.question}</div>
           {agentAsk.request.options?.length ? (
             <div className="agent-card-actions">
@@ -2704,7 +2888,8 @@ export function ChatApp() {
           </button>
           <button
             className="icon-btn"
-            title={platformText('看我的屏幕（⌥A）', '看我的屏幕（Alt+A）')}
+            title={platformText('截取整个屏幕（⌥A）', '截取整个屏幕（Alt+A）')}
+            aria-label="截取整个屏幕"
             onClick={() => void lookAtScreen()}
           >
             <EyeIcon />
@@ -2751,7 +2936,10 @@ export function ChatApp() {
           ) : null
         ) : (
           <div className="bubble-empty">
-            {platformText('选中一段文字按 ⌥Space，或者点左耳截图', '选中一段文字按 Ctrl+Alt+Space，或者点左耳截图')}
+            {platformText(
+              '选中一段文字按 ⌥Space；点左耳框选截图，点右上眼睛截取整个屏幕',
+              '选中一段文字按 Ctrl+Alt+Space；点左耳框选截图，点右上眼睛截取整个屏幕'
+            )}
           </div>
         )}
         {bot?.error && (
@@ -2959,7 +3147,12 @@ export function ChatApp() {
               <span className="icon-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>
             ) : null}
           </button>
-          <button className="icon-btn" title="看我的屏幕" onClick={() => void lookAtScreen()}>
+          <button
+            className="icon-btn"
+            title={platformText('截取整个屏幕（⌥A）', '截取整个屏幕（Alt+A）')}
+            aria-label="截取整个屏幕"
+            onClick={() => void lookAtScreen()}
+          >
             <EyeIcon />
           </button>
           <button className="icon-btn" title="历史对话" onClick={() => void openHistory()}>
@@ -3267,6 +3460,14 @@ export function ChatApp() {
               <FrameIcon />
             </button>
             <button
+              className="icon-btn"
+              title={platformText('截取整个屏幕（⌥A）', '截取整个屏幕（Alt+A）')}
+              aria-label="截取整个屏幕"
+              onClick={() => void lookAtScreen()}
+            >
+              <EyeIcon />
+            </button>
+            <button
               className={`icon-btn ${autoMode ? 'icon-btn--on' : ''}`}
               title={
                 autoMode
@@ -3448,7 +3649,10 @@ export function ChatApp() {
     if (!realtimeActive) {
       return (
         <div className="call-transcript">
-          {callHint || '说点什么，比如「解释一下边际成本」'}
+          {callHint ||
+            (skydiveActive
+              ? '把你想让我做的说出来，我会边做边说。'
+              : '说点什么，比如「解释一下边际成本」')}
         </div>
       )
     }
@@ -3480,7 +3684,7 @@ export function ChatApp() {
         {shown.length ? (
           shown.map((line) => (
             <div key={line.key} className={`call-line call-line--${line.role}`}>
-              <b>{line.role === 'user' ? '你' : '知了'}</b>
+              <b>{line.role === 'user' ? '你' : agent?.name ?? '知了'}</b>
               {line.text}
             </div>
           ))
@@ -3497,7 +3701,9 @@ export function ChatApp() {
       <div className="call-art">
         <Mascot size={84} />
       </div>
-      <div className="call-phase">{PHASE_LABEL[callPhase]}</div>
+      <div className="call-phase">
+        {skydiveActive ? `Skydive · ${PHASE_LABEL[callPhase]}` : PHASE_LABEL[callPhase]}
+      </div>
       {renderCallTranscript()}
       <div className="call-actions">
         {(callPhase === 'speaking' || callPhase === 'thinking') && (
@@ -3510,7 +3716,11 @@ export function ChatApp() {
         </button>
       </div>
       <div className="call-hint">
-        {realtimeActive ? '千问实时语音 · 直接开口就能打断' : '随时开口就能打断，正在想的时候也可以'}
+        {skydiveActive
+          ? '说完就做、边做边说；随时开口插话调整，再点肚子或按 Esc 结束'
+          : realtimeActive
+            ? '千问实时语音 · 直接开口就能打断'
+            : '随时开口就能打断，正在想的时候也可以'}
       </div>
     </div>
   )

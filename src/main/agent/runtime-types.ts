@@ -59,6 +59,8 @@ export interface LiveTask {
   finalStatus?: AgentTask['status']
   messagesSent: number
   peerMessages: Array<{ from: string; fromName: string; kind: string; text: string; ts: number }>
+  /** 上一次注入过的对等智能体实时状态签名；变化时才补发状态更新 */
+  peerAwarenessSignature?: string
   artifacts: string[]
   /** 本次任务要随回复发给用户的图片（data URL） */
   images: string[]
@@ -83,6 +85,30 @@ export interface LiveTask {
 export interface TaskCompletion {
   status: AgentTask['status']
   summary: string
+  error?: string
+}
+
+export interface VoiceTaskOptions {
+  /** 使用哪个身份执行；不传由 startTask 回退主身份 */
+  agentId?: string
+  originDesktopKey?: string
+  /** 最近几轮语音对话，交给任务作为上下文参考 */
+  history?: AgentStartOptions['history']
+  contextNote?: string
+  /** 是否在任务开始时观察屏幕；语音请求默认保留这个行为 */
+  observe?: boolean
+  /** 任务真正启动后得到 taskId（实时语音需要在执行中 steer 当前任务） */
+  onTaskId?: (taskId: string) => void
+  /** 用户开口打断 / 挂断 / 手动停止时用来取消正在执行的任务 */
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export interface VoiceTaskResult {
+  ok: boolean
+  status: AgentTask['status'] | 'timeout' | 'error'
+  taskId?: string
+  summary?: string
   error?: string
 }
 

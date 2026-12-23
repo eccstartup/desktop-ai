@@ -1,28 +1,59 @@
 import { describe, expect, it } from 'vitest'
-import { realtimeHost, realtimeUrl } from '../src/shared/realtime'
+import { resolveConnection } from 'routerplus'
 import { RealtimeTurnTracker } from '../src/shared/realtimeTurns'
 
-describe('Qwen realtime endpoint', () => {
-  it('uses the Qianwen AI platform regional domains, not a workspace hostname', () => {
-    expect(realtimeHost({ region: 'beijing' })).toBe('cn-beijing.maas.qianwenaiapi.com')
-    expect(realtimeHost({ region: 'singapore' })).toBe('ap-southeast-1.maas.qianwenaiapi.com')
-    expect(
-      realtimeUrl({ region: 'beijing', model: 'qwen-audio-3.1-realtime-flash' })
-    ).toBe(
+describe('Qwen realtime endpoint comes from routerplus catalog', () => {
+  it('resolves a Qwen-Audio-Realtime WebSocket connection from the catalog', () => {
+    const connection = resolveConnection({
+      provider: 'qianwen',
+      apiKey: 'sk-test',
+      endpoint: 'realtime_beijing',
+      model: 'qwen-audio-3.1-realtime-flash'
+    })
+    expect(connection.family).toBe('realtime')
+    expect(connection.transport).toBe('websocket')
+    expect(connection.apiStyle).toBe('qwen_realtime')
+    expect(connection.url).toBe(
       'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-flash'
     )
+    expect(connection.headers.Authorization).toBe('Bearer sk-test')
+    expect(connection.exampleModels).toContain('qwen-audio-3.1-realtime-flash')
   })
 
-  it('routes Token Plan keys to the Token Plan domain', () => {
-    expect(realtimeHost({ region: 'beijing' }, 'sk-sp-abc')).toBe(
-      'token-plan.maas.qianwenaiapi.com'
+  it('resolves the Singapore endpoint and keeps chat endpoints out', () => {
+    const singapore = resolveConnection({
+      provider: 'qianwen',
+      apiKey: 'sk-test',
+      endpoint: 'realtime_singapore',
+      model: 'qwen-audio-3.1-realtime-plus'
+    })
+    expect(singapore.url).toBe(
+      'wss://ap-southeast-1.maas.qianwenaiapi.com/api-ws/v1/realtime?model=qwen-audio-3.1-realtime-plus'
     )
-    expect(realtimeHost({ region: 'singapore' }, 'sk-sp-abc')).toBe(
-      'token-plan.maas.qianwenaiapi.com'
+
+    const chat = resolveConnection({
+      provider: 'qianwen',
+      apiKey: 'sk-test',
+      endpoint: 'chat_beijing',
+      model: 'qwen3.8-flash'
+    })
+    expect(chat.family).toBe('chat')
+    expect(chat.apiStyle).toBe('openai_chat_completions')
+    expect(chat.url).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions'
     )
-    expect(realtimeHost({ region: 'singapore' }, 'sk-ws-abc')).toBe(
-      'ap-southeast-1.maas.qianwenaiapi.com'
+
+    const anthropic = resolveConnection({
+      provider: 'qianwen',
+      apiKey: 'sk-test',
+      endpoint: 'anthropic_beijing',
+      model: 'qwen3.8-flash'
+    })
+    expect(anthropic.apiStyle).toBe('anthropic_messages')
+    expect(anthropic.url).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/apps/anthropic/v1/messages'
     )
+    expect(anthropic.headers['anthropic-version']).toBe('2023-06-01')
   })
 })
 
@@ -217,6 +248,129 @@ describe('realtime turn tracker', () => {
       user: '讲一下',
       assistant: '正在',
       interrupted: true,
+      error: undefined
+    })
+  })
+
+  it('keeps a function-call turn open and merges the tool follow-up reply into it', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '帮我打开日历'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({
+        type: 'response.output_item.added',
+        response_id: 'r1',
+        item: { type: 'function_call', call_id: 'c1', name: 'run_agent_task' }
+      })
+    )
+    tracker.push(
+      event({
+        type: 'response.function_call_arguments.done',
+        response_id: 'r1',
+        call_id: 'c1',
+        name: 'run_agent_task',
+        arguments: '{"task":"打开日历"}'
+      })
+    )
+    const afterCall = tracker.push(
+      event({
+        type: 'response.done',
+        response: {
+          id: 'r1',
+          status: 'completed',
+          output: [{ type: 'function_call', call_id: 'c1', name: 'run_agent_task' }]
+        }
+      })
+    )
+    expect(afterCall.some((e) => e.kind === 'turn')).toBe(false)
+
+    tracker.push(event({ type: 'response.created', response: { id: 'r2' } }))
+    tracker.push(
+      event({
+        type: 'response.audio_transcript.delta',
+        response_id: 'r2',
+        delta: '已经帮你打开了。'
+      })
+    )
+    const final = tracker.push(
+      event({ type: 'response.done', response: { id: 'r2', status: 'completed' } })
+    )
+    expect(final).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '帮我打开日历',
+      assistant: '已经帮你打开了。',
+      interrupted: undefined,
+      error: undefined
+    })
+    expect(final.filter((e) => e.kind === 'turn')).toHaveLength(1)
+  })
+
+  it('closes a tool-waiting turn before a new spoken request starts a new turn', () => {
+    const tracker = new RealtimeTurnTracker()
+    tracker.push(event({ type: 'input_audio_buffer.speech_started', item_id: 'u1' }))
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: '帮我打开日历'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r1' } }))
+    tracker.push(
+      event({
+        type: 'response.function_call_arguments.done',
+        response_id: 'r1',
+        call_id: 'c1',
+        name: 'run_agent_task',
+        arguments: '{}'
+      })
+    )
+    tracker.push(
+      event({
+        type: 'response.done',
+        response: { id: 'r1', status: 'completed', output: [{ type: 'function_call' }] }
+      })
+    )
+
+    const interrupted = tracker.push(
+      event({ type: 'input_audio_buffer.speech_started', item_id: 'u2' })
+    )
+    expect(interrupted).toContainEqual({
+      kind: 'turn',
+      id: 'u1',
+      user: '帮我打开日历',
+      assistant: '',
+      interrupted: true,
+      error: undefined
+    })
+    tracker.push(
+      event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u2',
+        transcript: '算了，先不用了'
+      })
+    )
+    tracker.push(event({ type: 'response.created', response: { id: 'r2' } }))
+    tracker.push(
+      event({ type: 'response.audio_transcript.delta', response_id: 'r2', delta: '好的。' })
+    )
+    const second = tracker.push(
+      event({ type: 'response.done', response: { id: 'r2', status: 'completed' } })
+    )
+    expect(second).toContainEqual({
+      kind: 'turn',
+      id: 'u2',
+      user: '算了，先不用了',
+      assistant: '好的。',
+      interrupted: undefined,
       error: undefined
     })
   })

@@ -6,7 +6,7 @@ import { PetAvatar } from '../components/Avatar'
 import { BriefingIcon, ScriptIcon } from '../components/Icons'
 
 /**
- * 桌面宠物：头 = 展开面板，左耳 = 截图，右耳 = 打电话，其它地方按住拖动。
+ * 桌面宠物：头 = 展开面板，左耳 = 框选截图，右耳 = 打电话，肚子 = Skydive 边做边说，其它地方按住拖动。
  * 拖拽是自己实现的（不走 -webkit-app-region），因为透明窗口上系统拖拽区不可靠；
  * 这样按在头上也能拖，只是没移动时才算「点击」。
  */
@@ -172,7 +172,7 @@ export function PetApp() {
         window.zhiliao.petContextMenu()
       }}
     >
-      <div className="pet-drag" onClick={act(() => void window.zhiliao.lookAtScreen())} />
+      <div className="pet-drag" onClick={act(() => void window.zhiliao.skydiveToggle())} />
       {agent && agent.kind !== 'main' ? (
         <PetAvatar avatar={agent.avatar} size="100%" className="pet-art" />
       ) : (
@@ -217,7 +217,7 @@ export function PetApp() {
       <button
         className="hotspot hit-ear-l"
         onClick={act(() => void window.zhiliao.capture())}
-        aria-label="截图提问"
+        aria-label="框选截图提问"
         title=""
       />
       <button
@@ -227,9 +227,9 @@ export function PetApp() {
         title=""
       />
 
-      <div className="pet-tip tip--drag">看屏幕</div>
+      <div className="pet-tip tip--drag">Skydive · 边做边说</div>
       <div className="pet-tip tip--head">展开窗口</div>
-      <div className="pet-tip tip--l">截图提问</div>
+      <div className="pet-tip tip--l">框选截图</div>
       <div className="pet-tip tip--r">打电话</div>
 
       <div className="pet-live" data-on={call} />

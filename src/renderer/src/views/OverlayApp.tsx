@@ -62,14 +62,15 @@ export function OverlayApp() {
     void window.zhiliao.overlay.cancel()
   }, [])
 
-  const confirm = useCallback(async (intent: ShotIntent = 'ask') => {
-    if (!src || !rect || rect.w < 4 || rect.h < 4) return
+  const confirm = useCallback(async (intent: ShotIntent = 'ask', area?: Rect | null) => {
+    const picked = area ?? rect
+    if (!src || !picked || picked.w < 4 || picked.h < 4) return
     const scaleX = src.pixelWidth / src.cssWidth
     const scaleY = src.pixelHeight / src.cssHeight
-    const sx = Math.max(0, Math.round(rect.x * scaleX))
-    const sy = Math.max(0, Math.round(rect.y * scaleY))
-    const sw = Math.min(src.pixelWidth - sx, Math.max(1, Math.round(rect.w * scaleX)))
-    const sh = Math.min(src.pixelHeight - sy, Math.max(1, Math.round(rect.h * scaleY)))
+    const sx = Math.max(0, Math.round(picked.x * scaleX))
+    const sy = Math.max(0, Math.round(picked.y * scaleY))
+    const sw = Math.min(src.pixelWidth - sx, Math.max(1, Math.round(picked.w * scaleX)))
+    const sh = Math.min(src.pixelHeight - sy, Math.max(1, Math.round(picked.h * scaleY)))
 
     const img = new Image()
     img.src = src.image
@@ -233,7 +234,26 @@ export function OverlayApp() {
         </div>
       )}
 
-      {!rect && <div className="ovl-hint">拖动框选要问的区域 · Esc 取消</div>}
+      {!rect && (
+        <>
+          <div className="ovl-hint">拖动框选要问的区域 · Esc 取消</div>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm ovl-full"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() =>
+              void confirm('ask', {
+                x: 0,
+                y: 0,
+                w: src?.cssWidth ?? 0,
+                h: src?.cssHeight ?? 0
+              })
+            }
+          >
+            截取整个屏幕
+          </button>
+        </>
+      )}
     </div>
   )
 }

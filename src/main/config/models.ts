@@ -74,6 +74,7 @@ export function providerApiKey(provider: ProviderConfig): string {
 function resolveApiKey(provider: ProviderConfig): string {
   if (provider.apiKey && provider.apiKey.trim()) return provider.apiKey.trim()
   const ref = provider.apiKeyRef || defaultKeyRef(provider.id)
+  if (ref === 'catalog') return ''
   if (ref === 'main') return getApiKey()
   if (ref === 'jev') return getJevKey()
   if (ref.startsWith('provider:')) return getProviderKey(ref.slice('provider:'.length))
@@ -270,17 +271,19 @@ export function providerKeyStatuses(config: GlobalConfig = getConfig()): Provide
     const managedBy: ProviderKeyStatus['managedBy'] =
       !requiresKey
         ? 'none'
-        : inline
-        ? 'inline'
-        : ref === 'main'
-          ? 'main'
-          : ref === 'jev'
-            ? 'jev'
-            : ref.startsWith('provider:')
-              ? 'provider'
-              : ref.startsWith('env:')
-                ? 'env'
-                : 'none'
+        : ref === 'catalog'
+          ? 'catalog'
+          : inline
+            ? 'inline'
+            : ref === 'main'
+              ? 'main'
+              : ref === 'jev'
+                ? 'jev'
+                : ref.startsWith('provider:')
+                  ? 'provider'
+                  : ref.startsWith('env:')
+                    ? 'env'
+                    : 'none'
     return {
       provider: provider.id,
       apiKeyRef: ref,

@@ -88,7 +88,15 @@ import {
   stepFromArgs,
   wrapExternal
 } from './runtime-utils'
-import type { LiveTask, Source, SourceRef, TaskCompletion, UiAccess } from './runtime-types'
+import type {
+  LiveTask,
+  Source,
+  SourceRef,
+  TaskCompletion,
+  UiAccess,
+  VoiceTaskOptions,
+  VoiceTaskResult
+} from './runtime-types'
 import { MaterialCitationRegistry } from '../materials/citations'
 import { buildMaterialHooks } from './runtime-materials'
 import {
@@ -103,7 +111,16 @@ import { stateCard } from './runtime-state-card'
 import { sanitizeResumeMessages } from './runtime-resume'
 import { buildEvidenceHooks } from './runtime-evidence'
 import { buildWebHooks } from './runtime-web'
+import {
+  isPeerThreadActive,
+  peerAwarenessSignature,
+  renderPeerAwareness,
+  type PeerAwarenessEntry,
+  type PeerAwarenessThread
+} from './runtime-peer-awareness'
 import { scriptManager } from '../processes'
+import { showSpeechBubble as showSpeechBubbleWindow } from '../speech'
+import { showScreenText as showScreenTextWindow } from '../screenText'
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -615,6 +632,72 @@ export class AgentRuntime {
     return { taskId }
   }
 
+  /**
+   * 语音通话专用入口：用当前身份启动一个普通 chat 任务并等它完成。
+   * 提示词、权限、工具、对等协作、确认与任务记录都走和文字聊天一样的 Agent Runtime；
+   * 实时语音模型只负责听 / 说，真正“动手”的部分由这里完成。
+   */
+  async runVoiceTask(goal: string, opts: VoiceTaskOptions = {}): Promise<VoiceTaskResult> {
+    const started = await this.startTask(goal, {
+      source: 'chat',
+      suppressScreenText: true,
+      ...(opts.agentId ? { agentId: opts.agentId } : {}),
+      ...(opts.originDesktopKey ? { originDesktopKey: opts.originDesktopKey } : {}),
+      ...(opts.history?.length ? { history: opts.history } : {}),
+      ...(opts.contextNote ? { contextNote: opts.contextNote } : {}),
+      ...(opts.observe !== undefined ? { observe: opts.observe } : {})
+    })
+    if (started.error || !started.taskId) {
+      return { ok: false, status: 'error', error: started.error ?? '任务没有启动' }
+    }
+    const taskId = started.taskId
+    opts.onTaskId?.(taskId)
+    const signal = opts.signal
+    const stop = (): void => {
+      void this.stopTask(taskId)
+    }
+    if (signal?.aborted) {
+      await this.stopTask(taskId)
+      return { ok: false, status: 'stopped', taskId, error: '用户打断了这次操作，任务已停止' }
+    }
+    signal?.addEventListener('abort', stop, { once: true })
+    const timeoutMs = Math.max(5_000, Math.min(600_000, opts.timeoutMs ?? 300_000))
+    try {
+      const completion = await this.waitForTaskCompletion(taskId, timeoutMs)
+      const done = completion.status === 'done'
+      const interrupted = signal?.aborted === true
+      return {
+        ok: done,
+        status: completion.status,
+        taskId,
+        summary: completion.summary,
+        ...(done
+          ? {}
+          : {
+              error:
+                interrupted
+                  ? '用户打断了这次操作，任务已停止'
+                  : completion.error ??
+                    (completion.summary || `任务没有完成（${completion.status}）`)
+            })
+      }
+    } catch (err) {
+      // 超时 / 中断后不要把任务留在后台继续操作电脑
+      if (this.live.has(taskId)) await this.stopTask(taskId)
+      const message = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        status: signal?.aborted ? 'stopped' : 'timeout',
+        taskId,
+        error: signal?.aborted
+          ? '用户打断了这次操作，任务已停止'
+          : `等任务完成时出错：${message}`
+      }
+    } finally {
+      signal?.removeEventListener('abort', stop)
+    }
+  }
+
   private runLoop(state: LiveTask): void {
     void this.loop(state).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1015,6 +1098,7 @@ export class AgentRuntime {
         if (state.abort.signal.aborted || state.pauseRequested) break
       }
       this.drainUserSteer(state)
+      this.refreshPeerAwareness(state)
       // 预算检查：轮数 / 时长 / 费用
       const roundOk = await this.checkBudgets(state)
       if (!roundOk) break
@@ -1668,6 +1752,37 @@ export class AgentRuntime {
           verification
         }
       },
+      showSpeechBubble: async (args) => {
+        const result = showSpeechBubbleWindow(
+          state.task.agentId,
+          String(args['text'] ?? ''),
+          state.task.originDesktopKey
+        )
+        if (!result.ok) return { ok: false, content: '', error: result.error ?? '说话气泡显示失败' }
+        return {
+          ok: true,
+          content:
+            '说话气泡已经出现在用户桌面；会一直留到用户点击（点击会展开这个身份的对话面板）。'
+        }
+      },
+      showScreenText: async (args) => {
+        const text = String(args['text'] ?? '')
+        const durationMs =
+          typeof args['durationMs'] === 'number' ? args['durationMs'] : undefined
+        const result = showScreenTextWindow(
+          state.task.agentId,
+          text,
+          state.task.uiDesktopKey ?? state.task.originDesktopKey,
+          durationMs === undefined ? undefined : { durationMs }
+        )
+        if (!result.ok) return { ok: false, content: '', error: result.error ?? '屏幕文字显示失败' }
+        return {
+          ok: true,
+          content: text.trim()
+            ? '屏幕文字已经显示在用户屏幕中央（点击穿透、不抢焦点）；会按设定时间自动收起。'
+            : '屏幕文字已清除。'
+        }
+      },
       askUser: (question, options, allowFreeText) => this.askUser(state, question, options, allowFreeText),
       notify: (input) => this.notify(state, input),
       getLatestScreen: () => state.screen,
@@ -1926,18 +2041,96 @@ export class AgentRuntime {
     if ((state.opts.source ?? 'chat') === 'subagent') {
       return { ok: false, content: '', error: '子智能体不能查看 / 呼叫对等智能体' }
     }
+    const settings = getSettings()
+    const canReadWork = settings.collaboration.allowWorkAccess !== false
     const peers = listActivePeerAgents()
       .filter((p) => p.id !== state.task.agentId)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        callable: p.callable,
-        shareWork: p.shareWork,
-        currentDesktopKeys: p.currentDesktopKeys,
-        active: p.active
-      }))
+      .map((p) => {
+        const work = this.getWorkContent(p.id)
+        return {
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          callable: p.callable,
+          shareWork: p.shareWork,
+          currentDesktopKeys: p.currentDesktopKeys,
+          active: p.active,
+          busy: this.isAgentBusy(p.id),
+          activity: work.status,
+          ...(canReadWork && p.shareWork && work.goal
+            ? { currentGoal: work.goal.slice(0, 200) }
+            : {})
+        }
+      })
     return { ok: true, content: JSON.stringify(peers, null, 2) }
+  }
+
+  /** 当前任务能看到的对等智能体实时状态：身份、忙碌 / 空闲、公开目标、活动线程。 */
+  private peerAwarenessSnapshot(
+    state: LiveTask
+  ): { peers: PeerAwarenessEntry[]; threads: PeerAwarenessThread[] } | null {
+    const source = state.opts.source ?? 'chat'
+    if (source !== 'chat' && source !== 'peer') return null
+    const settings = getSettings()
+    if (settings.collaboration.enabled === false) return null
+    if (!isMultiAgentMode(presenceManager.mode)) return null
+    const toolNames = new Set(this.allowedSpecs(state).map((s) => s.name))
+    if (!PEER_TOOLS.some((name) => toolNames.has(name))) return null
+    const selfId = state.task.agentId
+    const canReadWork = settings.collaboration.allowWorkAccess !== false
+    const peers: PeerAwarenessEntry[] = listActivePeerAgents()
+      .filter((p) => p.id !== selfId)
+      .map((p) => {
+        const work = this.getWorkContent(p.id)
+        return {
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          callable: p.callable,
+          shareWork: p.shareWork,
+          currentDesktopKeys: p.currentDesktopKeys,
+          busy: this.isAgentBusy(p.id),
+          activity: work.status,
+          ...(canReadWork && p.shareWork && work.goal
+            ? { currentGoal: work.goal.slice(0, 200) }
+            : {})
+        }
+      })
+    const threads: PeerAwarenessThread[] = listPeerThreads()
+      .filter((t) => isPeerThreadActive(t.status))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((t) => ({
+        id: t.id,
+        callerAgentId: t.callerAgentId,
+        callerName: agentDisplayName(t.callerAgentId),
+        targetAgentId: t.targetAgentId,
+        targetName: agentDisplayName(t.targetAgentId),
+        kind: t.kind,
+        status: t.status,
+        updatedAt: t.updatedAt
+      }))
+    return { peers, threads }
+  }
+
+  /**
+   * 模型每轮请求前检查对等状态。发生变化时补一条 system 状态，
+   * 让正在运行的任务也能“看到”对方刚上线、变忙、被隐藏或开始回话。
+   */
+  private refreshPeerAwareness(state: LiveTask): void {
+    const snapshot = this.peerAwarenessSnapshot(state)
+    if (!snapshot) return
+    const signature = peerAwarenessSignature(snapshot.peers, snapshot.threads)
+    if (state.peerAwarenessSignature === signature) return
+    const wasEmpty =
+      state.peerAwarenessSignature === undefined &&
+      snapshot.peers.length === 0 &&
+      snapshot.threads.length === 0
+    state.peerAwarenessSignature = signature
+    if (wasEmpty) return
+    state.context.messages.push({
+      role: 'system',
+      content: renderPeerAwareness(snapshot.peers, snapshot.threads, state.task.agentId)
+    })
   }
 
   private peerMessage(
@@ -2478,22 +2671,34 @@ export class AgentRuntime {
       // 只要目标在该桌面仍是当前宠物，就沿用发起桌面，不再让用户重复选择。
       if (origin && currentKeys.includes(origin)) {
         desktopKey = origin
-      } else if (currentKeys.length > 1) {
-        return {
-          ok: false,
-          needsChoice: true,
-          retryable: false,
-          options: currentKeys.map((key) => {
-            const display = displayForDesktopKey(key)
-            const displayId = (display as unknown as { id?: number } | null)?.id
-            return {
-              desktopKey: key,
-              label: displayId ? `显示器 ${displayId} · ${key}` : key
-            }
-          })
-        }
       } else {
-        desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
+        // 「当前屏幕」优先：语音从哪儿说、鼠标在哪块屏，就操作那一块；
+        // 不要因为同一只宠物在多个 Space 都是当前宠物，就让用户每次重新选桌面。
+        const pointerDesktop = targetDesktopKey()
+        const pointerIsCurrent =
+          presenceManager.isAgentActive(agentId) &&
+          presenceManager.currentAgent(pointerDesktop) === agentId &&
+          presenceManager.isVisibleOn(agentId, pointerDesktop)
+        if (pointerIsCurrent) {
+          desktopKey = pointerDesktop
+          presenceManager.registerDesktop(pointerDesktop)
+        } else if (currentKeys.length > 1) {
+          return {
+            ok: false,
+            needsChoice: true,
+            retryable: false,
+            options: currentKeys.map((key) => {
+              const display = displayForDesktopKey(key)
+              const displayId = (display as unknown as { id?: number } | null)?.id
+              return {
+                desktopKey: key,
+                label: displayId ? `显示器 ${displayId} · ${key}` : key
+              }
+            })
+          }
+        } else {
+          desktopKey = currentKeys[0] ?? presenceManager.preferredDesktopFor(agentId) ?? undefined
+        }
       }
       if (!desktopKey) {
         const fallback = targetDesktopKey()
@@ -2617,6 +2822,10 @@ export class AgentRuntime {
     for (let guard = 0; guard < 4; guard++) {
       if (access.needsChoice && access.options?.length) {
         const chosen = await this.askUiDesktop(state, access.options)
+        // 等用户选择期间任务可能已被停止：不能再用已结束的 state 去申请 UI 租约。
+        if (state.abort.signal.aborted || !this.live.has(state.task.id)) {
+          return { ok: false, error: '任务已停止' }
+        }
         const pick =
           chosen && access.options.some((o) => o.desktopKey === chosen)
             ? chosen
@@ -4235,6 +4444,8 @@ ${text}`
       dropped: res.dropped
     })
     state.context.messages.push({ role: 'system', content: stateCard(state) })
+    // 压缩可能丢掉之前注入的实时状态，下一轮重新补一份最新的
+    state.peerAwarenessSignature = undefined
     this.trace(state.task.id, {
       kind: 'compact',
       beforeTokens: res.beforeTokens,
@@ -4330,6 +4541,20 @@ ${text}`
       else this.pausedForegroundByAgent.delete(agentId)
     }
     this.releaseUiLease(state.task.id)
+    // 知了和用户交互时，把最终回答直接写到屏幕中央；同一桌面只保留最新一条。
+    if (
+      source === 'chat' &&
+      (status === 'done' || status === 'failed') &&
+      !state.opts.suppressScreenText &&
+      getSettings().screenTextReplies
+    ) {
+      const shown = showScreenTextWindow(
+        agentId,
+        summary,
+        state.task.uiDesktopKey ?? state.task.originDesktopKey
+      )
+      if (!shown.ok) console.warn('[知了] 结束时的屏幕文字没有显示：', shown.error)
+    }
     this.updatePeerThreadFromTask(state, status, summary)
     const wasBackground =
       source === 'automation' || source === 'watch' || source === 'notification'

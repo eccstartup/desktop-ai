@@ -6,7 +6,8 @@ import type {
   IdentityConfig,
   ModelRoleKey,
   ProviderConfig,
-  ProviderKeyStatus
+  ProviderKeyStatus,
+  ConnectionCatalogStatus
 } from '../../../../shared/config'
 import { PROVIDER_PRESETS } from '../../../../shared/providerPresets'
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
@@ -47,7 +48,9 @@ function keyRefLabel(status: ProviderKeyStatus): string {
     case 'provider':
       return status.hasKey ? '已保存专属 Key' : '未设置专属 Key'
     case 'inline':
-      return '使用 config.json 里的 apiKey'
+      return '使用 routerplus Connection Catalog 里的 api_key'
+    case 'catalog':
+      return status.hasKey ? '已填 routerplus Connection Catalog 的 api_key' : 'routerplus Connection Catalog 里还没填 api_key'
     default:
       return status.hasKey ? '已设置' : '未设置'
   }
@@ -87,6 +90,25 @@ export function ModelKeysSettings({
     void window.zhiliao.hasApiKey().then(setHasKey).catch(() => undefined)
     void refreshConfig().catch(() => undefined)
   }, [refreshConfig])
+
+  const loadConnectionCatalogTemplate = async (): Promise<void> => {
+    setSaving(true)
+    try {
+      const res = await window.zhiliao.syncConnectionCatalogTemplate()
+      if (!res.ok) {
+        onNote(res.error ?? '加载常用模型 API 模板失败')
+        return
+      }
+      await refreshConfig()
+      onNote(
+        res.added
+          ? `已从 routerplus 内置模板追加 ${res.added} 条常用模型 API`
+          : 'routerplus 内置的常用模型 API 都已经在 Connection Catalog 里了'
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const saveKey = async (): Promise<void> => {
     const key = keyInput.trim()
@@ -296,9 +318,9 @@ export function ModelKeysSettings({
           <section className="sec">
             <h2>本地配置文件</h2>
             <p className="row-desc">
-              所有可替换项都在这一个文件里：供应商（routerplus 连接 / 端点 / 参数）、模型清单、
-              模型角色、API Key、身份提示词、工具和运行参数。
-              默认配置就是当前版本的行为；应用首次启动会自动生成这份完整文件，已有 API Key 不需要重新填写。
+              这里保存知了自己的配置：模型角色（选 Connection Catalog 的 id 和模型）、模型清单 /
+              能力 / 价格 / 思考参数、身份提示词、工具和运行参数。
+              模型 API 的 URL 与 Key 由 routerplus 的 Connection Catalog 管理。
             </p>
             <div className="config-file-box">
               <code className="code config-path">{info.path}</code>
@@ -310,6 +332,24 @@ export function ModelKeysSettings({
                   重新读取
                 </button>
               </div>
+            </div>
+            <p className="row-desc">
+              {info.connectionCatalog.active
+                ? `routerplus Connection Catalog 已加载：${info.connectionCatalog.path}（${info.connectionCatalog.count} 条 connection）。它提供模型 API 的 URL 与 Key；这里的 config.json 只选模型和模型参数。`
+                : info.connectionCatalog.exists
+                  ? `routerplus Connection Catalog（${info.connectionCatalog.path}）无效：${
+                      info.connectionCatalog.error ?? '未知错误'
+                    }。当前没有可用的模型 API 配置。`
+                  : `还没找到 routerplus Connection Catalog：${info.connectionCatalog.path}。可在「添加供应商 / 模型」里配置，或加载 routerplus 内置的常用模型 API 模板。`}
+            </p>
+            <div className="row-actions">
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={saving}
+                onClick={() => void loadConnectionCatalogTemplate()}
+              >
+                加载 routerplus 常用模型 API 模板
+              </button>
             </div>
           </section>
 
@@ -360,8 +400,9 @@ export function ModelKeysSettings({
           <section className="sec">
             <h2>供应商密钥</h2>
             <p className="row-desc">
-              可以直接在 config.json 的供应商配置里写 <code className="code">apiKey</code>；
-              也可以保存在这里（加密存在本机，不写进 config.json）。自定义供应商默认使用自己的专属 Key。
+              模型 API 的 Key 保存在 routerplus 的 Connection Catalog（默认
+              <code className="code">~/.config/routerplus/config.json</code>）。这里可以给某条
+              connection 填 / 换 Key；修改会写回 Connection Catalog，不是知了的 config.json。
             </p>
             {info.providerKeys.map((status) => {
               const provider = info.config.models.providers[status.provider]
@@ -377,10 +418,10 @@ export function ModelKeysSettings({
                       </span>
                     </div>
                     <div className="row-desc">
-                      {keyRefLabel(status)} · {status.apiKeyRef}
+                      {keyRefLabel(status)}{status.apiKeyRef ? ` · ${status.apiKeyRef}` : ''}
                     </div>
                   </div>
-                  {status.managedBy === 'provider' && (
+                  {(status.managedBy === 'provider' || status.managedBy === 'catalog') && (
                     <div className="row-actions">
                       <input
                         className="input"
@@ -411,6 +452,7 @@ export function ModelKeysSettings({
               params，或旧版 baseUrl / apiKey，以及模型清单和请求头）、模型角色、身份提示词、
               工具（禁用、覆盖、自定义命令工具）和运行时参数。
               保存前会校验，改错不会生效；保存 JSON 会把整份配置写入 config.json。
+              共享 routerplus 连接单独存放在上面的共享文件里，不属于 config.json；保存这里不会改动共享文件。
             </p>
             <textarea
               className="input config-json"

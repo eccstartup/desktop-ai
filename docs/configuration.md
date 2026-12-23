@@ -4,11 +4,12 @@
 
 - 默认路径：`~/Library/Application Support/知了/config.json`
 - 也可用环境变量 `ZHILIAO_CONFIG_PATH` 指定其它路径
+- 模型 API 的 URL / Key 由 routerplus 的 Connection Catalog（`~/.config/routerplus/config.json`）管理，见下文「模型 API 配置：routerplus Connection Catalog」
 - **应用首次启动会自动生成一份完整的默认配置**，不需要手动创建
 - 设置里的「模型与配置」页面就是这份文件的编辑界面，也可以直接用自己的编辑器改文件
 - 改完保存后，新的聊天 / Agent 请求会使用新配置；设置页点「重新读取」刷新显示
 
-**默认配置就是当前版本的行为，什么都不改也能照常使用。** 已有的主 API Key 继续通过 `apiKeyRef: "main"` 沿用，不需要重新填写。
+**默认配置就是当前版本的行为，什么都不改也能照常使用。** 升级后已有 API Key 会迁到 routerplus 的 Connection Catalog（见下文），不需要重新填写。
 
 ---
 
@@ -43,19 +44,18 @@
 "voiceRealtime": {
   "enabled": true,
   "model": "qwen-audio-3.1-realtime-flash",
-  "region": "beijing",
-  "workspaceId": "",
   "voice": "",
   "turnDetection": "smart_turn_v2",
   "maxHistoryTurns": 20
 }
 ```
 
-- `region`：`beijing` / `singapore`；API Key 和地域要对应。`sk-sp-` 开头的 Token Plan Key 会自动走 `token-plan.maas.qianwenaiapi.com`。
-- `workspaceId`：默认业务空间可留空；子业务空间的 Key 才需要，会放到 `X-DashScope-WorkSpace` 请求头。
+- 连接信息不在 `voiceRealtime` 里：它走 routerplus Connection Catalog 的 `qwen-realtime` connection。`provider=qianwen`（千问AI平台），`endpoint` 选 `realtime_beijing` / `realtime_singapore`（地域），`api_key` 是千问 AI 平台的 Key，`extra_headers` 可放 `X-DashScope-WorkSpace`（默认业务空间不用填）。设置页可以改端点、业务空间和 Key，都会写回 Connection Catalog。
+- 旧的 `voiceRealtime.region` / `voiceRealtime.workspaceId` 与加密存储里的 `qwen-realtime` Key 会在首次启动时迁到这条 connection（北京 → `realtime_beijing`、新加坡 → `realtime_singapore`，workspace 写进 `extra_headers`）；之后 `config.json` 只留上面这些通话参数，不再读旧字段。
 - `voice`：留空使用服务端默认（3.1 为 `longanqian_v3.1`）。
-- API Key 在设置页保存到加密的 `provider-secrets.bin`（provider id `qwen-realtime`），不写进 `config.json`。
-- 关闭、没有 Key 或连接失败时自动回退到普通语音链路。
+- 启动时如果 Connection Catalog 可用，会自动补一条空的 `qwen-realtime` connection（默认 `realtime_beijing`）；也可以删掉它 / 改成别的 qwen realtime 端点。
+- routerplus 的 `qianwen`（千问AI平台）provider 收录了北京 / 新加坡的 Anthropic 兼容（`/apps/anthropic` + `/v1/messages`）、OpenAI 兼容（`/compatible-mode/v1` + `/chat/completions`）与 Qwen-Audio-Realtime WebSocket 端点；实时语音使用 `wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime`（新加坡为 `wss://ap-southeast-1.maas.qianwenaiapi.com/...`）。旧版 `sk-sp-` 自动切 Token Plan 域名的逻辑还没有对应目录端点，Token Plan 实时语音会回退普通语音链路。
+- 关闭、没有 Key / 没有可用连接或连接失败时自动回退到普通语音链路。
 
 ### 添加一个供应商
 
@@ -63,7 +63,7 @@
 
 在「设置 → 模型与判断 → 模型与密钥 → 添加供应商 / 模型」里：
 
-1. 从供应商列表选一个。列表由 routerplus 内置目录提供（DeepSeek、OpenAI、Anthropic、Google AI Studio、Moonshot Kimi、阿里云百炼、智谱、OpenRouter、xAI、Ollama、MiniMax、火山方舟 等 28 家），另保留 SiliconFlow、Groq、Together、Mistral、LM Studio 等 OpenAI 兼容扩展。
+1. 从供应商列表选一个。列表由 routerplus 内置目录提供（DeepSeek、OpenAI、Anthropic、Google AI Studio、Moonshot Kimi、阿里云百炼、千问AI平台、智谱、OpenRouter、xAI、Ollama、MiniMax、火山方舟 等 49 家）；SiliconFlow、Groq、Together、Mistral、LM Studio 等也已进入目录。这里只列 `family=chat` 的端点，realtime / tts / embeddings 等留给对应功能页。
 2. 选端点（一个供应商可能有按量 / 订阅 / 国内 / 国际等多个端点）。有 `url_params` 的端点（例如 Cloudflare 的 `account_id` / `gateway_id`）会显示对应输入框。
 3. 填 API Key（已有 Key 可以留空保持；也可以选直接写进 `config.json`）。需要 OAuth 的供应商（如 ChatGPT / Kiro）在这里填 Access Token。
 4. 模型清单可从 routerplus 的推荐模型里勾选，也可以点「从接口获取模型列表」按该供应商的模型发现配置拉取，或手动填写模型 ID。
@@ -192,7 +192,9 @@
 | DeepSeek | `https://api.deepseek.com` |
 | Kimi（Moonshot） | `https://api.moonshot.cn/v1` |
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` |
-| 通义千问（DashScope 兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 通义千问 / 阿里云百炼（DashScope 兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 千问AI平台（OpenAI 兼容） | `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` |
+| 千问AI平台（Anthropic 兼容） | `https://cn-beijing.maas.qianwenaiapi.com/apps/anthropic` |
 | SiliconFlow | `https://api.siliconflow.cn/v1` |
 | Groq | `https://api.groq.com/openai/v1` |
 | Together | `https://api.together.xyz/v1` |
@@ -222,9 +224,81 @@
 
 ### 默认供应商的 API Key
 
-默认 `deepseek` 供应商的 `apiKeyRef` 是 `main`，会继续使用设置里已保存的主 Key；`apiKey` 留空即可，**不需要重新填写**。
+升级后，默认 DeepSeek 的主 Key 在 routerplus Connection Catalog 的 `deepseek` connection 里
+（`api_key` 字段），由设置页的「模型与密钥」主 Key 输入同步。Jev 的 Key 在 `typesafe`
+connection 里。Key 不再放在知了的 `config.json`：配置里只保留模型资料与角色选择。
 
-如果想直接在配置文件里指定 Key，就在对应供应商里填 `apiKey`（例如 `"apiKey": "sk-..."`），它会优先于 `apiKeyRef`。注意：写进 `config.json` 的 Key 是明文。
+如果想直接指定 Key，就编辑 Connection Catalog 中对应 connection 的 `api_key`（可能为空字符串
+表示未填）；旧版 `config.json` 的 `apiKey` / `apiKeyRef` 仅在迁移前的旧配置里会被读取。
+
+### 模型 API 配置：routerplus Connection Catalog
+
+模型 API 的基础配置（provider、endpoint / URL、params、extra_headers、`api_key`）统一放在 routerplus
+的 **Connection Catalog** 里。知了自己的 `config.json` 只保存模型清单、能力、价格、思考参数和
+角色选择（`roles`），不再保存模型 API 的 URL 或 API Key。
+
+- 默认路径：`~/.config/routerplus/config.json`
+- 可用环境变量 `ROUTERPLUS_CONFIG_PATH` 指定其它路径
+- 文件权限应为 `600`（里面有明文 Key；routerplus 的文件 API 写出时也会设成 0600）
+
+```json
+{
+  "schema_version": 1,
+  "connections": [
+    {
+      "id": "deepseek-personal",
+      "label": "DeepSeek · 个人",
+      "provider": "deepseek",
+      "endpoint": "anthropic_endpoint",
+      "api_key": "sk-…",
+      "params": {},
+      "extra_headers": {}
+    },
+    {
+      "id": "deepseek-work",
+      "label": "DeepSeek · 工作",
+      "provider": "deepseek",
+      "endpoint": "anthropic_endpoint",
+      "api_key": "sk-…"
+    },
+    {
+      "id": "anthropic",
+      "provider": "anthropic",
+      "api_key": ""
+    }
+  ]
+}
+```
+
+- `id`：唯一的 connection 名字，知了 config.json 的 `models.roles` 用它（`<id>/<model>`）。
+- `label`：可选显示名。`provider` 是 routerplus 内置供应商 id，或完整内联 Provider Preset
+  （自定义 URL 用内联 Preset 的 `base_url` / `messages_path`）。`endpoint` / `params` /
+  `extra_headers` 同 routerplus Connection Config。
+- **配置里没有 `model` / `models`**：模型由应用通过模型发现 API（`listModels…`，走 provider
+  的 modelEndpoint）拉取，在应用端让用户选。模型能力、上下文窗口、价格、temperature、thinking
+  等也都是知了 config.json 的模型资料 / 参数，不在 Connection Catalog 里。
+- `api_key` 可以省略或为空字符串（还没填 Key 的占位）；空 Key 仍能解析出 URL，但真发请求会报
+  `MISSING_API_KEY`，也不会回退到旧加密密钥。
+- **同一个模型多把 Key**：同一个 provider / endpoint 写多条不同 `id` / `label` / `api_key`
+  的 connection；`models.roles.chat` 用 `deepseek-personal/deepseek-flash`、`agent` 用
+  `deepseek-work/deepseek-flash` 就区分开了。两个 App 也可以用同一个 `id` 共用一把 Key。
+
+知了里对应的变化：
+
+- `config.json` 的 `models.roles` 仍然写 `<connection id>/<模型 id>`，模型清单 / 能力 / 价格 /
+  `reasoningEffort` / `extraBody` 等还在 `models.providers.<id>`（只是模型资料，不是 API 配置）。
+- `models.providers.<id>` 的 `routerplus` / `apiKey` / `apiKeyRef` 字段在升级迁移时移到
+  Connection Catalog；保存设置时也会把 API 相关字段写进 Catalog，不会留在 config.json。
+  旧的 `baseUrl` / `paths` 仍给知了自己的语音 / 搜索 / 抓取工具服务用，模型请求不依赖它。
+- 从 0.11.8 升级后首次启动会自动把旧的 `config.json`（含加密 Key 解析后的值）和旧的
+  `~/.config/routerplus/connection.json` 迁成 Connection Catalog；旧文件改名为
+  `connection.json.bak`。已有 Connection Catalog 时不会覆盖。
+- 设置页「模型与密钥」显示 Connection Catalog 状态与条数，也可以点
+  「加载 routerplus 常用模型 API 模板」：把 routerplus 内置的 49 家 provider × 337 个 endpoint
+  常用 API 模板追加进来（`api_key: ""`，不覆盖已有项）。模板也随 routerplus 版本更新。
+- 也可以直接写 Connection Catalog；改完在设置页点「重新读取」。
+- 旧的单个 Connection Config 文件（`~/.config/routerplus/connection.json`）与
+  `config.json` 的 `routerplus` / `apiKey` 字段仅作旧配置兼容读取，迁移完成后不再使用。
 
 ---
 
@@ -367,5 +441,5 @@ MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` �
 - 旧字段继续兼容：主 API Key、`baseUrl`、`model`、`planModel` / `summaryModel` / `reviewModel`、Jev 设置会作为默认值写入首次生成的配置。
 - `judge` 角色默认是 `typesafe/<jevModel>`，使用 System One 专用协议；把它改成其他供应商的 `provider/model`（例如 `anthropic/claude-sonnet-4-5`）后，判断层会按 routerplus 解析出的协议调用，并要求模型只返回 JSON 判断。
 - `config.json` 写错时保存会被拒绝；如果是手动改坏了文件，应用不会覆盖它，修好 JSON 后重新读取即可。
-- 配置文件里可以写 `apiKey`，这是明文；不想把 Key 放进文件时，请用 `apiKeyRef`（`main` / `jev` / `provider:<id>` / `env:NAME`）。
+- 模型 API 的 Key 现在只在 routerplus Connection Catalog（默认 `~/.config/routerplus/config.json`）里；该文件是明文，权限应为 600。旧 `config.json` 的 `apiKey` / `apiKeyRef` 会在升级迁移时移走。
 - 自定义工具命令和 Skill 脚本拥有当前用户权限，只使用自己信任的内容。

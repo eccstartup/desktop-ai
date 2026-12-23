@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AnswerMode, Settings, VoiceInfo } from '../../../../shared/types'
 import {
   REALTIME_PROVIDER_ID,
+  type RealtimeConnectionPatch,
   type RealtimeVoiceInfo,
   type VoiceRealtimeConfig
 } from '../../../../shared/realtime'
@@ -155,6 +156,17 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
           弹一下
         </button>
       </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">角落说话气泡</div>
+          <div className="row-desc">
+            智能体主动说一两句时在桌角弹出；留到点击后打开完整对话。这里可以手动试一条
+          </div>
+        </div>
+        <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.speechShow()}>
+          弹一下
+        </button>
+      </div>
     </section>
   )
 }
@@ -197,7 +209,7 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
     void loadRealtime()
   }, [loadRealtime])
 
-  const rtWorkspaceId = realtime?.config.workspaceId ?? ''
+  const rtWorkspaceId = realtime?.workspaceId ?? ''
   const rtVoiceName = realtime?.config.voice ?? ''
   useEffect(() => {
     setRtWorkspace(rtWorkspaceId)
@@ -217,6 +229,17 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
     if (note) onNote?.(note)
   }
 
+  /** 地域（endpoint）和业务空间都写回 Connection Catalog 的 qwen-realtime connection。 */
+  const configureRealtime = async (p: RealtimeConnectionPatch): Promise<boolean> => {
+    const res = await window.zhiliao.configureRealtimeConnection(p)
+    if (!res.ok) {
+      onNote?.(res.error ?? '保存 routerplus 实时语音连接失败')
+      return false
+    }
+    await loadRealtime()
+    return true
+  }
+
   const saveRealtimeKey = async (): Promise<void> => {
     const key = rtKey.trim()
     if (!key) {
@@ -230,18 +253,24 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
     }
     setRtKey('')
     await loadRealtime()
-    onNote?.('千问实时语音 API Key 已保存')
+    onNote?.('千问实时语音 API Key 已保存到 routerplus Connection Catalog')
   }
 
-  const rtModels = [
-    'qwen-audio-3.1-realtime-flash',
-    'qwen-audio-3.1-realtime-plus',
-    'qwen-audio-3.0-realtime-flash',
-    'qwen-audio-3.0-realtime-plus'
-  ]
-  if (realtime && !rtModels.includes(realtime.config.model)) {
+  const rtModels = [...(realtime?.models ?? [])]
+  if (realtime && realtime.config.model && !rtModels.includes(realtime.config.model)) {
     rtModels.unshift(realtime.config.model)
   }
+  if (rtModels.length === 0) {
+    rtModels.push(
+      'qwen-audio-3.1-realtime-flash',
+      'qwen-audio-3.1-realtime-plus',
+      'qwen-audio-3.0-realtime-flash',
+      'qwen-audio-3.0-realtime-plus'
+    )
+  }
+  const endpointListed = Boolean(
+    realtime?.endpointId && realtime.endpoints.some((item) => item.id === realtime.endpointId)
+  )
 
   return (
     <>
@@ -348,13 +377,42 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
         </div>
         <Toggle value={settings.autoRead} onChange={(v) => void patch({ autoRead: v })} />
       </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">屏幕文字回答</div>
+          <div className="row-desc">
+            没有语音输出时，把回答以大字显示在屏幕中央；点击穿透、不抢焦点
+          </div>
+        </div>
+        <Toggle
+          value={settings.screenTextReplies}
+          onChange={(v) => void patch({ screenTextReplies: v })}
+        />
+      </div>
+      <div className="row row--flat">
+        <div className="row-main">
+          <div className="row-label">试一下</div>
+          <div className="row-desc">立即在屏幕中央显示一条屏幕文字；挪开鼠标也不会挡住操作</div>
+        </div>
+        <button
+          className="btn btn--ghost btn--sm"
+          onClick={() =>
+            void window.zhiliao.screenTextShow(
+              '你好，我是知了。\n以后我回答你时，都会在屏幕上写出我说了什么。'
+            )
+          }
+        >
+          显示一下
+        </button>
+      </div>
     </section>
 
     <section className="sec">
       <h2>实时语音（千问）</h2>
       <p className="row-desc">
-        打电话时优先使用 Qwen-Audio-Realtime：回答边生成边读、可以随时打断。没填 Key
-        或关闭时，自动回到上面的语音链路。
+        打电话时优先使用 Qwen-Audio-Realtime：回答边生成边读、可以随时打断。接入端点、业务空间和
+        API Key 由 routerplus 的 <code className="code">qwen-realtime</code> connection 统一管理；
+        知了只保留开关、模型和通话参数。没配置好或关闭时，自动回到上面的语音链路。
       </p>
       {!realtime ? (
         <div className="row-desc">正在读取千问实时语音配置…</div>
@@ -376,8 +434,62 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
           </div>
           <div className="row">
             <div className="row-main">
+              <div className="row-label">
+                routerplus 连接
+                <span className={`pill ${realtime.ready ? 'pill--ok' : 'pill--warn'}`}>
+                  {realtime.ready ? '已就绪' : '未就绪'}
+                </span>
+              </div>
+              <div className="row-desc">
+                {realtime.providerLabel
+                  ? `${realtime.connectionId} · ${realtime.providerLabel} · ${realtime.endpointLabel || realtime.endpointId}`
+                  : realtime.error ?? '还没有 qwen-realtime 连接'}
+              </div>
+            </div>
+            {!realtime.providerLabel && (
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => void configureRealtime({})}
+              >
+                创建 qwen-realtime 连接
+              </button>
+            )}
+          </div>
+          {realtime.error && realtime.providerLabel && (
+            <div className="row row--flat">
+              <div className="row-desc">{realtime.error}</div>
+            </div>
+          )}
+          {realtime.endpoints.length > 0 && (
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">接入端点（地域）</div>
+                <div className="row-desc">
+                  写在 Connection Catalog 的 qwen-realtime connection 上；API Key 和地域要对应
+                </div>
+              </div>
+              <select
+                className="select"
+                value={realtime.endpointId}
+                onChange={(e) => void configureRealtime({ endpoint: e.target.value })}
+              >
+                {!endpointListed && realtime.endpointId && (
+                  <option value={realtime.endpointId}>
+                    {realtime.endpointLabel || realtime.endpointId}
+                  </option>
+                )}
+                {realtime.endpoints.map((endpoint) => (
+                  <option key={endpoint.id} value={endpoint.id}>
+                    {endpoint.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="row">
+            <div className="row-main">
               <div className="row-label">模型</div>
-              <div className="row-desc">Flash 更省，Plus 更适合长时间的语音助手对话</div>
+              <div className="row-desc">列表来自 routerplus 该 endpoint 的 example_models</div>
             </div>
             <select
               className="select"
@@ -389,22 +501,6 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
                   {model}
                 </option>
               ))}
-            </select>
-          </div>
-          <div className="row">
-            <div className="row-main">
-              <div className="row-label">地域</div>
-              <div className="row-desc">API Key 和地域要对应；sk-sp- 开头的 Token Plan Key 自动走专属域名</div>
-            </div>
-            <select
-              className="select"
-              value={realtime.config.region}
-              onChange={(e) =>
-                void patchRealtime({ region: e.target.value as VoiceRealtimeConfig['region'] })
-              }
-            >
-              <option value="beijing">华北 2（北京）</option>
-              <option value="singapore">新加坡</option>
             </select>
           </div>
           <div className="row">
@@ -430,7 +526,9 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
           <div className="row">
             <div className="row-main">
               <div className="row-label">业务空间 ID（可选）</div>
-              <div className="row-desc">默认业务空间不用填；子业务空间的 Key 才需要</div>
+              <div className="row-desc">
+                写到 qwen-realtime connection 的 X-DashScope-WorkSpace 请求头；默认业务空间不用填
+              </div>
             </div>
             <input
               className="input input--mini"
@@ -438,8 +536,10 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
               placeholder="默认"
               onChange={(e) => setRtWorkspace(e.target.value)}
               onBlur={() => {
-                if (rtWorkspace.trim() !== realtime.config.workspaceId) {
-                  void patchRealtime({ workspaceId: rtWorkspace.trim() }, '业务空间已保存')
+                if (rtWorkspace.trim() !== realtime.workspaceId) {
+                  void configureRealtime({ workspaceId: rtWorkspace.trim() }).then((ok) => {
+                    if (ok) onNote?.('业务空间已保存到 routerplus Connection Catalog')
+                  })
                 }
               }}
               onKeyDown={(e) => {
@@ -476,7 +576,8 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
                 </span>
               </div>
               <div className="row-desc">
-                在 platform.qianwenai.com 的 API Keys 页面创建，加密保存在这台电脑上
+                在 platform.qianwenai.com 的 API Keys 页面创建，保存到 routerplus Connection Catalog 的
+                qwen-realtime connection 里
               </div>
             </div>
             <button
@@ -508,14 +609,14 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
           {realtime.url && (
             <div className="row row--flat">
               <div className="row-main">
-                <div className="row-label">接入地址</div>
+                <div className="row-label">接入地址（routerplus 解析）</div>
                 <code className="code">{realtime.url}</code>
               </div>
             </div>
           )}
           <div className="row row--flat">
             <div className="row-desc">
-              按量计费；Token Plan 的 sk-sp- Key 会自动走 Token Plan 域名（仅套餐内的实时模型可用）。外放时建议戴耳机，回声更少。
+              按量计费；外放时建议戴耳机，回声更少。端点 / 业务空间 / Key 的改动都写回 routerplus Connection Catalog，不进知了的 config.json。
             </div>
           </div>
         </>
@@ -528,7 +629,7 @@ export function VoiceSettings({ settings, patch, onNote }: BaseProps) {
 const MAC_SHORTCUT_ROWS: Array<[string, string]> = [
   ['⌥ Space', '划词 / 剪贴板提问'],
   ['⌥ ⇧ Space', '框选屏幕提问'],
-  ['⌥ A', '看屏幕（给建议 / 操作计划）'],
+  ['⌥ A', '截取整个屏幕（挂到输入框）'],
   ['⌥ V', '开始 / 结束语音'],
   ['⌥ Z', '展开 / 收起面板'],
   ['⌥ ⇧ M', '在指针所在桌面打开智能体菜单'],

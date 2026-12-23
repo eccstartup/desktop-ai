@@ -274,7 +274,7 @@ export interface ProviderKeyStatus {
   apiKeyRef: string
   hasKey: boolean
   requiresKey: boolean
-  managedBy: 'main' | 'jev' | 'provider' | 'env' | 'inline' | 'none'
+  managedBy: 'main' | 'jev' | 'provider' | 'env' | 'inline' | 'catalog' | 'none'
 }
 
 export interface ProbeModelsInput {
@@ -292,9 +292,24 @@ export interface ProbeModelsResult {
   error?: string
 }
 
+/**
+ * routerplus Connection Catalog 的状态。
+ * 默认位置 `~/.config/routerplus/config.json`，可用 ROUTERPLUS_CONFIG_PATH 覆盖。
+ * Catalog 是模型 API 基础配置（URL / Key）的唯一来源；知了自己的 config.json 只保存
+ * 模型选择（roles）、模型能力 / 价格 / 思考参数等 App 侧配置。
+ */
+export interface ConnectionCatalogStatus {
+  path: string
+  exists: boolean
+  active: boolean
+  count: number
+  error?: string
+}
+
 export interface ConfigInfo {
   path: string
   config: GlobalConfig
   options: ModelOption[]
   providerKeys: ProviderKeyStatus[]
+  connectionCatalog: ConnectionCatalogStatus
 }

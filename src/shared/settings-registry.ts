@@ -89,9 +89,23 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'appearance/greeting',
     group: 'appearance',
-    label: '招呼卡',
-    description: '左上 / 右上角的小弹窗：启动问候、新消息提示与可点击的能力建议。',
-    aliases: ['招呼', '打招呼', '问候', '提示卡', '弹窗', '新消息', '能力建议', 'greeting', 'nudge', 'tips']
+    label: '招呼卡与说话气泡',
+    description: '左上 / 右上角的小弹窗：启动问候、新消息提示、能力建议与智能体说话气泡。',
+    aliases: [
+      '招呼',
+      '打招呼',
+      '问候',
+      '提示卡',
+      '弹窗',
+      '新消息',
+      '能力建议',
+      '说话气泡',
+      'speech_bubble',
+      '角落',
+      'greeting',
+      'nudge',
+      'tips'
+    ]
   },
   {
     id: 'appearance/answer',
@@ -104,7 +118,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/voice',
     group: 'appearance',
     label: '语音与朗读',
-    description: '语音识别、朗读引擎、音色、语速、自动朗读与千问实时语音。',
+    description: '语音识别、朗读引擎、音色、语速、自动朗读、屏幕文字回答与千问实时语音。',
     aliases: [
       '语音',
       '朗读',
@@ -118,7 +132,13 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
       'qwen',
       '实时语音',
       'realtime',
-      'qwen-audio'
+      'qwen-audio',
+      '屏幕文字',
+      '屏幕回答',
+      '大字',
+      '字幕',
+      'speech bubble',
+      'screen text'
     ]
   },
   {

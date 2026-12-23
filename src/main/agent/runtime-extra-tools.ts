@@ -8,6 +8,79 @@ import type { ProactivePolicyRule } from '../../shared/agent'
  * 工具本身只做参数校验与钩子转发，实际实现仍在 Runtime 中。
  */
 export function registerExtraTools(registry: ToolRegistry, source: Source): void {
+  if (source === 'chat') {
+    registry.register(
+      {
+        name: 'speech_bubble',
+        title: '在桌面显示说话气泡',
+        description:
+          '在桌面左上 / 右上角弹出属于你这个身份的说话气泡，展示一两句想对用户说的话。用户会在桌面上看到「谁在说 + 这句话」，点一下气泡就会展开你的完整对话窗口。适合任务进行中简短播报进展、提醒、确认或表达态度；它不是最终答复，气泡会一直留到用户点击。',
+        guidance:
+          '当用户没在看对话窗口、但有一两句值得让 TA 马上看见的话时，用 speech_bubble 主动在桌面说一句（例如开始前说明打算、发现关键点、遇到阻碍或完成时的一句话）。每次只写 1–2 句、最多 120 字，口语、具体，不要 Markdown、代码块或长清单；不要在短时间里连发多条。最终结论仍然用 finish 给出。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: '要在说话气泡里显示的 1–2 句口语，最多 120 字。'
+            }
+          },
+          required: ['text']
+        },
+        source: 'builtin',
+        risk: 'safe',
+        confirm: 'never',
+        maxOutputChars: 500
+      },
+      async (args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.showSpeechBubble) {
+          return { ok: false, content: '', error: '当前任务不支持说话气泡' }
+        }
+        return h.showSpeechBubble({ text: String(args['text'] ?? '') })
+      }
+    )
+    registry.register(
+      {
+        name: 'screen_text',
+        title: '在屏幕中央显示屏幕文字回答',
+        description:
+          '在用户屏幕中央用大字显示一段屏幕文字（黑底白字，不抢焦点、鼠标可以穿透），用于「电脑控制 / 自动操作」时没有语音输出、用户又看不到对话窗的情况，直接把回答写给他们看。如果用户能听到语音（语音通话或正在朗读回答），不要调用它重复显示；它不是角落里的说话气泡，也不会展开对话；同一桌面只保留最新一条，默认按文字长度 6–30 秒后自动收起。',
+        guidance:
+          '只在用户听不到语音、又没有方便看到的对话窗口时，用 screen_text 把要回答用户的话直接显示在屏幕中央：一次 1–3 行、大约 120 字以内，口语、具体，不要 Markdown、代码块或长清单；适合最终结论、关键进展和需要用户知道的下一步。如果用户能听到你的语音（语音通话中或正在朗读回答），不要调用它重复显示。别每一轮都刷屏。与 speech_bubble 的分工：speech_bubble 是桌面角落的一两句提醒并留到用户点击；screen_text 是屏幕中央的大字回答，短暂停留后自动收起。传 text: "" 可清除当前屏幕文字。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: '要显示在屏幕中央的文字（1–3 行）；传空字符串清除当前的屏幕文字。'
+            },
+            durationMs: {
+              type: 'number',
+              description:
+                '可选：显示多久后自动收起（毫秒）。0 = 不自动收起直到被替换 / 清除；不传时按文字长度约 6–30 秒。'
+            }
+          },
+          required: ['text']
+        },
+        source: 'builtin',
+        risk: 'safe',
+        confirm: 'never',
+        maxOutputChars: 500
+      },
+      async (args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.showScreenText) {
+          return { ok: false, content: '', error: '当前任务不支持屏幕文字' }
+        }
+        const durationMs = args['durationMs']
+        return h.showScreenText({
+          text: String(args['text'] ?? ''),
+          ...(typeof durationMs === 'number' ? { durationMs } : {})
+        })
+      }
+    )
+  }
   if (source === 'chat' || source === 'peer') {
     registry.register(
       {

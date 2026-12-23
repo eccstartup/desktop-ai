@@ -16,9 +16,11 @@ const configFile = path.join(os.tmpdir(), `zhiliao-config-${process.pid}-${Date.
 process.env['ZHILIAO_CONFIG_PATH'] = configFile
 const originalMainKey = process.env['DEEPSEEK_API_KEY']
 const originalCustomKey = process.env['ZHILIAO_TEST_MODEL_KEY']
+const catalogFile = process.env['ROUTERPLUS_CONFIG_PATH']!
 
 function clearConfig(): void {
   fs.rmSync(configFile, { force: true })
+  fs.rmSync(catalogFile, { force: true })
 }
 
 function context() {
@@ -40,6 +42,7 @@ describe('global configuration', () => {
   afterAll(() => {
     try {
       fs.rmSync(configFile, { force: true })
+      fs.rmSync(catalogFile, { force: true })
     } catch {
       /* ignore */
     }
@@ -92,34 +95,42 @@ describe('global configuration', () => {
     expect(typed[0].content as string).toContain('这次要「讲清楚」')
   })
 
-  it('stores Qwen realtime voice settings and rejects a malformed workspace id', () => {
+  it('stores only Qwen realtime call params, not connection fields', () => {
     const defaults = getConfig().voiceRealtime
     expect(defaults.model).toBe('qwen-audio-3.1-realtime-flash')
-    expect(defaults.region).toBe('beijing')
+    expect(defaults).toEqual({
+      enabled: true,
+      model: 'qwen-audio-3.1-realtime-flash',
+      voice: '',
+      turnDetection: 'smart_turn_v2',
+      maxHistoryTurns: 20
+    })
 
     const saved = saveConfig({
       voiceRealtime: {
         enabled: true,
         model: 'qwen-audio-3.1-realtime-plus',
-        region: 'singapore',
-        workspaceId: 'ws-default',
         voice: 'longanqian_v3.1',
         turnDetection: 'server_vad',
-        maxHistoryTurns: 30
+        maxHistoryTurns: 30,
+        // 旧字段仍然接受但不进 config.json：连接信息属于 routerplus Connection Catalog。
+        region: 'singapore',
+        workspaceId: 'ws-default'
       }
     })
     expect(saved.ok).toBe(true)
-    expect(saved.config?.voiceRealtime).toMatchObject({
+    expect(saved.config?.voiceRealtime).toEqual({
+      enabled: true,
       model: 'qwen-audio-3.1-realtime-plus',
-      region: 'singapore',
-      workspaceId: 'ws-default',
       voice: 'longanqian_v3.1',
       turnDetection: 'server_vad',
       maxHistoryTurns: 30
     })
-
-    const bad = saveConfig({ voiceRealtime: { workspaceId: 'not a workspace' } })
-    expect(bad.ok).toBe(false)
+    const raw = JSON.parse(fs.readFileSync(configFile, 'utf8')) as {
+      voiceRealtime: Record<string, unknown>
+    }
+    expect(raw.voiceRealtime.region).toBeUndefined()
+    expect(raw.voiceRealtime.workspaceId).toBeUndefined()
   })
 
   it('allows replacing providers and model roles', () => {
@@ -154,7 +165,8 @@ describe('global configuration', () => {
     expect(model.modelId).toBe('my-model')
     expect(model.baseUrl).toBe('https://example.test/v1')
     expect(model.apiKey).toBe('sk-custom')
-    expect(model.thinkingStyle).toBe('openai')
+    // Connection Catalog 的连接经 routerplus 解析协议，thinkingStyle 为自动。
+    expect(model.thinkingStyle).toBe('auto')
     expect(model.pricing.outputPerMillion).toBe(3)
     expect(model.capabilities.vision).toBe(false)
 
@@ -316,9 +328,18 @@ describe('global configuration', () => {
 
     const file = fs.readFileSync(configFile, 'utf8')
     expect(file).toContain('https://custom.test/v1')
-    expect(file).toContain('sk-inline-test')
+    expect(file).not.toContain('sk-inline-test')
     expect(file).toContain('"providers"')
     expect(file).toContain('"params"')
+    // Key / 连接信息在 routerplus Connection Catalog，不在知了 config.json。
+    const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8')) as {
+      connections: Array<Record<string, unknown>>
+    }
+    const entry = catalog.connections.find((item) => item.id === 'custom')
+    expect(entry).toBeDefined()
+    expect(entry?.api_key).toBe('sk-inline-test')
+    expect(entry?.provider).toBeDefined()
+    expect(entry?.model).toBeUndefined()
 
     const moved = saveConfig({
       models: { providers: { custom: { baseUrl: 'https://moved.test/v1' } } }
