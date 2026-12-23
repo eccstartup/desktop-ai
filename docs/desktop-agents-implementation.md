@@ -88,6 +88,7 @@
 - 同桌面活动协作关系用透明、点击穿透的连线层展示：`src/main/lines.ts` + `src/renderer/src/views/LinesApp.tsx`；只有两端在当前桌面同时可见才画，关系结束或端点隐藏时消失；子智能体舞台仍独立。
 - 子智能体舞台会取最近一个子代理的父任务身份 / 桌面作为锚点，只在该桌面处于活动状态时显示；桌面切换或父任务隐藏时隐藏。
 - 截图 / 自动化前会同时隐藏宠物、浮层、连线层与子智能体舞台。
+- 已隐藏的窗口只能由 presence 状态重新显示：`raisePetWindows()` / `raiseFloatingWindows()` 与舞台的 `raiseAnchorPet()` 只对 `isVisible()` 的窗口调用 `moveTop()`（macOS 上 `moveTop()` 底层会 orderWindow，把隐藏窗口重新排回屏幕）；`listPetWindowBounds()` 只统计可见宠物；截图结束恢复窗口、`showChatForContext()` 弹出对话窗前都重新核对 presence。
 
 ### 6. 协作记录历史检索与清理（2026-12-16 增强）
 

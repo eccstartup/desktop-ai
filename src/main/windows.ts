@@ -159,7 +159,8 @@ function notifyFloatingChange(): void {
 export function listPetWindowBounds(): PetWindowBounds[] {
   const out: PetWindowBounds[] = []
   for (const win of petWindows.values()) {
-    if (win.isDestroyed()) continue
+    // 隐藏的宠物不算连线节点：只统计真正显示在桌面上的宠物
+    if (win.isDestroyed() || !win.isVisible()) continue
     const ctx = contextForWindow(win)
     if (!ctx?.agentId) continue
     const b = win.getBounds()
@@ -175,27 +176,27 @@ export function listPetWindowBounds(): PetWindowBounds[] {
   return out
 }
 
-export function raisePetWindows(): void {
-  for (const win of petWindows.values()) {
-    if (win.isDestroyed()) continue
-    try {
-      win.moveTop()
-    } catch {
-      /* ignore */
-    }
+/**
+ * 只提升当前显示着的窗口。
+ * macOS 的 moveTop() 底层是 orderWindow:relativeTo:，对隐藏窗口调用会把它重新排到屏幕上
+ * （即把「已隐藏」的宠物 / 对话窗又显示出来），所以必须先确认 isVisible()。
+ */
+function raiseIfVisible(win: BrowserWindow): void {
+  if (win.isDestroyed() || !win.isVisible()) return
+  try {
+    win.moveTop()
+  } catch {
+    /* ignore */
   }
+}
+
+export function raisePetWindows(): void {
+  for (const win of petWindows.values()) raiseIfVisible(win)
 }
 
 export function raiseFloatingWindows(): void {
   raisePetWindows()
-  for (const win of chatWindows.values()) {
-    if (win.isDestroyed()) continue
-    try {
-      win.moveTop()
-    } catch {
-      /* ignore */
-    }
-  }
+  for (const win of chatWindows.values()) raiseIfVisible(win)
 }
 
 export function contextForSender(sender: WebContents): WindowContext | null {
@@ -785,6 +786,8 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const ctx = refreshedContext(context)
   const agentId = ctx.agentId ?? MAIN_AGENT_ID
   const desktopKey = windowDesktopFor(ctx)
+  // 已隐藏的身份不能再被旧窗口上下文（残留窗口的点击、过期 IPC）重新弹出对话窗 / 宠物窗
+  if (!shouldShowPet(ctx, desktopKey, agentId)) return
   const pet = createPet(agentId, desktopKey)
   const chat = createChat(agentId, desktopKey)
   const key = windowKey(agentId, desktopKey)
@@ -1072,7 +1075,7 @@ export function applyTopLevel(): void {
 export function hideAllFloatingForCapture(): () => void {
   const restoreExtra = [...captureHideHooks].map((hide) => hide())
   const shownPets: BrowserWindow[] = []
-  const shownChats: BrowserWindow[] = []
+  const shownChats: Array<{ key: string; win: BrowserWindow }> = []
   const greetingWasVisible = Boolean(
     greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible()
   )
@@ -1084,7 +1087,7 @@ export function hideAllFloatingForCapture(): () => void {
   }
   for (const [key, win] of chatWindows) {
     if (!win.isDestroyed() && chatShown.get(key) && win.isVisible()) {
-      shownChats.push(win)
+      shownChats.push({ key, win })
       win.hide()
     }
   }
@@ -1092,14 +1095,21 @@ export function hideAllFloatingForCapture(): () => void {
   return () => {
     for (const win of shownPets) {
       if (win.isDestroyed()) continue
-      win.showInactive()
       const ctx = contextForWindow(win)
+      // 截图期间用户可能已经把这只宠物隐藏了：恢复时再按 presence 确认一次
+      if (ctx && !shouldShowPet(ctx, ctx.desktopKey ?? SINGLE_DESKTOP, ctx.agentId ?? MAIN_AGENT_ID)) {
+        continue
+      }
+      win.showInactive()
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
     }
-    for (const win of shownChats) {
-      if (win.isDestroyed()) continue
-      win.showInactive()
+    for (const { key, win } of shownChats) {
+      if (win.isDestroyed() || !chatShown.get(key)) continue
       const ctx = contextForWindow(win)
+      if (ctx && !shouldShowPet(ctx, ctx.desktopKey ?? SINGLE_DESKTOP, ctx.agentId ?? MAIN_AGENT_ID)) {
+        continue
+      }
+      win.showInactive()
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
     }
     if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {

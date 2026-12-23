@@ -135,7 +135,9 @@ export class BrowserWindow {
     /* ignore */
   }
   moveTop(): void {
-    /* ignore */
+    // macOS 的 moveTop() 底层是 orderWindow:relativeTo:，会把隐藏窗口重新排回屏幕。
+    // 测试按同样语义模拟，避免「对隐藏窗口 moveTop」的回归被 mock 吞掉。
+    this.visible = true
   }
   setFocusable(): void {
     /* ignore */
