@@ -198,7 +198,8 @@ function updatePetPosition(group: StageGroup): void {
 
 function raiseAnchorPet(group: StageGroup): void {
   const pet = petForAnchor(group)
-  if (!pet || pet.isDestroyed()) return
+  // 只提升显示着的锚点宠物；macOS 上 moveTop() 会把隐藏窗口重新排回屏幕
+  if (!pet || pet.isDestroyed() || !pet.isVisible()) return
   try {
     pet.moveTop()
   } catch {

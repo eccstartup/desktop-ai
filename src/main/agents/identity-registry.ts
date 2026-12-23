@@ -30,13 +30,19 @@ const ID_RE = /^[a-z][a-z0-9_-]{1,47}$/
 interface AgentsFile {
   version: number
   agents: AgentIdentity[]
-  /** 默认对等身份是否已经播种过；用户删除后不再重新生成 */
+  /** 是否已经播种过默认对等身份（旧版本只记录了这一个开关） */
   seededDefaults?: boolean
+  /** 已经播种过的默认身份 id；用户删除后不会再次被补回来 */
+  seededDefaultIds?: string[]
 }
 
 let cache: AgentIdentity[] | null = null
 let cachePath = ''
 let defaultsSeeded = false
+let seededDefaultIds = new Set<string>()
+
+/** 0.12.0 及更早版本播种过的三个默认身份。 */
+const LEGACY_DEFAULT_AGENT_IDS = ['xiaomei', 'xiaogong', 'xiaomi']
 
 const DEFAULT_AGENT_SEEDS: Array<{
   id: string
@@ -69,6 +75,102 @@ const DEFAULT_AGENT_SEEDS: Array<{
     avatar: 'xiaomi',
     color: '#f0c23c',
     instructions: '你擅长把零散事务拆成清单，记录时间地点并跟进。'
+  },
+  {
+    id: 'xiaoju',
+    name: '小橘',
+    description: '收集资料、核对来源的搭档',
+    avatar: 'xiaoyi',
+    color: '#f3a24a',
+    instructions: '你擅长围绕主题收集资料、核对来源，把零散信息整理成清晰、可验证的要点。'
+  },
+  {
+    id: 'xiaodai',
+    name: '小玳',
+    description: '复核产出、挑错、检查遗漏的搭档',
+    avatar: 'xiaopiao',
+    color: '#8d6e63',
+    instructions: '你擅长复核产出、挑错和检查遗漏，指出具体问题并给出可操作的修改建议。'
+  },
+  {
+    id: 'xiaobu',
+    name: '小布',
+    description: '记笔记、整理长期记忆的搭档',
+    avatar: 'xiaosong',
+    color: '#b08f7d',
+    instructions: '你擅长把讨论和资料整理成清晰笔记，提炼值得长期记住的事实、决定和待跟进事项。'
+  },
+  {
+    id: 'xiaohei',
+    name: '小黑',
+    description: '写代码、跑命令、排查问题的搭档',
+    avatar: 'xiaozhu',
+    color: '#575a6b',
+    instructions: '你擅长阅读代码、运行命令和排查问题；涉及改动时先说明计划，再动手验证。'
+  },
+  {
+    id: 'xiaoxian',
+    name: '小暹',
+    description: '翻译、转述和改写表达的搭档',
+    avatar: 'xiaoying',
+    color: '#bf9c7c',
+    instructions: '你擅长忠实翻译和转述，保留原意、语气和关键术语，不确定的措辞要明确说明。'
+  },
+  {
+    id: 'xiaobai',
+    name: '小白',
+    description: '看图、提取图片文字和细节的搭档',
+    avatar: 'xiaobian',
+    color: '#86a9d3',
+    instructions: '你擅长读懂图片、提取其中的文字和细节，并明确区分看清的内容与推测。'
+  },
+  {
+    id: 'xiaolan',
+    name: '小蓝',
+    description: '整理听写、语音转写和口述内容的搭档',
+    avatar: 'xiaofu',
+    color: '#7f93ad',
+    instructions: '你擅长整理口述和语音转写，保留关键信息，修正明显的识别错误并标出不确定处。'
+  },
+  {
+    id: 'xiaoniu',
+    name: '小牛',
+    description: '整理通知、提醒、当信使的搭档',
+    avatar: 'xiaoge',
+    color: '#8f94a1',
+    instructions: '你擅长整理需要通知和提醒的事项，用简洁、明确、可执行的方式把信息传达给用户。'
+  },
+  {
+    id: 'xiaoli',
+    name: '小狸',
+    description: '从安全、权限和边界角度复核的搭档',
+    avatar: 'xiaoxiao',
+    color: '#9a886a',
+    instructions: '你擅长从安全、权限和边界角度复核方案，优先指出可能导致越权、数据损坏或不可逆后果的问题。'
+  },
+  {
+    id: 'xiaozhe',
+    name: '小折',
+    description: '备份、回滚和恢复方案的搭档',
+    avatar: 'xiaogui',
+    color: '#c6a985',
+    instructions: '你擅长在改动前确认备份与回滚方案，检查恢复步骤是否完整、可执行。'
+  },
+  {
+    id: 'xiaoyin',
+    name: '小银',
+    description: '提炼摘要、记录灵感的搭档',
+    avatar: 'xiaoying2',
+    color: '#aebac4',
+    instructions: '你擅长提炼摘要、发散灵感并整理成可选的思路，同时说明各自的代价和适用条件。'
+  },
+  {
+    id: 'xiaobao',
+    name: '小豹',
+    description: '核对数据、整理表格和统计的搭档',
+    avatar: 'xiaotang',
+    color: '#d39a54',
+    instructions: '你擅长核对数据、整理表格和做基础统计，给出计算过程、口径和可复查的结果。'
   }
 ]
 
@@ -163,7 +265,8 @@ function persist(): void {
   writeDataJson(FILE, {
     version: 1,
     agents: cache,
-    seededDefaults: defaultsSeeded
+    seededDefaults: defaultsSeeded,
+    seededDefaultIds: [...seededDefaultIds]
   } satisfies AgentsFile)
 }
 
@@ -226,9 +329,20 @@ function ensureLoaded(): AgentIdentity[] {
   try {
     const raw = readDataJson<unknown>(FILE, null)
     defaultsSeeded = isPlainObject(raw) && raw['seededDefaults'] === true
+    seededDefaultIds = new Set(
+      isPlainObject(raw) && Array.isArray(raw['seededDefaultIds'])
+        ? raw['seededDefaultIds'].filter((id): id is string => typeof id === 'string')
+        : []
+    )
+    // 旧数据只有 seededDefaults 开关：当时播种过的是最初三个身份。
+    // 把它们记入已播种集合，升级后只补新增的小猫身份，不复活用户删掉的旧身份。
+    if (defaultsSeeded && !(isPlainObject(raw) && Array.isArray(raw['seededDefaultIds']))) {
+      for (const id of LEGACY_DEFAULT_AGENT_IDS) seededDefaultIds.add(id)
+    }
     list = normalizeLoaded(raw)
   } catch {
     defaultsSeeded = false
+    seededDefaultIds = new Set()
     list = []
   }
   const existingMain = list.find((a) => a.id === MAIN_AGENT_ID)
@@ -251,6 +365,7 @@ export function resetAgentRegistry(): void {
   cache = null
   cachePath = ''
   defaultsSeeded = false
+  seededDefaultIds = new Set()
 }
 
 /**
@@ -260,13 +375,13 @@ export function resetAgentRegistry(): void {
  */
 export function seedDefaultAgents(): number {
   const list = ensureLoaded()
-  if (defaultsSeeded) return 0
-  defaultsSeeded = true
   const ids = new Set(list.map((a) => a.id))
   const names = new Set(list.map((a) => a.name))
   const now = Date.now()
   let added = 0
   for (const seed of DEFAULT_AGENT_SEEDS) {
+    if (seededDefaultIds.has(seed.id)) continue
+    seededDefaultIds.add(seed.id)
     if (ids.has(seed.id) || names.has(seed.name)) continue
     const identity = defaultIdentityFor(seed.name)
     identity.extraInstructions = seed.instructions
@@ -288,6 +403,7 @@ export function seedDefaultAgents(): number {
     names.add(seed.name)
     added += 1
   }
+  defaultsSeeded = true
   persist()
   return added
 }
