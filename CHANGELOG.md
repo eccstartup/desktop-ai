@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.13.4（切换桌面后，每个桌面都还能用）
+
+- 修复单智能体 /「所有桌面一致」模式下切换桌面后，点击宠物打不开对话浮层的问题：macOS 的 NSPanel 被 `hide()` 后会把显式 Space 成员关系收敛到当时所在的那一个桌面，Electron 的 `setVisibleOnAllWorkspaces` 只改 collectionBehavior，无法把窗口重新加回其它 Space
+- 原生 Space addon 新增 `bindToAllSpaces`；`pinToAllSpaces` 每次显示全局窗口后调用它，把宠物、对话浮层、说话气泡、屏幕文字等走全局 Space 策略的窗口重新加入所有 Space（截图 / 录屏恢复同样生效）；逐 Space 绑定保持原样
+- 新增回归测试：single / 全局窗口显示后同时用 `setVisibleOnAllWorkspaces` 和 `bindToAllSpaces` 固定到所有 Space，`space:<id>` 键仍只绑定单个 Space
+- 验证：`npm test`（72 个文件 / 342 个测试）、`npm run typecheck`、`npm run pack` 通过；macOS 实机模拟 Space 收窄后，重新显示对话面板会恢复为全部 5 个 Space 的成员并显示在当前桌面
+
 ## 0.13.3（更省电，退出更干净）
 
 - 桌宠呼吸、眨眼、猫尾等常驻装饰动画默认暂停：鼠标、键盘、滚轮操作窗口时恢复 2.5 秒，停手或窗口隐藏后自动冻结；也遵循系统「减弱动态效果」设置
