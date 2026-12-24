@@ -7,7 +7,8 @@ import { hideAllFloatingForCapture } from './windows'
 import { getSettings } from './store'
 import { hideStage, isStageVisible, showStage } from './stage'
 import { axAct, snapshotAx, waitForUiIdle } from './ax'
-import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
+import { keyPress, mouseClick, mouseDrag, mouseScroll, pasteText } from './input'
+import { toPoints } from './agent/coords'
 import { isDangerousCommand } from './agent/policy'
 import { displayForDesktopKey } from './agents/desktop'
 import { hideLinesForCapture } from './lines'
@@ -235,27 +236,6 @@ function osa(script: string, timeout = 8000): Promise<string> {
   return execFileAsync('/usr/bin/osascript', ['-e', script], { timeout }).then((r) => r.stdout)
 }
 
-function toPoints(
-  step: { rx?: number; ry?: number; x?: number; y?: number },
-  map: ScreenMap
-): [number, number] {
-  // 优先用相对坐标（0~1）：模型看到的是缩放后的图，绝对像素换算会错位
-  if (typeof step.rx === 'number' && typeof step.ry === 'number') {
-    const rx = Math.min(1, Math.max(0, step.rx))
-    const ry = Math.min(1, Math.max(0, step.ry))
-    return [
-      Math.round(map.originX + rx * map.screenWidth),
-      Math.round(map.originY + ry * map.screenHeight)
-    ]
-  }
-  const x = step.x ?? 0
-  const y = step.y ?? 0
-  return [
-    Math.round(map.originX + (x * map.screenWidth) / Math.max(1, map.pixelWidth)),
-    Math.round(map.originY + (y * map.screenHeight) / Math.max(1, map.pixelHeight))
-  ]
-}
-
 function stepLabel(step: AgentStep): string {
   switch (step.action) {
     case 'press':
@@ -270,6 +250,12 @@ function stepLabel(step: AgentStep): string {
       return `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'right_click':
       return `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
+    case 'drag':
+      return `拖拽 (${(step.fromRx * 100).toFixed(1)}%, ${(step.fromRy * 100).toFixed(1)}%) → (${(
+        step.toRx * 100
+      ).toFixed(1)}%, ${(step.toRy * 100).toFixed(1)}%)`
+    case 'switch_desktop':
+      return step.direction === 'left' ? '切换到左侧桌面' : '切换到右侧桌面'
     case 'type':
       return `输入「${step.text.slice(0, 24)}」`
     case 'key':
@@ -326,6 +312,35 @@ async function execStep(
     const clickCount = step.action === 'double_click' ? 2 : 1
     await mouseClick(x, y, { button, clickCount })
     return { ok: true, verified: false, output: `实际点击屏幕坐标 (${x}, ${y})` }
+  }
+
+  if (step.action === 'drag') {
+    const coords = [step.fromRx, step.fromRy, step.toRx, step.toRy]
+    if (!coords.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      return { ok: false, error: '拖拽需要 fromRx / fromRy / toRx / toRy 四个 0~1 的相对坐标' }
+    }
+    const [fromX, fromY] = toPoints({ rx: step.fromRx, ry: step.fromRy }, map)
+    const [toX, toY] = toPoints({ rx: step.toRx, ry: step.toRy }, map)
+    await mouseDrag(fromX, fromY, toX, toY, { durationMs: step.durationMs })
+    return {
+      ok: true,
+      verified: false,
+      output: `实际拖拽屏幕坐标 (${fromX}, ${fromY}) → (${toX}, ${toY})`
+    }
+  }
+
+  if (step.action === 'switch_desktop') {
+    if (step.direction !== 'left' && step.direction !== 'right') {
+      return { ok: false, error: '切换桌面需要 direction：left 或 right' }
+    }
+    await keyPress(step.direction === 'left' ? 'ctrl+left' : 'ctrl+right')
+    // 留出切换动画时间；下一步动作前仍会重新观察并等待界面稳定。
+    await new Promise((r) => setTimeout(r, 500))
+    return {
+      ok: true,
+      verified: false,
+      output: `已按系统快捷键切到${step.direction === 'left' ? '左' : '右'}侧桌面`
+    }
   }
 
   if (step.action === 'key') {

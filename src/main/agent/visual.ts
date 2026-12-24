@@ -8,6 +8,12 @@ export interface MarkLabel {
   height: number
 }
 
+export interface MarkedImage {
+  dataUrl: string
+  pixelWidth: number
+  pixelHeight: number
+}
+
 function dataUrlToBuffer(dataUrl: string): Buffer {
   const idx = dataUrl.indexOf(',')
   return Buffer.from(idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl, 'base64')
@@ -49,7 +55,7 @@ export async function markImage(input: {
   pixelHeight: number
   labels: MarkLabel[]
   maxSize?: number
-}): Promise<string | null> {
+}): Promise<MarkedImage | null> {
   const { dataUrl, labels } = input
   if (!dataUrl || !labels.length) return null
   const maxSize = input.maxSize ?? 2560
@@ -99,7 +105,7 @@ img{position:absolute;left:0;top:0;width:${w}px;height:${h}px}
     if (!captured) return null
     const size = captured.getSize()
     if (!size.width || !size.height) return null
-    return captured.toDataURL()
+    return { dataUrl: captured.toDataURL(), pixelWidth: size.width, pixelHeight: size.height }
   } catch {
     return null
   } finally {

@@ -13,6 +13,8 @@ export const ACTIONS_UI = [
   'click',
   'double_click',
   'right_click',
+  'drag',
+  'switch_desktop',
   'type',
   'key',
   'scroll',

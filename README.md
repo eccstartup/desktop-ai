@@ -118,7 +118,9 @@
 | 动作 | 说明 |
 | --- | --- |
 | `press` / `set_value` / `focus` | 按无障碍元素操作：点按钮、填输入框、聚焦（最稳） |
-| `click` / `double_click` / `right_click` | 按相对坐标点（0~1），用于没有无障碍元素的地方 |
+| `click` / `double_click` / `right_click` | 按相对坐标点（0~1，至少 4 位小数），用于没有无障碍元素的地方；局部放大观察后按放大图换算 |
+| `drag` | 按住鼠标左键拖拽（拖动滑块 / 文件 / 窗口、框选或选中文字） |
+| `switch_desktop` | 切到左 / 右侧桌面（macOS 空间，使用系统默认的 Ctrl+←/→ 快捷键） |
 | `type` | 输入文字（剪贴板 + ⌘V，中文长文本都行） |
 | `key` | 快捷键，如 `cmd+a`、`enter`、`tab` |
 | `scroll` / `wait` | 滚动 / 等待 |
