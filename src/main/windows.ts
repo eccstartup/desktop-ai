@@ -18,7 +18,11 @@ import {
   targetDesktopKey
 } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
-import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agents/space-window'
+import {
+  bindWindowToAllSpaces,
+  bindWindowToDesktopSpace,
+  isSpaceWindowBindingAvailable
+} from './agents/space-window'
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
@@ -504,6 +508,9 @@ function panelWindowOptions(): { type?: string } {
 
 function pinToAllSpaces(win: BrowserWindow): void {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  // hide() 后 macOS 会把 panel 的 Space 归属收敛到当时所在的桌面，
+  // setVisibleOnAllWorkspaces 无法恢复；每次显示后补全所有 Space 的成员关系。
+  if (process.platform === 'darwin') bindWindowToAllSpaces(win)
 }
 
 /**

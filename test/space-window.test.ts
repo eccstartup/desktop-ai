@@ -24,6 +24,9 @@ describe('per-Space window binding', () => {
       bindToSpace: (_handle, spaceId) => {
         moved.push(spaceId)
         return true
+      },
+      bindToAllSpaces: () => {
+        throw new Error('绑定单个 Space 时不应把窗口加回所有 Space')
       }
     })
     expect(isSpaceWindowBindingAvailable()).toBe(true)
@@ -48,6 +51,9 @@ describe('per-Space window binding', () => {
       available: () => true,
       bindToSpace: () => {
         throw new Error('native failure')
+      },
+      bindToAllSpaces: () => {
+        throw new Error('native failure')
       }
     })
     applyWindowSpacePolicy(win, 'space:1')
@@ -68,6 +74,9 @@ describe('per-Space window binding', () => {
       bindToSpace: (_handle, spaceId) => {
         bound.push(spaceId)
         return true
+      },
+      bindToAllSpaces: () => {
+        throw new Error('绑定单个 Space 时不应把窗口加回所有 Space')
       }
     })
     const win = {
@@ -81,5 +90,30 @@ describe('per-Space window binding', () => {
     applyWindowSpacePolicy(win, 'display:1')
     expect(bound).toEqual([3])
     expect(pinned).toEqual([true])
+  })
+
+  it('re-adds all Spaces after showing a window pinned to every desktop', () => {
+    const pinned: boolean[] = []
+    const joined: number[] = []
+    setSpaceWindowAddonForTests({
+      available: () => true,
+      bindToSpace: () => {
+        throw new Error('全局窗口不应被收窄到单个 Space')
+      },
+      bindToAllSpaces: () => {
+        joined.push(1)
+        return true
+      }
+    })
+    const win = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => Buffer.alloc(8),
+      setVisibleOnAllWorkspaces: (visible: boolean) => pinned.push(visible)
+    } as unknown as BrowserWindow
+    // 「所有桌面一致」/单智能体模式的窗口 key 是 single：即使窗口刚从 hide() 回来，
+    // 也要在 setVisibleOnAllWorkspaces 之后补回所有 Space 的显式成员关系。
+    applyWindowSpacePolicy(win, 'single')
+    expect(pinned).toEqual([true])
+    expect(joined).toEqual([1])
   })
 })
