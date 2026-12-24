@@ -1,5 +1,5 @@
 import type { CustomToolConfig, GlobalConfig, RuntimeParams, ToolOverride } from '../../shared/config'
-import { SAVE_SKILL_TOOL, type ToolSpec } from '../../shared/agent'
+import type { ToolSpec } from '../../shared/agent'
 import type { ToolOutput, ToolRegistry } from '../agent/tools/registry'
 import { readSecretMap } from '../store'
 import { getConfig } from './index'
@@ -130,7 +130,7 @@ export function applyToolsConfig(registry: ToolRegistry, config: GlobalConfig = 
     registry.updateSpec(name, applyOverride(spec, override))
   }
   for (const custom of config.tools.custom) {
-    if (disabled.has(custom.name) || custom.name === SAVE_SKILL_TOOL) continue
+    if (disabled.has(custom.name)) continue
     registerCustomTool(registry, custom, config.params)
   }
 }

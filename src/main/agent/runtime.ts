@@ -30,14 +30,8 @@ import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, record
 import { emitAll, notifySkillsChanged } from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
 import { ToolRegistry, type ToolContext } from './tools/registry'
-import { registerBuiltinTools } from './tools/builtin'
-import { registerMemoryTools } from './tools/memory-tools'
-import { prepareSkillDraft, registerSkillTools } from './tools/skill-tools'
-import { registerScriptTools } from './tools/script-tools'
-import { registerWebTools } from './tools/web-tools'
-import { registerFsTools, rollbackTask } from './tools/fs-tools'
-import { registerMcpConfigTool } from './tools/mcp-config'
-import { registerMaterialTools } from './tools/material-tools'
+import { prepareSkillDraft } from './tools/skill-tools'
+import { rollbackTask } from './tools/fs-tools'
 import { memoryManager } from '../memory/manager'
 import { skillManager } from '../skills/manager'
 import { addCandidate } from '../skills/candidates'
@@ -50,7 +44,8 @@ import { notificationManager } from '../proactive/notify'
 import { cropImage, markImage, type MarkLabel } from './visual'
 import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks } from './hooks'
-import { ContextManager, messageTokens, stripImages } from './context'
+import { AgentSession } from '../../../vendor/zhiliao-core/src/session'
+import { messageTokens, stripImages } from './context'
 import { friendlyError } from '../deepseek'
 import { pickSubagentAvatar } from './avatar'
 import { agentDisplayName, getAgentOrMain, resolveAgentEnvironment } from '../agents/identity-registry'
@@ -77,7 +72,6 @@ import { evidenceStore } from './evidence'
 import { appendTaskEvent, unresolvedInteractions, unresolvedToolIntents } from './tasklog'
 import { verifyChecks } from './verifiers'
 import { macDesktopEnvironment, type DesktopEnvironment } from './environment'
-import { registerExtraTools } from './runtime-extra-tools'
 import {
   ACTIONS_UI,
   IMAGE_MIME_BY_EXT,
@@ -460,18 +454,8 @@ export class AgentRuntime {
         return { content: spilled.content, artifactId: spilled.artifactId }
       }
     })
-    registerBuiltinTools(registry)
-    registerMemoryTools(registry)
-    registerSkillTools(registry)
-    registerScriptTools(registry)
-    registerWebTools(registry)
-    registerFsTools(registry, {
-      workspaceRoot: env.workspaceRoot,
-      allowOutsideWorkspace: env.allowOutsideWorkspace
-    })
-    registerMcpConfigTool(registry)
-    registerMaterialTools(registry)
-    registerExtraTools(registry, source)
+    const { installDesktopTools } = await import('./desktop-pack')
+    installDesktopTools(registry, env, source)
     await this.registerMcpTools(registry, env, opts)
     applyToolsConfig(registry, config)
 
@@ -492,7 +476,7 @@ export class AgentRuntime {
         opts = { ...opts, history: [...(opts.history ?? []), { role: 'assistant', text: redactText(record) }] }
       }
     }
-    const context = new ContextManager({ pinned: [text] })
+    const context = new AgentSession(text, registry)
     const checkpoint = resumeFrom ? sanitizeResumeMessages(this.loadContextCheckpoint(taskId)) : []
     if (checkpoint.length) {
       context.messages = checkpoint
@@ -1156,13 +1140,13 @@ export class AgentRuntime {
         const wantThinking =
           thinkingDepth === 'all' ||
           (roundNo === 1 && (thinkingDepth === 'plan' || state.opts.deepPlan === true))
-        result = await streamModel({
+        result = await state.context.request((messages, tools, signal) => streamModel({
           apiKey: model.apiKey,
           baseUrl: model.baseUrl,
           model: model.modelId,
-          messages: state.context.messages,
-          tools: useNative ? this.toolDefinitions(state) : undefined,
-          signal: state.abort.signal,
+          messages,
+          tools: useNative ? tools : undefined,
+          signal,
           thinking: wantThinking && model.capabilities.thinking,
           thinkingStyle: model.thinkingStyle,
           headers: model.headers,
@@ -1174,7 +1158,7 @@ export class AgentRuntime {
           omitTemperature: model.omitTemperature,
           reasoningEffort: model.reasoningEffort,
           onDelta: (text) => this.emit({ type: 'agent:message-delta', taskId: state.task.id, text })
-        })
+        }), state.abort.signal, useNative ? this.toolDefinitions(state) : [])
       } catch (err) {
         if (state.abort.signal.aborted) break
         const msg = friendlyError(err)
@@ -1238,19 +1222,7 @@ export class AgentRuntime {
         return
       }
 
-      if (legacyText !== undefined) {
-        state.context.messages.push({ role: 'assistant', content: legacyText || text })
-      } else {
-        state.context.messages.push({
-          role: 'assistant',
-          content: text,
-          tool_calls: toolCalls.map((c) => ({
-            id: c.id,
-            type: 'function',
-            function: { name: c.name, arguments: JSON.stringify(c.args) }
-          }))
-        })
-      }
+      state.context.recordAssistant(legacyText || text, legacyText === undefined ? toolCalls : [])
 
       let uiActed = false
       let explicitObserve = false
@@ -1387,7 +1359,7 @@ export class AgentRuntime {
           resultTexts.push(`${call.name}: ${err}`)
           continue
         }
-        if (call.name === SAVE_SKILL_TOOL) {
+        if (call.name === SAVE_SKILL_TOOL && spec.source !== 'custom') {
           const prepared = prepareSkillDraft(call.args)
           const error = 'error' in prepared
             ? prepared.error

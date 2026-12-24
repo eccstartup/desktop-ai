@@ -5,7 +5,7 @@
     "moduleResolution": "bundler",
     "baseUrl": ".",
     "paths": {
-      "routerplus": ["vendor/routerplus/typescript/src/index.ts"]
+      "routerplus": ["vendor/zhiliao-core/src/routerplus/typescript/src/index.ts"]
     },
     "lib": ["ES2023"],
     "types": ["node"],
@@ -21,7 +21,7 @@
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
-    "vendor/routerplus/typescript/src/index.ts",
+    "vendor/zhiliao-core/src/routerplus/typescript/src/index.ts",
     "electron.vite.config.ts"
   ]
 }

@@ -286,6 +286,8 @@
 
 ## 开发
 
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `b6d4dca`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+
 ```bash
 npm install
 npm run dev      # 开发（Vite HMR）
@@ -319,11 +321,11 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 ```
 src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、输入合成、历史
-  agent/          Agent Runtime、模型适配、工具注册表、上下文压缩、策略 / 审计
+  agent/          桌面任务调度、工具包、模型选择、策略 / 审计
   agents/         多身份、协作与对等消息
-  memory/         Memory 存储 + BM25 检索
+  memory/         适配知了数据目录和主身份
   materials/      资料库、快照与引用
-  skills/         Skill 解析、内置示例、脚本执行
+  skills/         桌面技能、用户覆盖和脚本执行
   mcp/            MCP stdio / HTTP 客户端与管理器
   web/            DeepSeek Search / Fetch 适配与缓存
   automation/     定时 / 间隔自动化
@@ -334,6 +336,7 @@ src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、�
 src/preload/      contextBridge 暴露的最小 API
 src/renderer/     React 界面：宠物、气泡、面板、遮罩、设置
 src/shared/       共用类型、设置 registry、macOS 桌面术语表与能力建议
+vendor/zhiliao-core/  会话、RouterPlus、工具注册表、上下文压缩、技能解析、长期记忆与 BM25 检索
 scripts/          打包签名、安装、预览、mock、e2e
 docs/             使用指南、架构、截图
 ```

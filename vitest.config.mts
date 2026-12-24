@@ -13,7 +13,7 @@ export default defineConfig({
   resolve: {
     alias: {
       electron: resolve(dirname(fileURLToPath(import.meta.url)), 'test/electron-mock.ts'),
-      routerplus: resolve(dirname(fileURLToPath(import.meta.url)), 'vendor/routerplus/typescript/src/index.ts')
+      routerplus: resolve(dirname(fileURLToPath(import.meta.url)), 'vendor/zhiliao-core/src/routerplus/typescript/src/index.ts')
     }
   }
 })

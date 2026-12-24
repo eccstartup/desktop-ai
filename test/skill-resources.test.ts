@@ -5,6 +5,21 @@ import { describe, expect, it } from 'vitest'
 import { skillManager } from '../src/main/skills/manager'
 
 describe('skill supporting resources', () => {
+  it('keeps a deleted override hidden until the skill is saved again', () => {
+    const name = 'browser-search'
+    const original = skillManager.readRaw(name)!
+    try {
+      expect(skillManager.save(name, original.content + '\nextra').ok).toBe(true)
+      expect(skillManager.delete(name).ok).toBe(true)
+      expect(skillManager.get(name)).toBeNull()
+      expect(skillManager.save(name, original.content).ok).toBe(true)
+      expect(skillManager.get(name)?.builtin).toBe(false)
+    } finally {
+      skillManager.delete(name)
+      skillManager.toggle(name, true)
+    }
+  })
+
   it('lists and safely reads references/assets bundled with a skill', () => {
     const name = `ref-${Date.now()}`
     const root = path.join(os.tmpdir(), name)

@@ -5,7 +5,7 @@
     "moduleResolution": "bundler",
     "baseUrl": ".",
     "paths": {
-      "routerplus": ["vendor/routerplus/typescript/src/index.ts"]
+      "routerplus": ["vendor/zhiliao-core/src/routerplus/typescript/src/index.ts"]
     },
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
@@ -23,6 +23,6 @@
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
     "src/shared/**/*.ts",
-    "vendor/routerplus/typescript/src/index.ts"
+    "vendor/zhiliao-core/src/routerplus/typescript/src/index.ts"
   ]
 }
