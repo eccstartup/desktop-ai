@@ -46,10 +46,11 @@ const ACTIONS: Array<{
   {
     name: 'click',
     title: '点击屏幕',
-    description: '按相对坐标 (rx, ry, 0~1) 点击屏幕。',
+    description:
+      '按最新观察图的相对坐标 (rx, ry, 0~1) 点击屏幕；左上角 (0,0)，右下角 (1,1)，保留 4 位小数。局部放大观察后以放大图为准。',
     properties: {
-      rx: { type: 'number' },
-      ry: { type: 'number' },
+      rx: { type: 'number', description: '横向 0~1 相对坐标（保留 4 位小数）' },
+      ry: { type: 'number', description: '纵向 0~1 相对坐标（保留 4 位小数）' },
       x: { type: 'number' },
       y: { type: 'number' },
       note: { type: 'string' }
@@ -60,10 +61,10 @@ const ACTIONS: Array<{
   {
     name: 'double_click',
     title: '双击屏幕',
-    description: '按相对坐标双击屏幕。',
+    description: '按最新观察图的相对坐标 (rx, ry, 0~1) 双击屏幕；保留 4 位小数。',
     properties: {
-      rx: { type: 'number' },
-      ry: { type: 'number' },
+      rx: { type: 'number', description: '横向 0~1 相对坐标（保留 4 位小数）' },
+      ry: { type: 'number', description: '纵向 0~1 相对坐标（保留 4 位小数）' },
       note: { type: 'string' }
     },
     required: ['rx', 'ry'],
@@ -72,13 +73,41 @@ const ACTIONS: Array<{
   {
     name: 'right_click',
     title: '右键屏幕',
-    description: '按相对坐标右键点击屏幕。',
+    description: '按最新观察图的相对坐标 (rx, ry, 0~1) 右键点击屏幕；保留 4 位小数。',
     properties: {
-      rx: { type: 'number' },
-      ry: { type: 'number' },
+      rx: { type: 'number', description: '横向 0~1 相对坐标（保留 4 位小数）' },
+      ry: { type: 'number', description: '纵向 0~1 相对坐标（保留 4 位小数）' },
       note: { type: 'string' }
     },
     required: ['rx', 'ry'],
+    risk: 'ui'
+  },
+  {
+    name: 'drag',
+    title: '按住拖拽',
+    description:
+      '按住鼠标左键从起点 (fromRx, fromRy) 拖到终点 (toRx, toRy)：拖动滑块 / 文件 / 窗口、框选或选中文字。坐标是相对最新观察图的 0~1 值，保留 4 位小数。',
+    properties: {
+      fromRx: { type: 'number', description: '起点横向 0~1 相对坐标（保留 4 位小数）' },
+      fromRy: { type: 'number', description: '起点纵向 0~1 相对坐标（保留 4 位小数）' },
+      toRx: { type: 'number', description: '终点横向 0~1 相对坐标（保留 4 位小数）' },
+      toRy: { type: 'number', description: '终点纵向 0~1 相对坐标（保留 4 位小数）' },
+      durationMs: { type: 'number', description: '拖拽时长（毫秒，可选，默认 350）' },
+      note: { type: 'string' }
+    },
+    required: ['fromRx', 'fromRy', 'toRx', 'toRy'],
+    risk: 'ui'
+  },
+  {
+    name: 'switch_desktop',
+    title: '切换桌面',
+    description:
+      '切到左侧或右侧的桌面。使用系统默认快捷键（macOS 为 Ctrl+←/→，Windows 为 Win+Ctrl+←/→）；切换后先重新 observe。',
+    properties: {
+      direction: { type: 'string', enum: ['left', 'right'], description: '向左或向右切换' },
+      note: { type: 'string' }
+    },
+    required: ['direction'],
     risk: 'ui'
   },
   {

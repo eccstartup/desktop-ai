@@ -146,7 +146,7 @@ export interface DesktopPlatform {
 | `apps.list` / `apps.launch` / `apps.activate` | 枚举、启动、切换到应用（含 Store 应用 AUMID） |
 | `uia.snapshot` | 从指定 `hwnd` 取界面树：节点 id 路径、角色、名称、值、可用性、物理像素 bounds、可用模式 |
 | `uia.invoke` / `uia.setValue` / `uia.focus` / `uia.fingerprint` | 按路径执行并复核 |
-| `input.mouse` / `input.scroll` / `input.key` / `input.type` | SendInput 合成；坐标用物理像素 |
+| `input.mouse` / `input.drag` / `input.scroll` / `input.key` / `input.type` | SendInput 合成；坐标用物理像素，点击/拖拽优先 SetCursorPos 精确定位 |
 | `screen.grab` | 兜底抓屏（GDI），返回 PNG 字节或临时文件路径 |
 | `ocr.recognize` | `Windows.Media.Ocr` 识别，返回带 bbox 的文本 |
 | `tts.speak` / `tts.stop` | SAPI 朗读 / 停止 |
@@ -239,7 +239,7 @@ export interface DesktopPlatform {
 
 ### 4.4 输入、前台与窗口核对
 
-- SendInput 支持鼠标移动/左右键/双击/滚轮、Unicode 文本、组合键。文本输入优先 Unicode 直输，失败或批量文字用剪贴板粘贴；输入后等待目标窗口稳定再复核。
+- SendInput 支持鼠标移动/左右键/双击/拖拽/滚轮、Unicode 文本、组合键；切换虚拟桌面用 Win+Ctrl+←/→。文本输入优先 Unicode 直输，失败或批量文字用剪贴板粘贴；输入后等待目标窗口稳定再复核。
 - 快捷键字符串解析需要一张与 macOS 独立的键位表（`Return`/`Enter`、`Esc`、`Tab`、方向键、`Win`/`Meta` 等）；解析失败要报错不能乱按。
 - 切换前台时 `SetForegroundWindow` 受前台锁定限制：先展示/隐藏自己的窗口，再尝试切换并**验证 `GetForegroundWindow()`**；失败时可以用一次 Alt 键序列辅助，再进行第二次尝试；仍失败就返回错误，不盲发点击。
 - 目标应用若是管理员进程，UIPI 会同时挡住 UIA 和 SendInput；启动时检测自身是否提权，失败原因要能让用户看懂。v1 不自动提权，只提供「以管理员身份重启」的可选入口。

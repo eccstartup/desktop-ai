@@ -29,7 +29,7 @@ targets**; this README is only architecture and maintenance notes.
 | `Dpi.cs` | One-time DPI awareness setup: manifest plus `SetProcessDpiAwarenessContext(-4)`, fallback `SetProcessDPIAware()`, result query. |
 | `Elevation.cs` | Token-elevation detection for the helper and target processes; `ELEVATED_TARGET` gate. |
 | `Apps.cs` | App labels (`FileDescription`/process name), visible-window enumeration, `foreground`, `windows`, app matching and activation (`app.activate`), Start Menu/App Paths/ShellExecute launcher (`app.launch`). |
-| `Input.cs` | `input.mouse`, `input.scroll`, `input.key` chord parser and key map, `input.type`, `SendInput` batching, helper used by the activation ALT-key attempt. |
+| `Input.cs` | `input.mouse`, `input.drag`, `input.scroll`, `input.key` chord parser and key map, `input.type`, `SendInput` batching, helper used by the activation ALT-key attempt. |
 | `Uia.cs` | UIA availability check and guarded property/pattern accessors (cached-first, then `Current`), frame conversion from `System.Windows.Rect` to plain numbers. |
 | `UiaSnapshot.cs` | ControlView walker for `uia.snapshot` (keep filter, paths, limits), path re-resolution and operations for `uia.act`, the mac-compatible hash walk for `uia.fingerprint`. |
 | `Selection.cs` | `selection.read` via the UIA focused element and `TextPattern.GetSelection()`. |
@@ -114,11 +114,13 @@ its own, so the mac approach of hiding/showing its own stage window first is not
 
 The process is Per-Monitor V2 aware through the manifest and a runtime
 `SetProcessDpiAwarenessContext(-4)` call (with fallback). UIA `BoundingRectangle` frames and
-`SendInput` coordinates are therefore physical pixels against the virtual-desktop origin, which
-may be negative on multi-monitor setups. `input.mouse` converts physical pixels to the
-`0..65535` absolute space by the standard `(x - virtualLeft) * 65535 / (virtualWidth - 1)`
-formula and clamps to the virtual desktop. Electron is responsible for converting its DIP
-coordinates at the platform boundary; the helper does not know about DIPs.
+pointer coordinates are therefore physical pixels against the virtual-desktop origin, which
+may be negative on multi-monitor setups. `input.mouse` / `input.drag` move through
+`SetCursorPos(x, y)` and verify `GetCursorPos()` so fractional DPI does not lose a pixel to
+normalization. If that is refused they fall back to the standard `SendInput` absolute formula
+`(x - virtualLeft) * 65535 / (virtualWidth - 1)` and clamp to the virtual desktop. Electron is
+responsible for converting its DIP coordinates at the platform boundary; the helper does not
+know about DIPs.
 
 ## Building
 
@@ -163,7 +165,8 @@ Suggested order:
    `ELEMENT_NOT_FOUND` and close the window to get `WINDOW_GONE`.
 7. `uia.fingerprint` twice while typing/animating — `fp` should change, then settle. Compare
    the hash computation against `src/main/ax.ts` as a sanity check.
-8. `input.mouse` left/right and double click on a known control; `input.scroll` both signs to
+8. `input.mouse` left/right and double click on a known control; `input.drag` a slider or text
+   selection at 100% and 150%; `input.scroll` both signs to
    confirm direction; `input.key` with Ctrl+C, Alt+Tab, Shift+Enter, F5, Esc, Tab, space,
    arrows, Ctrl++ ; `input.type` with ASCII, CJK and an emoji (surrogate pair).
 9. `selection.read` in Notepad, WordPad and Chrome with a text selection; expect either the

@@ -1,4 +1,6 @@
-import type { AgentStep, AxNode, ScreenMap } from '../shared/types'
+import type { AgentStep, AxNode } from '../shared/types'
+
+export { toPoints, relativeToPoint, pixelToPoint } from './agent/coords'
 
 export function describeNodes(nodes: AxNode[], max = 120): string {
   return nodes
@@ -15,27 +17,6 @@ export function describeNodes(nodes: AxNode[], max = 120): string {
     .join('\n')
 }
 
-export function toPoints(
-  step: { rx?: number; ry?: number; x?: number; y?: number },
-  map: ScreenMap
-): [number, number] {
-  // 优先用相对坐标（0~1）：模型看到的是缩放后的图，绝对像素换算会错位
-  if (typeof step.rx === 'number' && typeof step.ry === 'number') {
-    const rx = Math.min(1, Math.max(0, step.rx))
-    const ry = Math.min(1, Math.max(0, step.ry))
-    return [
-      Math.round(map.originX + rx * map.screenWidth),
-      Math.round(map.originY + ry * map.screenHeight)
-    ]
-  }
-  const x = step.x ?? 0
-  const y = step.y ?? 0
-  return [
-    Math.round(map.originX + (x * map.screenWidth) / Math.max(1, map.pixelWidth)),
-    Math.round(map.originY + (y * map.screenHeight) / Math.max(1, map.pixelHeight))
-  ]
-}
-
 export function stepLabel(step: AgentStep): string {
   switch (step.action) {
     case 'press':
@@ -50,6 +31,12 @@ export function stepLabel(step: AgentStep): string {
       return `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'right_click':
       return `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
+    case 'drag':
+      return `拖拽 (${(step.fromRx * 100).toFixed(1)}%, ${(step.fromRy * 100).toFixed(1)}%) → (${(
+        step.toRx * 100
+      ).toFixed(1)}%, ${(step.toRy * 100).toFixed(1)}%)`
+    case 'switch_desktop':
+      return step.direction === 'left' ? '切换到左侧桌面' : '切换到右侧桌面'
     case 'type':
       return `输入「${step.text.slice(0, 24)}」`
     case 'key':

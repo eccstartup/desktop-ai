@@ -3356,6 +3356,7 @@ ${text}`
       hasImage: evidence.hasImage
     })
     let image: string | undefined
+    let viewMap = map
     if (opts.withImage !== false) {
       const pxPerX = shot.pixelWidth / Math.max(1, shot.screenWidth)
       const pxPerY = shot.pixelHeight / Math.max(1, shot.screenHeight)
@@ -3365,6 +3366,7 @@ ${text}`
       let ox = 0
       let oy = 0
       let regionScale = 1
+      let regionRect: { cx: number; cy: number; cw: number; ch: number } | null = null
       if (opts.region) {
         const r = opts.region
         const cx = Math.max(0, Math.min(shot.pixelWidth - 1, Math.round((r.x - shot.originX) * pxPerX)))
@@ -3379,27 +3381,55 @@ ${text}`
           baseH = Math.round(ch * regionScale)
           ox = cx
           oy = cy
-          content += `\n（这是局部放大观察：屏幕区域 x=${Math.round(r.x)} y=${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)}，放大 ${regionScale} 倍）`
+          regionRect = { cx, cy, cw, ch }
+          content += `\n（这是局部放大观察：屏幕区域 x=${Math.round(r.x)} y=${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)}，放大 ${regionScale} 倍；点击坐标以这张放大图为准）`
         }
       }
       if (settings.agent.setOfMark && shot.nodes.length) {
         const labels: MarkLabel[] = []
+        const boundsW = regionRect ? regionRect.cw : shot.pixelWidth
+        const boundsH = regionRect ? regionRect.ch : shot.pixelHeight
         for (const n of shot.nodes) {
           if (!n.frame || labels.length >= 60) continue
           const x = (n.frame.x - shot.originX) * pxPerX - ox
           const y = (n.frame.y - shot.originY) * pxPerY - oy
-          const width = n.frame.width * pxPerX * regionScale
-          const height = n.frame.height * pxPerY * regionScale
-          if (x + width < 0 || y + height < 0 || x > baseW || y > baseH) continue
-          labels.push({ id: n.id, x: x * regionScale, y: y * regionScale, width, height })
+          const width = n.frame.width * pxPerX
+          const height = n.frame.height * pxPerY
+          if (x + width < 0 || y + height < 0 || x > boundsW || y > boundsH) continue
+          labels.push({
+            id: n.id,
+            x: x * regionScale,
+            y: y * regionScale,
+            width: width * regionScale,
+            height: height * regionScale
+          })
         }
         if (labels.length) {
           const marked = await markImage({ dataUrl: base, pixelWidth: baseW, pixelHeight: baseH, labels })
-          if (marked) base = marked
+          if (marked) {
+            base = marked.dataUrl
+            baseW = marked.pixelWidth
+            baseH = marked.pixelHeight
+          }
         }
       }
+      // 模型拿到的是这张图（可能是局部放大/编号后的图）。后续鼠标动作的
+      // rx/ry 必须按这张图来换算，否则用局部放大观察后会点到整屏的错误位置。
+      viewMap = {
+        pixelWidth: baseW,
+        pixelHeight: baseH,
+        screenWidth: regionRect ? regionRect.cw / pxPerX : shot.screenWidth,
+        screenHeight: regionRect ? regionRect.ch / pxPerY : shot.screenHeight,
+        originX: regionRect ? shot.originX + regionRect.cx / pxPerX : shot.originX,
+        originY: regionRect ? shot.originY + regionRect.cy / pxPerY : shot.originY
+      }
+      content += `\n（本图 ${baseW}×${baseH} 像素，对应屏幕 ${
+        regionRect ? '局部区域 ' : ''
+      }${Math.round(viewMap.screenWidth)}×${Math.round(viewMap.screenHeight)} 点；rx/ry（以及 x/y 像素坐标）以这张图为准：左上角 (0,0)，右下角 (1,1)，至少保留 4 位小数）`
       image = base
     }
+    state.screen.map = viewMap
+    state.lastObservationText = content
     state.task.observations.push({
       round: state.task.usage.rounds,
       evidenceId: evidence.id,

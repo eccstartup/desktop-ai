@@ -9,7 +9,8 @@ import { displayForDesktopKey } from '../../agents/desktop'
 import { getSettings } from '../../store'
 import { isDangerousCommand } from '../../agent/policy'
 import { runShellCommand } from '../shell'
-import { describeNodes, stepLabel, toPoints } from '../../desktop-utils'
+import { describeNodes, stepLabel } from '../../desktop-utils'
+import { toPhysicalPoint, type PhysicalRect } from './coords'
 import { HelperError } from './helper'
 import {
   activateApp as activateWindowsApp,
@@ -19,8 +20,10 @@ import {
 import {
   keyPressWindows,
   mouseClickPhysical,
+  mouseDragPhysical,
   mouseScrollWindows,
-  pasteTextWindows
+  pasteTextWindows,
+  switchDesktopWindows
 } from './input'
 import {
   actWindowsUi,
@@ -37,6 +40,36 @@ interface WindowsSnapshotCtx {
   targetPid: number
   targetName: string
   paths: Map<number, number[]>
+}
+
+function physicalRectFor(map: ScreenMap): PhysicalRect {
+  const dipRect = {
+    x: map.originX,
+    y: map.originY,
+    width: map.screenWidth,
+    height: map.screenHeight
+  }
+  try {
+    const rect = screen.dipToScreenRect(null, dipRect)
+    if (rect.width > 0 && rect.height > 0) {
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+  } catch {
+    /* 旧 Electron / 非 Windows 测试替身，退回点转换 */
+  }
+  try {
+    const first = screen.dipToScreenPoint({ x: map.originX, y: map.originY })
+    const last = screen.dipToScreenPoint({
+      x: map.originX + map.screenWidth,
+      y: map.originY + map.screenHeight
+    })
+    if (last.x > first.x && last.y > first.y) {
+      return { x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y }
+    }
+  } catch {
+    /* fall through */
+  }
+  return dipRect
 }
 
 const snapshots = new Map<string, WindowsSnapshotCtx>()
@@ -219,24 +252,57 @@ async function execWindowsStep(
   }
 
   if (step.action === 'click' || step.action === 'double_click' || step.action === 'right_click') {
-    const dip = toPoints(step, map)
-    let phys: { x: number; y: number }
-    try {
-      phys = screen.dipToScreenPoint({ x: dip[0], y: dip[1] })
-    } catch {
-      phys = { x: dip[0], y: dip[1] }
-    }
+    const rect = physicalRectFor(map)
+    const [physX, physY] = toPhysicalPoint(step, map, rect)
     const button = step.action === 'right_click' ? 'right' : 'left'
     const clickCount = step.action === 'double_click' ? 2 : 1
     try {
-      await mouseClickPhysical(phys.x, phys.y, { button, clickCount })
+      await mouseClickPhysical(physX, physY, { button, clickCount })
     } catch (err) {
       return { ok: false, error: explainWinError(err) }
     }
     return {
       ok: true,
       verified: false,
-      output: `实际点击屏幕坐标 (${Math.round(phys.x)}, ${Math.round(phys.y)})`
+      output: `实际点击屏幕坐标 (${physX}, ${physY})`
+    }
+  }
+
+  if (step.action === 'drag') {
+    const coords = [step.fromRx, step.fromRy, step.toRx, step.toRy]
+    if (!coords.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      return { ok: false, error: '拖拽需要 fromRx / fromRy / toRx / toRy 四个 0~1 的相对坐标' }
+    }
+    const rect = physicalRectFor(map)
+    const [fromX, fromY] = toPhysicalPoint({ rx: step.fromRx, ry: step.fromRy }, map, rect)
+    const [toX, toY] = toPhysicalPoint({ rx: step.toRx, ry: step.toRy }, map, rect)
+    try {
+      await mouseDragPhysical(fromX, fromY, toX, toY, { durationMs: step.durationMs })
+    } catch (err) {
+      return { ok: false, error: explainWinError(err) }
+    }
+    return {
+      ok: true,
+      verified: false,
+      output: `实际拖拽屏幕坐标 (${fromX}, ${fromY}) → (${toX}, ${toY})`
+    }
+  }
+
+  if (step.action === 'switch_desktop') {
+    if (step.direction !== 'left' && step.direction !== 'right') {
+      return { ok: false, error: '切换桌面需要 direction：left 或 right' }
+    }
+    try {
+      await switchDesktopWindows(step.direction)
+    } catch (err) {
+      return { ok: false, error: explainWinError(err) }
+    }
+    // 留出虚拟桌面切换动画时间；下一步动作前仍会重新观察并等待界面稳定。
+    await new Promise((r) => setTimeout(r, 500))
+    return {
+      ok: true,
+      verified: false,
+      output: `已按系统快捷键切到${step.direction === 'left' ? '左' : '右'}侧桌面`
     }
   }
 

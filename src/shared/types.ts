@@ -373,6 +373,16 @@ export type AgentStep =
   | { action: 'click'; rx: number; ry: number; x?: number; y?: number; note?: string }
   | { action: 'double_click'; rx: number; ry: number; x?: number; y?: number; note?: string }
   | { action: 'right_click'; rx: number; ry: number; x?: number; y?: number; note?: string }
+  | {
+      action: 'drag'
+      fromRx: number
+      fromRy: number
+      toRx: number
+      toRy: number
+      durationMs?: number
+      note?: string
+    }
+  | { action: 'switch_desktop'; direction: 'left' | 'right'; note?: string }
   | { action: 'type'; text: string; note?: string }
   | { action: 'key'; key: string; note?: string }
   | { action: 'scroll'; dy: number; note?: string }

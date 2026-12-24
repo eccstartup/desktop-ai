@@ -30,6 +30,29 @@ export async function mouseClickPhysical(
   )
 }
 
+/** 坐标必须是物理屏幕像素（不是 DIP） */
+export async function mouseDragPhysical(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  opts: WindowsClickOptions & { durationMs?: number } = {}
+): Promise<void> {
+  const durationMs = Math.max(80, Math.min(3000, Math.round(opts.durationMs ?? 350)))
+  await requestWindowsHelper(
+    'input.drag',
+    {
+      fromX: Math.round(fromX),
+      fromY: Math.round(fromY),
+      toX: Math.round(toX),
+      toY: Math.round(toY),
+      button: opts.button === 'right' ? 'right' : 'left',
+      durationMs
+    },
+    5000 + durationMs
+  )
+}
+
 /** dy > 0 表示向下滚，和 macOS 版保持一致 */
 export async function mouseScrollWindows(dy: number): Promise<void> {
   await requestWindowsHelper('input.scroll', { dy }, 5000)
@@ -37,6 +60,11 @@ export async function mouseScrollWindows(dy: number): Promise<void> {
 
 export async function keyPressWindows(combo: string): Promise<void> {
   await requestWindowsHelper('input.key', { key: combo }, 5000)
+}
+
+/** Windows 10/11 的默认虚拟桌面切换快捷键 */
+export async function switchDesktopWindows(direction: 'left' | 'right'): Promise<void> {
+  await keyPressWindows(direction === 'left' ? 'Win+Ctrl+Left' : 'Win+Ctrl+Right')
 }
 
 export async function typeTextWindows(text: string): Promise<void> {

@@ -218,6 +218,8 @@ namespace ZhiliaoWinHelper
                     return UiaSnapshot.FingerprintCommand(args);
                 case "input.mouse":
                     return Input.MouseCommand(args);
+                case "input.drag":
+                    return Input.DragCommand(args);
                 case "input.scroll":
                     return Input.ScrollCommand(args);
                 case "input.key":

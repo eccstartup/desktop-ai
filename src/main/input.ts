@@ -52,6 +52,49 @@ for (let i = 1; i <= ${clicks}; i++) {
   await runJs(script)
 }
 
+/**
+ * 按住鼠标左键从起点拖到终点。
+ * 用真正的一串 mouseDragged 事件，网页、Canvas、画布/滑块/文字选择都能用。
+ */
+export async function mouseDrag(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  opts: { durationMs?: number } = {}
+): Promise<void> {
+  const x0 = Math.round(fromX)
+  const y0 = Math.round(fromY)
+  const x1 = Math.round(toX)
+  const y1 = Math.round(toY)
+  const durationMs = Math.max(80, Math.min(3000, Math.round(opts.durationMs ?? 350)))
+  const steps = Math.max(4, Math.min(60, Math.round(durationMs / 12)))
+  const pause = (durationMs / steps / 1000).toFixed(4)
+
+  const script = `${CG}const from = $.NSMakePoint(${x0}, ${y0})
+const to = $.NSMakePoint(${x1}, ${y1})
+$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(src, $.kCGEventMouseMoved, from, 0))
+delay(0.02)
+const down = $.CGEventCreateMouseEvent(src, $.kCGEventLeftMouseDown, from, 0)
+$.CGEventSetIntegerValueField(down, $.kCGMouseEventClickState, 1)
+$.CGEventPost($.kCGHIDEventTap, down)
+delay(0.03)
+for (let i = 1; i <= ${steps}; i++) {
+  const t = i / ${steps}
+  const pt = $.NSMakePoint(${x0} + (${x1} - ${x0}) * t, ${y0} + (${y1} - ${y0}) * t)
+  const move = $.CGEventCreateMouseEvent(src, $.kCGEventLeftMouseDragged, pt, 0)
+  $.CGEventSetIntegerValueField(move, $.kCGMouseEventClickState, 1)
+  $.CGEventPost($.kCGHIDEventTap, move)
+  delay(${pause})
+}
+const up = $.CGEventCreateMouseEvent(src, $.kCGEventLeftMouseUp, to, 0)
+$.CGEventSetIntegerValueField(up, $.kCGMouseEventClickState, 1)
+$.CGEventPost($.kCGHIDEventTap, up)
+delay(0.03)
+'done'`
+  await runJs(script, 5000 + durationMs)
+}
+
 export async function mouseScroll(dy: number): Promise<void> {
   // dy > 0 表示向下滚
   const amount = Math.round(-dy)

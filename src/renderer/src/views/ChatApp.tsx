@@ -123,6 +123,8 @@ function extractActions(text: string): { text: string; steps: AgentStep[] } | nu
           a === 'click' ||
           a === 'double_click' ||
           a === 'right_click' ||
+          a === 'drag' ||
+          a === 'switch_desktop' ||
           a === 'type' ||
           a === 'key' ||
           a === 'scroll' ||
@@ -162,6 +164,15 @@ function describeStep(step: AgentStep, nodes?: Record<number, string>): string {
       return step.note || `双击 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
     case 'right_click':
       return step.note || `右键 (${(step.rx * 100).toFixed(0)}%, ${(step.ry * 100).toFixed(0)}%)`
+    case 'drag':
+      return (
+        step.note ||
+        `拖拽 (${(step.fromRx * 100).toFixed(1)}%, ${(step.fromRy * 100).toFixed(1)}%) → (${(
+          step.toRx * 100
+        ).toFixed(1)}%, ${(step.toRy * 100).toFixed(1)}%)`
+      )
+    case 'switch_desktop':
+      return step.note || (step.direction === 'left' ? '切换到左侧桌面' : '切换到右侧桌面')
     case 'type':
       return step.note ? `输入：${step.note}` : `输入「${step.text.slice(0, 28)}」`
     case 'key':

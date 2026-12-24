@@ -7,7 +7,7 @@ import { hideAllFloatingForCapture } from './windows'
 import { getSettings } from './store'
 import { hideStage, isStageVisible, showStage } from './stage'
 import { axAct, snapshotAx, waitForUiIdle } from './ax'
-import { keyPress, mouseClick, mouseScroll, pasteText } from './input'
+import { keyPress, mouseClick, mouseDrag, mouseScroll, pasteText } from './input'
 import { isDangerousCommand } from './agent/policy'
 import { displayForDesktopKey } from './agents/desktop'
 import { hideLinesForCapture } from './lines'
@@ -266,6 +266,35 @@ async function execStep(
     const clickCount = step.action === 'double_click' ? 2 : 1
     await mouseClick(x, y, { button, clickCount })
     return { ok: true, verified: false, output: `实际点击屏幕坐标 (${x}, ${y})` }
+  }
+
+  if (step.action === 'drag') {
+    const coords = [step.fromRx, step.fromRy, step.toRx, step.toRy]
+    if (!coords.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      return { ok: false, error: '拖拽需要 fromRx / fromRy / toRx / toRy 四个 0~1 的相对坐标' }
+    }
+    const [fromX, fromY] = toPoints({ rx: step.fromRx, ry: step.fromRy }, map)
+    const [toX, toY] = toPoints({ rx: step.toRx, ry: step.toRy }, map)
+    await mouseDrag(fromX, fromY, toX, toY, { durationMs: step.durationMs })
+    return {
+      ok: true,
+      verified: false,
+      output: `实际拖拽屏幕坐标 (${fromX}, ${fromY}) → (${toX}, ${toY})`
+    }
+  }
+
+  if (step.action === 'switch_desktop') {
+    if (step.direction !== 'left' && step.direction !== 'right') {
+      return { ok: false, error: '切换桌面需要 direction：left 或 right' }
+    }
+    await keyPress(step.direction === 'left' ? 'ctrl+left' : 'ctrl+right')
+    // 留出切换动画时间；下一步动作前仍会重新观察并等待界面稳定。
+    await new Promise((r) => setTimeout(r, 500))
+    return {
+      ok: true,
+      verified: false,
+      output: `已按系统快捷键切到${step.direction === 'left' ? '左' : '右'}侧桌面`
+    }
   }
 
   if (step.action === 'key') {

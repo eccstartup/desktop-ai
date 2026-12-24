@@ -50,6 +50,45 @@ namespace ZhiliaoWinHelper
             if (processId != 0) Elevation.ThrowIfBlocked(unchecked((int)processId));
         }
 
+        // SetCursorPos takes physical screen pixels and is exact under fractional DPI.
+        // SendInput's normalized absolute coordinates stay as a fallback for desktops
+        // where SetCursorPos is refused (for example a locked workstation).
+        private static bool MoveCursorExact(int x, int y)
+        {
+            try
+            {
+                if (!Native.SetCursorPos(x, y)) return false;
+                Native.POINT actual;
+                if (!Native.GetCursorPos(out actual)) return false;
+                return Math.Abs(actual.X - x) <= 1 && Math.Abs(actual.Y - y) <= 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        private static void MovePointerTo(
+            int x,
+            int y,
+            int virtualLeft,
+            int virtualTop,
+            int virtualWidth,
+            int virtualHeight
+        )
+        {
+            if (MoveCursorExact(x, y)) return;
+            int normalizedX = ToAbsolute(x, virtualLeft, virtualWidth);
+            int normalizedY = ToAbsolute(y, virtualTop, virtualHeight);
+            uint moveFlags =
+                Native.MOUSEEVENTF_MOVE | Native.MOUSEEVENTF_ABSOLUTE | Native.MOUSEEVENTF_VIRTUALDESK;
+            SendInputs(new Native.INPUT[] { MakeMouseInput(normalizedX, normalizedY, 0, moveFlags) });
+        }
+
         private static Native.INPUT MakeMouseInput(int dx, int dy, uint mouseData, uint flags)
         {
             Native.INPUT input = new Native.INPUT();
@@ -119,11 +158,7 @@ namespace ZhiliaoWinHelper
             int x = (int)roundedX;
             int y = (int)roundedY;
 
-            int normalizedX = ToAbsolute(x, virtualLeft, virtualWidth);
-            int normalizedY = ToAbsolute(y, virtualTop, virtualHeight);
-
-            uint moveFlags = Native.MOUSEEVENTF_MOVE | Native.MOUSEEVENTF_ABSOLUTE | Native.MOUSEEVENTF_VIRTUALDESK;
-            SendInputs(new Native.INPUT[] { MakeMouseInput(normalizedX, normalizedY, 0, moveFlags) });
+            MovePointerTo(x, y, virtualLeft, virtualTop, virtualWidth, virtualHeight);
             Thread.Sleep(10);
 
             uint downFlag = button == "right" ? Native.MOUSEEVENTF_RIGHTDOWN : Native.MOUSEEVENTF_LEFTDOWN;
@@ -141,6 +176,124 @@ namespace ZhiliaoWinHelper
             result["x"] = x;
             result["y"] = y;
             return result;
+        }
+
+        // ---------------------------------------------------------------------
+        // input.drag
+        // ---------------------------------------------------------------------
+
+        public static Dictionary<string, object> DragCommand(Dictionary<string, object> args)
+        {
+            double? fromXOption = JsonArgs.GetDoubleOption(args, "fromX");
+            double? fromYOption = JsonArgs.GetDoubleOption(args, "fromY");
+            double? toXOption = JsonArgs.GetDoubleOption(args, "toX");
+            double? toYOption = JsonArgs.GetDoubleOption(args, "toY");
+            if (
+                !fromXOption.HasValue
+                || !fromYOption.HasValue
+                || !toXOption.HasValue
+                || !toYOption.HasValue
+            )
+            {
+                throw new HelperException(
+                    "BAD_REQUEST",
+                    "input.drag requires numeric 'fromX', 'fromY', 'toX' and 'toY'."
+                );
+            }
+            double fromXRaw = fromXOption.Value;
+            double fromYRaw = fromYOption.Value;
+            double toXRaw = toXOption.Value;
+            double toYRaw = toYOption.Value;
+            if (
+                double.IsNaN(fromXRaw)
+                || double.IsInfinity(fromXRaw)
+                || double.IsNaN(fromYRaw)
+                || double.IsInfinity(fromYRaw)
+                || double.IsNaN(toXRaw)
+                || double.IsInfinity(toXRaw)
+                || double.IsNaN(toYRaw)
+                || double.IsInfinity(toYRaw)
+            )
+            {
+                throw new HelperException("BAD_REQUEST", "input.drag coordinates must be finite numbers.");
+            }
+
+            string button = "left";
+            string buttonArg = JsonArgs.GetOptionalString(args, "button");
+            if (buttonArg != null)
+            {
+                button = buttonArg.Trim().ToLowerInvariant();
+                if (button != "left" && button != "right")
+                {
+                    throw new HelperException("BAD_REQUEST", "input.drag 'button' must be 'left' or 'right'.");
+                }
+            }
+
+            int durationMs = JsonArgs.GetIntOption(args, "durationMs") ?? 350;
+            if (durationMs < 80) durationMs = 80;
+            if (durationMs > 3000) durationMs = 3000;
+
+            EnsureForegroundNotElevated();
+
+            int virtualLeft = Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN);
+            int virtualTop = Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN);
+            int virtualWidth = Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN);
+            int virtualHeight = Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN);
+            if (virtualWidth <= 0 || virtualHeight <= 0)
+            {
+                throw new HelperException("FAILED", "The virtual desktop size is not available.");
+            }
+
+            int minimumX = virtualLeft;
+            int maximumX = virtualLeft + virtualWidth - 1;
+            int minimumY = virtualTop;
+            int maximumY = virtualTop + virtualHeight - 1;
+            int x0 = Clamp((int)Math.Round(fromXRaw), minimumX, maximumX);
+            int y0 = Clamp((int)Math.Round(fromYRaw), minimumY, maximumY);
+            int x1 = Clamp((int)Math.Round(toXRaw), minimumX, maximumX);
+            int y1 = Clamp((int)Math.Round(toYRaw), minimumY, maximumY);
+
+            int steps = Math.Max(4, Math.Min(60, (int)Math.Round(durationMs / 12.0)));
+            int pause = Math.Max(1, durationMs / steps);
+            uint downFlag = button == "right" ? Native.MOUSEEVENTF_RIGHTDOWN : Native.MOUSEEVENTF_LEFTDOWN;
+            uint upFlag = button == "right" ? Native.MOUSEEVENTF_RIGHTUP : Native.MOUSEEVENTF_LEFTUP;
+
+            MovePointerTo(x0, y0, virtualLeft, virtualTop, virtualWidth, virtualHeight);
+            Thread.Sleep(20);
+            SendInputs(new Native.INPUT[] { MakeMouseInput(0, 0, 0, downFlag) });
+            Thread.Sleep(20);
+            try
+            {
+                for (int i = 1; i <= steps; i++)
+                {
+                    double t = (double)i / steps;
+                    int x = Clamp((int)Math.Round(x0 + (x1 - x0) * t), minimumX, maximumX);
+                    int y = Clamp((int)Math.Round(y0 + (y1 - y0) * t), minimumY, maximumY);
+                    MovePointerTo(x, y, virtualLeft, virtualTop, virtualWidth, virtualHeight);
+                    Thread.Sleep(pause);
+                }
+            }
+            finally
+            {
+                // Never leave the button stuck down if a move fails halfway through.
+                MovePointerTo(x1, y1, virtualLeft, virtualTop, virtualWidth, virtualHeight);
+                SendInputs(new Native.INPUT[] { MakeMouseInput(0, 0, 0, upFlag) });
+            }
+
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            result["ok"] = true;
+            result["fromX"] = x0;
+            result["fromY"] = y0;
+            result["toX"] = x1;
+            result["toY"] = y1;
+            return result;
+        }
+
+        private static int Clamp(int value, int minimum, int maximum)
+        {
+            if (value < minimum) return minimum;
+            if (value > maximum) return maximum;
+            return value;
         }
 
         // ---------------------------------------------------------------------

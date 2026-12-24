@@ -484,13 +484,41 @@ after rounding and clamping to the virtual desktop.
   SM_CXVIRTUALSCREEN/SM_CYVIRTUALSCREEN)`. `x`/`y` are rounded and clamped to
   `[virtualLeft, virtualLeft+width-1]` / `[virtualTop, virtualTop+height-1]` (negative origins
   are fine). If the virtual desktop metrics are unusable → `FAILED`.
-- Sends a move with `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`, using
-  `dx = round((x - virtualLeft) * 65535 / (virtualWidth - 1))` (and likewise for `y`), waits
+- Moves the pointer with `SetCursorPos(x, y)` (physical pixels, exact under fractional DPI) and
+  verifies `GetCursorPos()`; if that is refused it falls back to a `SendInput` move with
+  `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`, using
+  `dx = round((x - virtualLeft) * 65535 / (virtualWidth - 1))` (and likewise for `y`). It waits
   ~10 ms, then for each click sends the button-down event, waits ~20 ms, sends the button-up
   event; consecutive clicks are separated by ~20 ms. Button down/up events carry only the button
   flags (the cursor was already moved). This is one physical mouse click per requested click.
 - A `SendInput` call that injects fewer events than requested → `FAILED` (with the Win32 error
   when available).
+
+Errors: `BAD_REQUEST`, `ELEVATED_TARGET`, `FAILED`.
+
+---
+
+### `input.drag`
+
+Args:
+
+| Arg | Required | Meaning |
+| --- | --- | --- |
+| `fromX`, `fromY` | yes | Mouse-down physical screen pixels (virtual-desktop origin allowed to be negative). |
+| `toX`, `toY` | yes | Mouse-up physical screen pixels. |
+| `button` | no | `"left"` (default) or `"right"`. |
+| `durationMs` | no | Total drag duration; default `350`, clamped to `80..3000`. |
+
+Result: `{"ok": true, "fromX": 100, "fromY": 200, "toX": 600, "toY": 200}` — the rounded,
+clamped physical coordinates used.
+
+- Same elevation check as `input.mouse` before pressing anything.
+- Presses the button at the start, moves the pointer through a linear interpolation
+  (4–60 steps) with the button held, and releases it at the end. Each move prefers the exact
+  `SetCursorPos` + `GetCursorPos` path and falls back to normalized `SendInput` moves.
+- The button is released in a `finally` block even if a move fails partway through, so a drag
+  error never leaves the mouse stuck down.
+- A `SendInput` failure → `FAILED`.
 
 Errors: `BAD_REQUEST`, `ELEVATED_TARGET`, `FAILED`.
 

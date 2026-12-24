@@ -141,7 +141,9 @@ export function buildSystemPrompt(
   const names = new Set(specs.map((s) => s.name))
   const capabilities: string[] = []
   if (names.has('observe')) {
-    capabilities.push('桌面是主通道：用 observe 看屏幕和界面树，用鼠标/键盘/界面元素动作；操作后再 observe 复核，不能用旧坐标猜。')
+    capabilities.push(
+      '桌面是主通道：用 observe 看屏幕和界面树，用鼠标/键盘/界面元素动作；操作后再 observe 复核，不能用旧坐标猜。能用元素 id 就用 id；坐标用最新观察图的相对坐标 rx/ry（0~1，左上 (0,0)，右下 (1,1)，至少保留 4 位小数），局部放大观察后以放大图为准。'
+    )
   }
   if (names.has('recall_observation') || names.has('read_artifact')) {
     capabilities.push(
