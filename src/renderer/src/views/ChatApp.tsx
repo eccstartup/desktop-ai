@@ -4,10 +4,12 @@ import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
+import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
 import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
+import { settingsTarget } from '../../../shared/settings-registry'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import { platformText } from '../lib/platformText'
@@ -39,6 +41,7 @@ import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
 import { PcmPlayer } from '../lib/pcmPlayer'
 import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask } from '../../../shared/skydive'
+import { LEGACY_VOICE_HANGUP_NOTE, extractVoiceHangup } from '../../../shared/voiceHangup'
 
 const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
@@ -80,6 +83,8 @@ interface VoiceTurn {
   session: number
   /** 正在处理的一次插话：记下打断瞬间正在读的句子，用来判断是不是漏音 */
   barge: { spoken: string } | null
+  /** 这一轮回答里模型要求结束通话：等最后一句念完再挂断 */
+  hangup: boolean
 }
 
 function newVoiceTurn(): VoiceTurn {
@@ -96,7 +101,8 @@ function newVoiceTurn(): VoiceTurn {
     pumping: false,
     interrupted: false,
     session: 0,
-    barge: null
+    barge: null,
+    hangup: false
   }
 }
 
@@ -371,6 +377,8 @@ interface ChatArgs {
   imageDataUrl?: string
   appName?: string
   history: Array<{ role: 'user' | 'assistant'; text: string }>
+  /** 这一轮是在语音通话里说的，允许模型主动结束通话 */
+  voiceCall?: boolean
 }
 
 export function ChatApp() {
@@ -478,6 +486,8 @@ export function ChatApp() {
   const imageRef = useRef<string | null>(null)
   imageRef.current = image
   const callRef = useRef(false)
+  /** 由 listenAgain 在最后一句念完后调用；真正的 endCall 稍后绑定 */
+  const endCallRef = useRef<() => void>(() => {})
   const skydiveRef = useRef(false)
   const [skydiveActive, setSkydiveActive] = useState(false)
   const phaseRef = useRef<CallPhase>('off')
@@ -660,7 +670,8 @@ export function ChatApp() {
       intent: args.intent,
       imageDataUrl: args.imageDataUrl,
       context: args.appName ? { appName: args.appName } : undefined,
-      history: args.history
+      history: args.history,
+      voiceCall: args.voiceCall
       })
       .catch((err: unknown) => {
         const error = err instanceof Error ? err.message : String(err)
@@ -751,6 +762,11 @@ export function ChatApp() {
     if (!callRef.current) return
     if (realtimeRef.current) return
     const v = voiceRef.current
+    if (v.hangup) {
+      v.hangup = false
+      endCallRef.current()
+      return
+    }
     v.barge = null
     v.paused = false
     v.current = ''
@@ -867,6 +883,7 @@ export function ChatApp() {
     v.interrupted = true
     v.current = ''
     v.barge = null
+    v.hangup = false
     const id = v.id
     const spoken = v.spoken
     v.id = null
@@ -962,6 +979,7 @@ export function ChatApp() {
           const steer = await window.zhiliao.agentSteer(activeAgentTask, text, 'steer')
           if (steer.ok) {
             v.barge = null
+            v.hangup = false
             v.paused = false
             v.queue = []
             v.current = ''
@@ -1016,7 +1034,7 @@ export function ChatApp() {
               noMemory: tempChat,
               deepPlan: agentDeep,
               history: historyOf(historySource),
-              contextNote: skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE
+              contextNote: `${skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE}\n\n${LEGACY_VOICE_HANGUP_NOTE}`
             })
           } catch (err) {
             voiceAwaitingAgentRef.current = false
@@ -1065,6 +1083,7 @@ export function ChatApp() {
           vt.pumping = false
           vt.interrupted = false
           vt.barge = null
+          vt.hangup = false
           const nextTurns = [...historySource, userMsg, assistantMsg]
           setTurns(nextTurns)
           turnsRef.current = nextTurns
@@ -1078,7 +1097,8 @@ export function ChatApp() {
           source: img ? 'image' : 'voice',
           intent: img && ctx ? 'screen' : undefined,
           imageDataUrl: img ?? undefined,
-          history: historyOf(historySource)
+          history: historyOf(historySource),
+          voiceCall: inCall
         })
         if (img) {
           setImage(null)
@@ -1257,6 +1277,22 @@ export function ChatApp() {
           showToast(event.message, event.fatal ? 'error' : 'warn')
           break
         }
+        case 'hangup': {
+          // 模型已经调用 end_call 并说完告别：等播放器里的最后一段音频放完再收线。
+          const player = realtimePlayerRef.current
+          const startedAt = Date.now()
+          const waitForPlayback = (): void => {
+            if (!realtimeRef.current || realtimePlayerRef.current !== player) return
+            if (player?.playing && Date.now() - startedAt < 20_000) {
+              window.setTimeout(waitForPlayback, 80)
+              return
+            }
+            void window.zhiliao.realtimeStop()
+            finishRealtimeCall()
+          }
+          waitForPlayback()
+          break
+        }
         case 'closed': {
           if (realtimeRef.current || callRef.current) finishRealtimeCall()
           break
@@ -1353,6 +1389,7 @@ export function ChatApp() {
         v.pumping = false
         v.interrupted = false
         v.barge = null
+        v.hangup = false
         const player = gesturePlayer
         realtimePlayerRef.current = player
         let connected = false
@@ -1436,6 +1473,7 @@ export function ChatApp() {
     v.pumping = false
     v.interrupted = false
     v.barge = null
+    v.hangup = false
     setCallHint('')
     setPhase('listening')
     await window.zhiliao.requestMic()
@@ -1492,7 +1530,6 @@ export function ChatApp() {
   attachShotRef.current = attachShot
   const startCallRef = useRef(startCall)
   startCallRef.current = startCall
-  const endCallRef = useRef(endCall)
   endCallRef.current = endCall
   const showToastRef = useRef(showToast)
   showToastRef.current = showToast
@@ -1627,7 +1664,7 @@ export function ChatApp() {
           setInboxOpen(false)
           setTodayOpen(false)
           setHistoryOpen(false)
-          setInput(evt.text)
+          setInput((current) => evt.preserveDraft && current.trim() ? current : evt.text)
           void window.zhiliao.chatTakePrefill()
           window.setTimeout(() => inputRef.current?.focus(), 120)
           break
@@ -1692,6 +1729,14 @@ export function ChatApp() {
           const extra = pendingExtraRef.current.get(evt.id)
           pendingMapRef.current.delete(evt.id)
           pendingExtraRef.current.delete(evt.id)
+          const s = settingsRef.current
+          const vt = voiceRef.current
+          const isVoiceTurn = callRef.current && vt.id === evt.id && !vt.interrupted
+          const voiceEnd =
+            isVoiceTurn && !evt.error
+              ? extractVoiceHangup(parsed ? parsed.text : full)
+              : null
+          if (isVoiceTurn) vt.hangup = voiceEnd?.hangup === true
           setTurns((list) =>
             list.map((m) =>
               m.id === evt.id
@@ -1699,7 +1744,7 @@ export function ChatApp() {
                     ...m,
                     pending: false,
                     error: evt.error,
-                    text: parsed ? parsed.text : m.text || full,
+                    text: voiceEnd ? voiceEnd.text : parsed ? parsed.text : m.text || full,
                     plan: parsed?.steps,
                     map,
                     token: extra?.token,
@@ -1714,9 +1759,6 @@ export function ChatApp() {
           chatWaiters.current.delete(evt.id)
           waiter?.({ text: full, error: evt.error })
 
-          const s = settingsRef.current
-          const vt = voiceRef.current
-          const isVoiceTurn = callRef.current && vt.id === evt.id && !vt.interrupted
           if (isVoiceTurn) {
             vt.streaming = false
             vt.done = true
@@ -1808,6 +1850,7 @@ export function ChatApp() {
             vt.pumping = false
             vt.interrupted = false
             vt.barge = null
+            vt.hangup = false
             setPhase('thinking')
           }
           break
@@ -1968,14 +2011,27 @@ export function ChatApp() {
         case 'agent:review-proposed':
           showToastRef.current('任务失败，已生成一条复盘教训候选（设置 → 任务检查点可采纳）', 'info', 3600)
           break
-        case 'agent:done':
+        case 'agent:done': {
+          const vt = voiceRef.current
+          const isVoiceTask =
+            callRef.current && !realtimeRef.current && vt.id === evt.taskId && !vt.interrupted
+          const streamedTaskText =
+            turnsRef.current.find((m) => m.id === evt.taskId)?.text ?? ''
+          const finishedVoice =
+            isVoiceTask && evt.status === 'done'
+              ? extractVoiceHangup(evt.summary || streamedTaskText)
+              : null
+          if (finishedVoice) {
+            vt.hangup =
+              finishedVoice.hangup || extractVoiceHangup(streamedTaskText).hangup
+          }
           setTurns((list) =>
             list.map((m) =>
               m.id === evt.taskId
                 ? {
                     ...m,
                     pending: false,
-                    text: evt.summary || m.text,
+                    text: finishedVoice ? finishedVoice.text : evt.summary || m.text,
                     error: evt.status === 'failed' ? evt.error || evt.summary : undefined,
                     taskStatus: evt.status,
                     usage: evt.usage as Msg['usage'],
@@ -1996,13 +2052,7 @@ export function ChatApp() {
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           {
-            const vt = voiceRef.current
-            if (
-              callRef.current &&
-              !realtimeRef.current &&
-              vt.id === evt.taskId &&
-              !vt.interrupted
-            ) {
+            if (isVoiceTask) {
               vt.streaming = false
               vt.done = true
               if (evt.status === 'done') {
@@ -2030,6 +2080,7 @@ export function ChatApp() {
             setFollowUpNext(false)
           }
           break
+        }
         case 'agent:stopped':
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
@@ -2112,12 +2163,13 @@ export function ChatApp() {
         deepPlan: agentDeep,
         history: priorHistory ?? historyOf(turnsRef.current)
       })
-      if (res.error) {
+      if (res.error || !res.taskId) {
         setAutoRunning(false)
-        if (res.error !== 'NO_KEY') showToast(res.error, 'warn')
-        return
+        if (res.error !== 'NO_KEY') showToast(res.error ?? '任务未启动', 'warn')
+        return false
       }
       agentTaskRef.current = res.taskId
+      return true
     },
     [sessionId, showToast, tempChat, agentDeep]
   )
@@ -2148,8 +2200,7 @@ export function ChatApp() {
 
     // 自动模式或明确的动手 / 能力配置意图：交给主进程 Agent Runtime
     if (await shouldUseAgent(text)) {
-      setInput('')
-      await runAuto(text)
+      if (await runAuto(text)) setInput((current) => current === input ? '' : current)
       return
     }
 
@@ -2644,6 +2695,9 @@ export function ChatApp() {
       </div>
     ) : null
 
+  const skillDraft = agentConfirm?.request.tool === SAVE_SKILL_TOOL
+    ? agentConfirm.request.args as SkillDraft
+    : null
   const agentCards = () => (
     <div className="agent-card-stack">
       {agentAsk && (
@@ -2743,11 +2797,20 @@ export function ChatApp() {
       )}
       {agentConfirm && (
         <div className="agent-card">
-          <div className="agent-card-title">需要你确认：{agentConfirm.request.title}</div>
-          <div className="agent-card-body">
-            {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
-            <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+          <div className="agent-card-title">
+            {skillDraft ? `技能草稿 · ${skillDraft.name}` : `需要你确认：${agentConfirm.request.title}`}
           </div>
+          {skillDraft ? (
+            <div className="agent-card-body">
+              {skillDraft.description}
+              <pre className="plan-output" tabIndex={0} aria-label="技能草稿正文">{skillDraft.body}</pre>
+            </div>
+          ) : (
+            <div className="agent-card-body">
+              {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
+              <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+            </div>
+          )}
           <div className="agent-card-actions">
             <button
               className="btn btn--primary btn--sm"
@@ -2761,7 +2824,7 @@ export function ChatApp() {
                 setAgentConfirm(null)
               }}
             >
-              允许
+              {skillDraft ? '确认添加' : '允许'}
             </button>
             <button
               className="btn btn--danger btn--sm"
@@ -2775,7 +2838,7 @@ export function ChatApp() {
                 setAgentConfirm(null)
               }}
             >
-              拒绝
+              {skillDraft ? '取消' : '拒绝'}
             </button>
           </div>
         </div>
@@ -2944,19 +3007,12 @@ export function ChatApp() {
         )}
         {bot?.error && (
           <div className="err">
-            {bot.error === 'NO_KEY' ? '还没填 API Key' : bot.error}
-            <button
-              className="link"
-              onClick={() =>
-                void window.zhiliao.openSettings({
-                  group: 'models',
-                  section: 'models/keys',
-                  highlight: 'api-key'
-                })
-              }
-            >
-              去设置
-            </button>
+            {bot.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : bot.error}
+            {bot.error === 'NO_KEY' && (
+              <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                快速设置
+              </button>
+            )}
           </div>
         )}
         {bot && agentPlanCard(bot)}
@@ -3207,6 +3263,9 @@ export function ChatApp() {
                 <kbd>{platformText('⌥ V', 'Alt+V')}</kbd> 打电话，边聊边听
               </li>
             </ul>
+            <button className="link chat-setup-link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+              配置模型、语音与权限
+            </button>
             <div className="chips">
               {suggestions.slice(0, 3).map((s) => (
                 <button key={s.id} className="chip" title={s.prompt} onClick={() => setInput(s.prompt)}>
@@ -3243,19 +3302,12 @@ export function ChatApp() {
                 ))}
                 {m.error && (
                   <div className="err">
-                    {m.error === 'NO_KEY' ? '还没填 API Key' : m.error}
-                    <button
-                      className="link"
-                      onClick={() =>
-                        void window.zhiliao.openSettings({
-                          group: 'models',
-                          section: 'models/keys',
-                          highlight: 'api-key'
-                        })
-                      }
-                    >
-                      去设置
-                    </button>
+                    {m.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : m.error}
+                    {m.error === 'NO_KEY' && (
+                      <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                        快速设置
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

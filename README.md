@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/eccstartup/desktop-ai?label=release)](https://github.com/eccstartup/desktop-ai/releases/latest)
 
-当前版本 **0.12.1**（十五只小猫，各就各位） · [发布说明](docs/release-notes-v0.12.1.md) · [更新日志](CHANGELOG.md)
+[最新版本与发布说明](https://github.com/eccstartup/desktop-ai/releases/latest) · [更新日志](CHANGELOG.md)
 
 ![桌面宠物](docs/screenshots/pet.png)
 
@@ -25,14 +25,6 @@
 - **一桌子的智能体**：直接说「让小美查一下」「让小工修一下」。消息、委托、工作进度、共享上下文和协作连线都有记录。
 - **不用你一直盯着**：关注任务按定时、应用、文件、网页、日历、邮件、剪贴板、窗口、IM 等触发；提醒进收件箱，能反馈、稍后提醒，也能「让他去做」。每天还有分好组的简报。
 - **会记住，也能扩展**：Memory 记住偏好，资料库沉淀长期材料，Skills / MCP 复用工作流，DeepSeek 联网搜索查最新信息，能力包方便换机与分享。
-
-### 0.12.1 新在哪
-
-- **十五只小猫，各有一个身份**：15 只小猫形象全部实例化为默认对等身份，每只都有自己的工作区、描述和提示词。
-- **菜单只留四个直达项**：知了、小美、小工、小蜜留在第一层，另外 12 只收进「更多智能体 · 12」二级菜单。
-- **旧安装自动补齐**：已经生成过默认身份的安装，升级后只补新增的 12 个；删除过的小猫不会被重新生成。
-
-更完整的变化见 [0.12.1 发布说明](docs/release-notes-v0.12.1.md)。
 
 ## 界面预览
 
@@ -78,9 +70,9 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ## 第一次用（三步）
 
-1. **填 API Key**：点头 → 右上角滑杆图标 → 设置 → 模型与判断 → 模型与密钥，把 [platform.deepseek.com](https://platform.deepseek.com/) 的 Key 粘进去 → 保存 → 测试连通
-2. **给权限**：设置 → 权限与数据 → 权限，把「屏幕录制」「辅助功能」「麦克风」打开
-3. **重启**：点设置里的「重启知了」（macOS 对这三个权限只认重启后的进程）
+1. **连接主模型**：打开设置 → 快速设置。从 DeepSeek 控制台获取 Key，粘贴保存后点「测试连通」。已有其他模型也可以继续使用。
+2. **按需授权**：只用文字聊天可以跳过全部权限。划词和界面操作需要辅助功能，看屏幕需要屏幕录制，通话需要麦克风。
+3. **按需开启 Jev 或千问**：快速设置里可以分别保存自动判断和实时通话的 Key，并手动开启对应功能。
 
 > 每次重新构建签名后，macOS 可能会把授权当成「另一个 app」而失效。知了用的是固定的自签名身份，同版本内不会掉；换新版本若掉了，去系统设置里把「知了」删掉再重新添加一次即可。
 
@@ -129,7 +121,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 - **随时打断**：它正在想、正在说，你都可以直接开口；会先做一次 ASR 确认，避免被外放漏音或噪音误触。确认后立刻停播，你刚说的话直接成为下一句。回答边生成边按句朗读。
 - **打电话也能动手**：每个身份打电话仍是自己（小美不会自称知了）；看屏幕、操作界面、读写文件、跑命令、查记忆 / 资料或联系其他智能体，都交给同一身份的 Agent Runtime，结果再念给你听。挂断或打断会停掉对应任务。
-- **千问实时语音（可选）**：设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）。默认模型 `qwen-audio-3.1-realtime-flash`；端点、业务空间、API Key 由 routerplus Connection Catalog 的 `qwen-realtime` connection 统一管理。支持 `smart_turn_v2` 语义轮次与服务端自动打断；没配置好或关闭时自动回退普通语音链路。
+- **千问实时语音（可选）**：设置 → 模型与判断 → 语音模型 → 实时语音（千问）。默认模型 `qwen-audio-3.1-realtime-flash`；端点、业务空间、API Key 由 routerplus Connection Catalog 的 `qwen-realtime` connection 统一管理。支持 `smart_turn_v2` 语义轮次与服务端自动打断；没配置好或关闭时自动回退普通语音链路。
 - **朗读引擎**：macOS 系统语音（免费离线）或 DeepSeek 语音（Stella、Tide，约 ¥0.3/千字），在设置里切换。
 
 ### 做：自动模式
@@ -318,6 +310,8 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ## 开发
 
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `b6d4dca`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+
 ```bash
 npm install
 npm run dev      # 开发（Vite HMR）
@@ -330,6 +324,12 @@ npm run eval     # 脚本化桌面智能体行为评测
 ```
 
 开源自构建不需要 Apple Developer ID：`npm run pack` / `npm run dist` 使用本地固定自签名，并会自动构建原生 Space helper 与逐 Space 窗口绑定 addon。
+
+### 发布 macOS 版本
+
+应用版本以 `package.json` 为准。运行 `npm version patch --no-git-tag-version` 可同时更新项目版本和锁文件。设置页、关于页、更新检查和安装包文件名会自动使用这个版本。
+
+在 `docs/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
 
 不花钱跑通全链路：
 
@@ -345,11 +345,11 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 
 ```
 src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、输入合成、历史
-  agent/          Agent Runtime、模型适配、工具注册表、上下文压缩、策略 / 审计
+  agent/          桌面任务调度、工具包、模型选择、策略 / 审计
   agents/         多身份、协作与对等消息
-  memory/         Memory 存储 + BM25 检索
+  memory/         适配知了数据目录和主身份
   materials/      资料库、快照与引用
-  skills/         Skill 解析、内置示例、脚本执行
+  skills/         桌面技能、用户覆盖和脚本执行
   mcp/            MCP stdio / HTTP 客户端与管理器
   web/            DeepSeek Search / Fetch 适配与缓存
   automation/     定时 / 间隔自动化
@@ -360,6 +360,7 @@ src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、�
 src/preload/      contextBridge 暴露的最小 API
 src/renderer/     React 界面：宠物、气泡、面板、遮罩、设置
 src/shared/       共用类型、设置 registry、macOS 桌面术语表与能力建议
+vendor/zhiliao-core/  会话、RouterPlus、工具注册表、上下文压缩、技能解析、长期记忆与 BM25 检索
 scripts/          打包签名、安装、预览、mock、e2e
 docs/             使用指南、架构、截图
 ```
@@ -383,7 +384,7 @@ docs/             使用指南、架构、截图
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [主动智能体方案](docs/proactive-agent-plan.md)：对照 Muse / Grok Bot / Super-agent 的差距与路线
-- [更新日志](CHANGELOG.md) · [最新发布说明](docs/release-notes-v0.12.1.md)
+- [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 
 ## 许可证
 

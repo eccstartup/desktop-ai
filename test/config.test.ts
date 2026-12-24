@@ -95,6 +95,19 @@ describe('global configuration', () => {
     expect(typed[0].content as string).toContain('这次要「讲清楚」')
   })
 
+  it('adds the end_call marker prompt only while actually in a voice call', () => {
+    const inCall = buildMessages({
+      text: '你退出吧',
+      mode: 'explain',
+      source: 'voice',
+      voiceCall: true
+    })
+    expect(inCall[0].content as string).toContain('```end_call')
+
+    const dictation = buildMessages({ text: '你好', mode: 'explain', source: 'voice' })
+    expect(dictation[0].content as string).not.toContain('```end_call')
+  })
+
   it('stores only Qwen realtime call params, not connection fields', () => {
     const defaults = getConfig().voiceRealtime
     expect(defaults.model).toBe('qwen-audio-3.1-realtime-flash')

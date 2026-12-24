@@ -1,78 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Skill, SkillMeta } from '../../shared/agent'
+import type { Skill, SkillDraft, SkillMeta } from '../../shared/agent'
 import { dataDir, readDataJson, writeDataJson } from '../store'
 import { BUILTIN_SKILLS } from './builtin'
 import { IS_WINDOWS } from '../platform'
 import { scriptManager } from '../processes'
 
-const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
-const MAX_SKILL_BYTES = 64 * 1024
-
-export function parseFrontmatter(raw: string): { meta: Record<string, unknown>; body: string } {
-  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
-  if (!m) return { meta: {}, body: raw }
-  const meta: Record<string, unknown> = {}
-  for (const line of m[1].split(/\r?\n/)) {
-    const idx = line.indexOf(':')
-    if (idx <= 0) continue
-    const key = line.slice(0, idx).trim()
-    let value: unknown = line.slice(idx + 1).trim()
-    if (typeof value === 'string') {
-      if (value.startsWith('[') && value.endsWith(']')) {
-        value = value
-          .slice(1, -1)
-          .split(',')
-          .map((x) => x.trim().replace(/^['"]|['"]$/g, ''))
-          .filter(Boolean)
-      } else if (/^\d+$/.test(value)) value = Number(value)
-      else value = value.replace(/^['"]|['"]$/g, '')
-    }
-    meta[key] = value
-  }
-  return { meta, body: m[2] }
-}
-
-export function validateSkillName(name: string): boolean {
-  return NAME_RE.test(name)
-}
-
-export function stringList(v: unknown): string[] {
-  if (Array.isArray(v)) return v.map(String).filter(Boolean)
-  if (typeof v === 'string' && v) return v.split(',').map((x) => x.trim()).filter(Boolean)
-  return []
-}
-
-export function parseSkill(raw: string, builtin: boolean, dir?: string): Skill | null {
-  if (raw.length > MAX_SKILL_BYTES) return null
-  const { meta, body } = parseFrontmatter(raw)
-  const name = String(meta['name'] ?? '')
-  if (!validateSkillName(name)) return null
-  const description = String(meta['description'] ?? '').slice(0, 200)
-  if (!description) return null
-  const updatedAt = dir
-    ? (() => {
-        try {
-          return fs.statSync(path.join(dir, 'SKILL.md')).mtimeMs
-        } catch {
-          return Date.now()
-        }
-      })()
-    : 0
-  return {
-    name,
-    description,
-    version: Number(meta['version'] ?? 1) || 1,
-    triggers: stringList(meta['triggers']),
-    tools: stringList(meta['tools']),
-    risk: (meta['risk'] as Skill['risk']) ?? 'ui',
-    builtin,
-    updatedAt,
-    dir,
-    body: body.trim(),
-    scripts: []
-  }
-}
+import { MAX_SKILL_BYTES, validateSkillName, parseSkill } from '../../../vendor/zhiliao-core/src/skills'
+export * from '../../../vendor/zhiliao-core/src/skills'
 
 function listScripts(dir: string): string[] {
   const out: string[] = []
@@ -250,7 +185,47 @@ export class SkillManager {
     const dir = path.join(this.userDir(), name)
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'SKILL.md'), content, { encoding: 'utf8', mode: 0o600 })
+    this.toggle(name, true)
     return { ok: true }
+  }
+
+  hasDirectoryOrBuiltin(name: string): boolean {
+    if (!validateSkillName(name)) return false
+    if (BUILTIN_SKILLS.some((skill) => skill.name === name)) return true
+    try {
+      return Boolean(fs.lstatSync(path.join(this.userDir(), name), { throwIfNoEntry: false }))
+    } catch {
+      return false
+    }
+  }
+
+  create(draft: SkillDraft): { ok: boolean; error?: string } {
+    const { name, description, body } = draft
+    const content = `---\nname: ${name}\ndescription: ${description}\nversion: 1\n---\n\n${body}\n`
+    if (parseSkill(content, false)?.name !== name || !body.trim()) {
+      return { ok: false, error: 'Skill 草稿无效' }
+    }
+    const root = this.userDir()
+    const dir = path.join(root, name)
+    try {
+      if (this.hasDirectoryOrBuiltin(name)) return { ok: false, error: `Skill「${name}」已存在，请使用其他名称` }
+      fs.mkdirSync(root, { recursive: true })
+      if (!fs.lstatSync(root).isDirectory()) return { ok: false, error: 'Skills 目录无效' }
+      fs.mkdirSync(dir, { mode: 0o700 })
+      const temp = path.join(dir, 'SKILL.md.tmp')
+      try {
+        fs.writeFileSync(temp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        fs.renameSync(temp, path.join(dir, 'SKILL.md'))
+      } catch (err) {
+        fs.rmSync(temp, { force: true })
+        fs.rmdirSync(dir)
+        throw err
+      }
+      this.toggle(name, true)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   importFolder(srcDir: string): { ok: boolean; name?: string; error?: string } {
@@ -271,6 +246,7 @@ export class SkillManager {
       if (path.resolve(dest).startsWith(path.resolve(this.userDir()))) {
         fs.rmSync(dest, { recursive: true, force: true })
         fs.cpSync(srcDir, dest, { recursive: true })
+        this.toggle(name, true)
         return { ok: true, name }
       }
       return { ok: false, error: '路径不合法' }
@@ -291,6 +267,7 @@ export class SkillManager {
       return { ok: false, error: 'Skill 不存在' }
     }
     fs.rmSync(dir, { recursive: true, force: true })
+    if (BUILTIN_SKILLS.some(skill => skill.name === name)) this.toggle(name, false)
     return { ok: true }
   }
 

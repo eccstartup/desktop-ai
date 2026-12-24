@@ -6,6 +6,7 @@ import type {
   ToolRisk,
   ToolSource
 } from '../../shared/agent'
+import { SAVE_SKILL_TOOL } from '../../shared/agent'
 import { redactArgs } from './audit'
 import { appendTaskEvent, unresolvedInteractions } from './tasklog'
 import type { LiveTask } from './runtime-types'
@@ -186,7 +187,7 @@ export async function restorePendingInteractions(
       state.context.messages.push({
         role: 'user',
         content: allowed
-          ? `[恢复的待确认请求] 用户允许了上次等待确认的 ${request.tool}（${request.title}），参数（已脱敏）：${JSON.stringify(redactArgs(request.args ?? {}))}。这次批准只对相同工具与参数有效一次；界面可能已变化，任何 UI 动作前仍必须重新 observe，不要自动重放旧调用。`
+          ? `[恢复的待确认请求] 用户允许了上次等待确认的 ${request.tool}（${request.title}），参数：${JSON.stringify(tool === SAVE_SKILL_TOOL ? request.args ?? {} : redactArgs(request.args ?? {}))}。这次批准只对相同工具与参数有效一次；界面可能已变化，任何 UI 动作前仍必须重新 observe，不要自动重放旧调用。`
           : `[恢复的待确认请求] 用户拒绝了上次等待确认的 ${request.tool}（${request.title}）。请换方案或收尾。`
       })
       host.persist()

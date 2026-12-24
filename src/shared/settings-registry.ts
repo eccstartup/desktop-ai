@@ -18,8 +18,10 @@ export type SettingsSectionId =
   | 'appearance/answer'
   | 'appearance/voice'
   | 'appearance/shortcuts'
+  | 'models/setup'
   | 'models/keys'
   | 'models/jev'
+  | 'models/voice'
   | 'agents/usage'
   | 'agents/collab'
   | 'agents/runtime'
@@ -70,7 +72,7 @@ export interface SettingsSectionDef {
 
 export const SETTINGS_GROUPS: SettingsGroupDef[] = [
   { id: 'appearance', label: '外观与交互', summary: '桌面、回答方式、语音与快捷键' },
-  { id: 'models', label: '模型与判断', summary: '模型、密钥、供应商与自动判断' },
+  { id: 'models', label: '模型与判断', summary: '主模型、自动判断、语音模型与密钥' },
   { id: 'agents', label: '智能体与协作', summary: '使用方式、身份、协作、运行与子代理' },
   { id: 'capabilities', label: '能力与连接', summary: '联网、Skills、MCP、IM 与能力包' },
   { id: 'proactive', label: '主动与自动化', summary: '每日简报、提醒、关注任务、目标与规则' },
@@ -118,21 +120,14 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/voice',
     group: 'appearance',
     label: '语音与朗读',
-    description: '语音识别、朗读引擎、音色、语速、自动朗读、屏幕文字回答与千问实时语音。',
+    description: '语音提问开关、音色、语速、自动朗读与屏幕文字。',
     aliases: [
       '语音',
       '朗读',
-      'tts',
-      'asr',
       '音色',
       '语速',
       '自动朗读',
       '浏览器语音',
-      '千问',
-      'qwen',
-      '实时语音',
-      'realtime',
-      'qwen-audio',
       '屏幕文字',
       '屏幕回答',
       '大字',
@@ -152,7 +147,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'models/keys',
     group: 'models',
     label: '模型与密钥',
-    description: 'DeepSeek Key、默认模型、routerplus 供应商与端点、模型角色、本地配置文件与高级 JSON。',
+    description: '连接供应商、添加模型，或更换当前使用的模型和 Key。',
     aliases: ['api key', 'key', '密钥', 'deepseek', '模型', '供应商', '模型角色', 'routerplus', '配置文件', 'config', 'json']
   },
   {
@@ -173,6 +168,20 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
       'deepseek',
       '提供商'
     ]
+  },
+  {
+    id: 'models/voice',
+    group: 'models',
+    label: '语音模型',
+    description: '千问实时通话模型与密钥，以及普通语音的转写和合成服务。',
+    aliases: ['asr', 'tts', 'qwen', '千问', '实时语音', 'realtime', 'qwen-audio', '语音模型', '朗读引擎', '语音识别服务', '语音合成']
+  },
+  {
+    id: 'models/setup',
+    group: 'models',
+    label: '快速设置',
+    description: '先连接主模型，再按需配置自动判断、实时通话和系统权限。',
+    aliases: ['初始化', '首次使用', '开始使用', '新手引导', '配置向导', 'setup']
   },
   {
     id: 'agents/usage',

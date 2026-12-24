@@ -1,7 +1,7 @@
 {
   "name": "zhiliao",
   "productName": "知了",
-  "version": "0.12.1",
+  "version": "0.13.1",
   "description": "常驻桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
   "main": "./out/main/index.js",
   "author": "eccstartup",
@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "pack": "node scripts/package.mjs dir",
     "dist": "node scripts/package.mjs dist",
+    "release:mac": "bash scripts/release-mac.sh",
     "pack:win": "node scripts/package.mjs dir --platform=win",
     "dist:win": "node scripts/package.mjs dist --platform=win",
     "notarize": "bash scripts/notarize.sh",

@@ -11,7 +11,7 @@ win:
   executableName: Zhiliao
   requestedExecutionLevel: asInvoker
   extraResources:
-    - from: vendor/routerplus/LICENSE
+    - from: vendor/zhiliao-core/src/routerplus/LICENSE
       to: licenses/routerplus-LICENSE
     - from: native/bin/zhiliao-win-helper.exe
       to: zhiliao-win-helper.exe

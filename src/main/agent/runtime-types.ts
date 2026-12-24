@@ -9,7 +9,7 @@ import type {
   PeerDelivery,
   ResolvedAgentEnvironment
 } from '../../shared/agents'
-import type { ContextManager } from './context'
+import type { AgentSession } from '../../../vendor/zhiliao-core/src/session'
 import type { ScreenSnapshot } from './hooks'
 import type { ToolRegistry } from './tools/registry'
 import type { MaterialCitationRegistry } from '../materials/citations'
@@ -42,7 +42,7 @@ export interface LiveTask {
   opts: AgentStartOptions
   env: ResolvedAgentEnvironment
   registry: ToolRegistry
-  context: ContextManager
+  context: AgentSession
   screen: ScreenSnapshot | null
   sources: Map<number, SourceRef>
   pendingAsks: Map<string, PendingAsk>

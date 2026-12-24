@@ -1,33 +1,7 @@
 /** 主进程 Agent Runtime 与渲染层共享的类型。 */
 
-export type ToolSource = 'builtin' | 'skill' | 'mcp' | 'memory' | 'custom'
-export type ToolRisk = 'safe' | 'ui' | 'write' | 'exec' | 'network'
-
-export interface ToolSpec {
-  name: string
-  title?: string
-  description: string
-  /** 仅在该工具可见时注入系统提示的使用指导（参考 DSH tool guidance） */
-  guidance?: string
-  inputSchema: Record<string, unknown>
-  source: ToolSource
-  server?: string
-  risk: ToolRisk
-  confirm?: 'never' | 'ask' | 'always'
-  timeoutMs?: number
-  maxOutputChars?: number
-}
-
-export interface ToolResult {
-  callId: string
-  ok: boolean
-  content: string
-  output?: string
-  image?: string
-  verified?: boolean
-  meta?: Record<string, unknown>
-  error?: string
-}
+import type { ToolSource, ToolRisk } from '../../vendor/zhiliao-core/src/types'
+export type { ToolSource, ToolRisk, ToolSpec, ToolResult, Skill, SkillMeta } from '../../vendor/zhiliao-core/src/types'
 
 export interface PlanStep {
   id: string
@@ -160,6 +134,7 @@ export interface AgentTask {
   minConfidence?: number
   digestOnly?: boolean
   requireConfirm?: boolean
+  automationConfirmPolicy?: AutomationConfirmPolicy
   deepPlan?: boolean
   nativeTools?: boolean
   quietHours?: ProactiveTimeWindow
@@ -189,6 +164,14 @@ export interface ConfirmRequest {
   source: ToolSource
   risk: ToolRisk
   args: unknown
+}
+
+export const SAVE_SKILL_TOOL = 'save_skill'
+
+export interface SkillDraft {
+  name: string
+  description: string
+  body: string
 }
 
 export interface AskRequest {
@@ -260,6 +243,8 @@ export interface AgentStartOptions {
   digestOnly?: boolean
   /** 关注任务的执行模式：写入 / 执行 / 界面动作逐次请求确认 */
   requireConfirm?: boolean
+  /** 自动化的工具确认策略，子任务和恢复任务沿用。 */
+  automationConfirmPolicy?: AutomationConfirmPolicy
   /** 深度规划：首轮尝试启用 thinking（模型不支持时自动回退） */
   deepPlan?: boolean
   /** 附加给模型的上下文说明（如上次运行摘要、基线） */
@@ -274,61 +259,9 @@ export interface ToolCall {
 
 /* ---------------------------- Memory ---------------------------- */
 
-export type MemoryKind = 'profile' | 'episodic'
-export type MemoryScope = 'global' | 'app' | 'project'
-
-export interface MemorySearchOpts {
-  kinds?: MemoryKind[]
-  topK?: number
-  scope?: { scope: MemoryScope; scopeKey?: string }
-  /** 只检索属于这个身份的上下文记忆；主身份兼容旧的无归属记录 */
-  agentId?: string
-  minConfidence?: number
-  includeExpired?: boolean
-  touch?: boolean
-}
-
-export interface MemoryRecord {
-  id: string
-  /** 这条记忆属于哪个智能体身份；缺省视为主身份（兼容旧数据） */
-  agentId?: string
-  kind: MemoryKind
-  scope: MemoryScope
-  scopeKey?: string
-  content: string
-  tags: string[]
-  importance: number
-  confidence: number
-  source: 'user' | 'agent' | 'imported'
-  sourceTaskId?: string
-  createdAt: number
-  updatedAt: number
-  lastUsedAt?: number
-  useCount: number
-  expiresAt?: number
-  pinned?: boolean
-}
+export type { MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts } from '../../vendor/zhiliao-core/src/types'
 
 /* ---------------------------- Skills ---------------------------- */
-
-export interface SkillMeta {
-  name: string
-  description: string
-  version: number
-  triggers: string[]
-  tools: string[]
-  risk: ToolRisk
-  builtin: boolean
-  updatedAt: number
-  dir?: string
-}
-
-export interface Skill extends SkillMeta {
-  body: string
-  scripts: string[]
-  /** references/ 与 assets/ 下的随附文件（相对技能目录，只读按需读取） */
-  resources?: string[]
-}
 
 export interface ReviewCandidate {
   id: string
@@ -873,6 +806,8 @@ export type AutomationTrigger =
   | { type: 'app'; app: string; event: 'activate' | 'launch' }
   | { type: 'hotkey'; accelerator: string }
 
+export type AutomationConfirmPolicy = 'block' | 'notify' | 'preapproved'
+
 export interface Automation {
   id: string
   name: string
@@ -881,7 +816,7 @@ export interface Automation {
   goal: string
   skill?: string
   allowTools: string[]
-  confirmPolicy: 'block' | 'notify' | 'preapproved'
+  confirmPolicy: AutomationConfirmPolicy
   budget: Partial<AgentBudget>
   workspace?: string
   notify: 'always' | 'failures-only' | 'off'

@@ -48,7 +48,7 @@ export type AppEvent =
   | { type: 'inbox:open' }
   | { type: 'scripts:changed'; scripts: ManagedScript[] }
   | { type: 'scripts:open' }
-  | { type: 'chat:prefill'; text: string }
+  | { type: 'chat:prefill'; text: string; preserveDraft?: boolean }
   | { type: 'greeting:show'; content: GreetingContent }
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
@@ -125,7 +125,7 @@ export interface ZhiliaoApi {
   stopSpeak(): Promise<{ ok: boolean }>
   submitAudio(buffer: ArrayBuffer): Promise<{ ok: boolean; text?: string; error?: string }>
   capture(): Promise<{ ok: boolean }>
-  showPanel(): Promise<{ ok: boolean }>
+  showPanel(prefill?: string): Promise<{ ok: boolean }>
   showBubble(): Promise<{ ok: boolean }>
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>

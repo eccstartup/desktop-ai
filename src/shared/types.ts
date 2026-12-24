@@ -24,6 +24,8 @@ export interface AskPayload {
   imageDataUrl?: string
   context?: AskContext
   history?: Turn[]
+  /** 当前这轮回答会通过语音通话念给用户（普通语音链路） */
+  voiceCall?: boolean
 }
 
 export interface Usage {

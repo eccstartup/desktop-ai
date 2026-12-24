@@ -8,11 +8,13 @@ import {
 } from '../src/main/agents/identity-registry'
 import {
   REALTIME_AGENT_TOOL,
+  REALTIME_END_CALL_TOOL,
   buildRealtimeInstructions,
   buildRealtimeSessionUpdate,
   buildRealtimeTools
 } from '../src/main/voiceRealtime'
 import { DEFAULT_VOICE_REALTIME } from '../src/shared/realtime'
+import { getSettings, setSettings } from '../src/main/store'
 
 const created: string[] = []
 
@@ -67,6 +69,7 @@ describe('realtime voice agent identity', () => {
     expect(instructions).toContain('只帮我查文档。')
     expect(instructions).not.toContain('你是「知了」')
     expect(instructions).toContain(REALTIME_AGENT_TOOL)
+    expect(instructions).toContain(REALTIME_END_CALL_TOOL)
 
     const update = buildRealtimeSessionUpdate(id, DEFAULT_VOICE_REALTIME)
     expect(update.instructions).toBe(instructions)
@@ -74,15 +77,28 @@ describe('realtime voice agent identity', () => {
       type: string
       function: { name: string; parameters: Record<string, unknown> }
     }>
-    expect(tools).toHaveLength(1)
+    expect(tools).toHaveLength(2)
     expect(tools[0].type).toBe('function')
     expect(tools[0].function.name).toBe(REALTIME_AGENT_TOOL)
     expect(JSON.stringify(tools[0].function.parameters)).toContain('"task"')
+    expect(tools[1].function.name).toBe(REALTIME_END_CALL_TOOL)
     expect(buildRealtimeTools()[0].function.name).toBe(REALTIME_AGENT_TOOL)
   })
 
   it('keeps the main identity working as before', () => {
     expect(buildRealtimeInstructions(undefined)).toContain('你是「知了」')
+  })
+
+  it('keeps end_call available even when the agent runtime is turned off', () => {
+    const before = getSettings().agent
+    setSettings({ agent: { ...before, enabled: false } })
+    try {
+      const tools = buildRealtimeTools()
+      expect(tools.map((t) => t.function.name)).toEqual([REALTIME_END_CALL_TOOL])
+      expect(buildRealtimeInstructions(undefined)).toContain(REALTIME_END_CALL_TOOL)
+    } finally {
+      setSettings({ agent: before })
+    }
   })
 })
 

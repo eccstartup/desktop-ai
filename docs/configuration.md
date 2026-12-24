@@ -38,7 +38,7 @@
 
 ### 语音通话的千问实时模型
 
-普通语音通话走上面的 ASR → Chat → TTS 流水线；在「设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）」可以把通话切到 Qwen-Audio-Realtime。对应 `config.json` 的 `voiceRealtime`：
+普通语音通话走上面的 ASR → Chat → TTS 流水线；在「设置 → 模型与判断 → 语音模型 → 实时语音（千问）」可以把通话切到 Qwen-Audio-Realtime。对应 `config.json` 的 `voiceRealtime`：
 
 ```json
 "voiceRealtime": {

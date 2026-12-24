@@ -4,6 +4,24 @@
 
 ---
 
+## 代码导航
+
+| 层 | 入口 | 职责 |
+| --- | --- | --- |
+| Electron 主进程 | [main/index.ts](../src/main/index.ts)、[windows.ts](../src/main/windows.ts) | 应用生命周期、窗口和托盘、全局快捷键、后台服务 |
+| 界面与 IPC | [renderer/src/main.tsx](../src/renderer/src/main.tsx)、[preload/index.ts](../src/preload/index.ts)、[main/ipc.ts](../src/main/ipc.ts) | React 按 URL hash 选视图，界面经 `window.zhiliao` 调用主进程，主进程校验请求来源并推送事件 |
+| 智能体身份与桌面 | [agents/coordinator.ts](../src/main/agents/coordinator.ts)、[agents/presence.ts](../src/main/agents/presence.ts)、[native/](../native/) | 管理身份、桌面可见性、窗口归属与桌面切换 |
+| 智能体执行 | [agent/runtime.ts](../src/main/agent/runtime.ts)、[agent/tools/](../src/main/agent/tools/)、[agent/environment.ts](../src/main/agent/environment.ts) | 任务排队、工具策略与确认、桌面操作资格、执行验证与恢复 |
+| 模型与语音 | [config/](../src/main/config/)、[routerplusClient.ts](../src/main/routerplusClient.ts)、[voiceRealtime.ts](../src/main/voiceRealtime.ts) | 解析角色配置，用 RouterPlus 接入供应商，桥接流式模型和实时语音 |
+| 后台能力 | [automation/](../src/main/automation/)、[proactive/](../src/main/proactive/)、[channels/](../src/main/channels/)、[mcp/](../src/main/mcp/) | 定时触发、关注与通知、Telegram 和飞书、MCP 工具接入 |
+| 状态与契约 | [store.ts](../src/main/store.ts)、[agent/tasklog.ts](../src/main/agent/tasklog.ts)、[shared/](../src/shared/) | 本地设置和会话、任务检查点与事件日志、跨进程接口和数据类型 |
+
+普通对话从 `ChatApp` 经 preload 进入 `chat` IPC，由主进程解析模型配置并将流式回复送回对应窗口。需要工具时，入口改走 `agent:start`。语音工具调用、自动化和 IM 也会启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。
+
+自动化确认策略在工具白名单与全局权限之上生效。`preapproved` 沿用现有授权和强制确认，`notify` 对写入、执行、界面操作和联网逐次发出确认请求，`block` 只允许标为 `safe` 的工具。策略随任务检查点和子任务传递，试运行使用 `block`。
+
+Telegram 和飞书私聊按渠道和聊天保存最近四轮成功问答。下一条消息会将这些文本以原有角色交给模型。`/new` 清空该聊天的对话上下文，旧任务随后完成时也不会写入新会话。
+
 ## 一、进程与窗口
 
 ```
@@ -118,6 +136,8 @@ Electron 主进程
      打断或挂断时停止对应任务（不是 cancelChat）
 ```
 
+普通语音链路没有实时语音的函数调用通道，由系统提示要求模型在告别后单独输出一个语言标记为 `end_call` 的代码块。`SentenceStream` 会跳过代码块、不把控制标记念给用户；`ChatApp` 在回答收尾时用 `extractVoiceHangup` 剥离标记并置 `VoiceTurn.hangup`。等朗读队列里最后一句念完，`listenAgain` 会调用 `endCall`。交给 Agent Runtime 的语音任务同样在 `finish` 的 summary 末尾带这个标记。
+
 录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
 
 ### Skydive · 边做边说（点肚子）
@@ -132,7 +152,7 @@ Electron 主进程
 
 ### 千问实时语音
 
-设置 → 外观与交互 → 语音与朗读 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
+设置 → 模型与判断 → 语音模型 → 实时语音（千问）可以打开 `qwen-audio-3.1-realtime-flash`（也可切到 plus / 3.0 版本）。未填 Key、关闭或连接失败时会回退到上面的 DeepSeek 语音链路。
 
 ```
 配置：voiceRealtime（模型、音色、轮次检测、最大历史轮数）
@@ -149,10 +169,13 @@ Electron 主进程
 归并：RealtimeTurnTracker 按 item_id / response_id 把输入转写、助手字幕、
      response.done 组成一轮；迟到的最终转写用 turn-update 补齐
 身份：会话按 WindowContext.agentId 取该身份的提示词（不是固定读主身份）
-工具：session.update 带上 run_agent_task 函数；实时语音模型判断需要动手时调用它，
+工具：session.update 带上 run_agent_task 与 end_call 函数；实时语音模型判断需要动手时调用它，
      Agent Runtime 用同一身份启动 source=chat 任务并等结果，再把 function_call_output
      写回会话并 response.create 让模型继续生成语音回复；权限、确认、对等协作、任务记录
      与文字聊天完全一致
+结束：用户说「拜拜 / 退出 / 挂断」等时模型调用 end_call；系统回填工具结果后让模型说一句告别，
+     等 response.done 再发 hangup 事件，渲染端等 PcmPlayer 里最后一段音频播完才收线。
+     告别期间不再接收新的麦克风音频、忽略服务端 VAD，避免被环境噪声打断；30 秒兜底自动关闭
 打断：用户开口 / 手动打断 / 挂断会 abort 正在执行的语音工具任务；含工具调用的那一轮
      在追踪器里保持未结算，工具结果的后续 reply 会接回同一轮
 ```

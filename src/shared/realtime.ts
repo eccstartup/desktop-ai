@@ -70,6 +70,8 @@ export type RealtimeVoiceEvent =
   | { kind: 'turn-update'; id: string; user?: string; assistant?: string }
   /** smart_turn 判定为无效轮（嗯/啊/噪音），把它清掉 */
   | { kind: 'drop'; id: string }
+  /** 模型已经告别并调用 end_call；渲染端等最后一段音频播完再结束通话 */
+  | { kind: 'hangup' }
   | { kind: 'error'; message: string; fatal?: boolean }
   | { kind: 'closed'; reason?: string }
 

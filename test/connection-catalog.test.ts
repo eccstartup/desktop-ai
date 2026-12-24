@@ -18,7 +18,7 @@ import {
   syncConnectionCatalogFromTemplate
 } from '../src/main/config/connectionCatalog'
 import { realtimeInfo } from '../src/main/voiceRealtime'
-import { writeConnectionCatalogFile } from '../vendor/routerplus/typescript/src/config-file'
+import { writeConnectionCatalogFile } from '../vendor/zhiliao-core/src/routerplus/typescript/src/config-file'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-connection-catalog-'))
 const configFile = path.join(dir, 'zhiliao-config.json')

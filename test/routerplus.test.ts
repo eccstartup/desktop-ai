@@ -8,7 +8,7 @@ import { probeProviderModels } from '../src/main/config/probe'
 import { streamModel } from '../src/main/agent/model'
 import { jevDecide } from '../src/main/judge'
 import { getProviderPreset } from '../src/shared/providerPresets'
-import { updateConnectionInCatalogFile } from '../vendor/routerplus/typescript/src/config-file'
+import { updateConnectionInCatalogFile } from '../vendor/zhiliao-core/src/routerplus/typescript/src/config-file'
 
 const configFile = path.join(os.tmpdir(), `zhiliao-routerplus-${process.pid}-${Date.now()}.json`)
 process.env['ZHILIAO_CONFIG_PATH'] = configFile

@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { SAVE_SKILL_TOOL } from '../../shared/agent'
 import type {
   AgentBudget,
   AgentStartOptions,
@@ -26,17 +27,11 @@ import {
   type ResolvedAgentEnvironment
 } from '../../shared/agents'
 import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeSecretMap } from '../store'
-import { emitAll } from '../windows'
+import { emitAll, notifySkillsChanged } from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
 import { ToolRegistry, type ToolContext } from './tools/registry'
-import { registerBuiltinTools } from './tools/builtin'
-import { registerMemoryTools } from './tools/memory-tools'
-import { registerSkillTools } from './tools/skill-tools'
-import { registerScriptTools } from './tools/script-tools'
-import { registerWebTools } from './tools/web-tools'
-import { registerFsTools, rollbackTask } from './tools/fs-tools'
-import { registerMcpConfigTool } from './tools/mcp-config'
-import { registerMaterialTools } from './tools/material-tools'
+import { prepareSkillDraft } from './tools/skill-tools'
+import { rollbackTask } from './tools/fs-tools'
 import { memoryManager } from '../memory/manager'
 import { skillManager } from '../skills/manager'
 import { addCandidate } from '../skills/candidates'
@@ -50,7 +45,8 @@ import { notificationManager } from '../proactive/notify'
 import { cropImage, markImage, type MarkLabel } from './visual'
 import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks } from './hooks'
-import { ContextManager, messageTokens, stripImages } from './context'
+import { AgentSession } from '../../../vendor/zhiliao-core/src/session'
+import { messageTokens, stripImages } from './context'
 import { friendlyError } from '../deepseek'
 import { pickSubagentAvatar } from './avatar'
 import { agentDisplayName, getAgentOrMain, resolveAgentEnvironment } from '../agents/identity-registry'
@@ -77,7 +73,6 @@ import { evidenceStore } from './evidence'
 import { appendTaskEvent, unresolvedInteractions, unresolvedToolIntents } from './tasklog'
 import { verifyChecks } from './verifiers'
 import { macDesktopEnvironment, type DesktopEnvironment } from './environment'
-import { registerExtraTools } from './runtime-extra-tools'
 import {
   ACTIONS_UI,
   IMAGE_MIME_BY_EXT,
@@ -326,7 +321,8 @@ export class AgentRuntime {
   async startTask(
     goal: string,
     opts: AgentStartOptions = {},
-    resumeFrom?: AgentTask
+    resumeFrom?: AgentTask,
+    onTaskCreated?: (taskId: string) => void
   ): Promise<{ taskId: string; error?: string }> {
     const settings = getSettings()
     const text = (goal ?? '').trim()
@@ -415,6 +411,7 @@ export class AgentRuntime {
           ...(typeof opts.minConfidence === 'number' ? { minConfidence: opts.minConfidence } : {}),
           ...(opts.digestOnly ? { digestOnly: true } : {}),
           ...(opts.requireConfirm ? { requireConfirm: true } : {}),
+          ...(opts.automationConfirmPolicy ? { automationConfirmPolicy: opts.automationConfirmPolicy } : {}),
           ...(opts.deepPlan ? { deepPlan: true } : {}),
           ...(opts.nativeTools !== undefined ? { nativeTools: opts.nativeTools } : {}),
           ...(opts.quietHours ? { quietHours: { ...opts.quietHours } } : {}),
@@ -458,22 +455,29 @@ export class AgentRuntime {
         return { content: spilled.content, artifactId: spilled.artifactId }
       }
     })
-    registerBuiltinTools(registry)
-    registerMemoryTools(registry)
-    registerSkillTools(registry)
-    registerScriptTools(registry)
-    registerWebTools(registry)
-    registerFsTools(registry, {
-      workspaceRoot: env.workspaceRoot,
-      allowOutsideWorkspace: env.allowOutsideWorkspace
-    })
-    registerMcpConfigTool(registry)
-    registerMaterialTools(registry)
-    registerExtraTools(registry, source)
+    const { installDesktopTools } = await import('./desktop-pack')
+    installDesktopTools(registry, env, source)
     await this.registerMcpTools(registry, env, opts)
     applyToolsConfig(registry, config)
 
-    const context = new ContextManager({ pinned: [text] })
+    if ((source === 'chat' || source === 'im') && this.foregroundByAgent.has(agentId)) {
+      return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
+    }
+    if (
+      !resumeFrom && source === 'chat' && opts.sessionId &&
+      /刚才|刚刚|上次|上一(?:轮|个|次)|前面/.test(text) && /技能|skills?/i.test(text)
+    ) {
+      const previous = this.listStoredTasks(100).find((item) =>
+        item.source === 'chat' && item.status === 'done' && item.agentId === agentId && item.sessionId === opts.sessionId
+      )
+      if (previous) {
+        const steps = previous.plan.filter((step) => step.status === 'done').map((step) => `- ${step.title}`)
+        const record = ['同一对话上一个完成的任务（供整理 Skill）', previous.goal, ...steps, previous.summary]
+          .filter(Boolean).join('\n')
+        opts = { ...opts, history: [...(opts.history ?? []), { role: 'assistant', text: redactText(record) }] }
+      }
+    }
+    const context = new AgentSession(text, registry)
     const checkpoint = resumeFrom ? sanitizeResumeMessages(this.loadContextCheckpoint(taskId)) : []
     if (checkpoint.length) {
       context.messages = checkpoint
@@ -541,6 +545,7 @@ export class AgentRuntime {
       agentId,
       resume: Boolean(resumeFrom)
     })
+    onTaskCreated?.(taskId)
 
     const isBackground = source === 'automation' || source === 'watch' || source === 'notification'
     if (isBackground) {
@@ -622,10 +627,6 @@ export class AgentRuntime {
       }
       this.launchForeground(state)
       return { taskId }
-    }
-
-    if ((source === 'chat' || source === 'im') && activeForegroundTask) {
-      return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
     }
 
     this.launchForeground(state)
@@ -876,6 +877,7 @@ export class AgentRuntime {
       }
       const searchable = (t: (typeof allowed)[number]): boolean => {
         const name = t.spec.name
+        if (opts?.automationConfirmPolicy === 'block' && t.spec.risk !== 'safe') return false
         if (opts?.denyTools?.some((p) => matches(p, name))) return false
         if (opts?.allowTools !== undefined && !opts.allowTools.some((p) => matches(p, name))) {
           return false
@@ -971,6 +973,7 @@ export class AgentRuntime {
     const opts = state.opts
     const settings = getSettings()
     const source = opts.source ?? 'chat'
+    if (opts.automationConfirmPolicy === 'block' && spec.risk !== 'safe') return false
     // 工具发现入口只暴露元数据；具体工具调用仍会经过 allowTools / 权限 / 确认。
     // 否则在 allowTools 只允许某个 MCP 工具时，deferred 工具会永远无法被发现。
     if (spec.name === 'tool_search') {
@@ -1006,6 +1009,7 @@ export class AgentRuntime {
     if (spec.name === 'send_message' && opts.source !== 'subagent') return false
     if (spec.name === 'spawn_subagent' && opts.source === 'subagent') return false
     if (spec.name === 'mcp_config' && (opts.source === 'subagent' || opts.readOnly)) return false
+    if (spec.name === SAVE_SKILL_TOOL && (source !== 'chat' || opts.readOnly)) return false
     if (opts.denyTools?.some((p) => matches(p, spec.name))) return false
     if (opts.allowTools !== undefined && !opts.allowTools.some((p) => matches(p, spec.name))) return false
     if (opts.readOnly) {
@@ -1051,6 +1055,15 @@ export class AgentRuntime {
     if (fresh) {
       system = buildSystemPrompt(state, this.allowedSpecs(state), !useNative)
       state.context.messages.push({ role: 'system', content: system })
+      if (state.opts.source === 'im' && state.opts.history?.length) {
+        const { agentHistoryTurns, agentHistoryChars } = getConfig().params
+        if (agentHistoryTurns > 0 && agentHistoryChars > 0) {
+          state.context.messages.push(...state.opts.history.slice(-agentHistoryTurns).map((turn) => ({
+            role: turn.role,
+            content: turn.text.slice(0, agentHistoryChars)
+          })))
+        }
+      }
       state.context.messages.push({
         role: 'user',
         content: state.opts.imageDataUrl
@@ -1128,13 +1141,13 @@ export class AgentRuntime {
         const wantThinking =
           thinkingDepth === 'all' ||
           (roundNo === 1 && (thinkingDepth === 'plan' || state.opts.deepPlan === true))
-        result = await streamModel({
+        result = await state.context.request((messages, tools, signal) => streamModel({
           apiKey: model.apiKey,
           baseUrl: model.baseUrl,
           model: model.modelId,
-          messages: state.context.messages,
-          tools: useNative ? this.toolDefinitions(state) : undefined,
-          signal: state.abort.signal,
+          messages,
+          tools: useNative ? tools : undefined,
+          signal,
           thinking: wantThinking && model.capabilities.thinking,
           thinkingStyle: model.thinkingStyle,
           headers: model.headers,
@@ -1148,7 +1161,7 @@ export class AgentRuntime {
           omitTemperature: model.omitTemperature,
           reasoningEffort: model.reasoningEffort,
           onDelta: (text) => this.emit({ type: 'agent:message-delta', taskId: state.task.id, text })
-        })
+        }), state.abort.signal, useNative ? this.toolDefinitions(state) : [])
       } catch (err) {
         if (state.abort.signal.aborted) break
         const msg = friendlyError(err)
@@ -1212,19 +1225,7 @@ export class AgentRuntime {
         return
       }
 
-      if (legacyText !== undefined) {
-        state.context.messages.push({ role: 'assistant', content: legacyText || text })
-      } else {
-        state.context.messages.push({
-          role: 'assistant',
-          content: text,
-          tool_calls: toolCalls.map((c) => ({
-            id: c.id,
-            type: 'function',
-            function: { name: c.name, arguments: JSON.stringify(c.args) }
-          }))
-        })
-      }
+      state.context.recordAssistant(legacyText || text, legacyText === undefined ? toolCalls : [])
 
       let uiActed = false
       let explicitObserve = false
@@ -1233,6 +1234,7 @@ export class AgentRuntime {
 
       // 只读类工具可以并行执行（UI / 写入 / 提问 / 结束类等严格串行）
       const SERIAL_SAFE = new Set([
+        SAVE_SKILL_TOOL,
         'observe',
         'update_plan',
         'finish',
@@ -1360,6 +1362,20 @@ export class AgentRuntime {
           resultTexts.push(`${call.name}: ${err}`)
           continue
         }
+        if (call.name === SAVE_SKILL_TOOL && spec.source !== 'custom') {
+          const prepared = prepareSkillDraft(call.args)
+          const error = 'error' in prepared
+            ? prepared.error
+            : skillManager.hasDirectoryOrBuiltin(prepared.draft.name)
+              ? `Skill「${prepared.draft.name}」已存在，请使用其他名称`
+              : undefined
+          if (error) {
+            this.appendToolResult(state, call, error, true, legacyText !== undefined)
+            resultTexts.push(`${call.name}: ${error}`)
+            continue
+          }
+          if ('draft' in prepared) call.args = { ...prepared.draft }
+        }
         const fgActive = this.foregroundByAgent.get(state.task.agentId)
         if (
           spec.risk === 'ui' &&
@@ -1410,6 +1426,7 @@ export class AgentRuntime {
           if (!ok) break
         }
         const confirmOk = await this.ensureConfirm(state, call, spec)
+        if (state.abort.signal.aborted || state.pauseRequested) break
         if (!confirmOk) {
           const err = `用户拒绝了 ${call.name}，请换方案或收尾`
           this.appendToolResult(state, call, err, true, legacyText !== undefined)
@@ -1868,6 +1885,13 @@ export class AgentRuntime {
         }
         const r = memoryManager.forget({ id, query })
         return { ok: true, content: r.removed ? `已删除 ${r.removed} 条记忆` : '没有找到要删除的记忆' }
+      },
+      saveSkill: (draft) => {
+        if (!getSettings().skills.enabled) return { ok: false, content: '', error: 'Skills 功能已关闭' }
+        const saved = skillManager.create(draft)
+        if (!saved.ok) return { ok: false, content: '', error: saved.error }
+        notifySkillsChanged()
+        return { ok: true, content: `已保存 Skill「${draft.name}」` }
       },
       loadSkill: async (name) => {
         if (!getSettings().skills.enabled) return { ok: false, content: '', error: 'Skills 功能已关闭' }
@@ -2515,9 +2539,9 @@ export class AgentRuntime {
     return { ok: true, content: `已取消任务 ${resolved.taskId}` }
   }
 
-  private waitForTaskCompletion(
+  waitForTaskCompletion(
     taskId: string,
-    timeoutMs: number,
+    timeoutMs?: number,
     signal?: AbortSignal
   ): Promise<TaskCompletion> {
     const existing = this.getTask(taskId)
@@ -2559,10 +2583,12 @@ export class AgentRuntime {
       const list = this.taskWaiters.get(taskId) ?? []
       list.push(onDone)
       this.taskWaiters.set(taskId, list)
-      timer = setTimeout(() => {
-        settle(() => reject(new Error(`等待超时（${timeoutMs}ms）`)))
-      }, timeoutMs)
-      timer.unref?.()
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          settle(() => reject(new Error(`等待超时（${timeoutMs}ms）`)))
+        }, timeoutMs)
+        timer.unref?.()
+      }
       if (signal) {
         if (signal.aborted) onAbort()
         else signal.addEventListener('abort', onAbort, { once: true })
@@ -3094,6 +3120,7 @@ export class AgentRuntime {
       allowTools,
       denyTools: mode === 'worker' ? ACTIONS_UI : undefined,
       readOnly: mode !== 'worker',
+      automationConfirmPolicy: parent.opts.automationConfirmPolicy,
       observe: mode === 'worker',
       silentDone: true,
       nativeTools: parent.opts.nativeTools,
@@ -3744,11 +3771,11 @@ ${text}`
     }
     const profileConfirm = state.env.permissionProfile.confirmRisks?.includes(spec.risk) === true
     const peerUiHandoff = (state.opts.source ?? 'chat') === 'peer' && spec.risk === 'ui'
-    // 关注任务的「执行」模式：可以做有副作用的动作，但每一次都要用户确认。
-    const watchConfirm =
-      state.opts.requireConfirm === true &&
-      (spec.risk === 'write' || spec.risk === 'exec' || spec.risk === 'network' || spec.risk === 'ui')
-    if (!peerUiHandoff && !profileConfirm && !watchConfirm && !riskNeedsConfirm(spec, settings, call.args)) {
+    // 关注任务执行模式和自动化 notify 都要求逐次确认有副作用的工具。
+    const taskConfirm = spec.risk !== 'safe' &&
+      (state.opts.requireConfirm === true || state.opts.automationConfirmPolicy === 'notify')
+    const saveSkillConfirm = call.name === SAVE_SKILL_TOOL
+    if (!saveSkillConfirm && !peerUiHandoff && !profileConfirm && !taskConfirm && !riskNeedsConfirm(spec, settings, call.args)) {
       return true
     }
     const approval = callSignature(spec.name, call.args)
@@ -3781,14 +3808,15 @@ ${text}`
       title: request.title,
       source: request.source,
       risk: spec.risk,
-      args: redactArgs(call.args)
+      args: saveSkillConfirm ? request.args : redactArgs(call.args)
     })
     this.persist(state.task)
     this.trace(state.task.id, { kind: 'confirm-request', tool: spec.name, args: redactArgs(call.args) })
     const background =
       state.opts.source === 'watch' ||
       state.opts.source === 'automation' ||
-      state.opts.source === 'notification'
+      state.opts.source === 'notification' ||
+      state.opts.automationConfirmPolicy === 'notify'
     const confirmTimeoutMs = background ? 15 * 60_000 : 5 * 60_000
     // 后台任务停在确认上时，用户面前可能并没有打开的面板；把它变成一条注意力项。
     let confirmNotice: string | null = null
@@ -3797,7 +3825,7 @@ ${text}`
         title: `${
           state.opts.source === 'watch'
             ? '关注任务'
-            : state.opts.source === 'automation'
+            : state.opts.source === 'automation' || state.opts.automationConfirmPolicy === 'notify'
               ? '自动化'
               : '任务'
         }需要你确认`,
@@ -4343,6 +4371,7 @@ ${text}`
       ...(stored.notifyBudget ? { notifyBudget: stored.notifyBudget } : {}),
       ...(stored.digestOnly ? { digestOnly: true } : {}),
       ...(stored.requireConfirm ? { requireConfirm: true } : {}),
+      ...(stored.automationConfirmPolicy ? { automationConfirmPolicy: stored.automationConfirmPolicy } : {}),
       ...(stored.deepPlan ? { deepPlan: true } : {}),
       ...(stored.nativeTools !== undefined ? { nativeTools: stored.nativeTools } : {}),
       ...(stored.quietHours ? { quietHours: stored.quietHours } : {}),

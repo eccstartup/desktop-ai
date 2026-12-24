@@ -1,5 +1,5 @@
 import type { ScreenMap } from '../../shared/types'
-import type { TaskVerification, VerificationCheckInput } from '../../shared/agent'
+import type { SkillDraft, TaskVerification, VerificationCheckInput } from '../../shared/agent'
 
 export interface ScreenSnapshot {
   token: string
@@ -53,6 +53,7 @@ export interface RuntimeHooks {
   writeMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   forgetMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   loadSkill(name: string): Promise<{ ok: boolean; content: string; error?: string }>
+  saveSkill?(draft: SkillDraft): { ok: boolean; content: string; error?: string }
   runSkillScript(skill: string, script: string, args?: string[]): Promise<{ ok: boolean; content: string; error?: string }>
   startScript?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   listScripts?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>

@@ -241,7 +241,7 @@ export class TelegramAdapter implements ChannelAdapter {
         channelId: this.id,
         chatId: String(m.chat.id),
         userId: String(m.from?.id ?? m.chat.id),
-        messageId: String(m.message_id),
+        messageId: `update:${up.update_id}`,
         text,
         image,
         ts: (m.date ?? Math.floor(Date.now() / 1000)) * 1000,

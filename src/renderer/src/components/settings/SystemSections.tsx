@@ -17,7 +17,7 @@ interface SystemProps {
   onNote: (text: string) => void
 }
 
-export function PermissionsSettings({ onNote }: SystemProps) {
+export function PermissionsSettings({ onNote, guided = false }: SystemProps & { guided?: boolean }) {
   const [perms, setPerms] = useState<Permissions | null>(null)
   const platform = usePlatformInfo()
   const isMac = (platform?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'windows' : 'macos')) === 'macos'
@@ -67,7 +67,7 @@ export function PermissionsSettings({ onNote }: SystemProps) {
       r.ok
         ? `屏幕录制已可用：${r.method} 抓到 ${r.size} 的画面`
         : isMac
-          ? `没抓到画面（${r.method}）· 系统状态 ${r.status}。去 隐私与安全性 → 屏幕录制，删掉「知了」再重新添加一次`
+          ? `暂时抓不到画面（${r.method}）。请检查系统设置里「知了」的屏幕录制权限，再回来试一次。`
           : `没抓到画面（${r.method}）。确认屏幕未锁定，再试一次`
     )
   }, [onNote, isMac])
@@ -102,28 +102,55 @@ export function PermissionsSettings({ onNote }: SystemProps) {
   )
 
   return (
-    <section className="sec">
-      <h2>权限</h2>
+    <section className={guided ? 'setup-permissions' : 'sec'}>
+      {!guided && <h2>权限</h2>}
+      {!perms && <p className="row-desc" role="status">正在读取授权状态…</p>}
       {perms &&
         isMac &&
         permRow(
           '辅助功能',
           perms.accessibility,
-          '有了它才能「选中文字直接按快捷键提问」。授权后需要重启知了一次。',
+          '划词提问、读取界面和代你点击时使用。打开系统设置后，为「知了」开启权限。',
           () => {
-            void window.zhiliao.requestAccessibility()
-            void window.zhiliao.openPermission('accessibility')
+            if (perms.accessibility) {
+              void window.zhiliao.openPermission('accessibility')
+              return
+            }
+            void window.zhiliao.requestAccessibility().then((granted) => {
+              if (granted) refresh()
+              else void window.zhiliao.openPermission('accessibility')
+            }).catch(() => onNote('无法请求辅助功能权限，请在系统设置里检查'))
           },
-          '请求授权'
+          perms.accessibility ? '系统设置' : '去授权'
         )}
       {perms &&
         isMac &&
         permRow(
           '屏幕录制',
           screenDiag ? screenDiag.ok : perms.screen === 'granted',
-          '框选屏幕提问需要它。系统那个状态字符串经常是旧的，用下面的「抓一张试试」更准。',
-          () => void runScreenDiag()
+          '在截图提问或让知了看屏幕时使用。系统状态不确定时，可以展开下方自检。',
+          () => void window.zhiliao.openPermission('screen'),
+          '打开系统设置'
         )}
+      {perms &&
+        permRow(
+          '麦克风',
+          perms.microphone === 'granted',
+          '在语音提问或通话时使用。',
+          () => {
+            if (perms.microphone === 'granted') {
+              void window.zhiliao.openPermission('microphone')
+              return
+            }
+            void window.zhiliao.requestMic().then((granted) => {
+              if (granted) refresh()
+              else void window.zhiliao.openPermission('microphone')
+            }).catch(() => onNote('无法请求麦克风权限，请在系统设置里检查'))
+          },
+          perms.microphone === 'granted' ? '系统设置' : '请求授权'
+        )}
+      <details className="set-advanced">
+        <summary>{isMac ? '权限自检与重启' : '权限自检'}</summary>
       <div className="row">
         <div className="row-main">
           <div className="row-label">
@@ -185,25 +212,15 @@ export function PermissionsSettings({ onNote }: SystemProps) {
       {isMac && (
       <div className="row">
         <div className="row-main">
-          <div className="row-label">改完权限要重启一次</div>
-          <div className="row-desc">辅助功能和屏幕录制的授权，macOS 只对重启后的应用生效</div>
+          <div className="row-label">重新读取授权</div>
+          <div className="row-desc">授权后若仍无法使用辅助功能或截图，可重启知了再试。</div>
         </div>
         <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.relaunch()}>
           重启知了
         </button>
       </div>
       )}
-      {perms &&
-        permRow(
-          '麦克风',
-          perms.microphone === 'granted',
-          '语音提问需要它。',
-          () => {
-            void window.zhiliao.requestMic()
-            void window.zhiliao.openPermission('microphone')
-          },
-          '请求授权'
-        )}
+      </details>
     </section>
   )
 }

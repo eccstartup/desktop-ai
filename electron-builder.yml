@@ -14,7 +14,7 @@ asar: true
 mac:
   category: public.app-category.productivity
   extraResources:
-    - from: vendor/routerplus/LICENSE
+    - from: vendor/zhiliao-core/src/routerplus/LICENSE
       to: licenses/routerplus-LICENSE
     - from: native/bin/zhiliao-desktop-spaces
       to: zhiliao-desktop-spaces

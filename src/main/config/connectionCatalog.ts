@@ -8,7 +8,7 @@ import {
   syncConnectionCatalogFileWithTemplate,
   updateConnectionInCatalogFile,
   writeConnectionCatalogFile
-} from '../../../vendor/routerplus/typescript/src/config-file'
+} from '../../../vendor/zhiliao-core/src/routerplus/typescript/src/config-file'
 import { legacyProvider } from './routerplus'
 import type {
   ConnectionCatalogStatus,

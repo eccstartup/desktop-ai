@@ -342,6 +342,39 @@ export function AgentUsageSettings({
   return (
     <>
       <section className="sec">
+        <h2>新建身份</h2>
+        <p className="row-desc">起个名字就能创建。人设、模型和工具可以之后再调整。</p>
+        <form className="agent-create-form" onSubmit={(event) => {
+          event.preventDefault()
+          if (!busy) void create()
+        }}>
+          <div className="agent-create">
+            <input
+              className="input"
+              aria-label="身份名称"
+              placeholder="例如：写作助手"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !newName.trim()}>
+              新建身份
+            </button>
+          </div>
+          <details className="set-advanced">
+            <summary>{cloneFrom ? '已选择要复制的身份' : '从已有身份复制（可选）'}</summary>
+            <label className="agent-field">
+              <span>选择人设和环境</span>
+              <select className="select" value={cloneFrom} onChange={(e) => setCloneFrom(e.target.value)}>
+                <option value="">使用默认环境</option>
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+            <p className="row-desc">复制人设与环境。新身份拥有自己的会话、记忆和任务。</p>
+          </details>
+        </form>
+      </section>
+
+      <section className="sec">
         <h2>智能体使用方式</h2>
         <p className="row-desc">
           {desktopUnit === 'space'
@@ -500,100 +533,105 @@ export function AgentUsageSettings({
                 <div className="agent-form-grid">
                   {field('名字', form.name, (v) => setForm({ ...form, name: v }))}
                   {field('描述', form.description, (v) => setForm({ ...form, description: v }))}
-                  {field('工作区 / 项目根目录', form.workspaceRoot, (v) =>
-                    setForm({ ...form, workspaceRoot: v })
-                  )}
-                  <label className="agent-field">
-                    <span>权限档案</span>
-                    <select
-                      className="select"
-                      value={form.permissionProfileId}
-                      onChange={(e) => setForm({ ...form, permissionProfileId: e.target.value })}
-                    >
-                      <option value="default">默认（遵守全局确认与硬安全规则）</option>
-                      <option value="readonly">只读</option>
-                      <option value="strict">严格确认（界面 / 写入 / 执行 / 联网逐次确认）</option>
-                    </select>
-                  </label>
-                  {field('启用的工具（* 为全部，或逗号分隔）', form.toolsEnabled, (v) =>
-                    setForm({ ...form, toolsEnabled: v })
-                  )}
-                  {field('MCP servers（留空为全部）', form.mcpServers, (v) =>
-                    setForm({ ...form, mcpServers: v })
-                  )}
-                  {field('Skills（留空为全部）', form.skills, (v) => setForm({ ...form, skills: v }))}
-                  {field(
-                    '模型供应商（留空跟随全局）',
-                    form.modelProvider,
-                    (v) => setForm({ ...form, modelProvider: v }),
-                    'deepseek'
-                  )}
-                  {field(
-                    '模型（留空跟随全局）',
-                    form.model,
-                    (v) => setForm({ ...form, model: v }),
-                    'deepseek-flash'
-                  )}
-                  <label className="agent-field">
-                    <span>声音（留空跟随全局）</span>
-                    <select
-                      className="select"
-                      value={form.voiceEngine}
-                      onChange={(e) =>
-                        setForm({ ...form, voiceEngine: e.target.value as FormState['voiceEngine'] })
-                      }
-                    >
-                      <option value="">跟随全局</option>
-                      <option value="say">
-                        {desktopUnit === 'space' ? 'macOS 系统语音' : 'Windows 系统语音'}
-                      </option>
-                      <option value="deepseek">DeepSeek 语音</option>
-                    </select>
-                  </label>
-                  {form.voiceEngine === 'say' &&
-                    field('系统语音名', form.voiceName, (v) => setForm({ ...form, voiceName: v }), 'Tingting')}
-                  {form.voiceEngine === 'deepseek' && (
+                </div>
+                <details className="set-advanced">
+                  <summary>工作区、工具、模型和权限</summary>
+                  <div className="agent-form-grid">
+                    {field('工作区 / 项目根目录', form.workspaceRoot, (v) =>
+                      setForm({ ...form, workspaceRoot: v })
+                    )}
                     <label className="agent-field">
-                      <span>DeepSeek 音色</span>
+                      <span>权限档案</span>
                       <select
                         className="select"
-                        value={form.dsVoice}
-                        onChange={(e) =>
-                          setForm({ ...form, dsVoice: e.target.value as 'stella' | 'tide' })
-                        }
+                        value={form.permissionProfileId}
+                        onChange={(e) => setForm({ ...form, permissionProfileId: e.target.value })}
                       >
-                        <option value="stella">Stella（女声）</option>
-                        <option value="tide">Tide（男声）</option>
+                        <option value="default">默认（遵守全局确认与硬安全规则）</option>
+                        <option value="readonly">只读</option>
+                        <option value="strict">严格确认（界面 / 写入 / 执行 / 联网逐次确认）</option>
                       </select>
                     </label>
-                  )}
-                </div>
-                <div className="agent-form-grid">
-                  {field('额外人设 / 指令', form.extraInstructions, (v) =>
-                    setForm({ ...form, extraInstructions: v }), '', true
-                  )}
-                  {field('Agent 身份提示词（留空用默认）', form.agentPrompt, (v) =>
-                    setForm({ ...form, agentPrompt: v }), '', true
-                  )}
-                </div>
-                <div className="agent-checks">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={form.callable}
-                      onChange={(e) => setForm({ ...form, callable: e.target.checked })}
-                    />
-                    可被其他活跃智能体呼叫 / 发消息
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={form.shareWork}
-                      onChange={(e) => setForm({ ...form, shareWork: e.target.checked })}
-                    />
-                    允许其他活跃智能体读取工作内容（状态 / 摘要 / 产物）
-                  </label>
-                </div>
+                    {field('启用的工具（* 为全部，或逗号分隔）', form.toolsEnabled, (v) =>
+                      setForm({ ...form, toolsEnabled: v })
+                    )}
+                    {field('MCP servers（留空为全部）', form.mcpServers, (v) =>
+                      setForm({ ...form, mcpServers: v })
+                    )}
+                    {field('Skills（留空为全部）', form.skills, (v) => setForm({ ...form, skills: v }))}
+                    {field(
+                      '模型供应商（留空跟随全局）',
+                      form.modelProvider,
+                      (v) => setForm({ ...form, modelProvider: v }),
+                      'deepseek'
+                    )}
+                    {field(
+                      '模型（留空跟随全局）',
+                      form.model,
+                      (v) => setForm({ ...form, model: v }),
+                      'deepseek-flash'
+                    )}
+                    <label className="agent-field">
+                      <span>声音（留空跟随全局）</span>
+                      <select
+                        className="select"
+                        value={form.voiceEngine}
+                        onChange={(e) =>
+                          setForm({ ...form, voiceEngine: e.target.value as FormState['voiceEngine'] })
+                        }
+                      >
+                        <option value="">跟随全局</option>
+                        <option value="say">
+                        {desktopUnit === 'space' ? 'macOS 系统语音' : 'Windows 系统语音'}
+                      </option>
+                        <option value="deepseek">DeepSeek 语音</option>
+                      </select>
+                    </label>
+                    {form.voiceEngine === 'say' &&
+                      field('系统语音名', form.voiceName, (v) => setForm({ ...form, voiceName: v }), 'Tingting')}
+                    {form.voiceEngine === 'deepseek' && (
+                      <label className="agent-field">
+                        <span>DeepSeek 音色</span>
+                        <select
+                          className="select"
+                          value={form.dsVoice}
+                          onChange={(e) =>
+                            setForm({ ...form, dsVoice: e.target.value as 'stella' | 'tide' })
+                          }
+                        >
+                          <option value="stella">Stella（女声）</option>
+                          <option value="tide">Tide（男声）</option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                  <div className="agent-form-grid">
+                    {field('额外人设 / 指令', form.extraInstructions, (v) =>
+                      setForm({ ...form, extraInstructions: v }), '', true
+                    )}
+                    {field('Agent 身份提示词（留空用默认）', form.agentPrompt, (v) =>
+                      setForm({ ...form, agentPrompt: v }), '', true
+                    )}
+                  </div>
+                  <div className="agent-checks">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={form.callable}
+                        onChange={(e) => setForm({ ...form, callable: e.target.checked })}
+                      />
+                      可被其他活跃智能体呼叫 / 发消息
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={form.shareWork}
+                        onChange={(e) => setForm({ ...form, shareWork: e.target.checked })}
+                      />
+                      允许其他活跃智能体读取工作内容（状态 / 摘要 / 产物）
+                    </label>
+                  </div>
+                </details>
                 <div className="agent-actions">
                   <button
                     className="btn btn--primary btn--sm"
@@ -617,36 +655,6 @@ export function AgentUsageSettings({
             )}
           </div>
         ))}
-      </section>
-
-      <section className="sec">
-        <h2>新建 / 复制身份</h2>
-        <p className="row-desc">
-          新身份从空白 context 开始；默认获得完整能力与自己的工作区。复制只复制人设 / 环境，不复制会话、记忆、任务。
-        </p>
-        <div className="agent-create">
-          <input
-            className="input"
-            placeholder="新身份名字"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-          />
-          <select className="select" value={cloneFrom} onChange={(e) => setCloneFrom(e.target.value)}>
-            <option value="">空白 context + 默认环境</option>
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                复制 {a.name} 的人设与环境
-              </option>
-            ))}
-          </select>
-          <button
-            className="btn btn--primary btn--sm"
-            disabled={busy}
-            onClick={() => void create()}
-          >
-            新建身份
-          </button>
-        </div>
       </section>
 
       <IdentityPromptSettings onNote={onNote} />

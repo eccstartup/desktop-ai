@@ -45,12 +45,20 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
-        routerplus: resolve(__dirname, 'vendor/routerplus/typescript/src/index.ts')
+        routerplus: resolve(__dirname, 'vendor/zhiliao-core/src/routerplus/typescript/src/index.ts')
       }
     },
     build: {
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/main/index.ts') }
+        input: { index: resolve(__dirname, 'src/main/index.ts') },
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'zhiliao-core', test: /vendor[\\/]zhiliao-core[\\/]/ },
+              { name: 'desktop-skills', test: /main[\\/]skills[\\/]builtin\.ts$/ }
+            ]
+          }
+        }
       }
     }
   },
@@ -69,7 +77,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        routerplus: resolve(__dirname, 'vendor/routerplus/typescript/src/index.ts')
+        routerplus: resolve(__dirname, 'vendor/zhiliao-core/src/routerplus/typescript/src/index.ts')
       }
     },
     build: {

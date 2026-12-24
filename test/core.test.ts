@@ -133,6 +133,15 @@ describe('cron', () => {
     expect(monday.getDate()).not.toBe(1)
     expect(cronMatches('0 9 1 * 1', monday)).toBe(true)
   })
+
+  it('uses the same syntax when validating and matching cron expressions', () => {
+    const date = new Date(2026, 11, 20, 9, 15)
+    expect(validateCron('5/10 9 * * 7')).toBe(true)
+    expect(cronMatches('5/10 9 * * 7', date)).toBe(true)
+    expect(cronMatches('*,0 9 * * 7', date)).toBe(true)
+    expect(validateCron('-1 9 * * *')).toBe(false)
+    expect(cronMatches('0-100 9 * * *', date)).toBe(false)
+  })
 })
 
 describe('web validation', () => {

@@ -24,6 +24,8 @@ import { SKYDIVE_TASK_NOTE } from '../shared/skydive'
 
 /** 实时语音模型用来把需要实际动手的事交给同一身份桌面智能体的函数名 */
 export const REALTIME_AGENT_TOOL = 'run_agent_task'
+/** 实时语音模型用来主动结束当前通话的函数名 */
+export const REALTIME_END_CALL_TOOL = 'end_call'
 
 export interface RealtimeFunctionTool {
   type: 'function'
@@ -57,6 +59,12 @@ interface RealtimeSession {
   skydive: boolean
   /** Skydive 当前正在跑的语音任务，用来承接中途插话的引导 */
   skydiveTaskId: string | null
+  /** 模型已经调用 end_call，等告别这一轮结束后通知渲染端挂断 */
+  hangupPending: boolean
+  /** 已经通知渲染端等音频播完再挂断，期间不再接收麦克风 */
+  hangupNotified: boolean
+  /** 防止告别回复丢失 / 渲染端没有收尾时通话一直挂着 */
+  hangupTimer?: NodeJS.Timeout
   ready: boolean
   closed: boolean
   phase: RealtimeVoicePhase
@@ -95,6 +103,7 @@ export function buildRealtimeInstructions(agentId?: string | null, skydive = fal
           '现在处于 Skydive（边做边说）模式：用户在用语音实时指挥你操作电脑。',
           `用户每次说完要求，都要调用 ${REALTIME_AGENT_TOOL}，把用户原话（补上必要上下文）完整写进 task，交给同一身份的桌面智能体执行；不要自己直接作答或说做不到。`,
           '调用前先用一句简短口语告诉用户你准备做什么；任务执行期间用户可以继续开口补充，新要求也用 run_agent_task 交出去，它会作为当前任务的引导并保留已完成的工作。',
+          `如果用户明确要结束通话（说「拜拜」「退出」「挂断」等），不要交给 ${REALTIME_AGENT_TOOL}，改为调用 ${REALTIME_END_CALL_TOOL}，然后用一句简短告别结束。`,
           '工具返回结果后，用简短口语告诉用户结果；ok=false 时如实说哪里没办成，不要编造成功。'
         ].join('\n')
       : [
@@ -103,23 +112,29 @@ export function buildRealtimeInstructions(agentId?: string | null, skydive = fal
           '工具返回结果后，用简短口语把结果告诉用户；返回 ok=false 时如实说哪里没办成，不要编造成功。'
         ].join('\n')
     : ''
+  const hangupInstructions = [
+    `结束通话：当用户明确要结束这通电话（比如「拜拜」「再见」「退出」「挂断」「先这样」），或让你退出通话时，调用 ${REALTIME_END_CALL_TOOL} 工具。`,
+    `调用后按工具结果用一句简短自然的话告别，系统随后会自动挂断。不要只口头说「我退出了」「好的，挂了」却不调用工具。`,
+    `只有用户确实要结束当前通话时才调用；普通话题结束或用户只说「好的」「知道了」时不要挂断。`
+  ].join('\n')
   return [
     `你是「${prompts.name}」，用户的桌面 AI 助手，现在正在和用户语音通话。`,
     `你就是「${prompts.name}」，保持这个身份，不要自称别的助手。`,
     '默认用简体中文回答；用户用其他语言时，跟着用那种语言。',
     DEFAULT_VOICE_PROMPT,
     toolInstructions,
+    hangupInstructions,
     extra
   ]
     .filter(Boolean)
     .join('\n\n')
 }
 
-/** 实时语音会话可以调用的函数。当前只有一个入口，真正的工具执行和权限判断仍交给 Agent Runtime。 */
+/** 实时语音会话可以调用的函数：交给 Agent Runtime 办事，以及主动结束通话。 */
 export function buildRealtimeTools(): RealtimeFunctionTool[] {
-  if (getSettings().agent.enabled === false) return []
-  return [
-    {
+  const tools: RealtimeFunctionTool[] = []
+  if (getSettings().agent.enabled !== false) {
+    tools.push({
       type: 'function',
       function: {
         name: REALTIME_AGENT_TOOL,
@@ -137,8 +152,21 @@ export function buildRealtimeTools(): RealtimeFunctionTool[] {
           required: ['task']
         }
       }
+    })
+  }
+  tools.push({
+    type: 'function',
+    function: {
+      name: REALTIME_END_CALL_TOOL,
+      description:
+        '用户明确要求结束这次语音通话，或明确说「拜拜」「再见」「退出」「挂断」时调用。调用后系统会等你用一句简短告别，再自动结束通话；不要只口头声称已经退出。普通话题结束、用户只是说「好的」「知道了」时不要调用。',
+      parameters: {
+        type: 'object',
+        properties: {}
+      }
     }
-  ]
+  })
+  return tools
 }
 
 export function buildRealtimeSessionUpdate(
@@ -214,11 +242,34 @@ function cancelSessionTools(session: RealtimeSession): void {
   session.skydiveTaskId = null
 }
 
+/** 告别的后续回复万一丢了，别让这通电话一直占着麦克风。 */
+function armHangupFallback(session: RealtimeSession): void {
+  if (session.hangupTimer) clearTimeout(session.hangupTimer)
+  session.hangupTimer = setTimeout(() => {
+    session.hangupTimer = undefined
+    if (!session.closed) closeSession(session, { notify: true, reason: 'assistant_hangup' })
+  }, 30_000)
+  session.hangupTimer.unref?.()
+}
+
 async function runRealtimeToolCall(
   session: RealtimeSession,
   call: RealtimeToolCall,
   signal: AbortSignal
 ): Promise<Record<string, unknown>> {
+  if (call.name === REALTIME_END_CALL_TOOL) {
+    if (signal.aborted) {
+      return { ok: false, status: 'cancelled', error: '用户打断了，没有结束通话' }
+    }
+    session.hangupPending = true
+    armHangupFallback(session)
+    return {
+      ok: true,
+      status: 'ending',
+      message:
+        '已确认结束通话。现在只回复一句简短自然的告别（例如「好的，拜拜」），不要调用其他工具，也不要再提问；说完系统会自动挂断。'
+    }
+  }
   if (call.name !== REALTIME_AGENT_TOOL) {
     return { ok: false, status: 'error', error: `没有这个工具：${call.name}` }
   }
@@ -307,6 +358,10 @@ function closeSession(
 ): void {
   if (session.closed) return
   session.closed = true
+  if (session.hangupTimer) {
+    clearTimeout(session.hangupTimer)
+    session.hangupTimer = undefined
+  }
   cancelSessionTools(session)
   settleStart(session, false, options.error ?? options.reason)
   // 把还没结算的轮次收尾，渲染进程会把它们放进聊天记录
@@ -345,9 +400,17 @@ function handleTurnEvents(session: RealtimeSession, raw: Record<string, unknown>
 
 function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown>): void {
   if (session.closed) return
+  const type = str(raw['type'])
+  // 模型已经调用 end_call：忽略告别期间的服务端 VAD，避免把已经结束的通话重新拉回一轮，
+  // 也避免 cancelSessionTools 把 end_call 的后续 response.create 打断。
+  if (
+    (session.hangupPending || session.hangupNotified) &&
+    (type === 'input_audio_buffer.speech_started' || type === 'input_audio_buffer.speech_stopped')
+  ) {
+    return
+  }
   // 轮次归并先跑，让 live/turn 事件比状态变化更早到渲染进程
   handleTurnEvents(session, raw)
-  const type = str(raw['type'])
 
   switch (type) {
     case 'session.created':
@@ -421,7 +484,13 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
       if (responseId) session.toolCalls.delete(responseId)
       if (!responseId || responseId === session.responseActive) {
         session.responseActive = null
-        if (status === 'completed' && calls?.length) {
+        if (session.hangupPending) {
+          // 这就是调用 end_call 之后的那句告别：让渲染端等音频播完再关闭，
+          // 否则最后一句「拜拜」会被立刻掐断。
+          session.hangupPending = false
+          session.hangupNotified = true
+          emit(session, { kind: 'hangup' })
+        } else if (status === 'completed' && calls?.length) {
           setPhase(session, 'thinking')
           void runRealtimeToolCalls(session, calls)
         } else {
@@ -642,6 +711,8 @@ export function startRealtimeVoice(
       toolRuns: new Set(),
       skydive,
       skydiveTaskId: null,
+      hangupPending: false,
+      hangupNotified: false,
       ready: false,
       closed: false,
       phase: 'connecting',
@@ -705,6 +776,8 @@ export function startRealtimeVoice(
 export function realtimeAppendAudio(chunk: ArrayBuffer | Uint8Array): { ok: boolean } {
   const session = active
   if (!session || !session.ready || session.closed) return { ok: false }
+  // 模型已经决定挂断，麦克风不再上行，避免告别时又被环境噪声打断。
+  if (session.hangupPending || session.hangupNotified) return { ok: true }
   const bytes =
     chunk instanceof Uint8Array
       ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
@@ -720,6 +793,11 @@ export function realtimeAppendAudio(chunk: ArrayBuffer | Uint8Array): { ok: bool
 export function realtimeCancelResponse(): { ok: boolean } {
   const session = active
   if (!session || session.closed) return { ok: false }
+  // 已经在告别挂断的收尾阶段：手动打断等于直接挂断，别让缺少 response.create 的会话干等兜底计时器。
+  if (session.hangupPending || session.hangupNotified) {
+    closeSession(session, { notify: true, reason: 'hangup' })
+    return { ok: true }
+  }
   cancelSessionTools(session)
   emit(session, { kind: 'clear' })
   session.suppressAudio = true

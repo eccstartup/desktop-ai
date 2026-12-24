@@ -3,6 +3,7 @@ import type { AnswerMode, AskContext, ShotIntent, Turn } from '../shared/types'
 import { getConfig } from './config'
 import { getPromptSet, getPromptSetForIdentity } from './config/prompts'
 import { DEFAULT_VOICE_PROMPT } from './config/defaults'
+import { LEGACY_VOICE_HANGUP_NOTE } from '../shared/voiceHangup'
 
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -21,6 +22,8 @@ export interface BuildOpts {
   context?: AskContext
   history?: Turn[]
   intent?: ShotIntent
+  /** 普通语音链路：允许模型用 end_call 标记主动结束通话 */
+  voiceCall?: boolean
   /** 当前宠物所属身份的人设 / 提示词；不传用全局身份 */
   identity?: IdentityConfig
 }
@@ -29,7 +32,7 @@ export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig(
   const { text, mode, source, imageDataUrl, context, history, intent, identity } = opts
   const prompts = identity ? getPromptSetForIdentity(identity) : getPromptSet(config)
   const intentPrompt = intent ? prompts.intents[intent] : undefined
-  const system = intentPrompt
+  let system = intentPrompt
     ? [prompts.basePrompt, intentPrompt].filter(Boolean).join('\n\n')
     : [
         prompts.basePrompt,
@@ -39,6 +42,7 @@ export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig(
       ]
         .filter(Boolean)
         .join('\n\n')
+  if (opts.voiceCall) system = [system, LEGACY_VOICE_HANGUP_NOTE].filter(Boolean).join('\n\n')
 
   const messages: ChatMessage[] = [{ role: 'system', content: system }]
 

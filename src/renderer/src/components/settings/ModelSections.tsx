@@ -21,8 +21,6 @@ const MODEL_ROLE_LABELS: Array<{ key: ModelRoleKey; label: string; desc: string 
   { key: 'summary', label: '上下文摘要', desc: '压缩长对话时使用，留空跟随 Agent' },
   { key: 'review', label: '复核', desc: '子代理复核任务时使用，留空跟随 Agent' },
   { key: 'judge', label: '判断模型（Jev）', desc: '判断「做完了吗 / 还在加载吗」' },
-  { key: 'asr', label: '语音识别', desc: '转写语音提问（选供应商）' },
-  { key: 'tts', label: '语音合成', desc: '朗读回答（选供应商）' },
   { key: 'search', label: '联网搜索', desc: 'web_search 使用的供应商' },
   { key: 'fetch', label: '网页抓取', desc: 'web_fetch 使用的供应商' }
 ]
@@ -119,7 +117,7 @@ export function ModelKeysSettings({
     const res = await window.zhiliao.setApiKey(key)
     setHasKey(res.hasKey)
     setKeyInput('')
-    onNote('已保存到系统钥匙串')
+    onNote('主模型 Key 已保存')
   }
 
   const testKey = async (): Promise<void> => {
@@ -234,7 +232,7 @@ export function ModelKeysSettings({
               </span>
             </div>
             <div className="row-desc">
-              加密后存在本机钥匙串，只有当前用户能读。在 platform.deepseek.com 生成。
+              使用 DeepSeek 的默认模型时，粘贴 DeepSeek 控制台生成的 Key。
             </div>
           </div>
         </div>
@@ -268,8 +266,8 @@ export function ModelKeysSettings({
         </div>
       </section>
 
-      <section className="sec">
-        <h2>规划 / 摘要 / 复核模型</h2>
+      <details className="sec set-advanced">
+        <summary>规划、摘要和复核模型（高级）</summary>
         <p className="row-desc">留空使用默认模型；执行轮始终用默认模型。</p>
         <div className="row">
           <div className="row-main">
@@ -307,7 +305,7 @@ export function ModelKeysSettings({
             onChange={(e) => setAgent({ reviewModel: e.target.value })}
           />
         </div>
-      </section>
+      </details>
 
       {!info ? (
         <section className="sec">
@@ -315,8 +313,17 @@ export function ModelKeysSettings({
         </section>
       ) : (
         <>
-          <section className="sec">
-            <h2>本地配置文件</h2>
+          <ProviderWizard
+            config={info.config}
+            providerKeys={info.providerKeys}
+            onNote={onNote}
+            onRefresh={async () => {
+              await refreshConfig()
+            }}
+          />
+
+          <details className="sec set-advanced">
+            <summary>本地配置文件与模板（高级）</summary>
             <p className="row-desc">
               这里保存知了自己的配置：模型角色（选 Connection Catalog 的 id 和模型）、模型清单 /
               能力 / 价格 / 思考参数、身份提示词、工具和运行参数。
@@ -351,16 +358,7 @@ export function ModelKeysSettings({
                 加载 routerplus 常用模型 API 模板
               </button>
             </div>
-          </section>
-
-          <ProviderWizard
-            config={info.config}
-            providerKeys={info.providerKeys}
-            onNote={onNote}
-            onRefresh={async () => {
-              await refreshConfig()
-            }}
-          />
+          </details>
 
           <section className="sec">
             <h2>模型角色</h2>
