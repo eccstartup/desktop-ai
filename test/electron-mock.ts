@@ -5,6 +5,7 @@ const dir = path.join(os.tmpdir(), `zhiliao-vitest-${process.pid}`)
 
 export const app = {
   getVersion: () => '0.11.3',
+  getAppPath: () => process.cwd(),
   getPath: (name?: string) => (name ? path.join(dir, name) : dir),
   on: () => undefined,
   once: () => undefined,
