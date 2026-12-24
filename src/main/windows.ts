@@ -525,8 +525,9 @@ function baseWebPreferences(): Electron.WebPreferences {
     sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
-    spellcheck: false,
-    backgroundThrottling: false
+    spellcheck: false
+    // 不关 backgroundThrottling：隐藏/被遮挡的宠物窗和面板不应继续以 60fps 跑动画。
+    // 需要边录边发数据的语音通话由 call:state 单独临时关掉节流（见 ipc.ts）。
   }
 }
 

@@ -2143,6 +2143,28 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   animation: none !important;
 }
 
+/*
+ * 常驻的装饰动画（宠物呼吸、眨眼、猫尾）默认停住。
+ * 渲染进程入口会在用户操作窗口时把 html[data-motion] 打开 2.5 秒，停手或窗口隐藏后自动暂停，
+ * 这样宠物挂在桌面时不会一直 60fps 重绘透明窗口、持续消耗 GPU 能耗。
+ * 加载点、录音、语音通话等状态动画不在这个列表里，照常运行。
+ */
+html:not([data-motion='on']) .pet-art,
+html:not([data-motion='on']) .m-eyes,
+html:not([data-motion='on']) .pet-svg--anim .pet-eye,
+html:not([data-motion='on']) .pet-svg--anim .cat-tail {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-art,
+  .m-eyes,
+  .pet-svg--anim .pet-eye,
+  .pet-svg--anim .cat-tail {
+    animation: none !important;
+  }
+}
+
 /* Settings pages */
 .set-tabs {
   position: sticky;

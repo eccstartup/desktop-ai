@@ -230,8 +230,7 @@ function prefs(): Electron.WebPreferences {
     sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
-    spellcheck: false,
-    backgroundThrottling: false
+    spellcheck: false
   }
 }
 

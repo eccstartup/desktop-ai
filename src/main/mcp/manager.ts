@@ -82,6 +82,7 @@ export class McpManager {
   private loaded = false
   private entries = new Map<string, ToolEntry>()
   private listeners = new Set<() => void>()
+  private stopping = false
 
   onChange(cb: () => void): () => void {
     this.listeners.add(cb)
@@ -218,6 +219,7 @@ export class McpManager {
   }
 
   async connect(name: string, force = false): Promise<void> {
+    if (this.stopping) throw new Error('MCP 管理器已停止')
     this.load()
     const rt = this.servers.get(name)
     if (!rt) throw new Error(`没有这个 MCP Server：${name}`)
@@ -239,6 +241,7 @@ export class McpManager {
     const client = new McpClient(rt.config, auth)
     rt.client = client
     client.onClose = () => {
+      if (this.stopping) return
       if (rt.status !== 'ready') return
       rt.status = 'connecting'
       this.emitChange()
@@ -277,8 +280,12 @@ export class McpManager {
         return
       } catch (err) {
         lastErr = err
+        if (this.stopping) break
         if (err instanceof Error && /OAuth|HTTP 401/i.test(err.message)) break
       }
+    }
+    if (this.stopping) {
+      throw lastErr instanceof Error ? lastErr : new Error('MCP 管理器已停止')
     }
     rt.status = 'error'
     rt.lastError = lastErr instanceof Error ? lastErr.message.slice(0, 400) : String(lastErr)
@@ -345,9 +352,22 @@ export class McpManager {
 
   /** 连接所有已启用的 Server（启动时调用；失败只标记状态，不影响其它） */
   async startAll(): Promise<void> {
+    this.stopping = false
     this.load()
     const names = [...this.servers.keys()].filter((n) => this.servers.get(n)?.config.enabled !== false)
     await Promise.allSettled(names.map((n) => this.connect(n)))
+  }
+
+  /** 退出前调用：关闭所有 stdio MCP 子进程，并阻止断线重连在退出途中又把它拉起来。 */
+  async stopAll(): Promise<void> {
+    this.stopping = true
+    const closing: Promise<void>[] = []
+    for (const rt of this.servers.values()) {
+      const client = rt.client
+      rt.client = null
+      if (client) closing.push(client.close().catch(() => undefined))
+    }
+    await Promise.allSettled(closing)
   }
 
   /** 返回当前已启用 Server 的可用工具，供 Runtime 注册 */

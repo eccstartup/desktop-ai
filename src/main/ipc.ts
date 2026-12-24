@@ -413,6 +413,13 @@ export function registerIpc(): void {
     return { ok: true }
   })
   handle('call:state', (event, active: boolean, phase: string) => {
+    // 语音通话期间渲染进程要持续用定时器送音频块；即使窗口被隐藏也不能节流。
+    // 通话结束后恢复节流，避免后台窗口继续空转。
+    try {
+      event.sender.setBackgroundThrottling(!active)
+    } catch {
+      /* 窗口已销毁 */
+    }
     emitPet({ type: 'call:state', active, phase }, contextForSender(event.sender))
     return { ok: true }
   })

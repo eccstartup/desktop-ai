@@ -24,9 +24,11 @@ import { scriptManager } from './processes'
 import { greetingManager } from './proactive/greeting'
 import { pruneSpeechBubbles } from './speech'
 import { pruneScreenTexts } from './screenText'
+import { stopSpeaking } from './tts'
+import { stopRealtimeVoice } from './voiceRealtime'
 
 app.setName('知了')
-let scriptsStoppingForQuit = false
+let quitCleanupStarted = false
 
 function hardenPermissions(): void {
   const ses = session.defaultSession
@@ -140,11 +142,20 @@ if (!locked) {
     greetingManager.stop()
     stopSpaceMonitor()
     stopLinesManager()
-    void channelManager.stop()
-    if (!scriptsStoppingForQuit && scriptManager.hasActiveChildren()) {
-      scriptsStoppingForQuit = true
-      e.preventDefault()
-      void scriptManager.shutdown().finally(() => app.quit())
-    }
+    stopSpeaking()
+    stopRealtimeVoice()
+    if (quitCleanupStarted) return
+    quitCleanupStarted = true
+    // 脚本、MCP stdio 子进程、IM 长连接都不在 Electron 的进程树清理范围内，等它们结束再退出，
+    // 否则「退出知了」之后这些子进程会留下来继续跑。
+    e.preventDefault()
+    const cleanup = Promise.allSettled([
+      scriptManager.shutdown(),
+      mcpManager.stopAll(),
+      channelManager.stop()
+    ])
+    // 最多等 3 秒，任何一个渠道/子进程卡住都不能让「退出」变成关不掉。
+    const deadline = new Promise((resolve) => setTimeout(resolve, 3000))
+    void Promise.race([cleanup, deadline]).finally(() => app.quit())
   })
 }

@@ -32,7 +32,8 @@ func openPrivateSymbols() -> (MainConnectionFn, CopyManagedDisplaySpacesFn, GetD
 }
 
 func topology() -> [String: Any] {
-  guard let (mainFn, copyFn, uuidFn) = openPrivateSymbols() else {
+  // dlopen 只做一次；之前每 500ms 重新 dlopen 四个符号，既白耗 CPU 也会累积引用。
+  guard let (mainFn, copyFn, uuidFn) = privateSymbols else {
     return ["available": false, "error": "private Space API unavailable"]
   }
   let connection = mainFn()
@@ -83,24 +84,31 @@ func topology() -> [String: Any] {
   return ["available": true, "displays": displays, "spaces": spaces]
 }
 
-func emit(_ value: [String: Any]) {
-  if let data = try? JSONSerialization.data(withJSONObject: value, options: []),
-     let text = String(data: data, encoding: .utf8) {
+func emit(_ data: Data) {
+  if let text = String(data: data, encoding: .utf8) {
     print(text)
     fflush(stdout)
   }
 }
 
+let privateSymbols = openPrivateSymbols()
 let watch = !CommandLine.arguments.contains("--once")
-var last = ""
+let parentPID = getppid()
+var last = Data()
 while true {
-  let t = topology()
-  let data = try? JSONSerialization.data(withJSONObject: t, options: [.sortedKeys])
-  let sig = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-  // 只有变化才输出，避免主进程反复调和窗口
-  if !watch || sig != last {
-    last = sig
-    emit(t)
+  // 主进程被强杀 / 崩溃时不会走到 stopSpaceMonitor，helper 不能继续常驻。
+  // 父进程已经不在（被 launchd 收养）就自行退出。
+  if getppid() != parentPID { break }
+  // 命令行工具没有 runloop，Autorelease Pool 不会自己排空；每次轮询包一层，
+  // 否则桥接出来的字典会一直攒着（跑一小时后实测能涨到 30+ MB）。
+  autoreleasepool {
+    let t = topology()
+    guard let data = try? JSONSerialization.data(withJSONObject: t, options: [.sortedKeys]) else { return }
+    // 只有变化才输出，避免主进程反复调和窗口
+    if !watch || data != last {
+      last = data
+      emit(data)
+    }
   }
   if !watch { break }
   usleep(500_000)
