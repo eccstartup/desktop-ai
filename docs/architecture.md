@@ -136,6 +136,8 @@ Electron 主进程
      打断或挂断时停止对应任务（不是 cancelChat）
 ```
 
+普通语音链路没有实时语音的函数调用通道，由系统提示要求模型在告别后单独输出一个语言标记为 `end_call` 的代码块。`SentenceStream` 会跳过代码块、不把控制标记念给用户；`ChatApp` 在回答收尾时用 `extractVoiceHangup` 剥离标记并置 `VoiceTurn.hangup`。等朗读队列里最后一句念完，`listenAgain` 会调用 `endCall`。交给 Agent Runtime 的语音任务同样在 `finish` 的 summary 末尾带这个标记。
+
 录音模块有 `listen`、`monitor` 和 `stream` 三种模式：`listen` 静音 1.3 秒自动停并发送；`monitor` 只负责检测开口；`stream` 连续切出 16kHz PCM 分片，供千问实时语音使用。
 
 ### Skydive · 边做边说（点肚子）
@@ -167,10 +169,13 @@ Electron 主进程
 归并：RealtimeTurnTracker 按 item_id / response_id 把输入转写、助手字幕、
      response.done 组成一轮；迟到的最终转写用 turn-update 补齐
 身份：会话按 WindowContext.agentId 取该身份的提示词（不是固定读主身份）
-工具：session.update 带上 run_agent_task 函数；实时语音模型判断需要动手时调用它，
+工具：session.update 带上 run_agent_task 与 end_call 函数；实时语音模型判断需要动手时调用它，
      Agent Runtime 用同一身份启动 source=chat 任务并等结果，再把 function_call_output
      写回会话并 response.create 让模型继续生成语音回复；权限、确认、对等协作、任务记录
      与文字聊天完全一致
+结束：用户说「拜拜 / 退出 / 挂断」等时模型调用 end_call；系统回填工具结果后让模型说一句告别，
+     等 response.done 再发 hangup 事件，渲染端等 PcmPlayer 里最后一段音频播完才收线。
+     告别期间不再接收新的麦克风音频、忽略服务端 VAD，避免被环境噪声打断；30 秒兜底自动关闭
 打断：用户开口 / 手动打断 / 挂断会 abort 正在执行的语音工具任务；含工具调用的那一轮
      在追踪器里保持未结算，工具结果的后续 reply 会接回同一轮
 ```

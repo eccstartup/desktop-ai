@@ -205,6 +205,7 @@ export function registerIpc(): void {
       context: payload.context,
       history: payload.history,
       intent: payload.intent,
+      voiceCall: payload.voiceCall === true,
       ...(getAgent(chatAgentId) ? { identity: getAgent(chatAgentId)!.identity } : {})
     })
 
