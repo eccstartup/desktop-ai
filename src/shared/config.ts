@@ -301,3 +301,13 @@ export interface ConfigInfo {
   providerKeys: ProviderKeyStatus[]
   connectionCatalog: ConnectionCatalogStatus
 }
+
+/**
+ * 主模型是否已经可用：对应供应商已配置 Key，或该供应商无需 Key。
+ * 与快速设置页使用同一口径，供聊天页判断首次设置入口是否还需要出现。
+ */
+export function isChatModelReady(info: ConfigInfo | undefined, hasMainKey = false): boolean {
+  const provider = info?.config.models.roles.chat?.split('/')[0] || 'deepseek'
+  const status = info?.providerKeys.find((item) => item.provider === provider)
+  return status ? !status.requiresKey || status.hasKey : provider === 'deepseek' && hasMainKey
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { ConfigInfo } from '../../../../shared/config'
+import { isChatModelReady, type ConfigInfo } from '../../../../shared/config'
 import { REALTIME_PROVIDER_ID, type RealtimeVoiceInfo } from '../../../../shared/realtime'
 import { getProviderPreset } from '../../../../shared/providerPresets'
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
@@ -121,7 +121,7 @@ export function SetupSettings({ settings, patch, onNote, onNavigate }: {
   const judgeProvider = info?.config.models.roles.judge?.split('/')[0] || 'typesafe'
   const chatStatus = info?.providerKeys.find((item) => item.provider === chatProvider)
   const judgeStatus = info?.providerKeys.find((item) => item.provider === judgeProvider)
-  const chatReady = chatStatus ? !chatStatus.requiresKey || chatStatus.hasKey : chatProvider === 'deepseek' && hasMain
+  const chatReady = isChatModelReady(info, hasMain)
   const judgeReady = judgeStatus ? !judgeStatus.requiresKey || judgeStatus.hasKey : judgeProvider === 'typesafe' && hasJev
   const chatProviderName = info?.config.models.providers[chatProvider]?.name ?? chatProvider
   const editChatKey = info && (

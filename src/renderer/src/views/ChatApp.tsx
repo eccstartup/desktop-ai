@@ -10,6 +10,7 @@ import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { settingsTarget } from '../../../shared/settings-registry'
+import { isChatModelReady } from '../../../shared/config'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
 import { CitationCards } from '../components/CitationCards'
@@ -459,6 +460,7 @@ interface ChatArgs {
 
 export function ChatApp() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [chatModelReady, setChatModelReady] = useState<boolean | null>(null)
   const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const [mode, setMode] = useState<'bubble' | 'panel'>('bubble')
   const [turns, setTurns] = useState<Msg[]>([])
@@ -619,6 +621,26 @@ export function ChatApp() {
 
   useEffect(() => {
     void window.zhiliao.jevReady().then(setJevReady)
+  }, [settings])
+
+  // 首次设置入口只在主模型还没接好时出现；接好后（包括之后重启）不再打扰。
+  useEffect(() => {
+    let alive = true
+    const refresh = (): void => {
+      void Promise.all([window.zhiliao.configInfo(), window.zhiliao.hasApiKey()])
+        .then(([info, hasMain]) => {
+          if (alive) setChatModelReady(isChatModelReady(info, hasMain))
+        })
+        .catch(() => {
+          if (alive) setChatModelReady(false)
+        })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', refresh)
+    }
   }, [settings])
 
   useEffect(() => {
@@ -3350,9 +3372,11 @@ export function ChatApp() {
                 <kbd>⌥ V</kbd> 打电话，边聊边听
               </li>
             </ul>
-            <button className="link chat-setup-link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
-              配置模型、语音与权限
-            </button>
+            {chatModelReady === false && (
+              <button className="link chat-setup-link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                配置模型、语音与权限
+              </button>
+            )}
             <div className="chips">
               {suggestions.slice(0, 3).map((s) => (
                 <button key={s.id} className="chip" title={s.prompt} onClick={() => setInput(s.prompt)}>
