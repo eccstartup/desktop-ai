@@ -48,6 +48,72 @@ const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'expand', label: '往外挖', hint: '把周边的概念一起串起来' }
 ]
 
+/** 截图 / 图片旁的「复制」「保存」按钮：对应主进程的剪贴板和保存对话框。 */
+function ShotActions({
+  src,
+  notify,
+  className
+}: {
+  src: string
+  notify: (text: string, kind?: string, timeout?: number) => void
+  className?: string
+}) {
+  const [busy, setBusy] = useState<'copy' | 'save' | null>(null)
+
+  const copy = async (): Promise<void> => {
+    if (busy) return
+    setBusy('copy')
+    try {
+      const r = await window.zhiliao.imageCopy(src)
+      if (r.ok) notify('截图已复制到剪贴板', 'info', 1800)
+      else notify(r.error ?? '复制截图失败', 'warn')
+    } catch (err) {
+      notify(`复制截图失败：${err instanceof Error ? err.message : String(err)}`, 'warn')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    if (busy) return
+    setBusy('save')
+    try {
+      const r = await window.zhiliao.imageSave(src)
+      if (r.ok) notify(r.path ? `截图已保存：${r.path}` : '截图已保存', 'info', 3200)
+      else if (!r.canceled) notify(r.error ?? '保存截图失败', 'warn')
+    } catch (err) {
+      notify(`保存截图失败：${err instanceof Error ? err.message : String(err)}`, 'warn')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className={`shot-actions${className ? ` ${className}` : ''}`}>
+      <button
+        type="button"
+        className="shot-action"
+        title="复制截图到剪贴板"
+        aria-label="复制截图到剪贴板"
+        disabled={busy !== null}
+        onClick={() => void copy()}
+      >
+        {busy === 'copy' ? '复制中' : '复制'}
+      </button>
+      <button
+        type="button"
+        className="shot-action"
+        title="保存截图到本地（PNG）"
+        aria-label="保存截图到本地"
+        disabled={busy !== null}
+        onClick={() => void save()}
+      >
+        {busy === 'save' ? '保存中' : '保存'}
+      </button>
+    </div>
+  )
+}
+
 type CallPhase = 'off' | 'connecting' | 'listening' | 'thinking' | 'speaking'
 
 /**
@@ -1575,7 +1641,14 @@ export function ChatApp() {
     void window.zhiliao
       .chatMode()
       .then((mode) => {
-        if (!modeEventSeenRef.current) setMode(mode)
+        if (!modeEventSeenRef.current) {
+          setMode(mode)
+          // 打开的就是完整面板时，主进程的 focus 会停在标题栏按钮上；
+          // 把焦点还给输入框，免得「看得到输入框却打不了字」。
+          if (mode === 'panel') {
+            window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 80)
+          }
+        }
       })
       .catch(() => undefined)
     refreshBriefingUnread()
@@ -1644,6 +1717,9 @@ export function ChatApp() {
           break
         case 'ui:hidden':
           if (callRef.current) endCallRef.current()
+          break
+        case 'ui:focus-composer':
+          window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 60)
           break
         case 'briefing:new':
         case 'briefing:updated':
@@ -3061,7 +3137,10 @@ export function ChatApp() {
           </div>
         )}
         {bot?.evidenceImage && (
-          <img className="msg-image" src={bot.evidenceImage} alt="任务最后画面" />
+          <div className="shot-figure">
+            <img className="msg-image" src={bot.evidenceImage} alt="任务最后画面" />
+            <ShotActions src={bot.evidenceImage} notify={showToast} className="shot-actions--overlay" />
+          </div>
         )}
         {bot?.citations?.length ? <CitationCards citations={bot.citations} /> : null}
       </div>
@@ -3080,6 +3159,7 @@ export function ChatApp() {
             >
               ×
             </button>
+            <ShotActions src={image} notify={showToast} className="shot-actions--overlay" />
           </div>
           <div className="shot-row">
             <textarea
@@ -3286,7 +3366,12 @@ export function ChatApp() {
         {turns.map((m) =>
           m.role === 'user' ? (
             <div className="msg msg--user" key={m.id}>
-              {m.image && <img className="msg-image" src={m.image} alt="框选区域" />}
+              {m.image && (
+                <div className="shot-figure">
+                  <img className="msg-image" src={m.image} alt="框选区域" />
+                  <ShotActions src={m.image} notify={showToast} className="shot-actions--overlay" />
+                </div>
+              )}
               <div className="bubble-text">{m.text}</div>
               {(m.note || m.fromVoice) && (
                 <div className="msg-note">{m.fromVoice ? '语音提问' : m.note}</div>
@@ -3305,7 +3390,10 @@ export function ChatApp() {
                   </div>
                 ) : null}
                 {m.images?.map((img, i) => (
-                  <img key={i} className="msg-image" src={img} alt="回复图片" />
+                  <div className="shot-figure" key={i}>
+                    <img className="msg-image" src={img} alt="回复图片" />
+                    <ShotActions src={img} notify={showToast} className="shot-actions--overlay" />
+                  </div>
                 ))}
                 {m.error && (
                   <div className="err">
@@ -3391,7 +3479,10 @@ export function ChatApp() {
                 </div>
               )}
               {m.evidenceImage && (
-                <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
+                <div className="shot-figure">
+                  <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
+                  <ShotActions src={m.evidenceImage} notify={showToast} className="shot-actions--overlay" />
+                </div>
               )}
               {m.citations?.length ? <CitationCards citations={m.citations} /> : null}
 
@@ -3484,6 +3575,7 @@ export function ChatApp() {
             >
               ×
             </button>
+            <ShotActions src={image} notify={showToast} className="shot-actions--overlay" />
           </div>
         )}
 

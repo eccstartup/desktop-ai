@@ -799,6 +799,8 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const pet = createPet(agentId, desktopKey)
   const chat = createChat(agentId, desktopKey)
   const key = windowKey(agentId, desktopKey)
+  const previousMode = chatModes.get(key)
+  const wasVisible = chat.isVisible() && chatShown.get(key) === true
   chatModes.set(key, mode)
   const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
   chat.setBounds(bounds)
@@ -814,6 +816,11 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   chatShown.set(key, true)
   presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
   emitChat({ type: 'ui:mode', mode }, ctx)
+  if (mode === 'panel' && (!wasVisible || previousMode !== 'panel')) {
+    // 展开 / 重新显示完整面板后，主进程的 focus 可能仍停在关闭按钮上；
+    // 通知渲染进程把输入框接回焦点（否则只能点一下输入框或改用语音）。
+    emitChat({ type: 'ui:focus-composer' }, ctx)
+  }
   if (process.env['ZHILIAO_SHOT_DIR']) devShot(chat, `chat-${mode}`, 1200)
 }
 

@@ -227,6 +227,8 @@ export interface Settings {
   autoRead: boolean
   /** 操作电脑 / 没有语音输出时，用屏幕中央的屏幕文字回答；也允许智能体主动调用 screen_text */
   screenTextReplies: boolean
+  /** 屏幕文字停留时间（秒）：0 按字数自动（6–30 秒），-1 不自动收起，正数为固定秒数 */
+  screenTextDurationSec: number
   asrEnabled: boolean
   /** 点击助手外边空白处是否收起 */
   collapseOnBlur: boolean

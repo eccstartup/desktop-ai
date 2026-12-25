@@ -28,6 +28,7 @@ export type AppEvent =
   | { type: 'expanded'; value: boolean }
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
   | { type: 'ui:hidden' }
+  | { type: 'ui:focus-composer' }
   | { type: 'call:toggle' }
   | { type: 'call:end' }
   | { type: 'screen:look' }
@@ -408,6 +409,14 @@ export interface ZhiliaoApi {
   screenTextState(): Promise<ScreenTextContent | null>
   /** 以当前身份在屏幕中央显示大字；传空字符串清除，durationMs 省略时自动收起 */
   screenTextShow(text: string, durationMs?: number): Promise<{ ok: boolean; error?: string }>
+  /** 关闭当前屏幕文字卡片（右上角 ×） */
+  screenTextClose(): Promise<boolean>
+  /** 鼠标在屏幕文字的 × 上时允许点击，移开恢复整屏点击穿透 */
+  screenTextSetMouse(interactive: boolean): void
+  /** 把截图 / 图片复制到系统剪贴板 */
+  imageCopy(dataUrl: string): Promise<{ ok: boolean; error?: string }>
+  /** 弹出保存对话框，把截图 / 图片存成 PNG 文件 */
+  imageSave(dataUrl: string): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>

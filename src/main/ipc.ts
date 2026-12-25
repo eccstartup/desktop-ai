@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, screen, shell, systemPreferences } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -116,7 +116,12 @@ import { applyStageSettings, setStageMouseInteractiveForSender, stageStateForSen
 import { scheduleLinesUpdate } from './lines'
 import { openSpeechBubbleForSender, showSpeechBubble, speechBubbleForSender } from './speech'
 import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
-import { screenTextForSender, showScreenText } from './screenText'
+import {
+  closeScreenTextForSender,
+  screenTextForSender,
+  setScreenTextMouseInteractiveForSender,
+  showScreenText
+} from './screenText'
 import { scriptManager } from './processes'
 import { listCapabilitySuggestions } from './capabilities'
 import { greetingManager } from './proactive/greeting'
@@ -157,6 +162,21 @@ import {
 } from './agents/peer'
 
 const inflight = new Map<string, AbortController>()
+
+function screenshotFileName(now = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `知了截图-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.png`
+}
+
+function nativeImageFromDataUrl(dataUrl: unknown): Electron.NativeImage | null {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return null
+  try {
+    const image = nativeImage.createFromDataURL(dataUrl)
+    return image.isEmpty() ? null : image
+  } catch {
+    return null
+  }
+}
 
 export function registerIpc(): void {
   const handle = ((channel: string, listener: (event: IpcMainInvokeEvent, ...args: never[]) => unknown) =>
@@ -1174,6 +1194,11 @@ export function registerIpc(): void {
         ...(durationMs === undefined ? {} : { durationMs })
       })
   )
+  handle('screen-text:close', (event) => closeScreenTextForSender(event.sender.id))
+  ipcMain.on('screen-text:mouse', (e, interactive: boolean) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    setScreenTextMouseInteractiveForSender(e.sender.id, Boolean(interactive))
+  })
   ipcMain.on('stage:mouse', (e, interactive: boolean) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     setStageMouseInteractiveForSender(e.sender.id, Boolean(interactive))
@@ -1258,6 +1283,46 @@ export function registerIpc(): void {
   handle('clipboard:write', async (_e, text: string) => {
     await clipboard.writeText(text ?? '')
     return { ok: true }
+  })
+  handle('image:copy', async (_event, dataUrl: unknown) => {
+    const image = nativeImageFromDataUrl(dataUrl)
+    if (!image) return { ok: false, error: '图片数据无效，无法复制' }
+    try {
+      const png = new Blob([image.toPNG()], { type: 'image/png' })
+      await clipboard.write([new ClipboardItem({ 'image/png': png })])
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: `复制截图失败：${err instanceof Error ? err.message : String(err)}` }
+    }
+  })
+  handle('image:save', async (event, dataUrl: unknown) => {
+    const image = nativeImageFromDataUrl(dataUrl)
+    if (!image) return { ok: false, error: '图片数据无效，无法保存' }
+    let pictures = ''
+    try {
+      pictures = app.getPath('pictures')
+    } catch {
+      pictures = app.getPath('home')
+    }
+    const options: Electron.SaveDialogOptions = {
+      title: '保存截图',
+      defaultPath: path.join(pictures, screenshotFileName()),
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+    }
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const picked = owner
+      ? await dialog.showSaveDialog(owner, options)
+      : await dialog.showSaveDialog(options)
+    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
+    try {
+      const file = picked.filePath.toLowerCase().endsWith('.png')
+        ? picked.filePath
+        : `${picked.filePath}.png`
+      fs.writeFileSync(file, image.toPNG())
+      return { ok: true, path: file }
+    } catch (err) {
+      return { ok: false, error: `保存截图失败：${err instanceof Error ? err.message : String(err)}` }
+    }
   })
 
   handle('stats:get', () => getStats())

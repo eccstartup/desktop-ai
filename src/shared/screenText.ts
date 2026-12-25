@@ -72,3 +72,16 @@ export function normalizeScreenTextDuration(value: unknown, text: string): numbe
   if (ms === 0) return 0
   return Math.min(MAX_SCREEN_TEXT_MS, Math.max(MIN_SCREEN_TEXT_MS, Math.round(ms)))
 }
+
+/**
+ * 设置里的屏幕文字停留时间（秒）：
+ * -1 不自动收起；0 按字数自动（6–30 秒）；正数固定秒数（仍夹在 1.5–120 秒）。
+ */
+export function screenTextDurationFromSetting(value: unknown, text: string): number {
+  const seconds = Number(value)
+  if (seconds === -1) return 0
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return normalizeScreenTextDuration(seconds * 1000, text)
+  }
+  return defaultScreenTextDuration(text)
+}

@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   dsVoice: 'stella',
   autoRead: true,
   screenTextReplies: true,
+  screenTextDurationSec: 0,
   asrEnabled: true,
   collapseOnBlur: false,
   topLevel: 'floating',
