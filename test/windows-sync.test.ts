@@ -1,8 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_AGENT_ID } from '../src/shared/agents'
 import { createAgent, deleteAgent } from '../src/main/agents/identity-registry'
 import { presenceManager } from '../src/main/agents/presence'
-import { listPetWindowBounds, reconcileWindows } from '../src/main/windows'
+import {
+  emitAll,
+  emitChatToTaskOwner,
+  getChat,
+  getPet,
+  listPetWindowBounds,
+  reconcileWindows,
+  showChatFor
+} from '../src/main/windows'
 
 const created: string[] = []
 
@@ -37,5 +45,35 @@ describe('synchronized multi-agent windows', () => {
     reconcileWindows()
     bounds = listPetWindowBounds().filter((item) => ids.has(item.agentId))
     expect(bounds).toHaveLength(2)
+  })
+
+  it('filters pet-only events and sends task events to the owner chat window', () => {
+    presenceManager.setMode('single')
+    presenceManager.setSingleVisible(true)
+    reconcileWindows()
+    const pet = getPet()
+    expect(pet).not.toBeNull()
+    const petSend = vi.spyOn(pet!.webContents, 'send')
+    emitAll({ type: 'agent:message-delta', taskId: 'task_x', agentId: MAIN_AGENT_ID, text: 'token' })
+    expect(petSend).not.toHaveBeenCalled()
+    emitAll({ type: 'scripts:changed', scripts: [] })
+    expect(petSend).toHaveBeenCalled()
+    petSend.mockRestore()
+
+    showChatFor({ role: 'chat', agentId: MAIN_AGENT_ID, desktopKey: 'single' }, 'bubble')
+    const chat = getChat({ agentId: MAIN_AGENT_ID })
+    expect(chat).not.toBeNull()
+    const chatSend = vi.spyOn(chat!.webContents, 'send')
+    expect(
+      emitChatToTaskOwner(
+        { type: 'agent:message-delta', taskId: 'task_x', agentId: MAIN_AGENT_ID, text: 'token' },
+        { agentId: MAIN_AGENT_ID, originDesktopKey: 'display:0' }
+      )
+    ).toBe(true)
+    expect(chatSend).toHaveBeenCalledWith(
+      'app:event',
+      expect.objectContaining({ type: 'agent:message-delta', taskId: 'task_x' })
+    )
+    chatSend.mockRestore()
   })
 })

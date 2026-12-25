@@ -46,6 +46,8 @@ export interface StreamDone {
 export interface AgentSettings {
   /** 总开关：关闭后回到普通问答，不启用主进程自动工具循环 */
   enabled: boolean
+  /** 允许 Agent 使用 CUA 观察并操作桌面（抓屏、无障碍树、鼠标键盘） */
+  cuaEnabled: boolean
   /** 优先使用原生 function calling，不支持时自动回退 ```actions */
   nativeTools: boolean
   /** 0 表示不限制（默认不设预算） */

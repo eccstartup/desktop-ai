@@ -12,6 +12,9 @@ import type { LiveTask } from './runtime-types'
 import { PEER_TOOLS, toolCatalog } from './runtime-utils'
 import { desktopGlossaryPrompt } from '../../shared/desktop-glossary'
 
+export const CUA_DISABLED_PROMPT =
+  '# CUA 桌面操作已关闭\n用户已在设置中关闭「使用 CUA」。当前任务没有 observe、click、press、type、key、scroll、drag 等桌面工具，不能看当前屏幕，也不要返回旧式 actions。仍可使用文件、终端、联网、资料、记忆和对等协作工具；如果任务必须操作界面，直接说明需要用户在「设置 → 智能体与协作 → 运行与工具」重新打开「使用 CUA」。'
+
 export function buildMemoryPrompt(goal: string, agentId: string, workspaceRoot: string): string {
   const settings = getSettings()
   if (!settings.memory.enabled) return ''
@@ -138,16 +141,17 @@ export function buildSystemPrompt(
   const parts: string[] = [agentIdentity(state.task.agentId)]
   parts.push(`当前时间：${new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'short' })}`)
   parts.push(desktopGlossaryPrompt(goal))
+  if (!state.cuaEnabled) parts.push(CUA_DISABLED_PROMPT)
   const names = new Set(specs.map((s) => s.name))
   const capabilities: string[] = []
   if (names.has('observe')) {
     capabilities.push(
-      '桌面是主通道：用 observe 看屏幕和 AX，用鼠标/键盘/AX 动作；操作后再 observe 复核，不能用旧坐标猜。能用元素 id 就用 id；坐标用最新观察图的相对坐标 rx/ry（0~1，左上 (0,0)，右下 (1,1)，至少保留 4 位小数），局部放大观察后以放大图为准。'
+      '桌面是主通道：系统会在每批 UI 动作后自动附上最新观察（含截图；抓不到时会明确说失败），通常直接据此继续，不要紧接着重复 observe；需要等待后刷新或局部放大时才单独 observe。能用元素 id 就用 id；坐标用最新观察图的相对坐标 rx/ry（0~1，左上 (0,0)，右下 (1,1)，至少保留 4 位小数），局部放大观察后以放大图为准。较早的屏幕观察只保留在证据库（需要时用 recall_observation），模型上下文只带最新一份，不能用旧坐标或旧元素 id。'
     )
   }
   if (names.has('recall_observation') || names.has('read_artifact')) {
     capabilities.push(
-      '长任务有证据库：历史截图/AX 用 recall_observation 回看，超长工具输出用 read_artifact 分段读取；这些是历史证据，UI 动作仍要先重新 observe。'
+      '长任务有证据库：历史截图/AX 用 recall_observation 回看，超长工具输出用 read_artifact 分段读取；这些是历史证据，不能替代最新观察，UI 动作只依据最新一次自动或手动观察。'
     )
   }
   if (names.has('load_skill') || names.has('read_skill_file')) {

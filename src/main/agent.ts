@@ -6,7 +6,7 @@ import { grabDisplay } from './screenshot'
 import { hideAllFloatingForCapture } from './windows'
 import { getSettings } from './store'
 import { hideStage, isStageVisible, showStage } from './stage'
-import { axAct, snapshotAx, waitForUiIdle } from './ax'
+import { axAct, recentUiFrontmost, snapshotAx, waitForUiIdle } from './ax'
 import { keyPress, mouseClick, mouseDrag, mouseScroll, pasteText } from './input'
 import { toPoints } from './agent/coords'
 import { isDangerousCommand } from './agent/policy'
@@ -157,9 +157,17 @@ export async function captureForAgent(desktopKey?: string): Promise<AgentCapture
   const restoreFloating = hideAllFloatingForCapture()
   const restoreLines = hideLinesForCapture()
 
-  // 切回用户刚才在用的应用，否则截到的是桌面/知了自己
-  if (target) await activateApp(target.pid)
-  await new Promise((r) => setTimeout(r, 280))
+  // 切回用户刚才在用的应用，否则截到的是桌面/知了自己。
+  // 自动观察通常紧跟在 UI 动作之后，此时目标本来就在前台，不必再切一次并固定等待。
+  // 刚做完的 uiFingerprint 已经知道前台是谁（最近的 waitForUiIdle 每次都读），
+  // 一秒内直接复用它，省掉每次观察的两次 lsappinfo。
+  const current = target ? recentUiFrontmost(1000) ?? (await frontmost()) : null
+  if (!target) {
+    await new Promise((r) => setTimeout(r, 280))
+  } else if (current?.pid !== target.pid) {
+    await activateApp(target.pid)
+    await new Promise((r) => setTimeout(r, 280))
+  }
 
   try {
     const display = desktopKey
@@ -410,11 +418,42 @@ async function execStep(
   return { ok: false, error: '不认识的动作' }
 }
 
+/** 不同类型的动作界面反应快慢不同：给 waitForUiIdle 一个更贴合动作的 quiet 阈值。 */
+export function uiQuietForAction(action: string | undefined): number {
+  switch (action) {
+    case 'activate':
+    case 'focus':
+      return 250
+    case 'type':
+    case 'set_value':
+      return 300
+    case 'scroll':
+      return 320
+    default:
+      return 400
+  }
+}
+
+/**
+ * 上一个 UI 动作后等界面稳定。Runtime 把这段等待推迟到下一次真正需要界面的地方
+ * （observe / 下一步动作 / 界面检查），所以动作刚返回时不再白等。
+ */
+export async function settleUiAfterAction(
+  signal?: AbortSignal,
+  action?: string
+): Promise<void> {
+  if (signal?.aborted) return
+  const idle = await waitForUiIdle({ quiet: uiQuietForAction(action) })
+  if (signal?.aborted) return
+  if (!idle) await new Promise((r) => setTimeout(r, getSettings().stepDelay))
+}
+
 export async function runAgentSteps(
   token: string,
   steps: AgentStep[],
   map: ScreenMap,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  opts: { waitAfter?: boolean } = {}
 ): Promise<AgentRunResult> {
   const results: AgentStepResult[] = []
   if (!Array.isArray(steps) || !steps.length) {
@@ -432,9 +471,12 @@ export async function runAgentSteps(
 
   try {
     if (ctx?.targetPid) {
-      await activateApp(ctx.targetPid)
-      await new Promise((r) => setTimeout(r, 320))
       let front = await frontmost()
+      if (!front || front.pid !== ctx.targetPid) {
+        await activateApp(ctx.targetPid)
+        await new Promise((r) => setTimeout(r, 320))
+        front = await frontmost()
+      }
       if (!front || front.pid !== ctx.targetPid) {
         await activateApp(ctx.targetPid)
         await new Promise((r) => setTimeout(r, 320))
@@ -467,12 +509,14 @@ export async function runAgentSteps(
       if (!r.ok) {
         return { ok: false, done: i, error: r.error ?? '执行失败', results }
       }
-      // 等界面真的稳定再走下一步：优先用无障碍树指纹，读不到就退回固定等待
-      const idle = await waitForUiIdle()
+      // 等界面真的稳定再走下一步：优先用无障碍树指纹，读不到就退回固定等待。
+      // wait 动作本身已经睡够；最后一个动作也可以交给调用方（runtime 的 observe）接手等待。
+      const shouldWait = step.action !== 'wait' && (i < steps.length - 1 || opts.waitAfter !== false)
+      const idle = shouldWait ? await waitForUiIdle({ quiet: uiQuietForAction(step.action) }) : true
       if (signal?.aborted) {
         return { ok: false, done: i + 1, error: '用户已停止', results }
       }
-      if (!idle) await new Promise((r2) => setTimeout(r2, getSettings().stepDelay))
+      if (shouldWait && !idle) await new Promise((r2) => setTimeout(r2, getSettings().stepDelay))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       results.push({ index: i, ok: false, note: stepLabel(step) })

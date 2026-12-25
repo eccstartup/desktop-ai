@@ -41,6 +41,10 @@ Electron 主进程
 
 按桌面分别调出的多智能体模式下，每个宠物 / 浮层属于具体 Space，不能一直呆在所有 Space：`native/space-window.mm` 作为 N-API addon 加载进主进程，用 `CGSAddWindowsToSpaces` / `CGSRemoveWindowsFromSpaces` 把窗口的 Space 成员关系收窄到目标 Space（跨进程调用私有窗口 API 会被忽略，所以不能放在独立 helper 里）。`type: 'panel'` 的窗口默认加入所有 Space，而且每次 `show()` 后可能重新加入所有 Space；宠物、对话浮层、连线层、舞台和截图恢复都在显示后再次调用 `applyWindowSpacePolicy`。单智能体模式、「所有桌面一致」多智能体模式、`display:<id>` 回退键或 addon 不可用时，仍用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` 固定到所有 Space。**注意**：macOS 的 NSPanel 被 `hide()` 后，WindowServer 会把它的显式 Space 成员关系收敛到当时所在的 Space；Electron 的 `setVisibleOnAllWorkspaces` 只改 collectionBehavior，无法把窗口加回其它 Space。因此 addon 还提供 `bindToAllSpaces`，`pinToAllSpaces` 在每次显示后调用它把全局窗口重新加入所有 Space（否则切换桌面后点击宠物，对话浮层会开在别的桌面、当前桌面看不到）。所有桌面一致模式每个身份只有一组全局窗口，位置和浮层也全局共享，所以切换 Space 不依赖逐 Space 绑定、不会出现上一桌面的宠物残影。私有符号全部用 `dlsym` 隔离在 `/native/space-window.mm`，由 `scripts/build-desktop-helper.sh` 构建。
 
+**对话窗口的流式渲染**：`chat:delta` / `agent:message-delta` 先累到 `pendingDeltasRef`，用 `requestAnimationFrame` 每帧合并一次 `setTurns`；`TurnRow` 是 `memo` 组件，回调用稳定引用，未变化的消息对象直接跳过。`Markdown` 在 `streaming` 时每 90ms 才用最新文本解析一次，流结束立刻用最终文本解析。滚动只在用户本来在底部（80px 内）时跟随，并放在 rAF 里；保存会话在流式期间跳过，防抖回调里才做过滤/映射。`.msg` 用 `content-visibility: auto` + `contain-intrinsic-size` 把屏外消息的排版/绘制跳掉。
+
+**事件投递**：`emitAll` 给桌宠的只留 PetApp 监听的事件（`agents:changed`、`scripts:changed`、`briefing:*`；`call:state` 走单独的 `emitPet`）；带 `taskId` 的 chat 任务事件优先通过 `emitChatToTaskOwner` 只投给 `agentId + originDesktopKey` 对应的发起窗口，窗口不在时才退回同身份广播。完成事件之后 30 秒清掉 owner 映射（`live` 在发 `agent:done` 前已经删除）。
+
 ---
 
 ## 二、取词（读选中文字）
@@ -68,7 +72,7 @@ Electron 主进程
 
 抓图前会**隐藏宠物窗和对话窗**，抓完再显示；否则截图里有它自己，模型会看串。
 
-坐标一律用**相对值**（0~1，至少保留 4 位小数）在模型与执行层之间传递。原因：图片传给模型时会被缩放到 ~1300px，按原始像素换算必然偏移。`observe(region)` 局部放大后，模型看到的是裁剪并放大的那张图，`state.screen.map` 会同步换成这张视图的映射（原点、屏幕点尺寸、像素尺寸），所以后续点击 / 拖拽的 `rx/ry` 依然按「最新观察图」换算，而不会误用整屏尺寸。
+坐标一律用**相对值**（0~1，至少保留 4 位小数）在模型与执行层之间传递。发给模型的运行时观察图在 `prepareModelImage` 中等比缩到最长边 1600px 并重编码为 JPEG（证据库继续保存原始 PNG），所以不能按原始像素换算。`observe(region)` 局部放大后，模型看到的是裁剪并放大的那张图，`state.screen.map` 会同步换成这张视图的映射（原点、屏幕点尺寸、像素尺寸），所以后续点击 / 拖拽的 `rx/ry` 依然按「最新观察图」换算，而不会误用整屏尺寸。
 
 ---
 
@@ -80,6 +84,7 @@ Electron 主进程
   - 口径：秒懂 / 展开 / 往外挖（生成结构）
   - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）
 - 截图请求会把无障碍树文本一起作为 user 消息发过去，模型优先用 `id` 定位控件
+- `pruneScreenObservationContext` 在每次 Agent 模型请求前，把较早的运行时屏幕观察（截图和 AX 文本）换成占位，只留下最近一次完整观察。原始截图仍在证据库，可用 `recall_observation` 取回；用户随问题上传的参考图不会被裁剪
 
 ---
 
@@ -92,10 +97,16 @@ Electron 主进程
        ↓
 模型输出 actions（press/set_value/focus 用 id；click / drag 用 rx/ry）
        ↓
-执行：藏起自己的窗口 → 切目标应用到前台并校验 → 逐步执行
+执行：藏起自己的窗口 → 目标已在前台则不重复激活，否则切到目标应用并校验 → 逐步执行
        ↓
-每步之后等「无障碍树指纹」稳定（连续 0.8s 不变），再下一步
+每步之后等「无障碍树指纹」稳定（首次探测 60ms、每 100ms 轮询；按动作 quiet 250–400ms），再下一步；`wait` 动作不额外等待
+Runtime 的 act 传 waitAfter=false，把最后一步之后的等待推迟给下一次 observe / UI 动作 / 界面检查（settle）；结束时没有后续界面需求就不等
+uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，省掉每次观察的两次 lsappinfo
+每批 UI 动作后自动观察（含截图）；目标已在前台时观察不再重复激活并等待
+同一轮先 observe 再动作时，原观察已过期，动作后仍补一次自动观察
 ```
+
+**使用 CUA 开关**：`agent.cuaEnabled`（默认开启）在任务启动时解析到 `LiveTask.cuaEnabled`。关闭时，`toolAllowed` 不会放出 `ACTIONS_UI`（`observe`、点击、输入、键盘、拖拽、切换桌面等），初始观察和自动观察都跳过，`finish` 的界面 checks、`send_image(screen: true)` 与直接 `observe` / `runAction` 调用也会拒绝。系统提示会告诉模型 CUA 已关闭，可继续用文件、终端、联网等工具，并提示用户去「设置 → 智能体与协作 → 运行与工具」开启。
 
 **为什么用路径而不是直接持有 AXUIElement**：`osascript` 每次都是新进程，元素引用跨不过去。路径在界面没变时稳定；界面变了就返回「元素找不到」，不乱点。
 

@@ -1,5 +1,10 @@
 import type { AgentCapture, AgentStep, ScreenMap } from '../../shared/types'
-import { captureForAgent, runAgentSteps, type AgentRunResult } from '../agent'
+import {
+  captureForAgent,
+  runAgentSteps,
+  settleUiAfterAction,
+  type AgentRunResult
+} from '../agent'
 
 /**
  * 桌面感知/动作的薄接口。
@@ -10,12 +15,21 @@ import { captureForAgent, runAgentSteps, type AgentRunResult } from '../agent'
  */
 export interface DesktopEnvironment {
   capture(desktopKey?: string): Promise<AgentCapture | null>
-  act(token: string, steps: AgentStep[], map: ScreenMap, signal?: AbortSignal): Promise<AgentRunResult>
+  act(
+    token: string,
+    steps: AgentStep[],
+    map: ScreenMap,
+    signal?: AbortSignal,
+    options?: { waitAfter?: boolean }
+  ): Promise<AgentRunResult>
+  /** 等上一个 UI 动作稳定；Runtime 会把等待推迟到 observe / 下一步动作前。 */
+  settle?(signal?: AbortSignal, action?: string): Promise<void>
 }
 
 export const macDesktopEnvironment: DesktopEnvironment = {
   capture: (desktopKey) => captureForAgent(desktopKey),
-  act: (token, steps, map, signal) => runAgentSteps(token, steps, map, signal)
+  act: (token, steps, map, signal, options) => runAgentSteps(token, steps, map, signal, options),
+  settle: (signal, action) => settleUiAfterAction(signal, action)
 }
 
 /**

@@ -41,7 +41,7 @@ import type { McpServerConfig } from '../mcp/client'
 import { auditTool, redactArgs, redactText } from './audit'
 import { riskNeedsConfirm, isDangerousCommand } from './policy'
 import { notificationManager } from '../proactive/notify'
-import { cropImage, markImage, type MarkLabel } from './visual'
+import { cropImage, markImage, prepareModelImage, type MarkLabel } from './visual'
 import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks } from './hooks'
 import { AgentSession } from '../../../vendor/zhiliao-core/src/session'
@@ -100,9 +100,10 @@ import {
   upsertPendingInteraction
 } from './runtime-interactions'
 import { callSignature } from './runtime-utils'
-import { buildSystemPrompt } from './runtime-prompt'
+import { buildSystemPrompt, CUA_DISABLED_PROMPT } from './runtime-prompt'
 import { stateCard } from './runtime-state-card'
 import { sanitizeResumeMessages } from './runtime-resume'
+import { pruneScreenObservationContext } from './observation-context'
 import { buildEvidenceHooks } from './runtime-evidence'
 import { buildWebHooks } from './runtime-web'
 import {
@@ -118,6 +119,11 @@ import { showScreenText as showScreenTextWindow } from '../screenText'
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
+  /** 任务结束会从 live 删除，但收尾事件仍要按原窗口投递 */
+  private taskOwners = new Map<
+    string,
+    { agentId: string; originDesktopKey: string; chat: boolean }
+  >()
   /** 每个身份当前正在执行的前台任务；不同身份可以并行 */
   private foregroundByAgent = new Map<string, string>()
   /** 每个身份当前正在执行的后台任务（automation / watch） */
@@ -197,10 +203,19 @@ export class AgentRuntime {
           ? this.live.get(taskId)?.task.agentId
           : undefined
     const payload = ownerAgentId && typeof evt['agentId'] !== 'string' ? { ...evt, agentId: ownerAgentId } : evt
+    const owner = taskId ? this.taskOwners.get(taskId) : undefined
     try {
-      emitAll(payload)
+      emitAll(payload, owner?.chat ? owner : null)
     } catch {
       /* window not ready */
+    }
+    if (taskId && (payload['type'] === 'agent:done' || payload['type'] === 'agent:stopped')) {
+      // 收尾后可能还有 memory-written / subagent 等事件；留一段窗口期再丢映射。
+      const ownerAtDone = this.taskOwners.get(taskId)
+      const timer = setTimeout(() => {
+        if (this.taskOwners.get(taskId) === ownerAtDone) this.taskOwners.delete(taskId)
+      }, 30_000)
+      timer.unref?.()
     }
     for (const cb of this.listeners) {
       try {
@@ -445,6 +460,7 @@ export class AgentRuntime {
     citations.restore(resumeFrom?.citations)
     if (resumeFrom) task.citations = citations.list()
     const config = getConfig()
+    const cuaEnabled = settings.agent.cuaEnabled !== false
     const registry = new ToolRegistry({
       defaultTimeoutMs: config.params.defaultToolTimeoutMs,
       defaultMaxOutputChars: config.params.defaultToolMaxOutputChars,
@@ -500,12 +516,15 @@ export class AgentRuntime {
         role: 'system',
         content: `# 从任务检查点继续\n任务已恢复，旧的 UI 坐标与 AX 元素 id 已失效；下一次界面动作前必须重新 observe。${unsafeNote}${pendingNote}`
       })
+      if (!cuaEnabled) context.messages.push({ role: 'system', content: CUA_DISABLED_PROMPT })
     }
     const state: LiveTask = {
       task,
       abort: new AbortController(),
       opts,
       env,
+      cuaEnabled,
+      pendingUiSettle: false,
       registry,
       context,
       screen: null,
@@ -531,13 +550,18 @@ export class AgentRuntime {
       lastObservationAt: undefined,
       lastObservationText: undefined,
       lastEvidenceId: undefined,
-      needsReobserve: Boolean(checkpoint.length && opts.observe !== false),
+      needsReobserve: Boolean(checkpoint.length && opts.observe !== false && cuaEnabled),
       returnedMessages: undefined,
       citations,
       pendingRestore,
       approvedCalls: new Set()
     }
     this.live.set(taskId, state)
+    this.taskOwners.set(taskId, {
+      agentId: task.agentId,
+      originDesktopKey: task.originDesktopKey,
+      chat: !task.source || task.source === 'chat'
+    })
     appendTaskEvent(taskId, resumeFrom ? 'resumed' : 'task_created', {
       goal: redactText(text),
       source,
@@ -972,6 +996,7 @@ export class AgentRuntime {
     const opts = state.opts
     const settings = getSettings()
     const source = opts.source ?? 'chat'
+    if (!state.cuaEnabled && (ACTIONS_UI as readonly string[]).includes(spec.name)) return false
     if (opts.automationConfirmPolicy === 'block' && spec.risk !== 'safe') return false
     // 工具发现入口只暴露元数据；具体工具调用仍会经过 allowTools / 权限 / 确认。
     // 否则在 allowTools 只允许某个 MCP 工具时，deferred 工具会永远无法被发现。
@@ -1074,7 +1099,7 @@ export class AgentRuntime {
       })
 
       // 初始观察（仅前台会话任务）
-      if (state.opts.observe !== false && (state.opts.source ?? 'chat') === 'chat') {
+      if (state.cuaEnabled && state.opts.observe !== false && (state.opts.source ?? 'chat') === 'chat') {
         const access = await this.obtainUiAccess(state)
         if (state.abort.signal.aborted || state.pauseRequested) {
           // 任务在等待 UI 资格时被暂停 / 停止：不再抓屏
@@ -1114,6 +1139,20 @@ export class AgentRuntime {
       // 预算检查：轮数 / 时长 / 费用
       const roundOk = await this.checkBudgets(state)
       if (!roundOk) break
+
+      // 每次模型请求只带最新屏幕观察。旧截图仍可在证据库回看，但不能用来指导操作。
+      const trimmed = pruneScreenObservationContext(state.context.messages)
+      if (trimmed.omitted > 0) {
+        const before = state.context.messages.reduce((n, m) => n + messageTokens(m), 0)
+        state.context.messages = trimmed.messages
+        const after = state.context.messages.reduce((n, m) => n + messageTokens(m), 0)
+        this.trace(state.task.id, {
+          kind: 'observation-context',
+          omitted: trimmed.omitted,
+          imagesDropped: trimmed.imagesDropped,
+          savedTokens: Math.max(0, before - after)
+        })
+      }
 
       const compaction = await this.maybeCompact(state)
       if (compaction === 'stop') break
@@ -1225,7 +1264,8 @@ export class AgentRuntime {
       state.context.recordAssistant(legacyText || text, legacyText === undefined ? toolCalls : [])
 
       let uiActed = false
-      let explicitObserve = false
+      let lastUiActionIndex = -1
+      let lastObserveIndex = -1
       const resultTexts: string[] = []
       const images: string[] = []
 
@@ -1350,7 +1390,8 @@ export class AgentRuntime {
       }
 
       if (!spawnBatchHandled) {
-      for (const call of toolCalls) {
+      for (let callIndex = 0; callIndex < toolCalls.length; callIndex++) {
+        const call = toolCalls[callIndex]
         if (state.abort.signal.aborted || state.pauseRequested) break
         const spec = state.registry.getSpec(call.name)
         if (!spec || !this.toolAllowed(state, spec)) {
@@ -1493,8 +1534,11 @@ export class AgentRuntime {
         if (!result.ok) state.consecutiveFailures += 1
         else state.consecutiveFailures = 0
         if (result.image) images.push(result.image)
-        if (spec.name === 'observe') explicitObserve = true
-        if (spec.risk === 'ui') uiActed = true
+        if (spec.name === 'observe' && result.ok) lastObserveIndex = callIndex
+        if (spec.risk === 'ui') {
+          uiActed = true
+          lastUiActionIndex = callIndex
+        }
         this.emit({
           type: 'agent:tool-end',
           taskId: state.task.id,
@@ -1548,10 +1592,14 @@ export class AgentRuntime {
           content: `工具执行结果：\n${resultTexts.join('\n')}`
         })
       }
-      // UI 动作后自动 observe（除非本轮已显式 observe）
+      // UI 动作后自动 observe。若同一轮先观察、后又执行了 UI 动作，观察已经过期，
+      // 仍必须补一次自动观察；只有“先动作、后 observe”才不用重复抓屏。
+      const observationIsCurrent =
+        lastObserveIndex > lastUiActionIndex
       if (
+        state.cuaEnabled &&
         uiActed &&
-        !explicitObserve &&
+        !observationIsCurrent &&
         !state.finish &&
         !state.abort.signal.aborted &&
         !state.pauseRequested &&
@@ -1562,7 +1610,16 @@ export class AgentRuntime {
           images.push(auto.image ?? '')
           state.context.messages.push({
             role: 'user',
-            content: this.observationContent(`（UI 动作后的自动观察）\n${auto.content}`, auto.image)
+            content: this.observationContent(
+              `（UI 动作后的自动观察；这是最新界面，通常无需再单独 observe）\n${auto.content}`,
+              auto.image
+            )
+          })
+        } else if (!state.abort.signal.aborted) {
+          // 失败也必须让模型知道，否则它会按「最新观察已附上」的提示继续用旧画面。
+          state.context.messages.push({
+            role: 'user',
+            content: `（UI 动作后的自动观察失败：${auto.error ?? '未知错误'}。不要假设界面已经更新；需要时请手动观察，或向用户说明没看到当前画面。）`
           })
         }
       } else if (images.length) {
@@ -1640,7 +1697,11 @@ export class AgentRuntime {
 
   private async reobserveAfterResume(state: LiveTask): Promise<void> {
     const source = state.opts.source ?? 'chat'
-    if (state.opts.observe === false || (source !== 'chat' && source !== 'im' && source !== 'peer')) {
+    if (
+      !state.cuaEnabled ||
+      state.opts.observe === false ||
+      (source !== 'chat' && source !== 'im' && source !== 'peer')
+    ) {
       return
     }
     const access = await this.obtainUiAccess(state)
@@ -1706,6 +1767,13 @@ export class AgentRuntime {
           ['screen_text', 'screen_not_text', 'screen_regex', 'app', 'window_title'].includes(c.type)
         )
         if (needsFreshScreen) {
+          if (!state.cuaEnabled) {
+            return {
+              ok: false,
+              content: '',
+              error: '「使用 CUA」已关闭，不能做界面验证；请改用文件检查或移除界面 checks'
+            }
+          }
           if (state.opts.observe === false) {
             return {
               ok: false,
@@ -1806,8 +1874,12 @@ export class AgentRuntime {
         }
         let image: string
         if (input.screen) {
+          if (!state.cuaEnabled) {
+            return { ok: false, content: '', error: '「使用 CUA」已关闭，不能抓取当前屏幕' }
+          }
           const access = await this.obtainUiAccess(state)
           if (!access.ok) return { ok: false, content: '', error: access.error ?? '当前没有 UI 执行资格' }
+          await this.settlePendingUi(state)
           const shot = await this.environment.capture(access.desktopKey)
           if (!shot) return { ok: false, content: '', error: '抓不到屏幕，请确认「屏幕录制」权限' }
           image = shot.dataUrl
@@ -3269,6 +3341,24 @@ ${text}`
     return { ok: true, content: `消息已发给 ${to}` }
   }
 
+  /**
+   * UI 动作的稳定等待不放在动作本身里，而是推迟到确实需要界面时：
+   * 下一次动作前、observe 截图前或界面验证前。没有后续界面需求的收尾动作就不必等。
+   */
+  private async settlePendingUi(state: LiveTask): Promise<void> {
+    if (!state.pendingUiSettle) return
+    state.pendingUiSettle = false
+    const action = state.pendingUiAction
+    state.pendingUiAction = undefined
+    const settle = this.environment.settle
+    if (!settle) return
+    try {
+      await settle(state.abort.signal, action)
+    } catch {
+      /* 等不稳定也不影响：后面的 observe 会反映真实界面 */
+    }
+  }
+
   private async observe(
     state: LiveTask,
     opts: {
@@ -3278,6 +3368,10 @@ ${text}`
       scale?: number
     }
   ): Promise<{ ok: boolean; content: string; image?: string; output?: string; error?: string }> {
+    if (!state.cuaEnabled) {
+      return { ok: false, content: '', error: '「使用 CUA」已关闭（可在 设置 → 智能体与协作 → 运行与工具 中开启）' }
+    }
+    await this.settlePendingUi(state)
     const shot = await this.environment.capture(state.task.uiDesktopKey)
     if (!shot) return { ok: false, content: '', error: '抓不到屏幕，请确认「屏幕录制」权限' }
     const map = {
@@ -3409,6 +3503,13 @@ ${text}`
             baseH = marked.pixelHeight
           }
         }
+      }
+      // 模型看图前限长边并转 JPEG；证据库里保留原始 PNG。relative coords 不受缩放影响。
+      const fitted = prepareModelImage(base)
+      if (fitted) {
+        base = fitted.dataUrl
+        baseW = fitted.pixelWidth
+        baseH = fitted.pixelHeight
       }
       // 模型拿到的是这张图（可能是局部放大/编号后的图）。后续鼠标动作的
       // rx/ry 必须按这张图来换算，否则用局部放大观察后会点到整屏的错误位置。
@@ -3641,6 +3742,15 @@ ${text}`
       }
       return { ok: true, content: result.output, output: result.output, verified: true }
     }
+    if (!state.cuaEnabled) {
+      return {
+        ok: false,
+        content: '',
+        error: '「使用 CUA」已关闭，不能执行点击、输入或其它界面动作'
+      }
+    }
+    await this.settlePendingUi(state)
+    if (state.abort.signal.aborted) return { ok: false, content: '', error: '任务已停止' }
     let screen = state.screen
     if (!screen) {
       const obs = await this.observe(state, { withImage: false, maxNodes: 120 })
@@ -3650,7 +3760,16 @@ ${text}`
     if (!screen) return { ok: false, content: '', error: '请先调用 observe' }
     const step = stepFromArgs(action, args)
     if (!step) return { ok: false, content: '', error: '动作参数无效' }
-    const res = await this.environment.act(screen.token, [step], screen.map, state.abort.signal)
+    const res = await this.environment.act(
+      screen.token,
+      [step],
+      screen.map,
+      state.abort.signal,
+      { waitAfter: false }
+    )
+    // 等待交给下一次 observe / 动作 / 界面检查；否则连续 UI 动作之间可能读到时序未定的界面。
+    state.pendingUiSettle = true
+    state.pendingUiAction = step.action
     const r = res.results[0]
     if (!res.ok) {
       return {

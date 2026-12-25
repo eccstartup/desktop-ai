@@ -303,7 +303,7 @@ function run() {
   if (!front) return JSON.stringify({ ok: false })
   const appEl = $.AXUIElementCreateApplication(front.pid)
   const win = attr(appEl, 'AXFocusedWindow')
-  if (!win) return JSON.stringify({ ok: true, fp: 'no-window', title: '', count: 0, busy: false, app: front.name })
+  if (!win) return JSON.stringify({ ok: true, fp: 'no-window', title: '', count: 0, busy: false, app: front.name, pid: front.pid })
   const title = unwrap(attr(win, 'AXTitle'))
   let acc = 0
   let count = 0
@@ -319,7 +319,7 @@ function run() {
     for (let i = 0; i < kids.length; i++) walk(kids[i], depth + 1)
   }
   walk(win, 0)
-  return JSON.stringify({ ok: true, fp: String(acc) + ':' + count, title: title, count: count, app: front.name })
+  return JSON.stringify({ ok: true, fp: String(acc) + ':' + count, title: title, count: count, app: front.name, pid: front.pid })
 }
 run()
 `
@@ -329,6 +329,15 @@ export interface UiFingerprint {
   title: string
   count: number
   app?: string
+  pid?: number
+}
+
+let lastUiFrontmost: { pid: number; name: string; at: number } | null = null
+
+/** 最近一次 uiFingerprint 读到的前台应用，给随后的截图省掉两次 lsappinfo。 */
+export function recentUiFrontmost(maxAgeMs = 1000): { pid: number; name: string } | null {
+  if (!lastUiFrontmost || Date.now() - lastUiFrontmost.at > maxAgeMs) return null
+  return { pid: lastUiFrontmost.pid, name: lastUiFrontmost.name }
 }
 
 /** 界面指纹：标题 + 树形状，用来判断「它是不是还在变」 */
@@ -337,7 +346,16 @@ export async function uiFingerprint(): Promise<UiFingerprint | null> {
     const raw = await runJs(FINGERPRINT_SCRIPT, 4000)
     const parsed = JSON.parse(raw.trim() || '{}') as { ok?: boolean } & UiFingerprint
     if (!parsed.ok) return null
-    return { fp: parsed.fp, title: parsed.title, count: parsed.count, ...(parsed.app ? { app: parsed.app } : {}) }
+    if (typeof parsed.pid === 'number' && parsed.app) {
+      lastUiFrontmost = { pid: parsed.pid, name: parsed.app, at: Date.now() }
+    }
+    return {
+      fp: parsed.fp,
+      title: parsed.title,
+      count: parsed.count,
+      ...(parsed.app ? { app: parsed.app } : {}),
+      ...(typeof parsed.pid === 'number' ? { pid: parsed.pid } : {})
+    }
   } catch {
     return null
   }
@@ -348,27 +366,27 @@ export async function uiFingerprint(): Promise<UiFingerprint | null> {
  * 没有辅助功能权限时返回 false，调用方退回固定等待。
  */
 export async function waitForUiIdle(
-  opts: { timeout?: number; quiet?: number } = {}
+  opts: { timeout?: number; quiet?: number; initialDelay?: number; pollInterval?: number } = {}
 ): Promise<boolean> {
   const timeout = opts.timeout ?? 10000
-  const quiet = opts.quiet ?? 800
+  const quiet = opts.quiet ?? 400
+  const initialDelay = opts.initialDelay ?? 60
+  const pollInterval = opts.pollInterval ?? 100
   const start = Date.now()
   let last = ''
   let stableAt = 0
 
-  await new Promise((r) => setTimeout(r, 220))
+  if (initialDelay > 0) await new Promise((r) => setTimeout(r, initialDelay))
   while (Date.now() - start < timeout) {
+    if (stableAt && Date.now() - stableAt >= quiet) return true
     const f = await uiFingerprint()
     if (!f) return false
     const sig = `${f.title}|${f.fp}`
-    if (sig === last) {
-      if (!stableAt) stableAt = Date.now()
-      if (Date.now() - stableAt >= quiet) return true
-    } else {
+    if (sig !== last) {
       last = sig
-      stableAt = 0
+      stableAt = Date.now()
     }
-    await new Promise((r) => setTimeout(r, 280))
+    await new Promise((r) => setTimeout(r, pollInterval))
   }
   return true
 }

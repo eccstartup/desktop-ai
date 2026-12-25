@@ -1,17 +1,20 @@
 export function Toggle({
   value,
   onChange,
-  disabled
+  disabled,
+  label
 }: {
   value: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
+  label?: string
 }) {
   return (
     <button
       className={`toggle ${value ? 'toggle--on' : ''}`}
       role="switch"
       aria-checked={value}
+      aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!value)}
     >

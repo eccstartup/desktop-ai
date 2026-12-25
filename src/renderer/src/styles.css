@@ -425,6 +425,9 @@ kbd {
 .msg {
   display: flex;
   flex-direction: column;
+  /* 长对话里滚出视口的消息跳过布局与绘制；记住上次真实高度，滚动条不跳。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .msg--user {
@@ -1316,6 +1319,11 @@ kbd {
 
 .toggle--on span {
   transform: translateX(16px);
+}
+
+.toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .mode-cards {

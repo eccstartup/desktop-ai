@@ -206,7 +206,8 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
     {
       name: 'observe',
       title: '观察屏幕',
-      description: '抓取当前屏幕截图 + 无障碍树快照，返回元素 id 列表与当前前台应用。',
+      description:
+        '抓取当前屏幕截图 + 无障碍树快照，返回元素 id 列表与当前前台应用。每批 UI 动作后运行时已自动观察，通常无需重复调用；用于等待后刷新、局部放大（region）或关闭自动观察时。',
       inputSchema: {
         type: 'object',
         properties: {

@@ -41,6 +41,12 @@ export interface LiveTask {
   abort: AbortController
   opts: AgentStartOptions
   env: ResolvedAgentEnvironment
+  /** 本任务启动时的「使用 CUA」开关；中途改设置不会改变正在运行的任务 */
+  cuaEnabled: boolean
+  /** 刚执行完 UI 动作、还没等界面稳定；下一次 observe / UI 动作 / 界面检查接手等待 */
+  pendingUiSettle: boolean
+  /** 上一个 UI 动作名，用来选对应动作的稳定阈值 */
+  pendingUiAction?: string
   registry: ToolRegistry
   context: AgentSession
   screen: ScreenSnapshot | null

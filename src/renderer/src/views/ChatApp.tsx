@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactElement } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactElement, UIEvent } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
@@ -48,6 +48,13 @@ const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
   { key: 'explain', label: '展开', hint: '按结构讲一遍' },
   { key: 'expand', label: '往外挖', hint: '把周边的概念一起串起来' }
 ]
+
+/** 稳定引用 + 永远调用最新闭包：给 memo 的消息行用，不因为每次渲染重建回调而失效。 */
+function useLatestCallback<T extends (...args: any[]) => any>(fn: T): T {
+  const ref = useRef(fn)
+  ref.current = fn
+  return useCallback(((...args: any[]) => ref.current(...args)) as T, [])
+}
 
 /** 截图 / 图片旁的「复制」「保存」按钮：对应主进程的剪贴板和保存对话框。 */
 function ShotActions({
@@ -435,6 +442,289 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
     }))
 }
 
+
+interface TurnRowActions {
+  showToast: (text: string, kind?: string, timeout?: number) => void
+  loadEvidenceImage: (messageId: string, taskId: string, evidenceId: string) => void
+  speakOrStop: (text?: string) => void
+  retry: (botId: string) => void
+  runPlan: (m: Msg) => void
+  dropPlan: (id: string) => void
+  setHistoryTask: (v: { taskId: string; evidenceId?: string }) => void
+}
+
+interface TurnRowProps {
+  m: Msg
+  speaking: boolean
+  planRunning: string | null
+  actions: TurnRowActions
+}
+
+/**
+ * 一条消息。memo 之后，流式合帧/输入变化只会让内容真正变了的那一条重渲染；
+ * 其它消息的文本对象没变，就直接复用上一次的渲染结果。
+ */
+const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: TurnRowProps) {
+  const { showToast, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
+    actions
+
+  const planCard = (m: Msg) => (
+    <div className="plan-card">
+      <div className="plan-head">
+        <span>操作计划 · {m.plan?.length} 步</span>
+        <span className="plan-warn">执行前请自己确认一遍</span>
+      </div>
+      <ol className="plan-steps">
+        {(m.plan ?? []).map((step, i) => {
+          const r = m.results?.find((x) => x.index === i)
+          return (
+            <li key={i} className={r ? (r.ok ? 'plan-ok' : 'plan-fail') : ''}>
+              {describeStep(step, m.nodeTitles)}
+              {r && (
+                <span className="plan-tag">
+                  {r.ok ? (r.verified ? '✓ 已校验' : '✓ 已执行') : '✗ 失败'}
+                </span>
+              )}
+              {r?.output && <pre className="plan-output">{r.output}</pre>}
+            </li>
+          )
+        })}
+      </ol>
+      <div className="plan-actions">
+        <button
+          className="btn btn--primary btn--sm"
+          disabled={planRunning === m.id}
+          onClick={() => void runPlan(m)}
+        >
+          {planRunning === m.id ? '执行中…' : '执行'}
+        </button>
+        <button className="btn btn--ghost btn--sm" onClick={() => dropPlan(m.id)}>
+          忽略
+        </button>
+      </div>
+    </div>
+  )
+
+  const agentPlanCard = (m: Msg) =>
+    m.agentPlan?.length ? (
+      <div className="plan-card">
+        <div className="plan-head">
+          <span>计划 · {m.agentPlan.length} 步</span>
+        </div>
+        <ol className="plan-steps">
+          {m.agentPlan.map((step) => (
+            <li
+              key={step.id}
+              className={
+                step.status === 'done'
+                  ? 'plan-ok'
+                  : step.status === 'failed'
+                    ? 'plan-fail'
+                    : ''
+              }
+            >
+              {step.title}
+              <span className="plan-tag">
+                {step.status === 'done'
+                  ? '✓ 完成'
+                  : step.status === 'running'
+                    ? '进行中'
+                    : step.status === 'failed'
+                      ? '✗ 失败'
+                      : '待办'}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    ) : null
+
+  if (m.role === 'user') {
+    return (
+      <div className="msg msg--user">
+        {m.image && (
+          <div className="shot-figure">
+            <img className="msg-image" src={m.image} alt="框选区域" />
+            <ShotActions src={m.image} notify={showToast} className="shot-actions--overlay" />
+          </div>
+        )}
+        <div className="bubble-text">{m.text}</div>
+        {(m.note || m.fromVoice) && (
+          <div className="msg-note">{m.fromVoice ? '语音提问' : m.note}</div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+      <div className="msg msg--bot">
+        <div className="bot-body">
+          {m.text ? (
+            <Markdown text={m.text} streaming={m.pending === true} />
+          ) : m.pending ? (
+            <div className="dots">
+              <span />
+              <span />
+              <span />
+            </div>
+          ) : null}
+          {m.images?.map((img, i) => (
+            <div className="shot-figure" key={i}>
+              <img className="msg-image" src={img} alt="回复图片" />
+              <ShotActions src={img} notify={showToast} className="shot-actions--overlay" />
+            </div>
+          ))}
+          {m.error && (
+            <div className="err">
+              {m.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : m.error}
+              {m.error === 'NO_KEY' && (
+                <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
+                  快速设置
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {m.plan && planCard(m)}
+        {agentPlanCard(m)}
+        {m.tools?.length ? (
+          <AgentToolTimeline tools={m.tools} pending={m.pending} />
+        ) : null}
+        {m.compaction && <div className="msg-note">{m.compaction}</div>}
+        {m.interrupted && (
+          <div className="msg-note">语音回答被打断，后面没念的内容不会进入上下文</div>
+        )}
+        {m.sources?.length ? (
+          <div className="msg-note">
+            来源：{m.sources.map((src) => (
+              <a
+                key={src.id}
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault()
+                  void window.zhiliao.openExternal(src.url)
+                }}
+              >
+                [{src.id}] {src.title || src.url}
+              </a>
+            ))}
+          </div>
+        ) : null}
+        {m.artifacts?.length ? (
+          <div className="msg-note">产物：{m.artifacts.join(' · ')}</div>
+        ) : null}
+        {m.verification && (
+          <div className={`msg-note verification verification--${m.verification.status}`}>
+            验证：
+            {m.verification.status === 'verified'
+              ? '已验证'
+              : m.verification.status === 'failed'
+                ? '验证失败'
+                : m.verification.status === 'unknown'
+                  ? '验证未知'
+                  : '完成但未验证'}
+            {m.verification.summary ? ` · ${m.verification.summary}` : ''}
+          </div>
+        )}
+        {m.evidenceId && (
+          <div className="msg-note">
+            <button
+              className="link"
+              onClick={() => loadEvidenceImage(m.id, m.taskId ?? m.id, m.evidenceId!)}
+            >
+              查看最后画面
+            </button>
+            {(m.taskId ?? (m.id.startsWith('task_') ? m.id : '')) && (
+              <button
+                className="link"
+                onClick={() =>
+                  setHistoryTask({ taskId: m.taskId ?? m.id, evidenceId: m.evidenceId })
+                }
+              >
+                视觉历史
+              </button>
+            )}
+          </div>
+        )}
+        {!m.evidenceId && m.taskId && (
+          <div className="msg-note">
+            <button
+              className="link"
+              onClick={() => setHistoryTask({ taskId: m.taskId! })}
+            >
+              视觉历史
+            </button>
+          </div>
+        )}
+        {m.evidenceImage && (
+          <div className="shot-figure">
+            <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
+            <ShotActions src={m.evidenceImage} notify={showToast} className="shot-actions--overlay" />
+          </div>
+        )}
+        {m.citations?.length ? <CitationCards citations={m.citations} /> : null}
+
+        {!m.pending && (m.text || m.error) && (
+          <div className="msg-actions">
+            {m.text && (
+              <>
+                <button className="act" onClick={() => speakOrStop(m.text)}>
+                  {speaking ? <StopIcon /> : <SpeakerIcon />}
+                  朗读
+                </button>
+                <button className="act" onClick={() => void window.zhiliao.copy(m.text)}>
+                  <CopyIcon />
+                  复制
+                </button>
+                <button className="act" onClick={() => retry(m.id)}>
+                  <RefreshIcon />
+                  重答
+                </button>
+                <button
+                  className="act"
+                  title="回答满意，记住偏好"
+                  onClick={() => {
+                    void window.zhiliao
+                      .memoryWrite({
+                        kind: 'profile',
+                        content: '用户对这次回答表示满意（反馈）',
+                        tags: ['feedback']
+                      })
+                      .then(() => showToast('已记录反馈', 'info', 1800))
+                  }}
+                >
+                  👍
+                </button>
+                <button
+                  className="act"
+                  title="回答不满意，记住教训"
+                  onClick={() => {
+                    void window.zhiliao
+                      .memoryWrite({
+                        kind: 'profile',
+                        content: '用户对这次回答不满意，后续避免类似回答（反馈）',
+                        tags: ['feedback']
+                      })
+                      .then(() => showToast('已记录反馈', 'info', 1800))
+                  }}
+                >
+                  👎
+                </button>
+              </>
+            )}
+            {m.usage && (
+              <span className="usage">
+                约 ¥{(m.usage.costUsd * 7.2).toFixed(4)} ·{' '}
+                {Math.round(m.usage.promptTokens + m.usage.completionTokens)} tokens
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+  )
+})
+
 function sessionStorageKey(agentId: string): string {
   return `zhiliao.session.${agentId}`
 }
@@ -561,6 +851,9 @@ export function ChatApp() {
   const modeRef = useRef<AnswerMode>('explain')
   modeRef.current = answerMode
   const streamRef = useRef<Map<string, string>>(new Map())
+  /** 还没合帧的流式文本：一段 rAF 内的所有 delta 只触发一次 setTurns */
+  const pendingDeltasRef = useRef<Map<string, string>>(new Map())
+  const deltaFrameRef = useRef<number | null>(null)
   const imageRef = useRef<string | null>(null)
   imageRef.current = image
   const callRef = useRef(false)
@@ -583,11 +876,58 @@ export function ChatApp() {
 
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  /** 离底部多少 px 以内仍算「本来就在底部」，新流光进来时继续跟随 */
+  const atBottomRef = useRef(true)
 
   const showToast = useCallback(
     (text: string, kind = 'info', timeout?: number) => setToast({ text, kind, timeout }),
     []
   )
+
+  const flushPendingDeltas = useCallback(() => {
+    if (deltaFrameRef.current !== null) {
+      window.cancelAnimationFrame(deltaFrameRef.current)
+      deltaFrameRef.current = null
+    }
+    const pending = pendingDeltasRef.current
+    if (!pending.size) return
+    pendingDeltasRef.current = new Map()
+    setTurns((list) =>
+      list.map((m) => {
+        const delta = pending.get(m.id)
+        return delta ? { ...m, text: m.text + delta } : m
+      })
+    )
+  }, [])
+
+  const queueDelta = useCallback(
+    (id: string, text: string) => {
+      if (!text) return
+      const pending = pendingDeltasRef.current
+      pending.set(id, (pending.get(id) ?? '') + text)
+      if (deltaFrameRef.current !== null) return
+      deltaFrameRef.current = window.requestAnimationFrame(() => {
+        deltaFrameRef.current = null
+        flushPendingDeltas()
+      })
+    },
+    [flushPendingDeltas]
+  )
+
+  const resetPendingDeltas = useCallback(() => {
+    if (deltaFrameRef.current !== null) {
+      window.cancelAnimationFrame(deltaFrameRef.current)
+      deltaFrameRef.current = null
+    }
+    pendingDeltasRef.current = new Map()
+  }, [])
+
+  useEffect(() => () => resetPendingDeltas(), [resetPendingDeltas])
+
+  const onThreadScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }, [])
 
   const loadEvidenceImage = useCallback(
     (messageId: string, taskId: string, evidenceId: string) => {
@@ -705,15 +1045,24 @@ export function ChatApp() {
   }, [agent?.id])
 
   useEffect(() => {
+    if (!atBottomRef.current) return
     const el = threadRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    // 强制排版（scrollTop = scrollHeight）也留到一帧里只做一次；
+    // 用户明确往上翻之后，新内容进来不再把视野拉回底部。
+    const frame = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [turns])
 
   // 每轮对话结束后自动存一份
   useEffect(() => {
-    const usable = turns.filter((m) => !m.pending && (m.text.trim() || m.image))
-    if (!usable.length) return
+    // 流式期间每个 delta 都过滤/映射全部 turns 太浪费；等本轮结束再防抖保存。
+    if (!turns.length || turns.some((m) => m.pending)) return
     const timer = window.setTimeout(() => {
+      const usable = turnsRef.current.filter((m) => !m.pending && (m.text.trim() || m.image))
+      if (!usable.length) return
       const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
       const owner = agentIdRef.current
       if (owner) {
@@ -1814,9 +2163,7 @@ export function ChatApp() {
           break
         case 'chat:delta': {
           streamRef.current.set(evt.id, (streamRef.current.get(evt.id) ?? '') + evt.text)
-          setTurns((list) =>
-            list.map((m) => (m.id === evt.id ? { ...m, text: m.text + evt.text } : m))
-          )
+          queueDelta(evt.id, evt.text)
           const vt = voiceRef.current
           if (callRef.current && vt.id === evt.id && !vt.interrupted) {
             const sentences = vt.buffer.push(evt.text)
@@ -1828,6 +2175,7 @@ export function ChatApp() {
           break
         }
         case 'chat:done': {
+          flushPendingDeltas()
           setBusyId((cur) => (cur === evt.id ? null : cur))
           const full = streamRef.current.get(evt.id) ?? ''
           streamRef.current.delete(evt.id)
@@ -1991,9 +2339,7 @@ export function ChatApp() {
         case 'agent:round':
           break
         case 'agent:message-delta': {
-          setTurns((list) =>
-            list.map((m) => (m.id === evt.taskId ? { ...m, text: m.text + evt.text } : m))
-          )
+          queueDelta(evt.taskId, evt.text)
           const vt = voiceRef.current
           if (
             callRef.current &&
@@ -2124,7 +2470,9 @@ export function ChatApp() {
           const isVoiceTask =
             callRef.current && !realtimeRef.current && vt.id === evt.taskId && !vt.interrupted
           const streamedTaskText =
-            turnsRef.current.find((m) => m.id === evt.taskId)?.text ?? ''
+            (turnsRef.current.find((m) => m.id === evt.taskId)?.text ?? '') +
+            (pendingDeltasRef.current.get(evt.taskId) ?? '')
+          flushPendingDeltas()
           const finishedVoice =
             isVoiceTask && evt.status === 'done'
               ? extractVoiceHangup(evt.summary || streamedTaskText)
@@ -2384,6 +2732,8 @@ export function ChatApp() {
     cancelInflightChats()
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
+    resetPendingDeltas()
+    atBottomRef.current = true
     const nextId = crypto.randomUUID()
     sessionIdRef.current = nextId
     setSessionId(nextId)
@@ -2403,7 +2753,7 @@ export function ChatApp() {
     screenCtxRef.current = null
     setToast(null)
     window.setTimeout(() => inputRef.current?.focus(), 80)
-  }, [cancelInflightChats])
+  }, [cancelInflightChats, resetPendingDeltas])
 
   newSessionRef.current = newSession
 
@@ -2627,6 +2977,7 @@ export function ChatApp() {
       }
     }
     setTurns(msgsFromStored(s.turns))
+    atBottomRef.current = true
     setHistoryOpen(false)
     window.setTimeout(() => inputRef.current?.focus(), 100)
   }, [])
@@ -3097,7 +3448,7 @@ export function ChatApp() {
         )}
         {bot ? (
           bot.text ? (
-            <Markdown text={bot.text} />
+            <Markdown text={bot.text} streaming={bot.pending === true} />
           ) : bot.pending ? (
             <div className="dots">
               <span />
@@ -3357,7 +3708,7 @@ export function ChatApp() {
         />
       ) : (
         <>
-      <main className="thread" ref={threadRef}>
+      <main className="thread" ref={threadRef} onScroll={onThreadScroll}>
         {turns.length === 0 && (
           <div className="empty">
             <div className="empty-title">想弄明白什么，或者让我做点什么？</div>
@@ -3387,188 +3738,15 @@ export function ChatApp() {
           </div>
         )}
 
-        {turns.map((m) =>
-          m.role === 'user' ? (
-            <div className="msg msg--user" key={m.id}>
-              {m.image && (
-                <div className="shot-figure">
-                  <img className="msg-image" src={m.image} alt="框选区域" />
-                  <ShotActions src={m.image} notify={showToast} className="shot-actions--overlay" />
-                </div>
-              )}
-              <div className="bubble-text">{m.text}</div>
-              {(m.note || m.fromVoice) && (
-                <div className="msg-note">{m.fromVoice ? '语音提问' : m.note}</div>
-              )}
-            </div>
-          ) : (
-            <div className="msg msg--bot" key={m.id}>
-              <div className="bot-body">
-                {m.text ? (
-                  <Markdown text={m.text} />
-                ) : m.pending ? (
-                  <div className="dots">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                ) : null}
-                {m.images?.map((img, i) => (
-                  <div className="shot-figure" key={i}>
-                    <img className="msg-image" src={img} alt="回复图片" />
-                    <ShotActions src={img} notify={showToast} className="shot-actions--overlay" />
-                  </div>
-                ))}
-                {m.error && (
-                  <div className="err">
-                    {m.error === 'NO_KEY' ? '先连接主模型，再重试这条消息。' : m.error}
-                    {m.error === 'NO_KEY' && (
-                      <button className="link" onClick={() => void window.zhiliao.openSettings(settingsTarget('models/setup'))}>
-                        快速设置
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {m.plan && planCard(m)}
-              {agentPlanCard(m)}
-              {m.tools?.length ? (
-                <AgentToolTimeline tools={m.tools} pending={m.pending} />
-              ) : null}
-              {m.compaction && <div className="msg-note">{m.compaction}</div>}
-              {m.interrupted && (
-                <div className="msg-note">语音回答被打断，后面没念的内容不会进入上下文</div>
-              )}
-              {m.sources?.length ? (
-                <div className="msg-note">
-                  来源：{m.sources.map((src) => (
-                    <a
-                      key={src.id}
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault()
-                        void window.zhiliao.openExternal(src.url)
-                      }}
-                    >
-                      [{src.id}] {src.title || src.url}
-                    </a>
-                  ))}
-                </div>
-              ) : null}
-              {m.artifacts?.length ? (
-                <div className="msg-note">产物：{m.artifacts.join(' · ')}</div>
-              ) : null}
-              {m.verification && (
-                <div className={`msg-note verification verification--${m.verification.status}`}>
-                  验证：
-                  {m.verification.status === 'verified'
-                    ? '已验证'
-                    : m.verification.status === 'failed'
-                      ? '验证失败'
-                      : m.verification.status === 'unknown'
-                        ? '验证未知'
-                        : '完成但未验证'}
-                  {m.verification.summary ? ` · ${m.verification.summary}` : ''}
-                </div>
-              )}
-              {m.evidenceId && (
-                <div className="msg-note">
-                  <button
-                    className="link"
-                    onClick={() => loadEvidenceImage(m.id, m.taskId ?? m.id, m.evidenceId!)}
-                  >
-                    查看最后画面
-                  </button>
-                  {(m.taskId ?? (m.id.startsWith('task_') ? m.id : '')) && (
-                    <button
-                      className="link"
-                      onClick={() =>
-                        setHistoryTask({ taskId: m.taskId ?? m.id, evidenceId: m.evidenceId })
-                      }
-                    >
-                      视觉历史
-                    </button>
-                  )}
-                </div>
-              )}
-              {!m.evidenceId && m.taskId && (
-                <div className="msg-note">
-                  <button
-                    className="link"
-                    onClick={() => setHistoryTask({ taskId: m.taskId! })}
-                  >
-                    视觉历史
-                  </button>
-                </div>
-              )}
-              {m.evidenceImage && (
-                <div className="shot-figure">
-                  <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
-                  <ShotActions src={m.evidenceImage} notify={showToast} className="shot-actions--overlay" />
-                </div>
-              )}
-              {m.citations?.length ? <CitationCards citations={m.citations} /> : null}
-
-              {!m.pending && (m.text || m.error) && (
-                <div className="msg-actions">
-                  {m.text && (
-                    <>
-                      <button className="act" onClick={() => speakOrStop(m.text)}>
-                        {speaking ? <StopIcon /> : <SpeakerIcon />}
-                        朗读
-                      </button>
-                      <button className="act" onClick={() => void window.zhiliao.copy(m.text)}>
-                        <CopyIcon />
-                        复制
-                      </button>
-                      <button className="act" onClick={() => retry(m.id)}>
-                        <RefreshIcon />
-                        重答
-                      </button>
-                      <button
-                        className="act"
-                        title="回答满意，记住偏好"
-                        onClick={() => {
-                          void window.zhiliao
-                            .memoryWrite({
-                              kind: 'profile',
-                              content: '用户对这次回答表示满意（反馈）',
-                              tags: ['feedback']
-                            })
-                            .then(() => showToast('已记录反馈', 'info', 1800))
-                        }}
-                      >
-                        👍
-                      </button>
-                      <button
-                        className="act"
-                        title="回答不满意，记住教训"
-                        onClick={() => {
-                          void window.zhiliao
-                            .memoryWrite({
-                              kind: 'profile',
-                              content: '用户对这次回答不满意，后续避免类似回答（反馈）',
-                              tags: ['feedback']
-                            })
-                            .then(() => showToast('已记录反馈', 'info', 1800))
-                        }}
-                      >
-                        👎
-                      </button>
-                    </>
-                  )}
-                  {m.usage && (
-                    <span className="usage">
-                      约 ¥{(m.usage.costUsd * 7.2).toFixed(4)} ·{' '}
-                      {Math.round(m.usage.promptTokens + m.usage.completionTokens)} tokens
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        )}
+        {turns.map((m) => (
+          <TurnRow
+            key={m.id}
+            m={m}
+            speaking={speaking}
+            planRunning={planRunning}
+            actions={rowActions}
+          />
+        ))}
       </main>
 
       <footer className="composer">
@@ -3894,6 +4072,35 @@ export function ChatApp() {
             : '随时开口就能打断，正在想的时候也可以'}
       </div>
     </div>
+  )
+
+  // 给 memo 消息行的稳定回调；行内状态（speaking / planRunning）仍作为显式 prop。
+  const onSpeakOrStop = useLatestCallback(speakOrStop)
+  const onRetry = useLatestCallback(retry)
+  const onRunPlan = useLatestCallback(runPlan)
+  const onHistoryTask = useCallback(
+    (v: { taskId: string; evidenceId?: string }) => setHistoryTask(v),
+    []
+  )
+  const rowActions = useMemo<TurnRowActions>(
+    () => ({
+      showToast,
+      loadEvidenceImage,
+      speakOrStop: onSpeakOrStop,
+      retry: onRetry,
+      runPlan: onRunPlan,
+      dropPlan,
+      setHistoryTask: onHistoryTask
+    }),
+    [
+      showToast,
+      loadEvidenceImage,
+      onSpeakOrStop,
+      onRetry,
+      onRunPlan,
+      dropPlan,
+      onHistoryTask
+    ]
   )
 
   return (
