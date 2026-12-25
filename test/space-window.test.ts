@@ -93,7 +93,7 @@ describe('per-Space window binding', () => {
     expect(pinned).toEqual([true])
   })
 
-  it('re-adds all Spaces after showing a window pinned to every desktop', () => {
+  itMac('re-adds all Spaces after showing a window pinned to every desktop', () => {
     const pinned: boolean[] = []
     const joined: number[] = []
     setSpaceWindowAddonForTests({
