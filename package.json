@@ -1,7 +1,7 @@
 {
   "name": "zhiliao",
   "productName": "知了",
-  "version": "0.13.4",
+  "version": "0.14.0",
   "description": "常驻 macOS 桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
   "main": "./out/main/index.js",
   "author": "eccstartup",
