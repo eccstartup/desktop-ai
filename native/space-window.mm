@@ -23,12 +23,14 @@ namespace {
 typedef int32_t (*MainConnectionFn)(void);
 typedef void (*MoveWindowsToManagedSpaceFn)(int32_t, CFArrayRef, unsigned long long);
 typedef CFArrayRef (*CopySpacesForWindowsFn)(int32_t, int32_t, CFArrayRef);
+typedef CFArrayRef (*CopyManagedDisplaySpacesFn)(int32_t);
 typedef void (*WindowsToSpacesFn)(int32_t, CFArrayRef, CFArrayRef);
 
 struct PrivateSpaceApi {
   MainConnectionFn mainConnection = nullptr;
   MoveWindowsToManagedSpaceFn moveWindows = nullptr;
   CopySpacesForWindowsFn copySpacesForWindows = nullptr;
+  CopyManagedDisplaySpacesFn copyManagedDisplaySpaces = nullptr;
   WindowsToSpacesFn addWindows = nullptr;
   WindowsToSpacesFn removeWindows = nullptr;
   bool ok = false;
@@ -57,6 +59,10 @@ PrivateSpaceApi& privateApi() {
     if (!api.copySpacesForWindows) {
       api.copySpacesForWindows = (CopySpacesForWindowsFn)dlsym(
           handle, "CGSCopySpacesForWindows");
+    }
+    if (!api.copyManagedDisplaySpaces) {
+      api.copyManagedDisplaySpaces = (CopyManagedDisplaySpacesFn)dlsym(
+          handle, "CGSCopyManagedDisplaySpaces");
     }
     if (!api.addWindows) {
       api.addWindows =
@@ -155,10 +161,63 @@ napi_value BindToSpace(napi_env env, napi_callback_info info) {
   return makeBool(env, false);
 }
 
+// 把窗口重新加入当前所有 Space。
+//
+// NSPanel 被 hide()（orderOut）后，WindowServer 会把它的显式 Space 成员关系
+// 收敛到当时所在的那个 Space；Electron 的 setVisibleOnAllWorkspaces() 只设置
+// collectionBehavior，重复调用并不会把它加回其它 Space。所以固定到所有 Space
+// 的窗口每次 show() 之后都要用 CGSAddWindowsToSpaces 重新补全成员关系。
+napi_value BindToAllSpaces(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  PrivateSpaceApi& api = privateApi();
+  if (argc < 1 || !api.ok || !api.copyManagedDisplaySpaces || !api.addWindows) {
+    return makeBool(env, false);
+  }
+  CGWindowID windowId = windowIdFromHandle(env, argv[0]);
+  if (!windowId) return makeBool(env, false);
+  int32_t connection = api.mainConnection();
+
+  @try {
+    CFArrayRef copied = api.copyManagedDisplaySpaces(connection);
+    NSArray* displays = copied ? (__bridge_transfer NSArray*)copied : nil;
+    NSMutableOrderedSet<NSNumber*>* spaceIds = [NSMutableOrderedSet orderedSet];
+    for (NSDictionary* display in displays) {
+      if (![display isKindOfClass:[NSDictionary class]]) continue;
+      NSArray* spaces = display[@"Spaces"];
+      if ([spaces isKindOfClass:[NSArray class]]) {
+        for (NSDictionary* space in spaces) {
+          if (![space isKindOfClass:[NSDictionary class]]) continue;
+          NSNumber* sid = space[@"ManagedSpaceID"] ?: space[@"id64"];
+          if ([sid isKindOfClass:[NSNumber class]] && sid.unsignedLongLongValue != 0) {
+            [spaceIds addObject:sid];
+          }
+        }
+      }
+      NSDictionary* current = display[@"Current Space"];
+      if ([current isKindOfClass:[NSDictionary class]]) {
+        NSNumber* sid = current[@"ManagedSpaceID"] ?: current[@"id64"];
+        if ([sid isKindOfClass:[NSNumber class]] && sid.unsignedLongLongValue != 0) {
+          [spaceIds addObject:sid];
+        }
+      }
+    }
+    if (!spaceIds.count) return makeBool(env, false);
+    NSArray* windows = @[@(windowId)];
+    api.addWindows(connection, (__bridge CFArrayRef)windows,
+                   (__bridge CFArrayRef)spaceIds.array);
+    return makeBool(env, true);
+  } @catch (NSException* exception) {
+    return makeBool(env, false);
+  }
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"available", nullptr, Available, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
-    {"bindToSpace", nullptr, BindToSpace, nullptr, nullptr, nullptr, napi_enumerable, nullptr}
+    {"bindToSpace", nullptr, BindToSpace, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+    {"bindToAllSpaces", nullptr, BindToAllSpaces, nullptr, nullptr, nullptr, napi_enumerable, nullptr}
   };
   napi_define_properties(env, exports,
                          sizeof(properties) / sizeof(properties[0]),

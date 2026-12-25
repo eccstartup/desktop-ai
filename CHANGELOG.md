@@ -1,5 +1,29 @@
 # 更新日志
 
+## 0.13.4（切换桌面后，每个桌面都还能用）
+
+- 修复单智能体 /「所有桌面一致」模式下切换桌面后，点击宠物打不开对话浮层的问题：macOS 的 NSPanel 被 `hide()` 后会把显式 Space 成员关系收敛到当时所在的那一个桌面，Electron 的 `setVisibleOnAllWorkspaces` 只改 collectionBehavior，无法把窗口重新加回其它 Space
+- 原生 Space addon 新增 `bindToAllSpaces`；`pinToAllSpaces` 每次显示全局窗口后调用它，把宠物、对话浮层、说话气泡、屏幕文字等走全局 Space 策略的窗口重新加入所有 Space（截图 / 录屏恢复同样生效）；逐 Space 绑定保持原样
+- 新增回归测试：single / 全局窗口显示后同时用 `setVisibleOnAllWorkspaces` 和 `bindToAllSpaces` 固定到所有 Space，`space:<id>` 键仍只绑定单个 Space
+- 验证：`npm test`（72 个文件 / 342 个测试）、`npm run typecheck`、`npm run pack` 通过；macOS 实机模拟 Space 收窄后，重新显示对话面板会恢复为全部 5 个 Space 的成员并显示在当前桌面
+
+## 0.13.3（更省电，退出更干净）
+
+- 桌宠呼吸、眨眼、猫尾等常驻装饰动画默认暂停：鼠标、键盘、滚轮操作窗口时恢复 2.5 秒，停手或窗口隐藏后自动冻结；也遵循系统「减弱动态效果」设置
+- 恢复 `backgroundThrottling`：宠物、对话、连线、屏幕文字等窗口在隐藏 / 被遮挡时恢复 Chromium 节流；语音通话期间临时关闭节流，结束后恢复
+- 渲染进程按窗口视图懒加载（`React.lazy`），宠物小窗不再加载整套聊天界面。隔离副本实测：宠物 Renderer 内存约 38 MB → 26 MB，稳定后全应用内存约 229 MB → 201 MB
+- 补齐退出清理：退出时停止朗读 / 实时语音，并等待脚本、MCP stdio 子进程、IM 渠道收尾（最多 3 秒）；MCP 子进程先 SIGTERM，800 ms 不退再 SIGKILL，同时阻止退出途中重连
+- 桌面 Space 原生 helper 在父进程消失后自行退出；`dlopen` 只做一次，轮询加 `autoreleasepool`，避免长时间运行的内存增长
+- 实测（隔离副本、打开桌宠与面板）：全应用空闲能耗约 183 mW → 2.5 mW，空闲 CPU 约 0.7% → <0.1%
+- 验证：`npm test`（72 个文件 / 341 个测试）、`npm run typecheck`、`npm run build`、`npm run pack`、`npm run dist` 通过；本次发布 macOS arm64
+
+## 0.13.2（鼠标点得准，也能拖拽了）
+
+- 修复鼠标点击偏移：相对坐标至少保留 4 位小数；`observe(region)` 局部放大后改为按放大图换算坐标，不再误用整屏尺寸；编号截图的像素尺寸与标注位置同步修正
+- 新增 `drag` 按住拖拽动作：拖动滑块 / 文件 / 窗口，框选或选中文字；macOS 与 Windows 都已实现
+- 新增 `switch_desktop` 切换桌面动作：macOS 默认 Ctrl+←/→，Windows 默认 Win+Ctrl+←/→（依赖系统快捷键设置）
+- Windows 点击改为直接按物理屏幕像素矩形换算，避免 125% / 150% 缩放下 DIP 取整造成的偏移；helper 优先用 `SetCursorPos` 精确定位并校验，失败才回退 `SendInput`
+
 ## 0.13.1（通话可自己挂断）
 
 - 修复语音通话无法自己退出：用户说「退出」「拜拜」「挂断」等时，实时语音通过新增的 `end_call` 函数工具、普通语音通过 `end_call` 标记结束通话；模型先说一句告别，等最后一段音频播完再自动挂断，并带 30 秒兜底关闭

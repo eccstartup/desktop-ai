@@ -352,9 +352,35 @@ export class McpClient {
       p.reject(new Error('MCP 已关闭'))
     }
     this.pending.clear()
-    if (this.child && !this.child.killed) this.child.kill()
+    const child = this.child
     this.child = null
     this.buffer = ''
     this.sessionId = undefined
+    if (!child || child.exitCode !== null || child.killed) return
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      /* ignore */
+    }
+    // 等它真正退出；不配合的 MCP Server 超时后 SIGKILL，退出应用时不留孤儿进程。
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        try {
+          if (child.exitCode === null) child.kill('SIGKILL')
+        } catch {
+          /* ignore */
+        }
+        finish()
+      }, 800)
+      timer.unref?.()
+      child.once('exit', finish)
+    })
   }
 }

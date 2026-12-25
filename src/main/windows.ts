@@ -18,7 +18,11 @@ import {
   targetDesktopKey
 } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
-import { bindWindowToDesktopSpace, isSpaceWindowBindingAvailable } from './agents/space-window'
+import {
+  bindWindowToAllSpaces,
+  bindWindowToDesktopSpace,
+  isSpaceWindowBindingAvailable
+} from './agents/space-window'
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
@@ -505,6 +509,9 @@ function panelWindowOptions(): { type?: string } {
 
 function pinToAllSpaces(win: BrowserWindow): void {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  // hide() 后 macOS 会把 panel 的 Space 归属收敛到当时所在的桌面，
+  // setVisibleOnAllWorkspaces 无法恢复；每次显示后补全所有 Space 的成员关系。
+  if (process.platform === 'darwin') bindWindowToAllSpaces(win)
 }
 
 /** macOS 用无标题栏 + 红绿灯位置；Windows 先用系统标题栏，避免和页面自己的拖拽区打架 */
@@ -534,8 +541,9 @@ function baseWebPreferences(): Electron.WebPreferences {
     sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
-    spellcheck: false,
-    backgroundThrottling: false
+    spellcheck: false
+    // 不关 backgroundThrottling：隐藏/被遮挡的宠物窗和面板不应继续以 60fps 跑动画。
+    // 需要边录边发数据的语音通话由 call:state 单独临时关掉节流（见 ipc.ts）。
   }
 }
 
