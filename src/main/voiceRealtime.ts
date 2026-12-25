@@ -7,7 +7,11 @@ import type {
   RealtimeVoiceInfo,
   RealtimeVoicePhase
 } from '../shared/realtime'
-import { REALTIME_CATALOG_PROVIDER, REALTIME_CONNECTION_ID } from '../shared/realtime'
+import {
+  REALTIME_CATALOG_PROVIDER,
+  REALTIME_CONNECTION_ID,
+  canCreateRealtimeResponse
+} from '../shared/realtime'
 import { RealtimeTurnTracker } from '../shared/realtimeTurns'
 import { getProvider, localizedText } from 'routerplus'
 import type { Connection } from 'routerplus'
@@ -70,6 +74,12 @@ interface RealtimeSession {
   phase: RealtimeVoicePhase
   /** 正在生成/播放的 response id */
   responseActive: string | null
+  /** 服务端 VAD 认为用户正在说话。此时 response.create 会被拒绝，要等这轮说完。 */
+  speechActive: boolean
+  /** 工具结果已经写回会话，需要一个响应来接着回答。 */
+  responseRequested: boolean
+  /** 已经发过 response.create，等服务端 response.created 确认。 */
+  responseRequestInFlight: boolean
   /** 用户开口后，先不播放旧 response 的残余音频，等新的 response.created */
   suppressAudio: boolean
   startSettled: boolean
@@ -208,6 +218,23 @@ function sendJson(session: RealtimeSession, payload: Record<string, unknown>): b
   }
 }
 
+/**
+ * 工具结果写回会话后请求下一轮回答。
+ *
+ * 千问实时语音会在用户说话期间拒绝 response.create
+ *（「Cannot create response while user is speaking.」），
+ * 已有 response 或已发过 create 时再发也会重复。此时先只记下「还欠一个回答」，
+ * 等服务端 VAD 在 speech_stopped 后自动起一轮（response.created 会清掉这个标记），
+ * 或在当前 response.done 后再补发，避免把正常的语音并发变成红色报错。
+ */
+function createResponseWhenReady(session: RealtimeSession): void {
+  if (!canCreateRealtimeResponse(session)) return
+  if (sendJson(session, { type: 'response.create' })) {
+    session.responseRequested = false
+    session.responseRequestInFlight = true
+  }
+}
+
 function settleStart(session: RealtimeSession, ok: boolean, error?: string): void {
   if (session.startSettled) return
   session.startSettled = true
@@ -240,6 +267,8 @@ function cancelSessionTools(session: RealtimeSession): void {
   session.toolCalls.clear()
   for (const controller of session.toolRuns) controller.abort()
   session.skydiveTaskId = null
+  // 用户主动打断 / 非 Skydive 的一轮开口：不再补答旧工具结果。
+  session.responseRequested = false
 }
 
 /** 告别的后续回复万一丢了，别让这通电话一直占着麦克风。 */
@@ -345,7 +374,8 @@ async function runRealtimeToolCalls(
     }
     // 用户已经开口 / 手动打断时，新的用户语音会自己触发 response；不要再抢着创建一轮
     if (!session.closed && !controller.signal.aborted) {
-      sendJson(session, { type: 'response.create' })
+      session.responseRequested = true
+      createResponseWhenReady(session)
     }
   } finally {
     session.toolRuns.delete(controller)
@@ -422,6 +452,7 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
       break
     }
     case 'input_audio_buffer.speech_started': {
+      session.speechActive = true
       session.suppressAudio = true
       // Skydive 里边做边听：不要取消正在执行的任务，等新的话语跟进 steer。
       if (!session.skydive) cancelSessionTools(session)
@@ -430,13 +461,19 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
       break
     }
     case 'input_audio_buffer.speech_stopped': {
+      session.speechActive = false
       setPhase(session, raw['reason'] === 'turn_invalid' ? 'listening' : 'thinking')
+      // 正常说完会由服务端 VAD 自动起一轮；无效轮（嗯/啊/噪音）不会自动起，
+      // 如果还欠着工具结果的回答，这时补发。
+      if (raw['reason'] === 'turn_invalid') createResponseWhenReady(session)
       break
     }
     case 'response.created': {
       const response = asRecord(raw['response'])
       const responseId = str(response?.['id'])
       if (responseId) session.responseActive = responseId
+      session.responseRequestInFlight = false
+      session.responseRequested = false
       session.suppressAudio = false
       setPhase(session, 'thinking')
       break
@@ -484,6 +521,7 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
       if (responseId) session.toolCalls.delete(responseId)
       if (!responseId || responseId === session.responseActive) {
         session.responseActive = null
+        session.responseRequestInFlight = false
         if (session.hangupPending) {
           // 这就是调用 end_call 之后的那句告别：让渲染端等音频播完再关闭，
           // 否则最后一句「拜拜」会被立刻掐断。
@@ -495,6 +533,9 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
           void runRealtimeToolCalls(session, calls)
         } else {
           setPhase(session, 'listening')
+        }
+        if (!session.hangupNotified && !(status === 'completed' && calls?.length)) {
+          createResponseWhenReady(session)
         }
       }
       break
@@ -508,6 +549,14 @@ function handleServerEvent(session: RealtimeSession, raw: Record<string, unknown
         // 建连阶段 session.update 被拒：立即失败，别让渲染进程干等超时
         settleStart(session, false, message)
         closeSession(session, { notify: false, error: message, reason: 'protocol_error' })
+        break
+      }
+      session.responseRequestInFlight = false
+      if (/cannot create response while user is speaking/i.test(message)) {
+        // 客户端状态和 VAD 差了半步：这次 create 被拒绝，但不是故障。
+        // 保留「还欠一个回答」，等服务端 speech_stopped 后的自动 response 接手，
+        // 不弹一条看起来像功能坏了的报错。
+        session.responseRequested = true
         break
       }
       if (fatal) {
@@ -717,6 +766,9 @@ export function startRealtimeVoice(
       closed: false,
       phase: 'connecting',
       responseActive: null,
+      speechActive: false,
+      responseRequested: false,
+      responseRequestInFlight: false,
       suppressAudio: false,
       startSettled: false,
       resolveStart: resolve

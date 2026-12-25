@@ -9,6 +9,7 @@ import {
 import { displayForDesktopKey } from './agents/desktop'
 import { getAgentOrMain } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
+import { disableWindowAnimations } from './agents/space-window'
 import { overlayContextForAgent } from './speech'
 import { hardenWebContents } from './security'
 import { getSettings } from './store'
@@ -90,6 +91,7 @@ function createScreenTextWindow(entry: ScreenTextWindow): void {
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: prefs()
   })
+  disableWindowAnimations(win)
   entry.win = win
   entry.loaded = false
   entry.senderId = win.webContents.id

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { BrowserWindow } from 'electron'
 import {
   bindWindowToDesktopSpace,
+  disableWindowAnimations,
   isSpaceWindowBindingAvailable,
   setSpaceWindowAddonForTests
 } from '../src/main/agents/space-window'
@@ -115,5 +116,35 @@ describe('per-Space window binding', () => {
     applyWindowSpacePolicy(win, 'single')
     expect(pinned).toEqual([true])
     expect(joined).toEqual([1])
+  })
+
+  it('turns off AppKit hide animations so the window is gone before screenshots and clicks', () => {
+    if (process.platform !== 'darwin') return
+    const handle = Buffer.alloc(8)
+    const seen: Buffer[] = []
+    setSpaceWindowAddonForTests({
+      available: () => true,
+      disableAnimations: (value) => {
+        seen.push(value)
+        return true
+      },
+      bindToSpace: () => true,
+      bindToAllSpaces: () => true
+    })
+    const win = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => handle
+    } as unknown as BrowserWindow
+
+    expect(disableWindowAnimations(win)).toBe(true)
+    expect(seen).toEqual([handle])
+
+    // 没有原生动画开关时返回 false，由调用方回退；不要假装已经关掉。
+    setSpaceWindowAddonForTests({
+      available: () => true,
+      bindToSpace: () => true,
+      bindToAllSpaces: () => true
+    })
+    expect(disableWindowAnimations(win)).toBe(false)
   })
 })

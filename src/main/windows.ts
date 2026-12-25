@@ -21,6 +21,7 @@ import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space
 import {
   bindWindowToAllSpaces,
   bindWindowToDesktopSpace,
+  disableWindowAnimations,
   isSpaceWindowBindingAvailable
 } from './agents/space-window'
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
@@ -429,6 +430,7 @@ function createGreetingWindow(): BrowserWindow {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   greetingWin = win
   win.setAlwaysOnTop(true, settings.topLevel)
   applyWindowSpacePolicy(win, targetDesktopKey())
@@ -661,6 +663,7 @@ function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   petWindows.set(key, win)
   const ctx = normalizeContext({ role: 'pet', agentId, desktopKey })
   rememberContext(win, ctx)
@@ -756,6 +759,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   chatWindows.set(key, win)
   chatModes.set(key, 'bubble')
   chatShown.set(key, false)
@@ -1237,6 +1241,7 @@ export function openSettings(target?: SettingsTarget): void {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   if (process.platform === 'darwin') {
     win.setAlwaysOnTop(false)
     pinToAllSpaces(win)
@@ -1343,6 +1348,7 @@ export function openAbout(): void {
       spellcheck: false
     }
   })
+  disableWindowAnimations(win)
   if (process.platform === 'darwin') pinToAllSpaces(win)
   void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(aboutHtml()))
   hardenWebContents(win.webContents)

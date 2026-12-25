@@ -6,6 +6,8 @@ import { parseSpaceDesktopKey } from './desktop-space'
 
 export interface SpaceWindowAddon {
   available(): boolean
+  /** 关掉 AppKit 的隐式窗口动画，避免 macOS 26 的 hide() 残影挡住截图和点击 */
+  disableAnimations?(handle: Buffer): boolean
   /** 把窗口的 Space 成员关系收窄到目标 Space（会移除其它 Space） */
   bindToSpace(handle: Buffer, spaceId: number): boolean
   /** 把所有当前 Space 都加回窗口的成员关系（用于固定显示在所有桌面的窗口） */
@@ -93,6 +95,37 @@ export function setSpaceWindowAddonForTests(next: SpaceWindowAddon | null): void
 
 export function isSpaceWindowBindingAvailable(): boolean {
   return Boolean(loadAddon())
+}
+
+/**
+ * 在 macOS 26 上，hover 截图 / 操作前调用 win.hide() 只会启动系统隐式动画：
+ * isVisible() 立刻变成 false，但窗口还会以半透明残影留在屏幕上约 0.2 秒。
+ * 因此截图可能拍到残影，紧接着的点击也会被残影窗口接住。
+ *
+ * 给工具窗设置 NSWindowAnimationBehaviorNone，让 hide() / showInactive() 立即生效。
+ * addon 缺失或旧版没有这个方法时返回 false。
+ */
+export function disableWindowAnimations(win: BrowserWindow): boolean {
+  if (process.platform !== 'darwin' || !win || win.isDestroyed()) return false
+  const getHandle = (win as unknown as { getNativeWindowHandle?: () => Buffer })
+    .getNativeWindowHandle
+  if (typeof getHandle !== 'function') return false
+  const mod = loadAddon()
+  if (!mod || typeof mod.disableAnimations !== 'function') return false
+  try {
+    const handle = getHandle.call(win)
+    if (!handle || handle.length < 8) return false
+    const ok = mod.disableAnimations(handle) === true
+    if (DEBUG) console.log('[知了] 关闭窗口隐式动画', { ok })
+    return ok
+  } catch (err) {
+    if (DEBUG) {
+      console.log('[知了] 关闭窗口隐式动画异常', {
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+    return false
+  }
 }
 
 /**

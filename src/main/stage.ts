@@ -10,6 +10,7 @@ import { activeDesktopKeys } from './agents/desktop'
 import { onSpaceTopologyChange } from './agents/desktop-space'
 import { getAgent } from './agents/identity-registry'
 import { groupStageSubagents, stageGroupKey } from './agents/stage-groups'
+import { disableWindowAnimations } from './agents/space-window'
 
 interface StageMessage {
   from: string
@@ -260,6 +261,7 @@ function createStageWindow(group: StageGroup, bounds: Electron.Rectangle): Brows
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: prefs()
   })
+  disableWindowAnimations(win)
   group.win = win
   try {
     win.setIgnoreMouseEvents(true, { forward: true })

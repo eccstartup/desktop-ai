@@ -81,21 +81,26 @@ PrivateSpaceApi& privateApi() {
 
 // getNativeWindowHandle() 返回的 Buffer 里存的是 NSView* 指针值本身，
 // 需要先解引用，不能直接把 Buffer 数据地址当成 NSView*。
-CGWindowID windowIdFromHandle(napi_env env, napi_value value) {
+NSWindow* windowFromHandle(napi_env env, napi_value value) {
   void* data = nullptr;
   size_t length = 0;
-  if (napi_get_buffer_info(env, value, &data, &length) != napi_ok) return 0;
-  if (!data || length < sizeof(void*)) return 0;
+  if (napi_get_buffer_info(env, value, &data, &length) != napi_ok) return nil;
+  if (!data || length < sizeof(void*)) return nil;
   void* viewPointer = nullptr;
   memcpy(&viewPointer, data, sizeof(viewPointer));
-  if (!viewPointer) return 0;
+  if (!viewPointer) return nil;
   NSView* view = (__bridge NSView*)viewPointer;
   NSWindow* window = nil;
   @try {
     window = [view window];
   } @catch (NSException* exception) {
-    return 0;
+    return nil;
   }
+  return window;
+}
+
+CGWindowID windowIdFromHandle(napi_env env, napi_value value) {
+  NSWindow* window = windowFromHandle(env, value);
   if (!window) return 0;
   return (CGWindowID)[window windowNumber];
 }
@@ -109,6 +114,25 @@ napi_value makeBool(napi_env env, bool value) {
 napi_value Available(napi_env env, napi_callback_info info) {
   (void)info;
   return makeBool(env, privateApi().ok);
+}
+
+// macOS 26 的 orderOut / orderFront 会留下隐式 CoreAnimation 动画：
+// hide() 已经返回、isVisible() 也是 false 时，窗口还会以半透明残影留在屏幕上
+// 约 0.2 秒。截图会把它拍进去，紧接着的 CGEvent 点击也会落到残影窗口上。
+// 这些工具窗不需要系统开关动画，关掉之后 hide/show 才会立即生效。
+napi_value DisableAnimations(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc < 1) return makeBool(env, false);
+  NSWindow* window = windowFromHandle(env, argv[0]);
+  if (!window) return makeBool(env, false);
+  @try {
+    [window setAnimationBehavior:NSWindowAnimationBehaviorNone];
+  } @catch (NSException* exception) {
+    return makeBool(env, false);
+  }
+  return makeBool(env, true);
 }
 
 napi_value BindToSpace(napi_env env, napi_callback_info info) {
@@ -216,6 +240,7 @@ napi_value BindToAllSpaces(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"available", nullptr, Available, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+    {"disableAnimations", nullptr, DisableAnimations, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     {"bindToSpace", nullptr, BindToSpace, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     {"bindToAllSpaces", nullptr, BindToAllSpaces, nullptr, nullptr, nullptr, napi_enumerable, nullptr}
   };

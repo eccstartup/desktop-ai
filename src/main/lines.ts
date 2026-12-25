@@ -5,6 +5,7 @@ import { buildLineEdges } from './agents/line-activity'
 import { presenceManager } from './agents/presence'
 import { activeDesktopKeys, displayForDesktopKey, parseDesktopKey } from './agents/desktop'
 import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space'
+import { disableWindowAnimations } from './agents/space-window'
 import { getSettings } from './store'
 import { preloadPath, rendererUrl } from './util'
 import { hardenWebContents } from './security'
@@ -127,6 +128,7 @@ function createOverlay(key: string, state: LinesState & { bounds: Electron.Recta
     ...panelWindowOptions(),
     webPreferences: prefs()
   })
+  disableWindowAnimations(win)
   try {
     win.setIgnoreMouseEvents(true, { forward: true })
     win.setAlwaysOnTop(true, settings.topLevel)

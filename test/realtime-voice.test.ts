@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resolveConnection } from 'routerplus'
 import { RealtimeTurnTracker } from '../src/shared/realtimeTurns'
+import { canCreateRealtimeResponse } from '../src/shared/realtime'
 
 describe('Qwen realtime endpoint comes from routerplus catalog', () => {
   it('resolves a Qwen-Audio-Realtime WebSocket connection from the catalog', () => {
@@ -373,5 +374,28 @@ describe('realtime turn tracker', () => {
       interrupted: undefined,
       error: undefined
     })
+  })
+})
+
+describe('realtime response creation gate', () => {
+  it('waits instead of creating a response while the user is speaking', () => {
+    const state = {
+      ready: true,
+      closed: false,
+      speechActive: false,
+      responseActive: false,
+      responseRequested: true,
+      responseRequestInFlight: false,
+      hangupNotified: false
+    }
+    expect(canCreateRealtimeResponse(state)).toBe(true)
+    expect(canCreateRealtimeResponse({ ...state, speechActive: true })).toBe(false)
+    expect(canCreateRealtimeResponse({ ...state, responseActive: true })).toBe(false)
+    expect(canCreateRealtimeResponse({ ...state, responseRequestInFlight: true })).toBe(false)
+    expect(canCreateRealtimeResponse({ ...state, responseRequested: false })).toBe(false)
+    expect(canCreateRealtimeResponse({ ...state, hangupNotified: true })).toBe(false)
+
+    // 用户说完后，服务端 VAD 的自动 response 会接住工具结果；这时才允许补发 create。
+    expect(canCreateRealtimeResponse({ ...state, speechActive: false })).toBe(true)
   })
 })

@@ -41,6 +41,8 @@ Electron 主进程
 
 按桌面分别调出的多智能体模式下，每个宠物 / 浮层属于具体 Space，不能一直呆在所有 Space：`native/space-window.mm` 作为 N-API addon 加载进主进程，用 `CGSAddWindowsToSpaces` / `CGSRemoveWindowsFromSpaces` 把窗口的 Space 成员关系收窄到目标 Space（跨进程调用私有窗口 API 会被忽略，所以不能放在独立 helper 里）。`type: 'panel'` 的窗口默认加入所有 Space，而且每次 `show()` 后可能重新加入所有 Space；宠物、对话浮层、连线层、舞台和截图恢复都在显示后再次调用 `applyWindowSpacePolicy`。单智能体模式、「所有桌面一致」多智能体模式、`display:<id>` 回退键或 addon 不可用时，仍用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` 固定到所有 Space。**注意**：macOS 的 NSPanel 被 `hide()` 后，WindowServer 会把它的显式 Space 成员关系收敛到当时所在的 Space；Electron 的 `setVisibleOnAllWorkspaces` 只改 collectionBehavior，无法把窗口加回其它 Space。因此 addon 还提供 `bindToAllSpaces`，`pinToAllSpaces` 在每次显示后调用它把全局窗口重新加入所有 Space（否则切换桌面后点击宠物，对话浮层会开在别的桌面、当前桌面看不到）。所有桌面一致模式每个身份只有一组全局窗口，位置和浮层也全局共享，所以切换 Space 不依赖逐 Space 绑定、不会出现上一桌面的宠物残影。私有符号全部用 `dlsym` 隔离在 `/native/space-window.mm`，由 `scripts/build-desktop-helper.sh` 构建。
 
+macOS 26 上直接调用 `win.hide()` 会留约 0.2 秒的渐隐残影：`isVisible()` 已经返回 false，但 WindowServer 里窗口仍在。截图会把这层残影拍进去，紧接着合成的点击也会被残影接住。因此 addon 还给所有会隐藏的工具窗（宠物、对话、招呼卡、说话气泡、屏幕文字、舞台、连线）调用 `disableAnimations` 把 `NSWindowAnimationBehavior` 设为 `none`，让 `hide()` / `showInactive()` 立即生效；新增可隐藏窗口时也必须调用 `disableWindowAnimations`。
+
 **对话窗口的流式渲染**：`chat:delta` / `agent:message-delta` 先累到 `pendingDeltasRef`，用 `requestAnimationFrame` 每帧合并一次 `setTurns`；`TurnRow` 是 `memo` 组件，回调用稳定引用，未变化的消息对象直接跳过。`Markdown` 在 `streaming` 时每 90ms 才用最新文本解析一次，流结束立刻用最终文本解析。滚动只在用户本来在底部（80px 内）时跟随，并放在 rAF 里；保存会话在流式期间跳过，防抖回调里才做过滤/映射。`.msg` 用 `content-visibility: auto` + `contain-intrinsic-size` 把屏外消息的排版/绘制跳掉。
 
 **事件投递**：`emitAll` 给桌宠的只留 PetApp 监听的事件（`agents:changed`、`scripts:changed`、`briefing:*`；`call:state` 走单独的 `emitPet`）；带 `taskId` 的 chat 任务事件优先通过 `emitChatToTaskOwner` 只投给 `agentId + originDesktopKey` 对应的发起窗口，窗口不在时才退回同身份广播。完成事件之后 30 秒清掉 owner 映射（`live` 在发 `agent:done` 前已经删除）。
@@ -192,6 +194,8 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 打断：用户开口 / 手动打断 / 挂断会 abort 正在执行的语音工具任务；含工具调用的那一轮
      在追踪器里保持未结算，工具结果的后续 reply 会接回同一轮
 ```
+
+工具结果回来后的 `response.create` 也由 `canCreateRealtimeResponse` 门控：用户还在说话（`speech_started` 到 `speech_stopped` 之间）、已有 response 在生成、或已经发过 create 时，只记下 `responseRequested`，等服务端 VAD 在说完后自动起一轮，或在当前 `response.done` 后补发。否则会触发千问的「Cannot create response while user is speaking.」。如果客户端状态和 VAD 差了半步、仍收到这条错误，也把它当作可恢复的时序冲突，等下一次 `speech_stopped`，不向用户弹报错。
 
 ---
 
