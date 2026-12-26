@@ -648,10 +648,14 @@ function validateZipEntryNames(names: string[]): string | null {
   for (const raw of names) {
     const name = raw.replace(/\r$/, '')
     if (!name) continue
-    if (name.includes('\u0000') || name.includes('\\')) return `zip 路径不合法：${name}`
-    const trimmed = name.replace(/\/+$/, '')
+    if (name.includes('\u0000')) return `zip 路径不合法：${name}`
+    // Windows 的 zip 工具（.NET / 资源管理器）可能用反斜杠做分隔符，只在 Windows 上接受。
+    if (!IS_WINDOWS && name.includes('\\')) return `zip 路径不合法：${name}`
+    const normalized = IS_WINDOWS ? name.replace(/\\/g, '/') : name
+    const trimmed = normalized.replace(/\/+$/, '')
     if (!trimmed) continue
     if (trimmed.startsWith('/') || /^[A-Za-z]:/.test(trimmed)) return `zip 路径不能是绝对路径：${name}`
+    if (IS_WINDOWS && trimmed.includes(':')) return `zip 路径不合法：${name}`
     const parts = trimmed.split('/')
     if (parts.some((part) => part === '..' || part === '.')) return `zip 路径越界：${name}`
   }
