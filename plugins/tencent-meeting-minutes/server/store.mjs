@@ -55,7 +55,8 @@ function trimLine(line) {
       ? { endMs: Math.max(0, Math.round(line.endMs)) }
       : {}),
     ...(typeof line.at === 'number' && Number.isFinite(line.at) ? { at: Math.round(line.at) } : {}),
-    ...(typeof line.language === 'string' && line.language ? { language: line.language.slice(0, 32) } : {})
+    ...(typeof line.language === 'string' && line.language ? { language: line.language.slice(0, 32) } : {}),
+    ...(typeof line.final === 'boolean' ? { final: line.final } : {})
   }
 }
 
@@ -112,7 +113,11 @@ export class MeetingStore {
     fs.renameSync(tmp, this.file)
   }
 
-  privateMeeting({ recordFileId, meetingId, source }) {
+  privateMeeting({ id, recordFileId, meetingId, source }) {
+    if (id) {
+      const found = this.data.meetings.find((item) => item.id === String(id))
+      if (found) return found
+    }
     if (recordFileId) {
       const found = this.data.meetings.find(
         (item) => item.recordFileId === recordFileId || item.recording?.recordFileId === recordFileId
@@ -159,7 +164,7 @@ export class MeetingStore {
    * 合并一场腾讯会议（来自开放平台 API、实时推送或测试导入）。同 id、recordFileId 或
    * 同一场未绑定录制的实时会议会合并；不同录制文件不会被合并。
    */
-  upsertMeeting(input, lines = [], extra = {}) {
+  upsertMeeting(input, lines = [], extra = {}, options = {}) {
     let meeting = this.privateMeeting(input)
     if (!meeting) {
       meeting = this.privateEmpty(input)
@@ -193,11 +198,109 @@ export class MeetingStore {
       const official = normalizeMinutesInput(extra.officialMinutes)
       if (official) meeting.officialMinutes = official
     }
-    if (extra.recording !== undefined) meeting.recording = clone(extra.recording)
+    if (extra.recording !== undefined) {
+      meeting.recording = { ...(meeting.recording ?? {}), ...clone(extra.recording) }
+    }
+    if (extra.audioCapture !== undefined) {
+      meeting.audioCapture = { ...(meeting.audioCapture ?? {}), ...clone(extra.audioCapture) }
+    }
+    if (extra.transcription !== undefined) {
+      meeting.transcription = { ...(meeting.transcription ?? {}), ...clone(extra.transcription) }
+    }
     if (extra.sourceMeta !== undefined) meeting.sourceMeta = clone(extra.sourceMeta)
+    meeting.updatedAt = Date.now()
+    if (options.persist !== false) this.persist()
+    return clone(meeting)
+  }
+
+  /** 创建一场本地录音，返回创建后的会议。 */
+  createLocalRecording({ title, startedAt = Date.now() } = {}) {
+    return this.upsertMeeting(
+      {
+        source: 'local-recording',
+        title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 240) : '未命名录音',
+        startedAt
+      },
+      [],
+      {
+        audioCapture: { state: 'recording', startedAt, sampleRate: 16000, channels: 1 },
+        transcription: { provider: 'tencent-cloud-asr', state: 'starting', updatedAt: Date.now() }
+      }
+    )
+  }
+
+  /** 合并本地录音的生命周期字段，不覆盖其它会议字段。 */
+  patchMeeting(id, patch = {}) {
+    const meeting = this.data.meetings.find((item) => item.id === id)
+    if (!meeting) throw new Error('本地没有这场会议')
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue
+      if (['recording', 'audioCapture', 'transcription'].includes(key)) {
+        meeting[key] = { ...(meeting[key] ?? {}), ...clone(value) }
+      } else {
+        meeting[key] = clone(value)
+      }
+    }
     meeting.updatedAt = Date.now()
     this.persist()
     return clone(meeting)
+  }
+
+  /** 服务启动时把上次进程异常退出遗留的“录音中”场次标成中断，并修好 WAV 头。 */
+  recoverInterruptedRecordings() {
+    const repaired = []
+    for (const meeting of this.data.meetings) {
+      if (meeting.audioCapture?.state !== 'recording') continue
+      let localPath = meeting.recording?.localPath
+      let bytes = Number(meeting.recording?.bytes) || 0
+      let durationMs = Number(meeting.recording?.durationMs) || 0
+      if (typeof localPath === 'string' && localPath && fs.existsSync(localPath)) {
+        const recordingsRoot = path.resolve(this.dataDir, 'recordings')
+        const resolved = path.resolve(localPath)
+        const relative = path.relative(recordingsRoot, resolved)
+        if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+          // 不修补插件数据目录之外的文件；仍把这场录音标成中断。
+          localPath = undefined
+        }
+      }
+      if (typeof localPath === 'string' && localPath && fs.existsSync(localPath)) {
+        try {
+          const stat = fs.statSync(localPath)
+          if (stat.size >= 44) {
+            const fd = fs.openSync(localPath, 'r+')
+            try {
+              const dataSize = stat.size - 44
+              const headerSize = Buffer.alloc(4)
+              headerSize.writeUInt32LE(Math.min(0xffffffff, dataSize + 36), 0)
+              fs.writeSync(fd, headerSize, 0, 4, 4)
+              headerSize.writeUInt32LE(Math.min(0xffffffff, dataSize), 0)
+              fs.writeSync(fd, headerSize, 0, 4, 40)
+              bytes = stat.size
+              durationMs = Math.round((dataSize / (16000 * 2)) * 1000)
+            } finally {
+              fs.closeSync(fd)
+            }
+          }
+        } catch {
+          // 文件损坏时仍标记中断，避免下一场录音永远被上一次占住。
+        }
+      }
+      const endedAt = meeting.endedAt || meeting.updatedAt || Date.now()
+      meeting.audioCapture = { ...meeting.audioCapture, state: 'interrupted', endedAt }
+      meeting.transcription = {
+        ...(meeting.transcription ?? {}),
+        state: meeting.transcription?.state === 'error' ? 'error' : 'interrupted',
+        updatedAt: Date.now()
+      }
+      if (meeting.recording) {
+        meeting.recording = { ...meeting.recording, bytes, durationMs, inProgress: false }
+      }
+      if (!meeting.endedAt) meeting.endedAt = endedAt
+      meeting.updatedAt = Date.now()
+      repaired.push(meeting.id)
+    }
+    if (repaired.length) this.persist()
+    return repaired
   }
 
   addLiveMeeting(input) {
@@ -248,10 +351,15 @@ export class MeetingStore {
       createdAt: meeting.createdAt,
       updatedAt: meeting.updatedAt,
       lineCount: meeting.lines.length,
+      finalLineCount: meeting.lines.filter((line) => line.final !== false).length,
+      draftLineCount: meeting.lines.filter((line) => line.final === false).length,
       speakerCount: speakers.size,
       hasMinutes: Boolean(meeting.minutes?.markdown),
       hasOfficialMinutes: Boolean(meeting.officialMinutes?.markdown || meeting.officialMinutes?.raw),
-      hasLocalRecording: Boolean(meeting.recording?.localPath)
+      hasLocalRecording: Boolean(meeting.recording?.localPath),
+      recordingState: meeting.audioCapture?.state ?? (meeting.recording?.localPath ? 'completed' : undefined),
+      transcriptionState: meeting.transcription?.state,
+      durationMs: meeting.recording?.durationMs ?? meeting.audioCapture?.durationMs
     }
   }
 
@@ -288,18 +396,23 @@ export class MeetingStore {
     const offset = Math.max(0, Math.round(Number(options.offset) || 0))
     const limit = Math.max(1, Math.min(200, Math.round(Number(options.limit) || 120)))
     const filter = typeof options.speaker === 'string' ? options.speaker.trim().toLowerCase() : ''
+    const includeDrafts = options.includeDrafts === true
+    const sourceLines = includeDrafts
+      ? meeting.lines
+      : meeting.lines.filter((line) => line.final !== false)
     const matching = filter
-      ? meeting.lines.filter(
+      ? sourceLines.filter(
           (line) =>
             line.speaker?.toLowerCase().includes(filter) || line.speakerId?.toLowerCase().includes(filter)
         )
-      : meeting.lines
+      : sourceLines
     return {
       lines: clone(matching.slice(offset, offset + limit)),
       offset,
       limit,
       total: matching.length,
       totalLines: meeting.lines.length,
+      draftCount: meeting.lines.filter((line) => line.final === false).length,
       hasMore: offset + limit < matching.length
     }
   }

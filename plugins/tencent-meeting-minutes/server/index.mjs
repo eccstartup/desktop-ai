@@ -13,8 +13,7 @@ import {
   startTencentLive,
   stopTencentLive
 } from './service.mjs'
-
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const SERVER_NAME = 'tencent-meeting-minutes'
 
 function parseArgs(argv) {
@@ -51,7 +50,7 @@ function localMeeting(store, args) {
   }
   const value = args.meetingId.trim()
   const meeting = store.resolveMeeting({ localId: value, meetingId: value })
-  if (!meeting) throw new Error('本地没有这场会议。先用 list_meetings 查看，或导入腾讯会议录制。')
+  if (!meeting) throw new Error('本地没有这场录音。先用 list_meetings 查看已有录音或导入的会议。')
   return meeting
 }
 
@@ -68,9 +67,28 @@ function errorResult(error) {
 
 const TOOL_DEFINITIONS = [
   {
-    name: 'open_meeting_panel',
+    name: 'open_recording_panel',
     description:
-      '打开或取得腾讯会议纪要插件的本地面板。面板展示逐字稿、腾讯智能纪要和知了整理好的纪要；还显示腾讯会议 API、STS Token 与实时模式的配置状态。',
+      '打开或取得「录音纪要」插件的本地面板。用户在面板里点「开始录音」，浏览器授权后会采集麦克风/电脑声音并实时显示逐字稿、保存录音；按标题找历史录音、查看知了纪要也在这里。此工具不会自动开始采集音频。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        open: {
+          type: 'boolean',
+          description: '是否用系统默认浏览器打开面板，默认 true；只检查状态时传 false'
+        },
+        title: {
+          type: 'string',
+          description: '可选：打开面板时预先填好的录音标题'
+        }
+      },
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false }
+  },
+  {
+    name: 'open_meeting_panel',
+    description: 'open_recording_panel 的兼容别名；打开录音纪要插件的本地面板。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -84,9 +102,16 @@ const TOOL_DEFINITIONS = [
     annotations: { readOnlyHint: false, openWorldHint: false }
   },
   {
+    name: 'get_recording_status',
+    description:
+      '查看当前是否有本机录音正在进行、腾讯云实时语音识别是否已配置，以及最近一场录音的状态。只读；不会开始或停止录音。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true }
+  },
+  {
     name: 'list_meetings',
     description:
-      '列出已经保存在本机的腾讯会议（只有摘要：标题、时间、逐字稿段数、发言人数）。可按标题、会议号、发言人、逐字稿文字过滤。',
+      '列出已经保存在本机的录音与会议（只有摘要：标题、时间、逐字稿段数、发言人、录音状态、是否已有纪要）。可按标题、发言人、逐字稿文字过滤；腾讯会议号导入的也能按会议号过滤。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -114,14 +139,18 @@ const TOOL_DEFINITIONS = [
   {
     name: 'get_meeting_transcript',
     description:
-      '分页读取一场本机会议的逐字稿，保留发言人和时间。逐字稿较长时必须翻页直到 hasMore 为 false。',
+      '分页读取一场本机录音/会议的已定稿逐字稿，保留发言人和时间。默认不返回仍在识别的草稿句；需要查看实时草稿时传 includeDrafts=true。逐字稿较长时必须翻页直到 hasMore 为 false。',
     inputSchema: {
       type: 'object',
       properties: {
         meetingId: { type: 'string', description: 'list_meetings 返回的 id，或腾讯会议 ID' },
         offset: { type: 'integer', minimum: 0, description: '从第几段开始，默认 0' },
         limit: { type: 'integer', minimum: 1, maximum: 200, description: '每页段数，默认 120' },
-        speaker: { type: 'string', description: '可选：只看发言人名称或 ID 包含此值的段落' }
+        speaker: { type: 'string', description: '可选：只看发言人名称或 ID 包含此值的段落' },
+        includeDrafts: {
+          type: 'boolean',
+          description: '是否包含实时识别中的草稿句，默认 false；整理纪要时一般不需要草稿'
+        }
       },
       required: ['meetingId'],
       additionalProperties: false
@@ -131,7 +160,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'save_meeting_minutes',
     description:
-      '把知了整理的 Markdown 纪要保存到一场本机会议，编辑器里随后可以在面板看到。每次调用会替换该会议已有的知了纪要。',
+      '把知了整理的 Markdown 纪要保存到一场本机录音/会议，面板里随后可以看到。每次调用会替换该会议已有的知了纪要。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -248,24 +277,41 @@ async function dispatch(name, args, context) {
   const { store, server, env, stsTokenStore } = context
   const api = () => createTencentApi({ env, stsTokenStore })
   switch (name) {
+    case 'open_recording_panel':
     case 'open_meeting_panel': {
       const status = await server.status(false)
+      const title = typeof args?.title === 'string' ? args.title.trim().slice(0, 120) : ''
+      const suffix = title ? `?title=${encodeURIComponent(title)}` : ''
       if (args?.open === false) {
         return result({
-          panelUrl: server.panelUrl(),
+          panelUrl: `${server.panelUrl()}${suffix}`,
           opened: false,
+          asr: status.asr,
+          recorder: status.recorder,
           api: status.api,
           sts: status.sts,
           live: status.live
         })
       }
-      const panel = await server.openPanel()
+      const panel = await server.openPanel(suffix)
       return result({
         panelUrl: panel.url,
         opened: panel.opened,
+        asr: status.asr,
+        recorder: status.recorder,
         api: status.api,
         sts: status.sts,
         live: status.live
+      })
+    }
+    case 'get_recording_status': {
+      const status = await server.status(true)
+      const latest = store.listMeetings({ limit: 8 })
+      return result({
+        asr: status.asr,
+        active: status.asr.active,
+        recovered: status.recorder?.recovered ?? [],
+        recent: latest
       })
     }
     case 'list_meetings': {
@@ -301,7 +347,8 @@ async function dispatch(name, args, context) {
       const page = store.transcriptPage(meeting, {
         offset: args?.offset,
         limit: args?.limit,
-        speaker: args?.speaker
+        speaker: args?.speaker,
+        includeDrafts: args?.includeDrafts === true
       })
       return result({
         meeting: {

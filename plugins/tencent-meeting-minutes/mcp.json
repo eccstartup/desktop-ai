@@ -11,6 +11,12 @@
       ],
       "cwd": "${PLUGIN_ROOT}",
       "env": {
+        "TENCENT_ASR_APP_ID": "${secret:tencent_asr_app_id}",
+        "TENCENT_ASR_SECRET_ID": "${secret:tencent_asr_secret_id}",
+        "TENCENT_ASR_SECRET_KEY": "${secret:tencent_asr_secret_key}",
+        "TENCENT_ASR_ENGINE": "16k_zh_en_speaker_2.0",
+        "TENCENT_ASR_SENTENCE_STRATEGY": "1",
+        "TENCENT_ASR_SPEAKER_DIARIZATION": "1",
         "TMEET_WEBHOOK_TOKEN": "${secret:tmeet_webhook_token}",
         "TMEET_WEBHOOK_AES_KEY": "${secret:tmeet_webhook_aes_key}",
         "TMEET_AKSK_APP_ID": "${secret:tmeet_aksk_app_id}",

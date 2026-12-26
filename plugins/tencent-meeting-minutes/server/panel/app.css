@@ -38,6 +38,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -843,6 +847,278 @@ h3 {
   }
 
   .topbar {
+    flex-wrap: wrap;
+  }
+}
+
+/* 录音面板 */
+.recorder-card {
+  max-width: 960px;
+  margin: 0 auto 26px;
+  padding: 22px 24px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 12px 36px rgba(40, 50, 38, 0.055);
+}
+
+.recorder-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.recorder-heading p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.recorder-clock {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 30px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: pulse 1.8s infinite;
+}
+
+.recorder-form {
+  margin-top: 17px;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.title-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: none;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.title-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.title-input::placeholder {
+  color: var(--muted);
+}
+
+.source-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.source-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.source-option:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+}
+
+.source-option input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.source-option strong {
+  display: block;
+  font-size: 13px;
+}
+
+.source-option small {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.source-hint {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.recorder-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 11px;
+  margin-top: 14px;
+}
+
+.primary-btn,
+.stop-btn {
+  padding: 9px 17px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  transition: 120ms ease;
+}
+
+.primary-btn {
+  background: var(--accent);
+  color: #fff;
+}
+
+.stop-btn {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  background: transparent;
+  color: var(--danger);
+}
+
+.primary-btn:hover,
+.stop-btn:hover {
+  filter: brightness(1.05);
+}
+
+.primary-btn:disabled,
+.stop-btn:disabled,
+.source-option:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.recording-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.recorder-notice,
+.transcription-notice {
+  margin-top: 11px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.recorder-notice.is-error,
+.transcription-notice.is-error {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+
+.empty-state {
+  margin-top: 40px;
+}
+
+.audio-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin-bottom: 18px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.audio-row audio {
+  flex: 1 1 360px;
+  min-width: 220px;
+  height: 36px;
+}
+
+.audio-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.download-link {
+  color: var(--accent-ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.download-link:hover {
+  text-decoration: underline;
+}
+
+.line.is-draft {
+  opacity: 0.8;
+}
+
+.line.is-draft .line-text {
+  font-style: italic;
+}
+
+.draft-tag {
+  padding: 1px 6px;
+  border-radius: 20px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.prompt-example {
+  margin: 5px 0 15px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.panel-empty .ghost-btn {
+  margin: 0 auto;
+}
+
+@media (max-width: 640px) {
+  .recorder-card {
+    padding: 18px 16px;
+  }
+
+  .source-options {
+    grid-template-columns: 1fr;
+  }
+
+  .recorder-heading {
     flex-wrap: wrap;
   }
 }

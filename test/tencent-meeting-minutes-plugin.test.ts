@@ -23,7 +23,7 @@ afterEach(async () => {
   await mcpManager.stopAll()
 })
 
-describe('腾讯会议纪要第三方插件', () => {
+describe('录音纪要第三方插件', () => {
   it('是一个可从目录安装的 Agent Plugin，而不是知了安装包的一部分', () => {
     const preview = previewCapabilityInstall(SOURCE)
     expect(preview.ok).toBe(true)
@@ -69,6 +69,8 @@ describe('腾讯会议纪要第三方插件', () => {
     }
     expect(ready, JSON.stringify(mcpManager.list().find((server) => server.name === MCP_NAME))).toBe(true)
     const tools = mcpManager.list().find((server) => server.name === MCP_NAME)?.tools.map((tool) => tool.original) ?? []
+    expect(tools).toContain('open_recording_panel')
+    expect(tools).toContain('get_recording_status')
     expect(tools).toContain('open_meeting_panel')
     expect(tools).toContain('find_tencent_recordings')
     expect(tools).toContain('start_live_tencent_meeting')

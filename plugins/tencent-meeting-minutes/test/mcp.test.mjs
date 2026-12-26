@@ -13,6 +13,7 @@ function cleanEnv(dataDir) {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
     if (key.startsWith('TMEET_')) delete env[key]
+    if (key.startsWith('TENCENT_ASR_')) delete env[key]
   }
   env.TMEET_PANEL_PORT = '0'
   env.PLUGIN_DATA = dataDir
@@ -74,6 +75,8 @@ test('MCP stdio 可以初始化、列工具、读取空会议并通过工具打�
     assert.equal(init.result.serverInfo.name, 'tencent-meeting-minutes')
     const tools = await request('tools/list', {})
     const names = tools.result.tools.map((tool) => tool.name)
+    assert.ok(names.includes('open_recording_panel'))
+    assert.ok(names.includes('get_recording_status'))
     assert.ok(names.includes('import_tencent_recording'))
     assert.ok(names.includes('save_meeting_minutes'))
     assert.ok(names.includes('refresh_tencent_sts_token'))
@@ -86,8 +89,15 @@ test('MCP stdio 可以初始化、列工具、读取空会议并通过工具打�
     })
     const payload = JSON.parse(opened.result.content[0].text)
     assert.match(payload.panelUrl, /^http:\/\/127\.0\.0\.1:\d+\/p\/[A-Za-z0-9_-]+\/$/)
+    assert.equal(payload.asr.configured, false)
+    assert.match(payload.asr.engine, /speaker/)
     const page = await fetch(payload.panelUrl)
     assert.equal(page.status, 200)
+    assert.match(await page.text(), /录音纪要/)
+    const statusResult = await request('tools/call', { name: 'get_recording_status', arguments: {} })
+    const statusPayload = JSON.parse(statusResult.result.content[0].text)
+    assert.equal(statusPayload.asr.configured, false)
+    assert.deepEqual(statusPayload.active, [])
   } finally {
     child.stdin.end()
     await new Promise((resolve) => {

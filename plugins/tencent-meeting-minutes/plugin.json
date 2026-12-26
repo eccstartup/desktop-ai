@@ -1,15 +1,17 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "tencent-meeting-minutes",
-  "displayName": "腾讯会议纪要",
-  "version": "0.2.0",
-  "description": "通过腾讯会议开放平台 REST API（企业自建应用 AK/SK）读取逐字稿与智能纪要，在本地会议面板展示，并让知了整理成带结论、决定和待办的会议纪要。",
+  "displayName": "录音纪要",
+  "version": "0.3.0",
+  "description": "不依赖任何会议软件：在本地面板录制麦克风和电脑声音，用腾讯云实时语音识别显示带发言人的逐字稿，保存录音并由知了整理成纪要。也支持可选地导入腾讯会议云录制。",
   "author": {
     "name": "知了第三方插件"
   },
   "license": "MIT",
   "keywords": [
     "腾讯会议",
+    "录音",
+    "实时语音识别",
     "会议纪要",
     "逐字稿",
     "transcript",

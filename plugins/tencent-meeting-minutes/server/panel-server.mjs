@@ -5,6 +5,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StsTokenStore } from './sts-token.mjs'
 import { readTencentLiveConfig, readTencentMeetingConfig } from './tencent-api.mjs'
+import { readTencentAsrConfig } from './tencent-asr.mjs'
+import { LocalRecorderManager, audioMimeType } from './recorder.mjs'
 import { normalizeAsrPush, normalizeStsTokenEvent } from './normalize.mjs'
 import {
   TencentWebhookError,
@@ -21,7 +23,8 @@ const WEBHOOK_PATH = '/webhook/tencent'
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // 录音面板需要麦克风；电脑声音由用户在浏览器弹出的共享选择器里授权。
+  'Permissions-Policy': 'camera=(), microphone=(self), display-capture=(self), geolocation=()',
   'Cache-Control': 'no-store'
 }
 
@@ -30,7 +33,7 @@ function securityHeaders(contentType) {
     ...SECURITY_HEADERS,
     'Content-Type': contentType,
     'Content-Security-Policy':
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   }
 }
 
@@ -48,7 +51,7 @@ function sendJson(res, status, value) {
   send(res, status, JSON.stringify(value), 'application/json; charset=utf-8')
 }
 
-async function readBody(req, limit) {
+async function readBuffer(req, limit) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
@@ -60,7 +63,11 @@ async function readBody(req, limit) {
     }
     chunks.push(chunk)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+
+async function readBody(req, limit) {
+  return (await readBuffer(req, limit)).toString('utf8')
 }
 
 async function readJsonBody(req, limit) {
@@ -101,6 +108,14 @@ export async function startPanelServer(options) {
   const webhookAesKey = env.TMEET_WEBHOOK_AES_KEY?.trim() ?? ''
   const apiConfig = readTencentMeetingConfig(env)
   const live = readTencentLiveConfig(env)
+  const asrConfig = readTencentAsrConfig(env)
+  const recorder =
+    options.recorder ??
+    new LocalRecorderManager({
+      store,
+      env,
+      WebSocketImpl: options.WebSocketImpl
+    })
   let actualPort = 0
   let statusCache = { at: 0, value: undefined }
 
@@ -109,6 +124,13 @@ export async function startPanelServer(options) {
     const value = {
       version,
       panelPort: actualPort,
+      asr: {
+        configured: asrConfig.configured,
+        missing: asrConfig.missing,
+        engine: asrConfig.config.engine,
+        active: recorder.active()
+      },
+      recorder: { recovered: recorder.recovered ?? [] },
       api: { configured: apiConfig.configured, missing: apiConfig.missing },
       sts: stsTokenStore.describe(),
       live: {
@@ -132,6 +154,72 @@ export async function startPanelServer(options) {
 
   function panelUrl() {
     return `http://127.0.0.1:${actualPort}/p/${accessToken}/`
+  }
+
+  function recordingFileFor(meeting) {
+    const localPath = meeting?.recording?.localPath
+    if (typeof localPath !== 'string' || !localPath) return undefined
+    const recordingsRoot = path.resolve(store.dataDir, 'recordings')
+    const resolved = path.resolve(localPath)
+    const relative = path.relative(recordingsRoot, resolved)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return undefined
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return undefined
+    return resolved
+  }
+
+  function serveRecordingAudio(req, res, meeting) {
+    const filePath = recordingFileFor(meeting)
+    if (!filePath) {
+      sendJson(res, 404, { error: '这场录音没有保存在本机的音频文件' })
+      return
+    }
+    const stat = fs.statSync(filePath)
+    const mimeType = meeting.recording?.mimeType || audioMimeType(filePath)
+    const commonHeaders = {
+      'Content-Type': mimeType,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `inline; filename="recording${path.extname(filePath)}"`,
+      'X-Content-Type-Options': 'nosniff'
+    }
+    const range = firstHeader(req.headers, 'range')
+    let start = 0
+    let end = stat.size - 1
+    let statusCode = 200
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+      if (!match) {
+        res.writeHead(416, { ...commonHeaders, 'Content-Range': `bytes */${stat.size}` })
+        res.end()
+        return
+      }
+      if (match[1] === '' && match[2] !== '') {
+        const suffix = Number(match[2])
+        start = Math.max(0, stat.size - suffix)
+      } else {
+        start = Number(match[1] || 0)
+        if (match[2] !== '') end = Math.min(stat.size - 1, Number(match[2]))
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= stat.size || end < start) {
+        res.writeHead(416, { ...commonHeaders, 'Content-Range': `bytes */${stat.size}` })
+        res.end()
+        return
+      }
+      statusCode = 206
+      commonHeaders['Content-Range'] = `bytes ${start}-${end}/${stat.size}`
+    }
+    commonHeaders['Content-Length'] = String(end - start + 1)
+    res.writeHead(statusCode, commonHeaders)
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    const stream = fs.createReadStream(filePath, { start, end })
+    stream.on('error', () => {
+      if (!res.headersSent) sendJson(res, 500, { error: '读取录音文件失败' })
+      else res.destroy()
+    })
+    stream.pipe(res)
   }
 
   async function handleWebhook(req, res, url) {
@@ -213,11 +301,63 @@ export async function startPanelServer(options) {
       sendJson(res, 200, await status(true))
       return
     }
+    if (req.method === 'POST' && pathname === 'recording/start') {
+      try {
+        const body = await readJsonBody(req, MAX_API_BODY)
+        const started = await recorder.start({
+          title: typeof body.title === 'string' ? body.title : ''
+        })
+        sendJson(res, 200, { ok: true, ...started })
+      } catch (error) {
+        sendJson(res, error?.status ?? 500, { error: error?.message ?? String(error) })
+      }
+      return
+    }
+    const recordingChunk = /^recording\/([^/]+)\/chunk$/.exec(pathname)
+    if (recordingChunk && req.method === 'POST') {
+      let id
+      try {
+        id = decodeURIComponent(recordingChunk[1])
+      } catch {
+        sendJson(res, 400, { error: '会议 ID 不合法' })
+        return
+      }
+      try {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const body = await readBuffer(req, 128 * 1024)
+        const appended = recorder.append(id, url.searchParams.get('seq'), body)
+        sendJson(res, 200, appended)
+      } catch (error) {
+        sendJson(res, error?.status ?? 500, { error: error?.message ?? String(error) })
+      }
+      return
+    }
+    const recordingStop = /^recording\/([^/]+)\/stop$/.exec(pathname)
+    if (recordingStop && req.method === 'POST') {
+      let id
+      try {
+        id = decodeURIComponent(recordingStop[1])
+      } catch {
+        sendJson(res, 400, { error: '会议 ID 不合法' })
+        return
+      }
+      try {
+        const body = await readJsonBody(req, MAX_API_BODY)
+        const meeting = await recorder.stop(id, {
+          state: body.state === 'interrupted' ? 'interrupted' : 'completed',
+          reason: typeof body.reason === 'string' ? body.reason.slice(0, 300) : ''
+        })
+        sendJson(res, 200, { ok: true, meeting })
+      } catch (error) {
+        sendJson(res, error?.status ?? 500, { error: error?.message ?? String(error) })
+      }
+      return
+    }
     if (req.method === 'GET' && pathname === 'meetings') {
       sendJson(res, 200, { meetings: store.listMeetings({ limit: 100 }) })
       return
     }
-    const match = /^meetings\/([^/]+)(?:\/(minutes))?$/.exec(pathname)
+    const match = /^meetings\/([^/]+)(?:\/(minutes|audio))?$/.exec(pathname)
     if (match) {
       let id
       try {
@@ -235,6 +375,28 @@ export async function startPanelServer(options) {
         sendJson(res, 200, { meeting })
         return
       }
+      if (match[2] === 'audio' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const meeting = store.getMeeting(id)
+        if (!meeting) {
+          sendJson(res, 404, { error: '本地没有这场会议' })
+          return
+        }
+        serveRecordingAudio(req, res, meeting)
+        return
+      }
+      if (match[2] === 'audio' && req.method === 'POST') {
+        try {
+          const saved = await recorder.saveCompressedAudio(
+            id,
+            req,
+            firstHeader(req.headers, 'content-type') ?? ''
+          )
+          sendJson(res, 200, { ok: true, meeting: store.getMeeting(id), ...saved })
+        } catch (error) {
+          sendJson(res, error?.status ?? 500, { error: error?.message ?? String(error) })
+        }
+        return
+      }
       if (match[2] === 'minutes' && req.method === 'POST') {
         try {
           const body = await readJsonBody(req, MAX_API_BODY)
@@ -248,6 +410,15 @@ export async function startPanelServer(options) {
         return
       }
       if (!match[2] && req.method === 'DELETE') {
+        if (recorder.active().some((item) => item.meetingId === id)) {
+          await recorder
+            .stop(id, {
+              state: 'interrupted',
+              reason: '用户删除了这场录音',
+              asrFinishTimeoutMs: 1000
+            })
+            .catch(() => undefined)
+        }
         if (!store.deleteMeeting(id)) {
           sendJson(res, 404, { error: '本地没有这场会议' })
           return
@@ -305,6 +476,15 @@ export async function startPanelServer(options) {
       send(res, 200, fs.readFileSync(path.join(PANEL_DIR, fileName), 'utf8'), type)
       return
     }
+    if (req.method === 'GET' && rest === '/pcm-worklet.js') {
+      send(
+        res,
+        200,
+        fs.readFileSync(path.join(PANEL_DIR, 'pcm-worklet.js'), 'utf8'),
+        'text/javascript; charset=utf-8'
+      )
+      return
+    }
     if (rest.startsWith('/api/')) {
       await handleApi(req, res, rest.slice('/api/'.length))
       return
@@ -355,15 +535,18 @@ export async function startPanelServer(options) {
     webhookPath: WEBHOOK_PATH,
     webhookUrl: () => `http://127.0.0.1:${actualPort}${WEBHOOK_PATH}`,
     status,
-    openPanel: async () => {
-      const url = panelUrl()
+    recorder,
+    openPanel: async (suffix = '') => {
+      const url = `${panelUrl()}${suffix}`
       const opened = await openBrowser(url)
       return { url, opened }
     },
-    close: () =>
-      new Promise((resolve) => {
+    close: async () => {
+      await recorder.closeAll().catch(() => undefined)
+      await new Promise((resolve) => {
         server.close(() => resolve())
         server.closeAllConnections?.()
       })
+    }
   }
 }

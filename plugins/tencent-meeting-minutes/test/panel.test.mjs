@@ -33,8 +33,10 @@ test('面板只通过随机路径令牌提供本地页面和 API', async () => {
   try {
     const page = await fetch(server.panelUrl())
     assert.equal(page.status, 200)
-    assert.match(await page.text(), /腾讯会议纪要/)
+    assert.match(await page.text(), /录音纪要/)
+    assert.match(String(page.headers.get('permissions-policy')), /microphone=\(self\)/)
     assert.equal((await fetch(`${server.panelUrl()}app.js`)).status, 200)
+    assert.equal((await fetch(`${server.panelUrl()}pcm-worklet.js`)).status, 200)
     assert.equal((await fetch(`${server.panelUrl()}api/bootstrap`)).status, 200)
     assert.equal((await (await fetch(`${server.panelUrl()}api/bootstrap`)).json()).status.api.configured, false)
     assert.equal((await fetch(`http://127.0.0.1:${server.port}/p/wrong/api/bootstrap`)).status, 404)
@@ -48,6 +50,101 @@ test('面板只通过随机路径令牌提供本地页面和 API', async () => {
     })
     assert.equal(saved.status, 200)
     assert.equal(store.getMeeting(meeting.id).minutes.markdown, '## 决定\n- 周五上线')
+  } finally {
+    await server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('面板可以开始本机录音、上传 PCM、按 Range 播放、停止并回传压缩音频', async () => {
+  const { dir, store, server } = await makePanel()
+  try {
+    const startedResponse = await fetch(`${server.panelUrl()}api/recording/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '语音记录' })
+    })
+    assert.equal(startedResponse.status, 200)
+    const started = await startedResponse.json()
+    assert.equal(started.asr.configured, false)
+    const id = started.meeting.id
+    assert.equal(started.meeting.source, 'local-recording')
+    const wavPath = started.meeting.recording.localPath
+
+    for (let seq = 1; seq <= 5; seq++) {
+      const accepted = await fetch(
+        `${server.panelUrl()}api/recording/${encodeURIComponent(id)}/chunk?seq=${seq}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: Buffer.alloc(6400, seq)
+        }
+      )
+      assert.equal(accepted.status, 200)
+      assert.equal((await accepted.json()).duplicate, undefined)
+    }
+    const outOfOrder = await fetch(
+      `${server.panelUrl()}api/recording/${encodeURIComponent(id)}/chunk?seq=8`,
+      { method: 'POST', body: Buffer.alloc(6400) }
+    )
+    assert.equal(outOfOrder.status, 409)
+    assert.match((await outOfOrder.json()).error, /期望 6/)
+    const status = await server.status(true)
+    assert.equal(status.asr.active[0].meetingId, id)
+    assert.equal(status.asr.active[0].chunks, 5)
+
+    const partial = await fetch(
+      `${server.panelUrl()}api/meetings/${encodeURIComponent(id)}/audio`,
+      { headers: { Range: 'bytes=0-43' } }
+    )
+    assert.equal(partial.status, 206)
+    assert.equal(partial.headers.get('content-range'), 'bytes 0-43/32044')
+    assert.equal(Buffer.from(await partial.arrayBuffer()).length, 44)
+
+    const stoppedResponse = await fetch(
+      `${server.panelUrl()}api/recording/${encodeURIComponent(id)}/stop`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'completed' })
+      }
+    )
+    assert.equal(stoppedResponse.status, 200)
+    const stopped = (await stoppedResponse.json()).meeting
+    assert.equal(stopped.audioCapture.state, 'completed')
+    assert.equal(stopped.recording.durationMs, 1000)
+    assert.equal(stopped.recording.bytes, 32044)
+    assert.equal(stopped.transcription.state, 'unconfigured')
+
+    const whole = await fetch(
+      `${server.panelUrl()}api/meetings/${encodeURIComponent(id)}/audio`
+    )
+    assert.equal(whole.status, 200)
+    assert.equal(whole.headers.get('content-type'), 'audio/wav')
+    const wav = Buffer.from(await whole.arrayBuffer())
+    assert.equal(wav.length, 32044)
+    assert.equal(wav.subarray(0, 4).toString('ascii'), 'RIFF')
+    assert.equal(wav.readUInt32LE(40), 32000)
+
+    const uploaded = await fetch(
+      `${server.panelUrl()}api/meetings/${encodeURIComponent(id)}/audio`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/webm;codecs=opus' },
+        body: Buffer.from('fake-webm-audio')
+      }
+    )
+    assert.equal(uploaded.status, 200)
+    const saved = store.getMeeting(id)
+    assert.equal(saved.recording.mimeType, 'audio/webm')
+    assert.match(saved.recording.localPath, /-audio\.webm$/)
+    assert.equal(fs.existsSync(wavPath), false)
+    assert.equal(saved.audioCapture.state, 'completed')
+    const compressed = await fetch(
+      `${server.panelUrl()}api/meetings/${encodeURIComponent(id)}/audio`
+    )
+    assert.equal(compressed.headers.get('content-type'), 'audio/webm')
+    assert.equal(await compressed.text(), 'fake-webm-audio')
   } finally {
     await server.close()
     fs.rmSync(dir, { recursive: true, force: true })

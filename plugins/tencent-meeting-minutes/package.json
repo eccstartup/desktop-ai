@@ -1,11 +1,11 @@
 {
   "name": "zhiliao-plugin-tencent-meeting-minutes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "知了第三方插件：腾讯会议 REST API 逐字稿与会议纪要",
+  "description": "知了第三方插件：本地录音、腾讯云实时逐字稿与会议纪要",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
