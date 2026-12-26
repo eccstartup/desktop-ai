@@ -1,0 +1,16 @@
+{
+  "id": "decisions",
+  "title": "2026 Q4 规划会议决定",
+  "source": {
+    "kind": "web",
+    "url": "https://example.com/q4-planning"
+  },
+  "tags": [
+    "meeting",
+    "decision"
+  ],
+  "snapshotAt": 1798598400000,
+  "contentHash": "cb995e937ae3488d7ae4eadf8ab32f6d287aeb8652d5db38540ce8318dffe89f",
+  "chars": 113,
+  "license": "CC-BY-4.0"
+}

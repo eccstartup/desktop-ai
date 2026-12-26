@@ -8,6 +8,7 @@ import {
 import { activeDesktopKeys, displayForDesktopKey } from './agents/desktop'
 import { getAgentOrMain } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
+import { disableWindowAnimations } from './agents/space-window'
 import { getSettings } from './store'
 import { hardenWebContents } from './security'
 import { clamp, preloadPath, rendererUrl } from './util'
@@ -162,6 +163,7 @@ function createSpeechWindow(entry: SpeechWindow): void {
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: prefs()
   })
+  disableWindowAnimations(win)
   entry.win = win
   entry.loaded = false
   entry.senderId = win.webContents.id

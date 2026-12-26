@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { ScreenTextContent } from '../../../shared/screenText'
 
@@ -8,6 +8,7 @@ import type { ScreenTextContent } from '../../../shared/screenText'
  */
 export function ScreenTextApp() {
   const [content, setContent] = useState<ScreenTextContent | null>(null)
+  const interactiveRef = useRef(false)
 
   useEffect(() => {
     let alive = true
@@ -23,6 +24,27 @@ export function ScreenTextApp() {
     }
   }, [])
 
+  // 整屏默认点击穿透；只有指针停在右上角 × 上时才接收鼠标，卡片其他地方继续穿透。
+  useEffect(() => {
+    const setInteractive = (next: boolean): void => {
+      if (interactiveRef.current === next) return
+      interactiveRef.current = next
+      window.zhiliao.screenTextSetMouse(next)
+    }
+    const onMove = (e: MouseEvent): void => {
+      const el = document.elementFromPoint(e.clientX, e.clientY)
+      setInteractive(Boolean(el?.closest('.screen-text-close')))
+    }
+    const off = (): void => setInteractive(false)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseleave', off)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseleave', off)
+      setInteractive(false)
+    }
+  }, [])
+
   if (!content) return <div className="screen-text-window" />
   const long = content.text.length > 140
 
@@ -34,13 +56,29 @@ export function ScreenTextApp() {
       aria-label={`${content.agentName}的屏幕文字：${content.text}`}
     >
       <div key={content.createdAt} className="screen-text-card">
-        {content.showAuthor ? (
-          <div className="screen-text-author">
-            <i style={{ background: content.agentColor }} />
-            {content.agentName}
+        <div className="screen-text-top">
+          {content.showAuthor ? (
+            <div className="screen-text-author">
+              <i style={{ background: content.agentColor }} />
+              {content.agentName}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="screen-text-close"
+            aria-label="关闭屏幕文字"
+            title="关闭"
+            onClick={() => void window.zhiliao.screenTextClose()}
+          >
+            ×
+          </button>
+        </div>
+        <div className={`screen-text-body${long ? ' screen-text-body--long' : ''}`}>{content.text}</div>
+        {content.durationMs > 0 ? (
+          <div className="screen-text-timer" aria-hidden="true">
+            <i style={{ animationDuration: `${content.durationMs}ms` }} />
           </div>
         ) : null}
-        <div className={`screen-text-body${long ? ' screen-text-body--long' : ''}`}>{content.text}</div>
       </div>
     </div>
   )

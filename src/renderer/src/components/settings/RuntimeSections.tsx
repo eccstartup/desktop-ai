@@ -32,6 +32,20 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
         </div>
         <div className="row">
           <div className="row-main">
+            <div className="row-label">使用 CUA（操作桌面）</div>
+            <div className="row-desc">
+              允许 Agent 观察屏幕、读取无障碍树，并用鼠标键盘点击、输入。关闭后仍可聊天、读写文件、联网或运行命令，
+              但不会自动抓屏，也不会操作界面。修改对之后启动的任务生效
+            </div>
+          </div>
+          <Toggle
+            label="使用 CUA（操作桌面）"
+            value={settings.agent.cuaEnabled}
+            onChange={(v) => setAgent({ cuaEnabled: v })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
             <div className="row-label">原生 function calling</div>
             <div className="row-desc">优先用原生 tools，模型不支持时自动回退 actions JSON</div>
           </div>
@@ -45,7 +59,11 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
             <div className="row-label">Set-of-mark 截图编号</div>
             <div className="row-desc">在截图上叠加可点控件编号（更准，但画面更花）</div>
           </div>
-          <Toggle value={settings.agent.setOfMark} onChange={(v) => setAgent({ setOfMark: v })} />
+          <Toggle
+            value={settings.agent.setOfMark}
+            onChange={(v) => setAgent({ setOfMark: v })}
+            disabled={!settings.agent.cuaEnabled}
+          />
         </div>
         <div className="row">
           <div className="row-main">
@@ -57,6 +75,7 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
           <Toggle
             value={settings.agent.ocrFallback}
             onChange={(v) => setAgent({ ocrFallback: v })}
+            disabled={!settings.agent.cuaEnabled}
           />
         </div>
         <div className="row">

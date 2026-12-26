@@ -779,7 +779,13 @@ export class ChannelManager {
       }
       case '/status': {
         const tasks = agentRuntime.listTasks()
-        const active = tasks.filter((t) => t.status === 'running' || t.status === 'paused')
+        const active = tasks.filter(
+          (t) =>
+            t.status === 'running' ||
+            t.status === 'waiting' ||
+            t.status === 'paused' ||
+            t.status === 'queued'
+        )
         const watches = watchManager.list()
         reply(
           `进行中任务：${active.length}\n${active.map((t) => `· ${t.goal.slice(0, 40)}（${t.status}）`).join('\n')}\n关注任务：${watches.filter((w) => w.enabled).length} 个启用${watchManager.pausedAll() ? '（全部已暂停）' : ''}`

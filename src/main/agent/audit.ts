@@ -10,18 +10,18 @@ export function redactText(text: string): string {
     .replace(/(["']?(?:api[_-]?key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1***')
 }
 
-export function redactArgs(args: unknown): unknown {
-  if (Array.isArray(args)) return args.map(redactArgs)
+export function redactArgs(args: unknown, maxStringLength = 400): unknown {
+  if (Array.isArray(args)) return args.map((item) => redactArgs(item, maxStringLength))
   if (args && typeof args === 'object') {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
       if (SECRET_KEYS.test(k)) out[k] = '***'
-      else if (typeof v === 'string') out[k] = redactText(v).slice(0, 400)
-      else out[k] = redactArgs(v)
+      else if (typeof v === 'string') out[k] = redactText(v).slice(0, maxStringLength)
+      else out[k] = redactArgs(v, maxStringLength)
     }
     return out
   }
-  if (typeof args === 'string') return redactText(args).slice(0, 400)
+  if (typeof args === 'string') return redactText(args).slice(0, maxStringLength)
   return args
 }
 

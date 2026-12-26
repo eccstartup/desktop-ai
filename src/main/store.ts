@@ -17,6 +17,7 @@ const DEFAULTS: Settings = {
   dsVoice: 'stella',
   autoRead: true,
   screenTextReplies: true,
+  screenTextDurationSec: 0,
   asrEnabled: true,
   collapseOnBlur: false,
   topLevel: 'floating',
@@ -32,6 +33,7 @@ const DEFAULTS: Settings = {
   position: null,
   agent: {
     enabled: true,
+    cuaEnabled: true,
     nativeTools: true,
     // 0 = 不限制（按计划默认不设预算）
     maxRounds: 0,

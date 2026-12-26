@@ -202,7 +202,28 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     group: 'agents',
     label: '运行与工具',
     description: 'Agent 运行时、思考深度、确认模式、预算、上下文与项目/工作区上下文。',
-    aliases: ['运行时', 'runtime', '思考', 'thinking', '确认', '预算', '上下文', 'context', '项目', 'project', '自动执行', '节奏']
+    aliases: [
+      '运行时',
+      'runtime',
+      '思考',
+      'thinking',
+      '确认',
+      '预算',
+      '上下文',
+      'context',
+      '项目',
+      'project',
+      '自动执行',
+      '节奏',
+      'cua',
+      'computer use',
+      'computer-use',
+      '操作桌面',
+      '桌面操作',
+      '操作电脑',
+      '界面操作',
+      '界面自动化'
+    ]
   },
   {
     id: 'agents/petnet',
@@ -243,8 +264,8 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'capabilities/pack',
     group: 'capabilities',
     label: '能力包',
-    description: '导出 / 导入 Skills 与 MCP 配置。',
-    aliases: ['能力包', 'pack', '导出', '导入']
+    description: '导出 / 导入 Skills 与 MCP 配置；安装 Agent Plugins；导出 / 导入可携带上下文包。',
+    aliases: ['能力包', 'pack', '导出', '导入', '上下文包', 'context bundle', 'AGENTS.md']
   },
   {
     id: 'proactive/digest',

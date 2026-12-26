@@ -1,4 +1,5 @@
 import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
+import type { ExternalOperation } from './operations'
 
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
@@ -46,6 +47,8 @@ export interface StreamDone {
 export interface AgentSettings {
   /** 总开关：关闭后回到普通问答，不启用主进程自动工具循环 */
   enabled: boolean
+  /** 允许 Agent 使用 CUA 观察并操作桌面（抓屏、无障碍树、鼠标键盘） */
+  cuaEnabled: boolean
   /** 优先使用原生 function calling，不支持时自动回退 ```actions */
   nativeTools: boolean
   /** 0 表示不限制（默认不设预算） */
@@ -227,6 +230,8 @@ export interface Settings {
   autoRead: boolean
   /** 操作电脑 / 没有语音输出时，用屏幕中央的屏幕文字回答；也允许智能体主动调用 screen_text */
   screenTextReplies: boolean
+  /** 屏幕文字停留时间（秒）：0 按字数自动（6–30 秒），-1 不自动收起，正数为固定秒数 */
+  screenTextDurationSec: number
   asrEnabled: boolean
   /** 点击助手外边空白处是否收起 */
   collapseOnBlur: boolean
@@ -329,6 +334,8 @@ export interface StoredTurn {
   evidenceId?: string
   /** 本次回答引用的资料（定版快照 + 定位 + 摘录），点击可核对旧版本 */
   citations?: MaterialCitation[]
+  /** 任务在等待外部长操作时保存的等待卡片状态；重载后据此恢复“等待中”并接回任务 */
+  waitingOperations?: ExternalOperation[]
 }
 
 export interface ChatSession {

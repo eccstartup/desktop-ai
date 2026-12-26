@@ -5,7 +5,26 @@ import type { SettingsTarget } from './settings-registry'
 import type { PlatformInfo } from './platform'
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
 import type { ManagedScript } from './scripts'
+import type { ExternalOperation, OperationWakeReason } from './operations'
 import type { CapabilitySuggestion } from './capabilities'
+import type {
+  AgentPluginExportOptions,
+  AgentPluginExportPreviewView,
+  AgentPluginExportResponse,
+  AgentPluginExportSelection,
+  CapabilityInstallHookView,
+  CapabilityInstallPreview,
+  CapabilityInstallRecord,
+  CapabilityInstallResult,
+  ContextBundleExportResponse,
+  ContextBundleExportSelection,
+  ContextBundleExportPreviewView,
+  ContextBundleImportOptions,
+  ContextBundleImportPreviewResponse,
+  ContextBundleImportRecord,
+  ContextBundleImportResult
+} from './capability'
+import type { MeetingSessionView, MeetingTranscriptLine } from './meeting'
 import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
@@ -29,6 +48,7 @@ export type AppEvent =
   | { type: 'expanded'; value: boolean }
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
   | { type: 'ui:hidden' }
+  | { type: 'ui:focus-composer' }
   | { type: 'call:toggle' }
   | { type: 'call:end' }
   | { type: 'screen:look' }
@@ -71,6 +91,9 @@ export type AppEvent =
   | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
+  | { type: 'agent:operation-waiting'; taskId: string; operations: ExternalOperation[] }
+  | { type: 'agent:operation-updated'; taskId: string; operation: ExternalOperation }
+  | { type: 'agent:operation-wake'; taskId: string; operationId: string; reason: OperationWakeReason; status: string }
   | { type: 'agent:steered'; taskId: string; text: string; mode: 'steer' | 'followup' }
   | { type: 'agent:ui-lease'; taskId: string; agentId: string; desktopKey: string }
   | { type: 'agent:ui-revoked'; taskId: string; desktopKey: string }
@@ -104,6 +127,8 @@ export type AppEvent =
   | { type: 'channel:status'; channelId: string; state: string; error?: string }
   | { type: 'memory:changed' }
   | { type: 'skills:changed' }
+  | { type: 'capability:changed' }
+  | { type: 'meeting:changed' }
   | { type: 'skills:candidates'; candidates?: unknown[] }
   | { type: 'stage:state'; subagents?: unknown[]; messages?: unknown[]; petPosition?: { x: number; y: number }; settings?: unknown; anchor?: StageAnchor }
   | { type: 'stage:pet-position'; x: number; y: number }
@@ -322,6 +347,68 @@ export interface ZhiliaoApi {
     skippedServers?: string[]
     error?: string
   }>
+  capabilityInstallations(): Promise<CapabilityInstallRecord[]>
+  capabilityPreviewInstall(): Promise<{
+    ok: boolean
+    canceled?: boolean
+    path?: string
+    preview?: CapabilityInstallPreview
+    error?: string
+  }>
+  capabilityInstall(path: string): Promise<CapabilityInstallResult>
+  capabilitySetInstallEnabled(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
+  capabilitySetInstallAgents(id: string, agentIds: string[] | null): Promise<{ ok: boolean; error?: string }>
+  capabilityRefreshHealth(): Promise<CapabilityInstallRecord[]>
+  capabilityHooks(): Promise<CapabilityInstallHookView[]>
+  capabilitySetHookApproval(
+    installId: string,
+    hookId: string,
+    approved: boolean
+  ): Promise<{ ok: boolean; error?: string }>
+  capabilityUpgradeInstall(id: string): Promise<CapabilityInstallResult>
+  capabilityUninstall(id: string, purgeData?: boolean): Promise<{ ok: boolean; error?: string }>
+  contextBundlePreviewExport(selection: ContextBundleExportSelection): Promise<ContextBundleExportPreviewView>
+  contextBundlePickArtifacts(): Promise<{ ok: boolean; canceled?: boolean; files: string[] }>
+  contextBundleExport(
+    selection: ContextBundleExportSelection,
+    options?: { allowSensitive?: boolean; overwrite?: boolean }
+  ): Promise<ContextBundleExportResponse>
+  contextBundlePreviewImport(kind: 'directory' | 'archive'): Promise<ContextBundleImportPreviewResponse>
+  contextBundleCancelImport(token: string): Promise<{ ok: boolean }>
+  contextBundleImport(options: ContextBundleImportOptions): Promise<ContextBundleImportResult>
+  contextBundleImports(): Promise<ContextBundleImportRecord[]>
+  contextBundleForgetImport(id: string): Promise<{ ok: boolean; error?: string }>
+  contextBundleSetInstructionEnabled(
+    id: string,
+    enabled: boolean
+  ): Promise<{ ok: boolean; error?: string }>
+  contextBundlePreviewReexport(id: string): Promise<ContextBundleExportPreviewView>
+  contextBundleReexport(
+    id: string,
+    options?: { allowSensitive?: boolean; overwrite?: boolean }
+  ): Promise<ContextBundleExportResponse>
+  agentPluginExportOptions(): Promise<AgentPluginExportOptions>
+  agentPluginPreviewExport(
+    selection: AgentPluginExportSelection
+  ): Promise<AgentPluginExportPreviewView>
+  agentPluginExport(
+    selection: AgentPluginExportSelection,
+    options?: { allowSensitive?: boolean; overwrite?: boolean }
+  ): Promise<AgentPluginExportResponse>
+  /* ---------------- 特权能力：会议会话（阶段 5） ---------------- */
+  meetingList(): Promise<MeetingSessionView[]>
+  meetingGet(id: string): Promise<MeetingSessionView | null>
+  meetingStart(request?: {
+    title?: string
+    allowedAgentIds?: string[]
+  }): Promise<{ ok: boolean; session?: MeetingSessionView; error?: string }>
+  meetingPause(id: string): Promise<{ ok: boolean; session?: MeetingSessionView; error?: string }>
+  meetingResume(id: string): Promise<{ ok: boolean; session?: MeetingSessionView; error?: string }>
+  meetingStop(id: string): Promise<{ ok: boolean; session?: MeetingSessionView; error?: string }>
+  meetingAppendTranscript(
+    id: string,
+    input: { text: string; speaker?: string; at?: number }
+  ): Promise<{ ok: boolean; line?: MeetingTranscriptLine; error?: string }>
   reviewCandidates(): Promise<ReviewCandidate[]>
   reviewAcceptCandidate(id: string): Promise<{ ok: boolean; recordId?: string; error?: string }>
   reviewDismissCandidate(id: string): Promise<{ ok: boolean }>
@@ -410,6 +497,14 @@ export interface ZhiliaoApi {
   screenTextState(): Promise<ScreenTextContent | null>
   /** 以当前身份在屏幕中央显示大字；传空字符串清除，durationMs 省略时自动收起 */
   screenTextShow(text: string, durationMs?: number): Promise<{ ok: boolean; error?: string }>
+  /** 关闭当前屏幕文字卡片（右上角 ×） */
+  screenTextClose(): Promise<boolean>
+  /** 鼠标在屏幕文字的 × 上时允许点击，移开恢复整屏点击穿透 */
+  screenTextSetMouse(interactive: boolean): void
+  /** 把截图 / 图片复制到系统剪贴板 */
+  imageCopy(dataUrl: string): Promise<{ ok: boolean; error?: string }>
+  /** 弹出保存对话框，把截图 / 图片存成 PNG 文件 */
+  imageSave(dataUrl: string): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>

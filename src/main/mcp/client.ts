@@ -35,6 +35,8 @@ export interface McpServerConfig {
   command?: string
   args?: string[]
   env?: Record<string, string>
+  /** stdio Server 的工作目录（Agent Plugins 的 cwd 字段） */
+  cwd?: string
   url?: string
   headers?: Record<string, string>
   enabled?: boolean
@@ -165,19 +167,17 @@ export class McpClient {
     if (!command) throw new Error('MCP 服务器缺少 command')
     const env = { ...process.env, ...(this.config.env ?? {}) }
     const args = this.config.args ?? []
+    const spawnOptions = {
+      env,
+      ...(this.config.cwd ? { cwd: this.config.cwd } : {}),
+      stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    }
     // Windows 上 .cmd / .bat 不能直接被 spawn，交给 cmd.exe 解释；参数来自用户自己的 MCP 配置。
     const child =
       IS_WINDOWS && /\.(cmd|bat)$/i.test(command)
-        ? spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/s', '/c', command, ...args], {
-            env,
-            stdio: ['pipe', 'pipe', 'pipe'],
-            windowsHide: true
-          })
-        : spawn(command, args, {
-            env,
-            stdio: ['pipe', 'pipe', 'pipe'],
-            windowsHide: true
-          })
+        ? spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/s', '/c', command, ...args], spawnOptions)
+        : spawn(command, args, spawnOptions)
     this.child = child
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => this.onData(chunk))

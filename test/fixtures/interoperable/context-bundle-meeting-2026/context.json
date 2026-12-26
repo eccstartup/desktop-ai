@@ -1,0 +1,64 @@
+{
+  "format": "zhiliao-context-bundle",
+  "version": 1,
+  "createdAt": 1798608000000,
+  "generator": {
+    "name": "zhiliao",
+    "version": "0.14.1"
+  },
+  "instructions": {
+    "path": "AGENTS.md",
+    "sha256": "b971a4abc306779ac3ae2fc7056d964ad47232d10143dffbd845a0d7f14d332e",
+    "bytes": 156
+  },
+  "skills": [
+    {
+      "name": "meeting-summary",
+      "path": "skills/meeting-summary",
+      "files": [
+        {
+          "path": "skills/meeting-summary/SKILL.md",
+          "sha256": "6db961cb2ac30cb9790b23b1eebb042b0d1964fa68b8f6cdb44066367fbb282a",
+          "bytes": 312
+        },
+        {
+          "path": "skills/meeting-summary/references/outline.md",
+          "sha256": "ace6dc88da5b3251990980de7d0089c26e90176407c7788eff0ae4f549cb1d88",
+          "bytes": 52
+        }
+      ]
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "decisions",
+      "title": "2026 Q4 规划会议决定",
+      "source": {
+        "kind": "web",
+        "url": "https://example.com/q4-planning"
+      },
+      "tags": [
+        "meeting",
+        "decision"
+      ],
+      "snapshotAt": 1798598400000,
+      "contentHash": "cb995e937ae3488d7ae4eadf8ab32f6d287aeb8652d5db38540ce8318dffe89f",
+      "chars": 113,
+      "bytes": 249,
+      "license": "CC-BY-4.0",
+      "sourcePath": "knowledge/decisions/source.md",
+      "metaPath": "knowledge/decisions/meta.json"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "artifacts/action-items.md",
+      "bytes": 132,
+      "sha256": "9d24db45bd1791f9e8e8ae6c33e3c92ed810807e69be1f933da17cac8955a779"
+    }
+  ],
+  "totals": {
+    "files": 6,
+    "bytes": 1254
+  }
+}

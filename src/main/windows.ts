@@ -21,6 +21,7 @@ import { displayIdsForSpace, parseSpaceDesktopKey } from './agents/desktop-space
 import {
   bindWindowToAllSpaces,
   bindWindowToDesktopSpace,
+  disableWindowAnimations,
   isSpaceWindowBindingAvailable
 } from './agents/space-window'
 import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
@@ -264,9 +265,58 @@ export function emitPet(event: Record<string, unknown>, context?: WindowContext 
   }
 }
 
-export function emitAll(event: Record<string, unknown>): void {
-  emitChat(event)
-  emitPet(event)
+export function emitAll(
+  event: Record<string, unknown>,
+  owner?: { agentId: string; originDesktopKey: string } | null
+): void {
+  const routed = owner ? emitChatToTaskOwner(event, owner) : false
+  if (!routed) emitChat(event)
+  // 设置窗不在 chatWindows 里，但它新增了 capability / meeting 的实时订阅。
+  // 不补发的话，设置页里的 capability:changed / meeting:changed 监听永远不会触发。
+  if (
+    (event['type'] === 'capability:changed' || event['type'] === 'meeting:changed') &&
+    settingsWin &&
+    !settingsWin.isDestroyed()
+  ) {
+    settingsWin.webContents.send('app:event', event)
+  }
+  // 桌宠只消费少量事件。以前所有 agent token / 工具输出 / 状态变化都整份广播给每个
+  // 宠物窗和同身份的所有对话窗，窗口越多越浪费；这里按实际监听者过滤。
+  if (typeof event['type'] === 'string' && PET_EVENT_TYPES.has(event['type'])) emitPet(event)
+}
+
+/** PetApp 实际会监听的事件；新增宠物事件时同步补这里。 */
+const PET_EVENT_TYPES = new Set([
+  'agents:changed',
+  'scripts:changed',
+  'briefing:new',
+  'briefing:updated',
+  'briefing:open'
+])
+
+/**
+ * 任务事件只投给发起它的那个对话窗口（按 agentId + 发起桌面）；该窗口不在时返回 false，
+ * 由调用方决定是否退回旧广播。流式 token、工具进度这类高频事件不应该发给同身份的
+ * 其它桌面窗口或桌宠窗口。
+ */
+export function emitChatToTaskOwner(
+  event: Record<string, unknown>,
+  owner: { agentId: string; originDesktopKey: string }
+): boolean {
+  if (!owner.agentId || !owner.originDesktopKey) return false
+  const key = windowKey(
+    owner.agentId,
+    windowDesktopFor({
+      role: 'chat',
+      mode: presenceManager.mode,
+      agentId: owner.agentId,
+      desktopKey: owner.originDesktopKey
+    })
+  )
+  const win = chatWindows.get(key)
+  if (!win || win.isDestroyed()) return false
+  win.webContents.send('app:event', event)
+  return true
 }
 
 /** 打开简报时如果目标对话窗口还没加载完，先记下来，ChatApp 挂载后主动取走 */
@@ -390,6 +440,7 @@ function createGreetingWindow(): BrowserWindow {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   greetingWin = win
   win.setAlwaysOnTop(true, settings.topLevel)
   applyWindowSpacePolicy(win, targetDesktopKey())
@@ -630,6 +681,7 @@ function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   petWindows.set(key, win)
   const ctx = normalizeContext({ role: 'pet', agentId, desktopKey })
   rememberContext(win, ctx)
@@ -725,6 +777,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   chatWindows.set(key, win)
   chatModes.set(key, 'bubble')
   chatShown.set(key, false)
@@ -808,6 +861,8 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const pet = createPet(agentId, desktopKey)
   const chat = createChat(agentId, desktopKey)
   const key = windowKey(agentId, desktopKey)
+  const previousMode = chatModes.get(key)
+  const wasVisible = chat.isVisible() && chatShown.get(key) === true
   chatModes.set(key, mode)
   const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
   chat.setBounds(bounds)
@@ -823,6 +878,11 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   chatShown.set(key, true)
   presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
   emitChat({ type: 'ui:mode', mode }, ctx)
+  if (mode === 'panel' && (!wasVisible || previousMode !== 'panel')) {
+    // 展开 / 重新显示完整面板后，主进程的 focus 可能仍停在关闭按钮上；
+    // 通知渲染进程把输入框接回焦点（否则只能点一下输入框或改用语音）。
+    emitChat({ type: 'ui:focus-composer' }, ctx)
+  }
   if (process.env['ZHILIAO_SHOT_DIR']) devShot(chat, `chat-${mode}`, 1200)
 }
 
@@ -1198,6 +1258,7 @@ export function openSettings(target?: SettingsTarget): void {
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
+  disableWindowAnimations(win)
   if (process.platform === 'darwin') {
     win.setAlwaysOnTop(false)
     pinToAllSpaces(win)
@@ -1306,6 +1367,7 @@ export function openAbout(): void {
       spellcheck: false
     }
   })
+  disableWindowAnimations(win)
   if (process.platform === 'darwin') pinToAllSpaces(win)
   win.on('page-title-updated', (event) => event.preventDefault())
   void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(aboutHtml()))

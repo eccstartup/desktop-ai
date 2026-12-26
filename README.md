@@ -195,16 +195,16 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 **自动化与 IM**：自动化支持定时 / 间隔 / 手动目标，按 `allowTools` 限制权限，结果进收件箱并通知。Telegram（Bot API 长轮询）与飞书（官方 Node SDK 长连接）都有带步骤的连接向导和配对码流程，支持 `/new`、`/stop`、`/status`、`/continue` 等命令与按钮；Telegram 可以收发图片（也能用 `send_image` 把截图发回聊天），飞书目前仅文本。
 
-设计细节见 [主动智能体方案](docs/proactive-agent-plan.md)。
+设计细节见 [主动智能体方案](docs/archive/proactive-agent-plan.md)。
 
 ### 记住与扩展：Memory、资料、Skills、MCP、联网
 
 - **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
-- **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。
+- **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
 - **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
-- **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。
+- **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
 - **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
 
 ### 更多能力
@@ -312,7 +312,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `b6d4dca`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `aba4b14`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
@@ -331,7 +331,7 @@ npm run eval     # 脚本化桌面智能体行为评测
 
 应用版本以 `package.json` 为准。运行 `npm version patch --no-git-tag-version` 可同时更新项目版本和锁文件。设置页、关于页、更新检查和安装包文件名会自动使用这个版本。
 
-在 `docs/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
+在 `docs/release-notes/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
 
 不花钱跑通全链路：
 
@@ -380,12 +380,15 @@ docs/             使用指南、架构、截图
 
 ## 文档
 
+完整索引见 [docs/README.md](docs/README.md)；历史发布说明在 [docs/release-notes/](docs/release-notes/README.md)，已归档的方案在 [docs/archive/](docs/archive/README.md)。
+
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [模型与配置](docs/configuration.md)：config.json 全字段与示例
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
-- [主动智能体方案](docs/proactive-agent-plan.md)：对照 Muse / Grok Bot / Super-agent 的差距与路线
+- [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 
 ## 许可证

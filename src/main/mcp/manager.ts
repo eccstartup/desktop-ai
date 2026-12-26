@@ -115,46 +115,78 @@ export class McpManager {
     this.loaded = true
     const cfg = this.configFile()
     const secrets = readSecretMap('mcp-secrets.bin')
-    const servers = cfg.mcpServers ?? {}
-    for (const [name, raw] of Object.entries(servers)) {
+    for (const [name, raw] of Object.entries(cfg.mcpServers ?? {})) {
       if (!raw || typeof raw !== 'object') continue
       this.servers.set(name, {
-        config: {
-          ...raw,
-          args: raw.args?.map((a) => interpolate(String(a), secrets)),
-          env: expandMap(raw.env, secrets),
-          headers: expandMap(raw.headers, secrets),
-          ...(raw.oauth
-            ? {
-                oauth: {
-                  ...raw.oauth,
-                  ...(raw.oauth.clientId
-                    ? { clientId: interpolate(raw.oauth.clientId, secrets) }
-                    : {}),
-                  ...(raw.oauth.clientSecret
-                    ? { clientSecret: interpolate(raw.oauth.clientSecret, secrets) }
-                    : {}),
-                  ...(raw.oauth.scope ? { scope: interpolate(raw.oauth.scope, secrets) } : {})
-                }
-              }
-            : {})
-        },
+        config: this.resolveConfig(raw, secrets),
         client: null,
-        status: raw.enabled === false ? 'disabled' : 'disabled',
+        status: 'disabled',
         tools: []
       })
     }
   }
 
-  reload(): void {
-    for (const rt of this.servers.values()) {
-      void rt.client?.close()
-      rt.client = null
+  /** 把 mcp.json 的原始配置解析成运行时配置（展开 ${env:...} / ${secret:...}）。 */
+  private resolveConfig(raw: McpServerConfig, secrets: Record<string, string>): McpServerConfig {
+    return {
+      ...raw,
+      args: raw.args?.map((a) => interpolate(String(a), secrets)),
+      env: expandMap(raw.env, secrets),
+      headers: expandMap(raw.headers, secrets),
+      ...(raw.oauth
+        ? {
+            oauth: {
+              ...raw.oauth,
+              ...(raw.oauth.clientId ? { clientId: interpolate(raw.oauth.clientId, secrets) } : {}),
+              ...(raw.oauth.clientSecret
+                ? { clientSecret: interpolate(raw.oauth.clientSecret, secrets) }
+                : {}),
+              ...(raw.oauth.scope ? { scope: interpolate(raw.oauth.scope, secrets) } : {})
+            }
+          }
+        : {})
     }
-    this.servers.clear()
-    this.entries.clear()
-    this.loaded = false
-    this.load()
+  }
+
+  reload(): void {
+    const cfg = this.configFile()
+    const secrets = readSecretMap('mcp-secrets.bin')
+    const next = new Map<string, ServerRuntime>()
+    for (const [name, raw] of Object.entries(cfg.mcpServers ?? {})) {
+      if (!raw || typeof raw !== 'object') continue
+      const config = this.resolveConfig(raw, secrets)
+      const prev = this.servers.get(name)
+      // 配置没变、仍然启用且连接还在的 Server 原样保留：一次无关的保存
+      // （例如停用一个插件）不能断开其它 MCP Server，也不能丢掉它们的工具表。
+      const alive =
+        prev &&
+        (prev.status === 'connecting' || (prev.client && !prev.client.isClosed()))
+      const unchanged =
+        prev &&
+        prev.status !== 'error' &&
+        alive &&
+        JSON.stringify(prev.config) === JSON.stringify(config)
+      if (unchanged && prev) {
+        next.set(name, prev)
+        continue
+      }
+      if (prev) {
+        void prev.client?.close()
+        prev.client = null
+      }
+      next.set(name, { config, client: null, status: 'disabled', tools: [] })
+    }
+    for (const [name, prev] of this.servers) {
+      if (next.get(name) === prev) continue
+      void prev.client?.close()
+    }
+    // 只丢弃被删除或重建的 Server 的工具条目；保留的 Server 的工具继续可用。
+    for (const [mapped, entry] of [...this.entries]) {
+      const rt = next.get(entry.server)
+      if (!rt || rt !== this.servers.get(entry.server)) this.entries.delete(mapped)
+    }
+    this.servers = next
+    this.loaded = true
     this.emitChange()
   }
 
@@ -228,7 +260,13 @@ export class McpManager {
       throw new Error('MCP Server 未启用')
     }
     if (rt.status === 'ready' && rt.client && !rt.client.isClosed() && !force) return
+    // 先置为 connecting 再 await：连接尝试本身也要能被 reload 原样保留，
+    // 否则连续启用两个插件时，后一次保存会把前一个还在握手的运行时丢掉。
+    rt.status = 'connecting'
+    rt.lastError = undefined
+    this.emitChange()
     await rt.client?.close()
+    if (this.servers.get(name) !== rt) throw new Error('MCP 配置已更新，连接已取消')
     const http = rt.config.type === 'http' || Boolean(rt.config.url && !rt.config.command)
     const oauthStatus = mcpOAuth.status(name, rt.config)
     const auth =
@@ -247,6 +285,7 @@ export class McpManager {
       this.emitChange()
       let attempt = 0
       const retry = (): void => {
+        if (this.servers.get(name) !== rt) return
         attempt++
         void this.connect(name, true).catch(() => {
           if (attempt < 3) setTimeout(retry, 400 * Math.pow(2, attempt))
@@ -259,15 +298,21 @@ export class McpManager {
       }
       setTimeout(retry, 300)
     }
-    rt.status = 'connecting'
-    rt.lastError = undefined
-    this.emitChange()
     let lastErr: unknown
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         if (attempt > 0) await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)))
         await client.connect()
-        rt.tools = await client.listTools()
+        if (this.servers.get(name) !== rt) {
+          await client.close()
+          throw new Error('MCP 配置已更新，连接已取消')
+        }
+        const tools = await client.listTools()
+        if (this.servers.get(name) !== rt) {
+          await client.close()
+          throw new Error('MCP 配置已更新，连接已取消')
+        }
+        rt.tools = tools
         rt.status = 'ready'
         rt.lastError = undefined
         client.onToolsChanged = () => {
@@ -280,6 +325,7 @@ export class McpManager {
         return
       } catch (err) {
         lastErr = err
+        if (this.servers.get(name) !== rt) break
         if (this.stopping) break
         if (err instanceof Error && /OAuth|HTTP 401/i.test(err.message)) break
       }

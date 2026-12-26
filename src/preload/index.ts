@@ -173,6 +173,47 @@ const api: ZhiliaoApi = {
   materialsReveal: (id) => ipcRenderer.invoke('materials:reveal', id),
   capabilityPackExport: () => ipcRenderer.invoke('pack:export'),
   capabilityPackImport: () => ipcRenderer.invoke('pack:import'),
+  capabilityInstallations: () => ipcRenderer.invoke('capability:installations'),
+  capabilityPreviewInstall: () => ipcRenderer.invoke('capability:previewInstall'),
+  capabilityInstall: (path) => ipcRenderer.invoke('capability:install', path),
+  capabilitySetInstallEnabled: (id, enabled) =>
+    ipcRenderer.invoke('capability:setInstallEnabled', id, enabled),
+  capabilitySetInstallAgents: (id, agentIds) =>
+    ipcRenderer.invoke('capability:setInstallAgents', id, agentIds),
+  capabilityRefreshHealth: () => ipcRenderer.invoke('capability:refreshHealth'),
+  capabilityHooks: () => ipcRenderer.invoke('capability:hooks'),
+  capabilitySetHookApproval: (installId, hookId, approved) =>
+    ipcRenderer.invoke('capability:setHookApproval', installId, hookId, approved),
+  capabilityUpgradeInstall: (id) => ipcRenderer.invoke('capability:upgradeInstall', id),
+  capabilityUninstall: (id, purgeData) => ipcRenderer.invoke('capability:uninstall', id, purgeData),
+  contextBundlePreviewExport: (selection) =>
+    ipcRenderer.invoke('contextBundle:previewExport', selection),
+  contextBundlePickArtifacts: () => ipcRenderer.invoke('contextBundle:pickArtifacts'),
+  contextBundleExport: (selection, options) =>
+    ipcRenderer.invoke('contextBundle:export', selection, options),
+  contextBundlePreviewImport: (kind) => ipcRenderer.invoke('contextBundle:previewImport', kind),
+  contextBundleCancelImport: (token) => ipcRenderer.invoke('contextBundle:cancelImport', token),
+  contextBundleImport: (options) => ipcRenderer.invoke('contextBundle:import', options),
+  contextBundleImports: () => ipcRenderer.invoke('contextBundle:imports'),
+  contextBundleForgetImport: (id) => ipcRenderer.invoke('contextBundle:forgetImport', id),
+  contextBundleSetInstructionEnabled: (id, enabled) =>
+    ipcRenderer.invoke('contextBundle:setInstructionEnabled', id, enabled),
+  contextBundlePreviewReexport: (id) => ipcRenderer.invoke('contextBundle:previewReexport', id),
+  contextBundleReexport: (id, options) =>
+    ipcRenderer.invoke('contextBundle:reexport', id, options),
+  agentPluginExportOptions: () => ipcRenderer.invoke('agentPlugin:exportOptions'),
+  agentPluginPreviewExport: (selection) =>
+    ipcRenderer.invoke('agentPlugin:previewExport', selection),
+  agentPluginExport: (selection, options) =>
+    ipcRenderer.invoke('agentPlugin:export', selection, options),
+  meetingList: () => ipcRenderer.invoke('meeting:list'),
+  meetingGet: (id) => ipcRenderer.invoke('meeting:get', id),
+  meetingStart: (request) => ipcRenderer.invoke('meeting:start', request),
+  meetingPause: (id) => ipcRenderer.invoke('meeting:pause', id),
+  meetingResume: (id) => ipcRenderer.invoke('meeting:resume', id),
+  meetingStop: (id) => ipcRenderer.invoke('meeting:stop', id),
+  meetingAppendTranscript: (id, input) =>
+    ipcRenderer.invoke('meeting:appendTranscript', id, input),
   reviewCandidates: () => ipcRenderer.invoke('review:candidates'),
   reviewAcceptCandidate: (id) => ipcRenderer.invoke('review:acceptCandidate', id),
   reviewDismissCandidate: (id) => ipcRenderer.invoke('review:dismissCandidate', id),
@@ -245,6 +286,10 @@ const api: ZhiliaoApi = {
   speechShow: (text) => ipcRenderer.invoke('speech:show', text),
   screenTextState: () => ipcRenderer.invoke('screen-text:state'),
   screenTextShow: (text, durationMs) => ipcRenderer.invoke('screen-text:show', text, durationMs),
+  screenTextClose: () => ipcRenderer.invoke('screen-text:close'),
+  screenTextSetMouse: (interactive) => ipcRenderer.send('screen-text:mouse', interactive),
+  imageCopy: (dataUrl) => ipcRenderer.invoke('image:copy', dataUrl),
+  imageSave: (dataUrl) => ipcRenderer.invoke('image:save', dataUrl),
   stageState: () => ipcRenderer.invoke('stage:state'),
   stageSetMouse: (interactive) => ipcRenderer.send('stage:mouse', interactive),
   pickFolder: () => ipcRenderer.invoke('dialog:chooseFolder'),

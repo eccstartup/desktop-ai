@@ -9,7 +9,7 @@ export function registerScriptTools(registry: ToolRegistry): void {
       name: 'start_script',
       title: '后台脚本 / 循环脚本',
       description:
-        '在后台启动一个脚本并立即返回 scriptId。传 repeatEveryMs 就是循环脚本（间隔毫秒，至少 1000），可选 maxRuns / durationMs；不传只跑一次。每个脚本都会出现在运行列表里，用户可以随时停止；需要同步输出时用 shell。',
+        '在后台启动一个脚本并立即返回 scriptId。传 repeatEveryMs 就是循环脚本（间隔毫秒，至少 1000），可选 maxRuns / durationMs；不传只跑一次。一次性长任务可传 waitForCompletion=true：交给宿主内核等待，任务休眠，完成 / 失败 / 停滞时再唤醒，等待期间不消耗模型 token。每个脚本都会出现在运行列表里，用户可以随时停止；需要同步输出时用 shell。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -29,6 +29,20 @@ export function registerScriptTools(registry: ToolRegistry): void {
             type: 'number',
             description:
               '单次执行的超时（毫秒）；循环脚本每次都会用这个超时，默认 120 秒，传 0 表示不限制'
+          },
+          waitForCompletion: {
+            type: 'boolean',
+            description:
+              '仅用于一次性后台命令：true 时把等待交给宿主内核，本轮模型循环结束，完成 / 异常时再唤醒。不要在循环脚本上使用。'
+          },
+          expectedDurationMs: {
+            type: 'number',
+            description: '可选：预计运行多久（毫秒），用于唤醒与检查策略；只影响等待方式，不终止命令'
+          },
+          stallAfterMs: {
+            type: 'number',
+            description:
+              '可选：超过这么久没有输出变化就唤醒一次（毫秒）。只提醒模型判断，不自动终止命令。'
           }
         },
         required: ['command']
@@ -38,7 +52,7 @@ export function registerScriptTools(registry: ToolRegistry): void {
       maxOutputChars: 3000,
       timeoutMs: 15_000,
       guidance:
-        '需要持续运行、定时重复或和用户并行做别的事时用 start_script：它会在后台运行并出现在「运行中的脚本」里。循环脚本默认会一直运行到用户手动停止；除非用户明确要求长期运行，否则请设置 maxRuns 或 durationMs。启动后不要假设成功，必要时用 list_scripts 查看状态和最近输出；不再需要时用 stop_script 结束，不要留下无人管理的循环。'
+        '需要持续运行、定时重复或和用户并行做别的事时用 start_script：它会在后台运行并出现在「运行中的脚本」里。一次性长任务（生成、编译、下载等）要持续等到结束的，设置 waitForCompletion=true，让宿主内核休眠等待，不要用 shell 或反复 list_scripts 轮询；阶段完成后直接结束任务或调用 wait_for_operation 等剩余操作。循环脚本默认一直运行到用户手动停止；除非用户明确要求长期运行，否则请设置 maxRuns 或 durationMs。启动后不要假设成功；不再需要时用 stop_script 结束，不要留下无人管理的循环。'
     },
     async (args, ctx) => {
       const hook = h(ctx)

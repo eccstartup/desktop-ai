@@ -1,5 +1,46 @@
 # 更新日志
 
+## 0.15.0（统一能力层与长操作等待）
+
+- 在 `zhiliao-core` 新增统一能力层：只读 Capability Catalog 汇总工具、Skill、AGENTS.md、资料知识快照、导入成果、触发器与会话能力；`resolveTaskCapabilityPlan()` 按身份与策略生成确定性的 `TaskCapabilityPlan`（tools / skills / context / triggers / sessions / grants / provenance / excluded / revision）
+- 桌面端接入能力目录与任务计划：任务启动时计算计划并写入 `capability_plan` 事件，系统提示里的项目指令、AGENTS.md 与 Skill 索引改为来自计划；MCP deferred 工具按启动时快照进入计划。运行中安装 / 启停 / 升级 / 卸载 / 范围变化时重算并只收紧、不扩权，被移除能力写入 `capability_revoked`；新启用能力只对后续任务生效，显式的 `mcp_config` / `save_skill` 变更会刷新计划并递增 revision
+- 文件工具访问子目录时按「工作区根 → 目标目录」链动态读取 AGENTS.md，记录来源 / sha256 / 优先级并补发带来源的上下文；只接受工作区内路径，越界符号链接不读
+- 设置 → 能力与连接 → 能力包新增「能力安装」：先只读预览本地 Agent Plugins / Agent Skills 目录再安装；默认停用，支持启用 / 停用 / 升级 / 卸载、按身份限定生效范围、安装记录滚动备份与健康诊断。安装限制 2000 个文件 / 50MB / 8 层目录并拒绝符号链接；声明的权限只作授权记录，不是系统级沙箱
+- 新增 Agent Plugins 1.1.0 标准导出：把选中的 Skills + MCP 导出为 `plugin.json` / `skills/` / `mcp.json`，只写标准字段与可移植占位符；不导出宿主配置、凭证、hooks 或 hook 授权。`${PLUGIN_ROOT}` / `${PLUGIN_DATA}` 与 `streamable-http` 可往返，不可移植配置跳过并报告
+- 新增 Context Bundle v1（`context.json` / 可选 `AGENTS.md` / `skills/` / `knowledge/` / `artifacts/`）：设置页「可携带上下文包」可按资料快照、Skills、指令、成果白名单导出，导入目录或 zip 前先预览。逐文件校验 sha256 / 大小 / 路径，拒绝符号链接与越界；疑似密钥默认拒绝；导入知识生成新的本地 material / snapshot 并保留来源、标签、许可与快照时间，导入 Skills 默认停用，导入指令可单独启停；支持冲突跳过 / 显式替换、导入历史详情与重新导出
+- 长操作等待：`start_script` 支持 `waitForCompletion` / `expectedDurationMs` / `stallAfterMs`，新增 `wait_for_operation` / `list_operations`。后台命令未完成时任务进入 `waiting` 而不是反复请求模型；宿主 `OperationManager` 持久化操作，只按事实变化去重唤醒（完成 / 失败 / 取消 / 停滞 / 截止 / 状态未知），连续 3 次检查失败才标为状态未知，不把未知当失败
+- 等待期间释放 UI 租约、让出前台执行位并保存检查点，清空运行时屏幕观察；上下文只保留系统指令、原任务、有效用户补充、用户回答与事实状态卡，完整旧上下文脱敏快照到本地 `contexts/<taskId>.before-wait.json`。唤醒时注入操作最新事实与结果摘要，不重放旧工具步骤和截图；用户 steer、暂停后恢复与重启恢复都可继续；默认最多自动唤醒 4 次，超过后暂停等待用户恢复
+- 聊天页显示操作等待卡片与状态进度（`agent:operation-waiting` / `agent:operation-updated` / `agent:operation-wake`）；本轮只接入本地脚本适配器，未接入具体视频生成等外部提供方，也没有独立监督者或操作中心
+- 新增 `PrivilegedCapabilityHost` 与 `TaskCapabilityPlan.sessions`：会议会话（`session:meeting`）由用户显式开始、暂停、继续、结束，可勾选可读智能体，转写流可订阅 / 追加并持久化；不接收原始音频；应用重启后遗留活跃会话标为失败；设置 → 能力与连接 → 能力包 → 会议会话可操作
+- Agent Plugin 的 `hooks.json` 支持受控子集：默认不执行，须逐项授权；只支持 `SessionStart` / `PostToolUse` 返回只读 `additional_context`，在独立子进程、最小环境、3 秒超时与输出上限约束下运行，失败隔离并可取消；`UserPromptSubmit` / `PreToolUse` / `Stop` 明确不支持；安装与升级不会自动授权，不能放宽工具权限或绕过确认
+- 新增能力目录 / 计划 / 安装 / 撤销 / 动态 AGENTS.md / Context Bundle / 触发器 / 特权宿主 / hooks 等回归测试；`npm test`（92 个文件 / 436 个测试）、`npm run typecheck`、`npm run build` 通过；`zhiliao-core` 25 项测试通过
+- 同步 `zhiliao-core` 独立仓库快照至 `aba4b14`
+
+## 0.14.1（隐藏窗口不留残影，语音插话不再报错）
+
+- 修复 macOS 26 上隐藏的知了窗口还会留下约 0.2 秒的渐隐残影，导致截图里出现旧对话窗、紧接着的点击落到残影窗口而不是下面的目标上：工具窗统一关闭 AppKit 隐式窗口动画，`hide()` 后立即从屏幕上移除
+- 修复 Skydive / 实时语音在用户插话期间工具结果返回时直接发 `response.create`，触发千问的「Cannot create response while user is speaking.」报错：改为等用户说完、当前回答结束或服务端 `response.created` 后再续答，并把这条报错按可恢复的时序冲突处理，不再弹给用户
+- 验证：`npm test`（75 个文件 / 364 个测试）、`npm run typecheck`、`npm run build` 通过；本机实测隐藏后窗口立即从 WindowServer 移除
+
+## 0.14.0（桌面操作更轻、更快）
+
+- 模型上下文每次只保留最近一次屏幕观察及其截图；较早的自动观察、手动 observe 文本和截图用简短占位替代，完整证据仍在任务证据库中，可用 `recall_observation` 回看。用户随问题上传的参考图不受影响
+- 给模型看的观察截图按最长边 1600px 等比缩放并转成 JPEG，证据库仍保存原始 PNG；相对坐标 `rx/ry` 的含义不变。3024×1964 的实测样张 data URL 从约 962 KB 降到 213 KB，单次图片准备约 56 ms
+- 自动观察 / UI 动作发现目标应用已在前台时，不再重复激活并固定等待约 0.6 秒；未切到目标时保留原来的重试与提示
+- 提示词与 observe 说明改为：每批 UI 动作后运行时已经自动观察，通常直接据此继续；需要等待刷新或局部放大时再单独 observe
+- 修复同一模型轮里先 observe、再执行 UI 动作时，动作后不自动复核的问题；现在按最后一次成功观察与最后一次动作的先后决定是否补观察
+- 新增观察到上下文的裁剪、同轮先看后做、图片等比缩放等回归测试
+- 设置 → 智能体与协作 → 运行与工具 新增「使用 CUA（操作桌面）」开关，默认开启；可搜索 `CUA` / `computer use` / `桌面操作`。关闭后新任务不再暴露 observe、点击、输入、拖拽等桌面工具，不自动抓屏、不执行界面验证或屏幕截图发送；聊天、文件、终端、联网等其它能力保留。任务在启动时读取该选择，修改对下一个任务生效
+- 新增 CUA 开关持久化、设置搜索、关闭时禁抓屏/禁工具与开启时保持原行为等回归测试
+- 对话流式输出按 `requestAnimationFrame` 合帧（一段帧内所有 delta 只 setTurns 一次），消息行拆成 `memo` 组件，输入或单条流式更新不再重渲染整棵消息列表；Markdown 在流式期间每 90ms 解析一次，流结束后立刻完整解析
+- 长对话滚动只在用户本来就在底部时跟随（rAF 调度，阈值 80px）；会话保存跳过流式期间，并把过滤/映射挪进 800ms 防抖回调；`.msg` 启用 `content-visibility: auto` 与 `contain-intrinsic-size`
+- 主进程事件不再全量广播：桌宠只收 `agents:changed` / `scripts:changed` / `briefing:*`（以及单独发的 `call:state`），chat 任务事件优先只发给发起任务的对话窗口；找不到窗口时退回旧广播
+- Agent 的 UI 等待改为自适应：首次探测 60ms、每 100ms 轮询，按动作类型 quiet 250–400ms（原 800ms）；`wait` 动作不再追加等待。Runtime 把动作后的等待推迟到下一次 observe / UI 动作 / 界面检查（`waitAfter: false`），没有后续界面需求的收尾动作不再白等；UI 指纹读到的前台应用在 1 秒内复用，观察前省掉两次 `lsappinfo`
+- CUA 裁剪边界：失败的 `observe` 不再顶掉上一条有效观察；legacy 文本协议把整批工具结果拼成一条消息时不会因为含 observe 就整条替换成占位；自动观察失败会给模型明确说明；修掉“历史证据仍要先重新 observe”的提示词矛盾
+- ≤1600px 的截图若 PNG 超过 320 KB 也会转 JPEG；观察图片尺寸/坐标映射保持不变
+- 新增回归测试：失败 observe / legacy 混合结果不误裁、自动观察失败提示、延迟等待的 settle 顺序、桌宠事件过滤与任务事件定向投递等
+- 验证：`npm test`（75 个文件 / 362 个测试）、`npm run typecheck`、`npm run build` 通过
+
 ## 0.13.4（切换桌面后，每个桌面都还能用）
 
 - 修复单智能体 /「所有桌面一致」模式下切换桌面后，点击宠物打不开对话浮层的问题：macOS 的 NSPanel 被 `hide()` 后会把显式 Space 成员关系收敛到当时所在的那一个桌面，Electron 的 `setVisibleOnAllWorkspaces` 只改 collectionBehavior，无法把窗口重新加回其它 Space
@@ -199,7 +240,7 @@
 - 后台任务等待确认时生成高优先级注意力项，系统通知 / 收件箱可一键回到面板；确认超时前台 5 分钟、后台 15 分钟
 - 新通知 API：`notificationFeedback` / `notificationStatus` / `notificationSnooze` / `notificationAct`；`notify_user` 支持 `question` / `evidence` / `confidence` / `actions`
 - 设置页主动智能体区重做：自治级别、触发方式、每日上限、下次运行、最近结果、失败次数、反馈统计与「需要你决定」收件箱
-- 新增 25 个主动智能体测试（注意力收件箱、预算、候选提升、稍后提醒、迁移、补跑、退避、对话工具）；方案文档见 [主动智能体方案](docs/proactive-agent-plan.md)
+- 新增 25 个主动智能体测试（注意力收件箱、预算、候选提升、稍后提醒、迁移、补跑、退避、对话工具）；方案文档见 [主动智能体方案](docs/archive/proactive-agent-plan.md)
 
 ## 0.11.0（资料引用与可靠恢复）
 

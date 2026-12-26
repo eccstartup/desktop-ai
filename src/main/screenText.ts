@@ -3,11 +3,13 @@ import { isSynchronizedVisibility, type WindowContext } from '../shared/agents'
 import {
   normalizeScreenText,
   normalizeScreenTextDuration,
+  screenTextDurationFromSetting,
   type ScreenTextContent
 } from '../shared/screenText'
 import { displayForDesktopKey } from './agents/desktop'
 import { getAgentOrMain } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
+import { disableWindowAnimations } from './agents/space-window'
 import { overlayContextForAgent } from './speech'
 import { hardenWebContents } from './security'
 import { getSettings } from './store'
@@ -89,6 +91,7 @@ function createScreenTextWindow(entry: ScreenTextWindow): void {
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: prefs()
   })
+  disableWindowAnimations(win)
   entry.win = win
   entry.loaded = false
   entry.senderId = win.webContents.id
@@ -161,7 +164,10 @@ export function showScreenText(
     agentColor: agent.color,
     text,
     createdAt: Date.now(),
-    durationMs: normalizeScreenTextDuration(opts?.durationMs, text),
+    durationMs:
+      opts?.durationMs === undefined
+        ? screenTextDurationFromSetting(getSettings().screenTextDurationSec, text)
+        : normalizeScreenTextDuration(opts.durationMs, text),
     showAuthor: !isSynchronizedVisibility(context.mode)
   }
   let entry = texts.get(desktopKey)
@@ -188,6 +194,28 @@ export function screenTextForSender(senderId: number): ScreenTextContent | null 
   return bySender.get(senderId)?.content ?? null
 }
 
+/** 用户点了屏幕文字卡片右上角的 ×：收起这一条（不关闭整个窗口宿主）。 */
+export function closeScreenTextForSender(senderId: number): boolean {
+  const entry = bySender.get(senderId)
+  if (!entry) return false
+  removeScreenTextWindow(entry)
+  return true
+}
+
+/**
+ * 屏幕文字窗口默认整屏点击穿透；鼠标移到右上角 × 上时临时接收鼠标，
+ * 这样 × 能点，移开后又不挡住用户正在操作的应用。
+ */
+export function setScreenTextMouseInteractiveForSender(senderId: number, interactive: boolean): void {
+  const win = bySender.get(senderId)?.win
+  if (!win || win.isDestroyed()) return
+  try {
+    win.setIgnoreMouseEvents(!interactive, { forward: true })
+  } catch {
+    /* ignore */
+  }
+}
+
 /** 所有当前屏幕文字，供诊断与测试使用。 */
 export function listScreenTexts(): ScreenTextContent[] {
   return [...texts.values()].map((entry) => entry.content)
@@ -209,7 +237,15 @@ export function pruneScreenTexts(): void {
 function hideScreenTextsForCapture(): () => void {
   captureHides += 1
   for (const entry of texts.values()) {
-    if (entry.win && !entry.win.isDestroyed() && entry.win.isVisible()) entry.win.hide()
+    if (entry.win && !entry.win.isDestroyed() && entry.win.isVisible()) {
+      entry.win.hide()
+      // 截图恢复后重新从点击穿透开始，避免残留的「可点」状态挡住用户
+      try {
+        entry.win.setIgnoreMouseEvents(true, { forward: true })
+      } catch {
+        /* ignore */
+      }
+    }
   }
   return () => {
     captureHides = Math.max(0, captureHides - 1)

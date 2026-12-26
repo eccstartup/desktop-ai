@@ -16,7 +16,8 @@ import {
   MAX_SCREEN_TEXT_CHARS,
   defaultScreenTextDuration,
   normalizeScreenText,
-  normalizeScreenTextDuration
+  normalizeScreenTextDuration,
+  screenTextDurationFromSetting
 } from '../src/shared/screenText'
 import type { AgentCapture } from '../src/shared/types'
 
@@ -107,6 +108,14 @@ describe('screen text normalization', () => {
     expect(normalizeScreenTextDuration(100, '短句')).toBe(1_500)
     expect(normalizeScreenTextDuration(999_999, '短句')).toBe(120_000)
   })
+
+  it('maps the saved screen-text duration preference', () => {
+    expect(screenTextDurationFromSetting(0, '短句')).toBe(6_000)
+    expect(screenTextDurationFromSetting(-1, '短句')).toBe(0)
+    expect(screenTextDurationFromSetting(12, '短句')).toBe(12_000)
+    expect(screenTextDurationFromSetting(999, '短句')).toBe(120_000)
+    expect(screenTextDurationFromSetting('oops', '短句')).toBe(6_000)
+  })
 })
 
 describe('screen_text tool', () => {
@@ -181,6 +190,28 @@ describe('screen text window state', () => {
     pruneScreenTexts()
     expect(listScreenTexts()).toHaveLength(0)
     expect(showScreenText('zhiliao', '现在不能显示').ok).toBe(false)
+  })
+
+  it('uses the saved duration unless the call passes an explicit one', () => {
+    const before = getSettings().screenTextDurationSec
+    try {
+      setSettings({ screenTextDurationSec: 12 })
+      showScreenText('zhiliao', '固定停留十二秒')
+      expect(listScreenTexts()[0].durationMs).toBe(12_000)
+
+      showScreenText('zhiliao', '显式时长优先', undefined, { durationMs: 2_000 })
+      expect(listScreenTexts()[0].durationMs).toBe(2_000)
+
+      setSettings({ screenTextDurationSec: -1 })
+      showScreenText('zhiliao', '一直显示')
+      expect(listScreenTexts()[0].durationMs).toBe(0)
+
+      setSettings({ screenTextDurationSec: 0 })
+      showScreenText('zhiliao', '短句')
+      expect(listScreenTexts()[0].durationMs).toBe(6_000)
+    } finally {
+      setSettings({ screenTextDurationSec: before })
+    }
   })
 
   it('answers on screen automatically after an agent chat task finishes', async () => {

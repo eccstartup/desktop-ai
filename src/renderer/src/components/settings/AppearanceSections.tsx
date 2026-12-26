@@ -276,7 +276,7 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
         <div className="row-main">
           <div className="row-label">屏幕文字回答</div>
           <div className="row-desc">
-            没有语音输出时，把回答以大字显示在屏幕中央；点击穿透、不抢焦点
+            没有语音输出时，把回答以大字显示在屏幕中央；卡片可关闭，其余区域点击穿透
           </div>
         </div>
         <Toggle
@@ -284,10 +284,31 @@ export function VoiceSettings({ settings, patch }: BaseProps) {
           onChange={(v) => void patch({ screenTextReplies: v })}
         />
       </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">屏幕文字停留时间</div>
+          <div className="row-desc">卡片右上角随时可以点 × 关闭；除了 ×，卡片其余区域仍可点击穿透</div>
+        </div>
+        <select
+          className="select"
+          aria-label="屏幕文字停留时间"
+          value={settings.screenTextDurationSec}
+          onChange={(e) => void patch({ screenTextDurationSec: Number(e.target.value) })}
+        >
+          <option value={0}>自动（6–30 秒）</option>
+          <option value={5}>5 秒</option>
+          <option value={10}>10 秒</option>
+          <option value={15}>15 秒</option>
+          <option value={30}>30 秒</option>
+          <option value={60}>60 秒</option>
+          <option value={120}>120 秒</option>
+          <option value={-1}>不自动收起</option>
+        </select>
+      </div>
       <div className="row row--flat">
         <div className="row-main">
           <div className="row-label">试一下</div>
-          <div className="row-desc">立即在屏幕中央显示一条屏幕文字；挪开鼠标也不会挡住操作</div>
+          <div className="row-desc">立即在屏幕中央显示一条屏幕文字；卡片右上角可关闭</div>
         </div>
         <button
           className="btn btn--ghost btn--sm"

@@ -12,6 +12,36 @@
 
 export type RealtimeTurnDetection = 'smart_turn_v2' | 'server_vad'
 
+/**
+ * 决定现在能不能向实时语音服务发送 response.create。
+ *
+ * 工具结果写回会话后需要请求下一轮回答，但 Qwen-Audio-Realtime 在用户说话时
+ * 会拒绝（「Cannot create response while user is speaking.」）；已有回答在生成、
+ * 已经发过 create 或通话即将收尾时也不能重复请求。
+ */
+export interface RealtimeResponseGateState {
+  ready: boolean
+  closed: boolean
+  speechActive: boolean
+  /** true 或正在生成 / 播放的 response id；空值表示当前没有回答在生成。 */
+  responseActive: boolean | string | null
+  responseRequested: boolean
+  responseRequestInFlight: boolean
+  hangupNotified: boolean
+}
+
+export function canCreateRealtimeResponse(state: RealtimeResponseGateState): boolean {
+  return (
+    state.ready &&
+    !state.closed &&
+    state.responseRequested &&
+    !state.speechActive &&
+    !state.responseActive &&
+    !state.responseRequestInFlight &&
+    !state.hangupNotified
+  )
+}
+
 export interface VoiceRealtimeConfig {
   /** 打电话时优先使用实时语音模型；没配置好 Key 时自动回退旧链路 */
   enabled: boolean
