@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { TmeetCli } from './tencent-cli.mjs'
-import { readTencentLiveConfig } from './tencent-api.mjs'
-import { normalizeAsrPush } from './normalize.mjs'
+import { StsTokenStore } from './sts-token.mjs'
+import { readTencentLiveConfig, readTencentMeetingConfig } from './tencent-api.mjs'
+import { normalizeAsrPush, normalizeStsTokenEvent } from './normalize.mjs'
 import {
   TencentWebhookError,
   answerTencentWebhookChallenge,
@@ -88,7 +88,7 @@ export async function startPanelServer(options) {
   const { store } = options
   const env = options.env ?? process.env
   const version = options.version ?? '0.1.0'
-  const cli = options.cli ?? new TmeetCli()
+  const stsTokenStore = options.stsTokenStore ?? new StsTokenStore(store.dataDir)
   const openBrowser = options.openBrowser ?? (() => false)
   const accessToken = options.accessToken ?? crypto.randomBytes(24).toString('base64url')
   const rawPanelPort = env.TMEET_PANEL_PORT
@@ -99,17 +99,18 @@ export async function startPanelServer(options) {
     : 17653
   const webhookToken = env.TMEET_WEBHOOK_TOKEN?.trim() ?? ''
   const webhookAesKey = env.TMEET_WEBHOOK_AES_KEY?.trim() ?? ''
+  const apiConfig = readTencentMeetingConfig(env)
   const live = readTencentLiveConfig(env)
   let actualPort = 0
   let statusCache = { at: 0, value: undefined }
 
   async function status(force = false) {
     if (!force && statusCache.value && Date.now() - statusCache.at < 10_000) return statusCache.value
-    const cliStatus = await cli.status()
     const value = {
       version,
       panelPort: actualPort,
-      cli: cliStatus,
+      api: { configured: apiConfig.configured, missing: apiConfig.missing },
+      sts: stsTokenStore.describe(),
       live: {
         configured: live.configured,
         missing: live.missing,
@@ -178,6 +179,11 @@ export async function startPanelServer(options) {
             },
             meeting.lines
           )
+        }
+      }
+      if (event.event === 'common.sts-token') {
+        for (const token of normalizeStsTokenEvent(event)) {
+          stsTokenStore.save(token)
         }
       }
       // 官方要求 200 + 这串固定文本，不能换成 JSON。

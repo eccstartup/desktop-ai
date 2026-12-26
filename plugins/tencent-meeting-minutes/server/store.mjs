@@ -156,7 +156,7 @@ export class MeetingStore {
   }
 
   /**
-   * 合并一场腾讯会议（来自官方 CLI、实时推送或测试导入）。同 id、recordFileId 或
+   * 合并一场腾讯会议（来自开放平台 API、实时推送或测试导入）。同 id、recordFileId 或
    * 同一场未绑定录制的实时会议会合并；不同录制文件不会被合并。
    */
   upsertMeeting(input, lines = [], extra = {}) {
@@ -173,7 +173,7 @@ export class MeetingStore {
         }
       }
     }
-    if (input.source === 'tencent-cli') meeting.source = 'tencent-cli'
+    if (input.source === 'tencent-api' || input.source === 'tencent-cli') meeting.source = input.source
     else if (!meeting.source) meeting.source = input.source ?? 'manual'
     if (typeof input.startedAt === 'number' && Number.isFinite(input.startedAt)) {
       meeting.startedAt = input.startedAt

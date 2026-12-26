@@ -21,12 +21,16 @@
 
         <div class="status-card" id="statusCard">
           <div class="status-row">
-            <span class="dot" id="cliDot"></span>
-            <span id="cliStatus">正在检查腾讯会议 CLI…</span>
+            <span class="dot" id="apiDot"></span>
+            <span id="apiStatus">正在检查腾讯会议 API…</span>
           </div>
           <div class="status-row">
             <span class="dot" id="liveDot"></span>
             <span id="liveStatus">正在检查实时模式…</span>
+          </div>
+          <div class="status-row">
+            <span class="dot" id="stsDot"></span>
+            <span id="stsStatus">正在检查 STS Token…</span>
           </div>
           <div class="status-detail" id="statusDetail"></div>
         </div>
@@ -69,7 +73,8 @@
             在知了对话里说“导入腾讯会议最近一场录制”，或“打开会议纪要面板”。逐字稿和腾讯智能纪要将显示在这里。
           </p>
           <p class="empty-hint">
-            会后导入使用腾讯会议官方 <code>tmeet</code> CLI；会中实时文字需要配置企业自建应用和回调。
+            会后导入通过腾讯会议开放平台 REST API 读取数据，不需要安装腾讯会议客户端或 CLI。
+            会中实时文字还需要配置事件订阅与回调。
             点右上角的 <strong>?</strong> 查看完整步骤。
           </p>
         </section>
@@ -130,17 +135,18 @@
       </div>
       <div class="help-grid">
         <section>
-          <h3>1. 会后导入</h3>
+          <h3>1. 配置腾讯会议 API</h3>
           <ol>
-            <li>在终端安装并登录腾讯会议官方 CLI：<code>npm install -g @tencentcloud/tmeet</code>，然后 <code>tmeet auth login</code>。</li>
-            <li>回到知了，说“看看腾讯会议最近有哪些录制”，确认一场后说“把这场导入并整理成纪要”。</li>
-            <li>会议逐字稿、发言人和腾讯智能纪要会写入本机，纪要由知了整理后保存。</li>
+            <li>在腾讯会议开放平台创建<strong>企业自建应用</strong>，取得 AppId、SdkId（如有）、SecretId、SecretKey；为应用开通查看录制、查看回顾等权限，并给操作者勾选回顾管理「查看」。</li>
+            <li>在知了「设置 → 能力与连接 → MCP 服务器 → tencent-meeting-minutes.minutes → 编辑」里填写密钥和操作者 userid（<code>tmeet_operator_id</code>）。</li>
+            <li>回到知了，说“看看腾讯会议最近有哪些录制”，确认一场后说“把这场导入并整理成纪要”。逐字稿、发言人和腾讯智能纪要都由腾讯会议 REST API 读取。</li>
+            <li>新建的自建应用读取逐字稿详情前还需要 <strong>STS Token</strong>：在事件订阅里添加「公共事件 → STS Token 生成」，把公网 HTTPS 回调转发到本插件 <code>/webhook/tencent</code>，然后对知了说“获取腾讯会议 STS Token”。</li>
           </ol>
         </section>
         <section>
           <h3>2. 会中实时显示</h3>
           <ol>
-            <li>使用企业自建应用的 AppId、SecretId、SecretKey 和主持人用户 ID，在知了的 MCP 设置里填写腾讯会议插件密钥。</li>
+            <li>沿用上面的企业自建应用配置，操作者必须是该场会议的主持人。</li>
             <li>在腾讯会议开放平台为应用订阅 <code>meeting.asr-push</code>，填写回调 Token。建议同时配置 EncodingAESKey。</li>
             <li>用 HTTPS 中继或隧道把回调转发到本机的 <code>/webhook/tencent</code>。遇到端口变化时，用 <code>TMEET_PANEL_PORT</code> 固定本地面板端口。</li>
             <li>对知了说“针对会议号 xxx 开启实时纪要”。桌面插件会调用官方接口开启本场逐字稿和推送。</li>
@@ -150,7 +156,7 @@
           <h3>3. 数据与权限</h3>
           <ul>
             <li>逐字稿、录音索引和纪要保存在知了分配的 <code>PLUGIN_DATA</code> 目录；面板只监听 <code>127.0.0.1</code>。</li>
-            <li>插件通过腾讯会议官方 CLI 或官方 API 取数，不读取、不保存你的登录 Token。</li>
+            <li>插件只调用腾讯会议开放平台 REST API（AK/SK 鉴权），不安装、不调用腾讯会议客户端或 CLI，也不读取、不保存你的登录 Token。</li>
             <li>停用插件会停止它的 MCP 服务，也就无法再访问面板；卸载能力包默认保留这份会议数据。</li>
             <li>实时接口只传文字，不传音频。录音需要由腾讯会议云录制保存。</li>
             <li>让知了生成纪要时，相关逐字稿会交给你在知了里配置的模型。请遵守你所在组织的会议隐私要求。</li>

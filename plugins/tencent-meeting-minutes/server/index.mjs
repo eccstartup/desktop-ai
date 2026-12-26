@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 import path from 'node:path'
 import { MeetingStore } from './store.mjs'
-import { TmeetCli } from './tencent-cli.mjs'
+import { StsTokenStore } from './sts-token.mjs'
 import { startPanelServer } from './panel-server.mjs'
 import { openLocalPanel } from './browser.mjs'
 import {
+  createTencentApi,
   findTencentRecordings,
   downloadTencentRecording,
   importTencentRecording,
+  requestTencentStsToken,
   startTencentLive,
   stopTencentLive
 } from './service.mjs'
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 const SERVER_NAME = 'tencent-meeting-minutes'
 
 function parseArgs(argv) {
@@ -68,7 +70,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'open_meeting_panel',
     description:
-      '打开或取得腾讯会议纪要插件的本地面板。面板展示逐字稿、腾讯智能纪要和知了整理好的纪要；还显示官方 CLI 与实时模式的配置状态。',
+      '打开或取得腾讯会议纪要插件的本地面板。面板展示逐字稿、腾讯智能纪要和知了整理好的纪要；还显示腾讯会议 API、STS Token 与实时模式的配置状态。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,7 +146,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'find_tencent_recordings',
     description:
-      '调用已登录的腾讯会议官方 CLI 搜索录制候选。只返回候选项，不导入；用导入工具把用户确认的那一场存到本机。时间范围最多 31 天。',
+      '通过腾讯会议开放平台 REST API（AK/SK 鉴权）查询录制候选。只返回候选项，不导入；用导入工具把用户确认的那一场存到本机。时间范围最多 31 天。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -160,7 +162,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'import_tencent_recording',
     description:
-      '从已登录的腾讯会议官方 CLI 导入一条录制的逐字稿和腾讯智能纪要。必须由用户确认录制后再调用。重复导入同一个录制文件不会重复追加文字。',
+      '通过腾讯会议开放平台 REST API 导入一条录制的逐字稿和腾讯智能纪要。必须由用户确认录制后再调用，并把候选里的 recordFileId、meetingId、meetingRecordId、标题和时间一起带上。重复导入同一个录制文件不会重复追加文字。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -198,7 +200,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'save_tencent_recording',
     description:
-      '用腾讯会议官方 CLI 取得临时下载地址，把一场会议的录音或视频保存到本机插件数据目录。文件可能很大，只有用户明确要求保存录音时才调用，而且要先确认会议。',
+      '通过腾讯会议开放平台 REST API 取得临时下载地址，把一场会议的录音或视频保存到本机插件数据目录。文件可能很大，只有用户明确要求保存录音时才调用，而且要先确认会议。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -214,6 +216,17 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
+  },
+  {
+    name: 'refresh_tencent_sts_token',
+    description:
+      '请求腾讯会议生成新的企业自建应用 STS Token（6 小时有效）。它是读取逐字稿详情、查询单个回顾详情的前置条件，票据由腾讯通过 common.sts-token Webhook 回调并自动保存。只应在提示缺少 STS Token 时调用。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
   },
   {
     name: 'stop_live_tencent_meeting',
@@ -232,7 +245,8 @@ const TOOL_DEFINITIONS = [
 ]
 
 async function dispatch(name, args, context) {
-  const { store, server, cli, env } = context
+  const { store, server, env, stsTokenStore } = context
+  const api = () => createTencentApi({ env, stsTokenStore })
   switch (name) {
     case 'open_meeting_panel': {
       const status = await server.status(false)
@@ -240,7 +254,8 @@ async function dispatch(name, args, context) {
         return result({
           panelUrl: server.panelUrl(),
           opened: false,
-          cli: status.cli,
+          api: status.api,
+          sts: status.sts,
           live: status.live
         })
       }
@@ -248,7 +263,8 @@ async function dispatch(name, args, context) {
       return result({
         panelUrl: panel.url,
         opened: panel.opened,
-        cli: status.cli,
+        api: status.api,
+        sts: status.sts,
         live: status.live
       })
     }
@@ -302,11 +318,17 @@ async function dispatch(name, args, context) {
       return result({ ok: true, meetingId: meeting.id, savedAt: minutes.updatedAt })
     }
     case 'find_tencent_recordings':
-      return result(await findTencentRecordings(cli, args ?? {}))
+      return result(await findTencentRecordings(api(), args ?? {}))
     case 'import_tencent_recording':
-      return result(await importTencentRecording({ cli, store, args: args ?? {} }))
+      return result(
+        await importTencentRecording({ api: api(), store, stsTokenStore, args: args ?? {} })
+      )
     case 'save_tencent_recording':
-      return result(await downloadTencentRecording({ cli, store, args: args ?? {}, env }))
+      return result(
+        await downloadTencentRecording({ api: api(), store, stsTokenStore, args: args ?? {}, env })
+      )
+    case 'refresh_tencent_sts_token':
+      return result(await requestTencentStsToken({ env }))
     case 'start_live_tencent_meeting':
       return result(await startTencentLive({ env, store, server, args: args ?? {} }))
     case 'stop_live_tencent_meeting':
@@ -359,13 +381,13 @@ async function main() {
     throw new Error('没有配置插件数据目录。请从知了的“能力安装”启用本插件，或使用 --data 指定目录。')
   }
   const store = new MeetingStore(path.resolve(dataDir))
-  const cli = new TmeetCli()
+  const stsTokenStore = new StsTokenStore(store.dataDir)
   const env = process.env
   const server = await startPanelServer({
     store,
     env,
     version: VERSION,
-    cli,
+    stsTokenStore,
     openBrowser: openLocalPanel
   })
   log(`本地会议面板已启动，监听 127.0.0.1:${server.port}`)
@@ -382,7 +404,7 @@ async function main() {
     return
   }
 
-  const context = { store, server, cli, env }
+  const context = { store, server, env, stsTokenStore }
   const handleMessage = makeMcpHandler(context)
   let buffer = ''
   let queue = Promise.resolve()

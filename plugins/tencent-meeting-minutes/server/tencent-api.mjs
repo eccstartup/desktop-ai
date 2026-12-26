@@ -36,7 +36,7 @@ export class TencentMeetingApiError extends Error {
   }
 }
 
-export function readTencentLiveConfig(env = process.env) {
+export function readTencentMeetingConfig(env = process.env) {
   const config = {
     appId: env.TMEET_AKSK_APP_ID?.trim() ?? '',
     sdkId: env.TMEET_AKSK_SDK_ID?.trim() ?? '',
@@ -44,7 +44,6 @@ export function readTencentLiveConfig(env = process.env) {
     secretKey: env.TMEET_AKSK_SECRET_KEY?.trim() ?? '',
     operatorId: env.TMEET_OPERATOR_ID?.trim() ?? '',
     operatorIdType: Number(env.TMEET_OPERATOR_ID_TYPE || 1),
-    instanceId: Number(env.TMEET_INSTANCE_ID || 1),
     registered: '1'
   }
   const missing = []
@@ -53,6 +52,13 @@ export function readTencentLiveConfig(env = process.env) {
   if (!config.secretKey) missing.push('TMEET_AKSK_SECRET_KEY')
   if (!config.operatorId) missing.push('TMEET_OPERATOR_ID')
   if (![1, 2].includes(config.operatorIdType)) missing.push('TMEET_OPERATOR_ID_TYPE（只能是 1 或 2）')
+  return { config, missing, configured: missing.length === 0 }
+}
+
+export function readTencentLiveConfig(env = process.env) {
+  const base = readTencentMeetingConfig(env)
+  const config = { ...base.config, instanceId: Number(env.TMEET_INSTANCE_ID || 1) }
+  const missing = [...base.missing]
   if (!Number.isFinite(config.instanceId) || config.instanceId < 0) missing.push('TMEET_INSTANCE_ID')
   return { config, missing, configured: missing.length === 0 }
 }
@@ -64,6 +70,13 @@ export class TencentMeetingApi {
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000))
     this.nonce = options.nonce ?? (() => String(crypto.randomInt(1, 2_147_483_647)))
+    this.stsToken = options.stsToken ?? ''
+  }
+
+  /** 设置/清除企业自建应用票据（STS-Token）。读取逐字稿详情和回顾详情时使用。 */
+  setStsToken(token) {
+    this.stsToken = typeof token === 'string' ? token.trim() : ''
+    return this
   }
 
   compactBody(body) {
@@ -90,7 +103,8 @@ export class TencentMeetingApi {
       }),
       AppId: config.appId,
       ...(config.sdkId ? { SdkId: config.sdkId } : {}),
-      'X-TC-Registered': config.registered ?? '1'
+      'X-TC-Registered': config.registered ?? '1',
+      ...(this.stsToken ? { 'STS-Token': this.stsToken } : {})
     }
   }
 
@@ -156,6 +170,96 @@ export class TencentMeetingApi {
       operator_id_type: String(this.config.operatorIdType)
     })
     return this.request('GET', `/v1/meetings/${encodeURIComponent(String(meetingId))}?${query.toString()}`)
+  }
+
+  /**
+   * 查询会议回顾列表。时间范围最多 31 天，page_size 最大 20。
+   * 官方文档：https://cloud.tencent.com/document/product/1095/51189
+   */
+  async listRecords({
+    startTime,
+    endTime,
+    page = 1,
+    pageSize = 20,
+    meetingId,
+    meetingCode
+  } = {}) {
+    const query = new URLSearchParams({
+      start_time: String(startTime),
+      end_time: String(endTime),
+      operator_id: this.config.operatorId,
+      operator_id_type: String(this.config.operatorIdType),
+      page_size: String(Math.max(1, Math.min(20, Math.round(pageSize)))),
+      page: String(Math.max(1, Math.round(page)))
+    })
+    if (meetingId) query.set('meeting_id', String(meetingId))
+    if (meetingCode) query.set('meeting_code', String(meetingCode))
+    return this.request('GET', `/v1/records?${query.toString()}`)
+  }
+
+  /**
+   * 查询逐字稿详情。新创建的自建应用必须在 Header 携带 STS-Token（本类会带上已设置的票据）。
+   * 官方文档：https://cloud.tencent.com/document/product/1095/65111
+   */
+  async getTranscriptDetails({ recordFileId, meetingId, pid, limit, transcriptsType } = {}) {
+    const query = new URLSearchParams({
+      record_file_id: String(recordFileId),
+      operator_id: this.config.operatorId,
+      operator_id_type: String(this.config.operatorIdType)
+    })
+    if (meetingId) query.set('meeting_id', String(meetingId))
+    if (pid !== undefined && pid !== null && pid !== '') query.set('pid', String(pid))
+    if (limit !== undefined && limit !== null) query.set('limit', String(limit))
+    if (transcriptsType !== undefined && transcriptsType !== null) {
+      query.set('transcripts_type', String(transcriptsType))
+    }
+    return this.request('GET', `/v1/records/transcripts/details?${query.toString()}`)
+  }
+
+  /**
+   * 查询单个云录制的智能纪要（text_type=2 为 Markdown）。
+   * 官方文档：https://cloud.tencent.com/document/product/1095/109458
+   */
+  async getSmartMinutes(recordFileId, { lang = 'zh', textType = 2 } = {}) {
+    const query = new URLSearchParams({
+      operator_id_type: String(this.config.operatorIdType),
+      operator_id: this.config.operatorId,
+      lang,
+      text_type: String(textType)
+    })
+    return this.request(
+      'GET',
+      `/v1/smart/minutes/${encodeURIComponent(String(recordFileId))}?${query.toString()}`
+    )
+  }
+
+  /**
+   * 查询单个回顾详情（含音频/视频临时下载地址）。新创建的自建应用同样需要 STS-Token。
+   * 官方文档：https://cloud.tencent.com/document/product/1095/51180
+   */
+  async getRecordAddress(recordFileId) {
+    const query = new URLSearchParams({
+      operator_id: this.config.operatorId,
+      operator_id_type: String(this.config.operatorIdType)
+    })
+    return this.request(
+      'GET',
+      `/v1/addresses/${encodeURIComponent(String(recordFileId))}?${query.toString()}`
+    )
+  }
+
+  /**
+   * 触发生成企业自建应用 STS Token。腾讯不会在响应里返回票据，而是通过
+   * common.sts-token Webhook 推送；调用方需要把结果保存在本地。
+   * 官方文档：https://cloud.tencent.com/document/product/1095/127650
+   */
+  async requestStsToken(validTime = 6) {
+    const hours = [6, 12, 24].includes(Number(validTime)) ? Number(validTime) : 6
+    return this.request('POST', '/v1/app/sts-token', {
+      operator_id: this.config.operatorId,
+      operator_id_type: 1,
+      valid_time: hours
+    })
   }
 
   /**

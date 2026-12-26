@@ -6,6 +6,14 @@ function textOf(value) {
   return typeof value === 'string' ? value : ''
 }
 
+function firstText(...values) {
+  for (const value of values) {
+    const text = textOf(value).trim()
+    if (text) return text
+  }
+  return undefined
+}
+
 function finiteNumber(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value)
@@ -38,43 +46,48 @@ export function parseClock(value) {
 }
 
 function speakerOf(raw) {
+  // 查询逐字稿详情的段落使用 speaker_info；顶层字段与旧的精简格式保持兼容。
+  const info = raw?.speaker_info ?? raw?.speakerInfo
+  if (info && typeof info === 'object') {
+    const name = firstText(info.username, info.user_name, info.userName, info.nickname, info.name)
+    const id = firstText(
+      info.userid,
+      info.user_id,
+      info.userId,
+      info.ms_open_id,
+      info.msOpenId,
+      info.open_id,
+      info.openId
+    )
+    if (name || id) {
+      return { name: name || undefined, id: id || undefined }
+    }
+  }
   const speaker = raw?.speaker
   if (typeof speaker === 'string') {
     return {
       name: speaker.trim() || undefined,
-      id:
-        textOf(
-          raw?.speaker_open_id ??
-            raw?.speakerOpenId ??
-            raw?.speaker_id ??
-            raw?.speakerId
-        ).trim() || undefined
+      id: firstText(raw?.speaker_open_id, raw?.speakerOpenId, raw?.speaker_id, raw?.speakerId)
     }
   }
   if (speaker && typeof speaker === 'object') {
     return {
-      name:
-        textOf(speaker.user_name ?? speaker.nickname ?? speaker.name ?? speaker.userName).trim() ||
-        undefined,
-      id:
-        textOf(
-          speaker.open_id ??
-            speaker.openId ??
-            speaker.userid ??
-            speaker.user_id ??
-            speaker.userId ??
-            speaker.ms_open_id ??
-            speaker.speakerId
-        ).trim() || undefined
+      name: firstText(speaker.user_name, speaker.nickname, speaker.name, speaker.userName),
+      id: firstText(
+        speaker.open_id,
+        speaker.openId,
+        speaker.userid,
+        speaker.user_id,
+        speaker.userId,
+        speaker.ms_open_id,
+        speaker.msOpenId,
+        speaker.speakerId
+      )
     }
   }
   return {
-    name:
-      textOf(raw?.speaker_name ?? raw?.speakerName ?? raw?.nickname ?? raw?.user_name).trim() ||
-      undefined,
-    id:
-      textOf(raw?.speaker_open_id ?? raw?.speakerOpenId ?? raw?.speaker_id ?? raw?.speakerId).trim() ||
-      undefined
+    name: firstText(raw?.speaker_name, raw?.speakerName, raw?.nickname, raw?.user_name),
+    id: firstText(raw?.speaker_open_id, raw?.speakerOpenId, raw?.speaker_id, raw?.speakerId)
   }
 }
 
@@ -106,7 +119,7 @@ function lineKey(raw, startMs, text, speakerId) {
     .slice(0, 20)}`
 }
 
-/** 把一个腾讯逐字稿段落（CLI 精简格式或 API 原始格式）统一成插件内部的行。 */
+/** 把一个腾讯逐字稿段落（精简格式或 API 原始格式）统一成插件内部的行。 */
 export function normalizeParagraph(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null
   const text = paragraphText(raw).replace(/\s+/g, ' ').trim()
@@ -177,7 +190,7 @@ function paragraphArray(data) {
   return null
 }
 
-/** 从 `tmeet record content` 的各种返回形态中找出逐字稿段落。 */
+/** 从逐字稿详情的各种返回形态中找出段落数组。 */
 export function normalizeTranscriptData(data, options = {}) {
   const paragraphs = paragraphArray(data)
   if (!paragraphs) return []
@@ -207,7 +220,7 @@ export function extractOfficialMinutes(data) {
       return
     }
     if (!value || typeof value !== 'object') return
-    for (const key of ['markdown', 'content', 'text', 'minutes', 'summary', 'smart_minutes']) {
+    for (const key of ['markdown', 'content', 'text', 'minutes', 'minute', 'summary', 'smart_minutes']) {
       if (key in value) visit(value[key], depth + 1)
     }
     for (const [key, item] of Object.entries(value)) {
@@ -278,6 +291,35 @@ export function normalizeAsrPush(event) {
   return meetings
 }
 
+/**
+ * 解析腾讯 `common.sts-token` Webhook。票据只在这里被提取并交给 STS 存储；
+ * 返回对象包含 token，调用方不能把它写进日志或暴露给面板。
+ */
+export function normalizeStsTokenEvent(event) {
+  if (textOf(event?.event) !== 'common.sts-token') return []
+  const tokens = []
+  for (const payload of asArray(event?.payload)) {
+    const info = payload?.token_info ?? payload?.tokenInfo
+    const token = textOf(info?.sts_token ?? info?.stsToken).trim()
+    if (!token) continue
+    const rawExpire = finiteNumber(info?.expire_ts ?? info?.expireTs)
+    const expiresAt =
+      rawExpire === undefined || rawExpire <= 0
+        ? 0
+        : rawExpire >= 1_000_000_000_000
+          ? Math.round(rawExpire)
+          : Math.round(rawExpire * 1000)
+    tokens.push({
+      token,
+      expiresAt,
+      ...(textOf(info?.req_id ?? info?.reqId).trim()
+        ? { reqId: textOf(info?.req_id ?? info?.reqId).trim() }
+        : {})
+    })
+  }
+  return tokens
+}
+
 function firstString(...values) {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) return value.trim()
@@ -293,8 +335,8 @@ function scrubCandidate(value) {
 }
 
 /**
- * 从 tmeet record search 的响应中保留有用的录制候选。
- * CLI 的响应有几层嵌套（回顾 -> 录制文件），且版本间字段名会变；这里不依赖唯一形状。
+ * 从回顾列表的响应中保留有用的录制候选。
+ * 响应的回顾 -> 录制文件有几层嵌套，且字段名在不同接口中略有差异；这里不依赖唯一形状。
  */
 export function extractRecordCandidates(data, limit = 30) {
   const found = new Map()
@@ -316,7 +358,9 @@ export function extractRecordCandidates(data, limit = 30) {
       'start_time',
       'end_time',
       'record_start_time',
-      'record_end_time'
+      'record_end_time',
+      'media_start_time',
+      'record_type'
     ]
     for (const key of fields) {
       if (node[key] !== undefined) local[key] = node[key]
@@ -333,9 +377,18 @@ export function extractRecordCandidates(data, limit = 30) {
           '未命名录制',
         fileName: firstString(node.record_file_name, node.file_name),
         fileType: firstString(node.file_type, node.record_file_type),
-        startTime: firstString(node.start_time, local.record_start_time, local.start_time),
-        endTime: firstString(node.end_time, local.record_end_time, local.end_time),
-        transcriptState: firstString(node.transcript_state)
+        startTime: firstString(
+          node.record_start_time,
+          local.record_start_time,
+          node.start_time,
+          local.media_start_time,
+          local.start_time
+        ),
+        endTime: firstString(node.record_end_time, local.record_end_time, node.end_time, local.end_time),
+        recordType: firstString(local.record_type, node.record_type),
+        transcriptState: firstString(node.transcript_state),
+        hasTranscriptContent:
+          typeof node.has_transcript_content === 'boolean' ? node.has_transcript_content : undefined
       }
       if (!found.has(recordFileId)) found.set(recordFileId, candidate)
       else {
@@ -363,7 +416,7 @@ export function extractRecordCandidates(data, limit = 30) {
 }
 
 /**
- * 从 tmeet record access --action address 里提取可下载的录音/视频地址。
+ * 从查询单个回顾详情 / 下载地址的响应里提取可下载的录音/视频地址。
  * 不猜测下载链接的结构，只收集带 http(s) 地址的对象，并按 audio > video > 其它排序。
  */
 export function extractRecordingMedia(data) {
@@ -387,6 +440,8 @@ export function extractRecordingMedia(data) {
     const local = { ...context }
     for (const key of [
       'file_type',
+      'audio_address_file_type',
+      'download_address_file_type',
       'record_file_type',
       'record_file_name',
       'file_name',
@@ -400,14 +455,24 @@ export function extractRecordingMedia(data) {
       const value = node[key]
       if (typeof value !== 'string' || !/^https:\/\//i.test(value) || seen.has(value)) continue
       seen.add(value)
-      const fileType = local.file_type ?? local.record_file_type ?? ''
+      const fileType =
+        key === 'audio_address'
+          ? (local.audio_address_file_type ?? local.file_type ?? local.record_file_type ?? '')
+          : key === 'download_address'
+            ? (local.download_address_file_type ?? local.file_type ?? local.record_file_type ?? '')
+            : (local.file_type ?? local.record_file_type ?? '')
       const fileName = local.record_file_name ?? local.file_name ?? local.name ?? ''
       const haystack = `${key} ${fileType} ${fileName}`.toLowerCase()
-      const kind = /audio|m4a|mp3|aac|wav/.test(haystack)
-        ? 'audio'
-        : /video|mp4|mov/.test(haystack)
-          ? 'video'
-          : 'other'
+      const kind =
+        key === 'audio_address'
+          ? 'audio'
+          : key === 'download_address'
+            ? 'video'
+            : /audio|m4a|mp3|aac|wav/.test(haystack)
+              ? 'audio'
+              : /video|mp4|mov/.test(haystack)
+                ? 'video'
+                : 'other'
       items.push({
         url: value,
         urlField: key,

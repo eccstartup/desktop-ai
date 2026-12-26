@@ -2,11 +2,12 @@
 
 ## 未发布
 
-- 新增第三方插件目录 `plugins/` 和[腾讯会议纪要插件](plugins/tencent-meeting-minutes/README.md)：通过腾讯会议官方 `tmeet` CLI 导入会后逐字稿与智能纪要，通过企业自建应用 AK/SK 接口开启会中实时逐字稿推送，在插件自己的本机回环面板展示发言人与文字，由知了读取逐字稿并保存最终纪要；用户明确要求时可用官方 CLI 把录音保存到 `${PLUGIN_DATA}`。安装、默认停用、启停与卸载复用现有「能力安装」，不改知了主进程业务模块。
+- 新增第三方插件目录 `plugins/` 和[腾讯会议纪要插件](plugins/tencent-meeting-minutes/README.md)：**只调用腾讯会议开放平台服务端 REST API**（企业自建应用 AK/SK 签名）查询回顾列表、读取逐字稿与腾讯智能纪要、获取录音下载地址，并通过同一套 AK/SK 接口开启会中实时逐字稿推送；不使用腾讯会议客户端，也不再调用或要求安装 `tmeet` CLI。插件在自己的本机回环面板展示发言人与文字，由知了读取 API 返回的逐字稿并保存最终纪要；用户明确要求时可把录音保存到 `${PLUGIN_DATA}`。安装、默认停用、启停与卸载复用现有「能力安装」，不改知了主进程业务模块。
+- 腾讯会议插件新增企业自建应用 STS Token 链路：新的自建应用读取逐字稿详情/单个回顾详情前，通过 `POST /v1/app/sts-token` 触发、`common.sts-token` Webhook 下发并验签保存（`0600`），自动作为 `STS-Token` Header 使用；状态和面板只显示是否有效，不返回 token 原文。
 - 腾讯会议插件的 MCP Server 使用 Node 内置模块实现，无第三方 npm 依赖；支持 `${secret:…}` 引用宿主 MCP 密钥、Webhook Token 验签与 EncodingAESKey AES-256-CBC 解密、签名 / 字段 / 存储 / 下载 / MCP stdio 闭环测试。真实腾讯会议账号联调需要用户自己的企业应用和公网回调，自动化测试不包含真实账号。
 - 打包明确排除 `plugins/`：`electron-builder.yml` 增加 `"!plugins/**/*"`，`scripts/package.sh` 在打包后检查 `app.asar`，发现 `/plugins/` 就失败。
 - 更新 [能力包开发规范](docs/capability-authoring.md)（本地面板、长驻进程、MCP `${secret:…}` 与运行时约束）、根 README、文档索引和[腾讯会议插件开发说明](docs/tencent-meeting-minutes-plugin.md)。
-- 新增宿主集成回归：插件预览、导入后默认停用、启用后发现工具、停用关闭服务、卸载删除安装副本；插件自身测试覆盖签名、Webhook、临时转写、存储、录音下载与面板 API。
+- 新增宿主集成回归：插件预览、导入后默认停用、启用后发现工具、停用关闭服务、卸载删除安装副本；插件自身测试覆盖签名、上述 REST API 路径与分页、STS Token 存储与 Webhook、实时转写、存储、录音下载与面板 API。
 - 新增桌面对话安装插件的智能体工具：`preview_capability_plugin`（只读）、`install_capability_plugin`（必须带预览返回的内容哈希、固定二次确认、复制目录后仍停用）与 `list_capability_plugins`。安装成功后设置页立即刷新，但智能体没有启用/停用/卸载入口；只对 `chat` 来源注册，不从 IM / 自动化 / 对等消息开放。只接受本机目录，不接受网址直装。
 - 补智能体安装流程测试：一句话 → 预览 → 确认 → 安装 → 安装项保持停用并可在设置里看到；以及安装工具的 `chat` 来源隔离和写入确认。
 

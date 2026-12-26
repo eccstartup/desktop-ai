@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { readTencentLiveConfig, TencentMeetingApi } from './tencent-api.mjs'
+import { readTencentMeetingConfig, readTencentLiveConfig, TencentMeetingApi } from './tencent-api.mjs'
 import {
+  extractOfficialMinutes,
   extractRecordCandidates,
   extractRecordingMedia,
   normalizeTranscriptData
@@ -31,14 +32,56 @@ function timestampOf(value) {
     return value >= 100_000_000_000 ? Math.round(value) : Math.round(value * 1000)
   }
   if (typeof value === 'string' && value.trim()) {
-    const parsed = Date.parse(value)
+    const raw = value.trim()
+    if (/^\d+(?:\.\d+)?$/.test(raw)) {
+      const n = Number(raw)
+      if (Number.isFinite(n)) return n >= 100_000_000_000 ? Math.round(n) : Math.round(n * 1000)
+    }
+    const parsed = Date.parse(raw)
     if (Number.isFinite(parsed)) return parsed
   }
   return undefined
 }
 
-/** 通过腾讯会议官方 CLI 查询录制候选。默认只查看最近 7 天。 */
-export async function findTencentRecordings(cli, args = {}) {
+function tencentConfigMessage(missing) {
+  return `腾讯会议 API 尚未配置完整：缺少 ${missing.join('、')}。请在知了的 MCP 设置里为 tencent-meeting-minutes.minutes 填写企业自建应用的 AppId、SecretId、SecretKey 和操作者 userid 等密钥；不要把密钥写进插件文件。`
+}
+
+/**
+ * 直接从腾讯会议开放平台 REST API 取数（AK/SK 鉴权），不经过官方 CLI、客户端或网页。
+ * 如果本地存有仍在有效期内的 STS Token，也会一并带上。
+ */
+export function createTencentApi({ env = process.env, stsTokenStore, fetchImpl } = {}) {
+  const { config, missing, configured } = readTencentMeetingConfig(env)
+  if (!configured) throw new Error(tencentConfigMessage(missing))
+  const api = new TencentMeetingApi(config, fetchImpl ? { fetch: fetchImpl } : {})
+  if (stsTokenStore) {
+    const token = stsTokenStore.validToken()
+    if (token) api.setStsToken(token)
+  }
+  return api
+}
+
+function applyStsToken(api, stsTokenStore) {
+  if (api && typeof api.setStsToken === 'function' && stsTokenStore) {
+    const token = stsTokenStore.validToken()
+    if (token) api.setStsToken(token)
+  }
+  return api
+}
+
+function timeValue(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    if (/^\d+(?:\.\d+)?$/.test(value.trim())) return Number(value)
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return 0
+}
+
+/** 直接调用腾讯会议「查询会议回顾列表」接口查询候选。默认只看最近 7 天。 */
+export async function findTencentRecordings(api, args = {}) {
   const now = Date.now()
   const endMs = args.end ? Date.parse(String(args.end)) : now
   if (!Number.isFinite(endMs)) throw new Error('end 不是有效的时间')
@@ -48,45 +91,118 @@ export async function findTencentRecordings(cli, args = {}) {
   if (endMs - startMs > 31 * DAY_MS) throw new Error('腾讯会议接口一次最多查询 31 天，请缩短时间范围')
   const query = typeof args.query === 'string' ? args.query.trim().slice(0, 50) : ''
   const limit = Math.max(1, Math.min(30, Math.round(Number(args.limit) || 15)))
-  const candidates = await cli.searchRecordings({
-    query,
-    start: new Date(startMs).toISOString(),
-    end: new Date(endMs).toISOString(),
-    limit
-  })
+  const needle = query.toLowerCase()
+
+  const matched = new Map()
+  let page = 1
+  let totalPage = 1
+  let scanned = 0
+  while (page <= totalPage && page <= 50 && matched.size < limit) {
+    const data = await api.listRecords({
+      startTime: Math.floor(startMs / 1000),
+      endTime: Math.floor(endMs / 1000),
+      page,
+      pageSize: Math.min(20, limit)
+    })
+    const meetings = Array.isArray(data?.record_meetings) ? data.record_meetings : []
+    scanned += meetings.length
+    totalPage = Math.max(1, Number(data?.total_page) || 1)
+    for (const candidate of extractRecordCandidates(data, 1000)) {
+      if (matched.has(candidate.recordFileId)) continue
+      if (needle) {
+        const haystack = [
+          candidate.title,
+          candidate.fileName,
+          candidate.meetingCode,
+          candidate.meetingId
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        if (!haystack.includes(needle)) continue
+      }
+      matched.set(candidate.recordFileId, candidate)
+      if (matched.size >= limit) break
+    }
+    page += 1
+  }
+
+  const candidates = [...matched.values()]
+    .sort((a, b) => timeValue(b.startTime) - timeValue(a.startTime))
+    .slice(0, limit)
   return {
     query,
     range: { start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString() },
+    scanned,
     candidates
   }
 }
 
-/** 从 tmeet 读取一场录制，并把逐字稿和腾讯智能纪要导入本地。 */
-export async function importTencentRecording({ cli, store, args = {} }) {
+function transcriptErrorDetail(error) {
+  return error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400)
+}
+
+async function fetchTranscriptLines(api, recordFileId, meetingId) {
+  const lines = []
+  const seen = new Set()
+  let pid
+  for (let page = 0; page < 200; page++) {
+    const data = await api.getTranscriptDetails({
+      recordFileId,
+      meetingId,
+      ...(pid !== undefined ? { pid } : {}),
+      limit: 200
+    })
+    const chunk = normalizeTranscriptData(data)
+    for (const line of chunk) {
+      if (seen.has(line.id)) continue
+      seen.add(line.id)
+      lines.push(line)
+    }
+    if (!data?.more) break
+    const paragraphs = Array.isArray(data?.minutes?.paragraphs) ? data.minutes.paragraphs : []
+    const lastPid = paragraphs.length ? paragraphs[paragraphs.length - 1]?.pid : undefined
+    if (!lastPid) break
+    if (pid !== undefined && String(lastPid) === String(pid)) break
+    pid = String(lastPid)
+  }
+  return lines
+}
+
+function stsTokenHint(api, stsTokenStore) {
+  const hasToken = Boolean(api?.stsToken || stsTokenStore?.validToken?.())
+  if (hasToken) return ''
+  return ' 如果这是新建的企业自建应用，腾讯要求读取逐字稿详情时携带 STS-Token：请调用 refresh_tencent_sts_token 触发，并确认事件订阅把 common.sts-token 推送到本插件的 Webhook 后重试。'
+}
+
+/** 通过腾讯会议开放平台 API 读取一场录制的逐字稿和腾讯智能纪要，导入本地。 */
+export async function importTencentRecording({ api, store, stsTokenStore, args = {} }) {
+  applyStsToken(api, stsTokenStore)
   const recordFileId = validateId(args.recordFileId, '录制文件 ID')
   const meetingId = args.meetingId ? validateId(String(args.meetingId), '会议 ID') : undefined
   let lines = []
-  let transcriptError
   try {
-    lines = await cli.paragraphs(recordFileId, meetingId)
-  } catch (paragraphsError) {
-    try {
-      lines = await cli.transcript(recordFileId)
-    } catch (transcriptError) {
-      throw new Error(
-        `没有读到逐字稿。腾讯会议可能尚未生成逐字稿，或当前账号没有读取权限。${paragraphsError instanceof Error ? paragraphsError.message.slice(0, 220) : ''}${
-          transcriptError instanceof Error ? `；${transcriptError.message.slice(0, 220)}` : ''
-        }`
-      )
-    }
+    lines = await fetchTranscriptLines(api, recordFileId, meetingId)
+  } catch (error) {
+    throw new Error(`读取腾讯会议逐字稿失败：${transcriptErrorDetail(error)}${stsTokenHint(api, stsTokenStore)}`)
   }
-  // 有的 CLI 版本把 content 返回成纯文本，这里再兜底一次，避免把“没有任何段落”误当成功。
   if (!lines.length) {
-    transcriptError = '逐字稿内容为空'
     throw new Error('这场录制还没有可用的逐字稿。请确认会议中开启了逐字稿，并在腾讯会议生成后再试。')
   }
-  const officialMinutes =
-    args.includeOfficialMinutes === false ? undefined : await cli.minutes(recordFileId)
+
+  let officialMinutes
+  if (args.includeOfficialMinutes !== false) {
+    try {
+      const data = await api.getSmartMinutes(recordFileId)
+      const markdown = extractOfficialMinutes(data)
+      if (typeof markdown === 'string' && markdown.trim()) {
+        officialMinutes = { markdown, raw: data }
+      }
+    } catch {
+      // 会议没有智能纪要、套餐没有该功能时，不应该阻止逐字稿导入。
+    }
+  }
+
   const startedAt = timestampOf(args.startedAt ?? args.startTime)
   const endedAt = timestampOf(args.endedAt ?? args.endTime)
   const title =
@@ -95,7 +211,7 @@ export async function importTencentRecording({ cli, store, args = {} }) {
     `腾讯会议 ${meetingId ?? recordFileId}`
   const meeting = store.upsertMeeting(
     {
-      source: 'tencent-cli',
+      source: 'tencent-api',
       recordFileId,
       meetingId,
       meetingRecordId: args.meetingRecordId ? String(args.meetingRecordId) : undefined,
@@ -115,8 +231,21 @@ export async function importTencentRecording({ cli, store, args = {} }) {
     ok: true,
     meeting: store.summary(meeting),
     importedLines: lines.length,
-    officialMinutes: Boolean(officialMinutes),
-    ...(transcriptError ? { note: transcriptError } : {})
+    officialMinutes: Boolean(officialMinutes)
+  }
+}
+
+/**
+ * 触发生成企业自建应用 STS Token。票据不会在 POST 响应里返回，
+ * 而是通过 common.sts-token Webhook 下发，由面板的 Webhook 入口验签并保存。
+ */
+export async function requestTencentStsToken({ env = process.env, fetchImpl } = {}) {
+  const api = createTencentApi({ env, fetchImpl })
+  const created = await api.requestStsToken(6)
+  return {
+    ok: true,
+    reqId: typeof created?.req_id === 'string' ? created.req_id : '',
+    note: '已请求腾讯会议生成 STS Token。腾讯会通过事件订阅 Webhook（common.sts-token）回调本插件的 /webhook/tencent；收到并验签后会保存 6 小时有效的票据，之后可重试读取逐字稿。请确认开放平台已订阅「STS Token 生成」事件，并已把公网回调转发到本机。'
   }
 }
 
@@ -191,16 +320,18 @@ function mediaExtension(media) {
 }
 
 /**
- * 用官方 CLI 取得回顾的临时下载地址，并立即把录音/视频保存进插件自己的数据目录。
+ * 用腾讯会议「查询单个回顾详情」接口取得临时下载地址，并立即把录音/视频保存进插件数据目录。
  * 只有用户明确要求保存时才调用，不自动下载。
  */
 export async function downloadTencentRecording({
-  cli,
+  api,
   store,
+  stsTokenStore,
   args = {},
   fetchImpl = globalThis.fetch,
   env = process.env
 }) {
+  applyStsToken(api, stsTokenStore)
   const meeting = store.resolveMeeting({
     localId: args.meetingId ? String(args.meetingId) : undefined,
     meetingId: args.meetingId ? String(args.meetingId) : undefined,
@@ -208,20 +339,29 @@ export async function downloadTencentRecording({
     meetingRecordId: args.meetingRecordId ? String(args.meetingRecordId) : undefined
   })
   if (!meeting) {
-    throw new Error('本地没有对应的会议记录。请先把这场会议的逐字稿导入本机，或传入 find_tencent_recordings 返回的 meetingRecordId。')
+    throw new Error('本地没有对应的会议记录。请先把这场会议的逐字稿导入本机，或传入 find_tencent_recordings 返回的 recordFileId。')
   }
-  const meetingRecordId = args.meetingRecordId
-    ? String(args.meetingRecordId)
-    : meeting.meetingRecordId
-  if (!meetingRecordId) {
-    throw new Error('这场会议没有腾讯会议回顾 ID（meetingRecordId），无法查询录音。请先重新搜索录制，并把候选的 meetingRecordId 一起传入。')
+  const recordFileId = args.recordFileId
+    ? String(args.recordFileId)
+    : meeting.recordFileId || meeting.recording?.recordFileId
+  if (!recordFileId) {
+    throw new Error('这场会议没有腾讯会议录制文件 ID（recordFileId），无法查询录音。请先重新搜索录制，并把候选的 recordFileId 一起传入。')
   }
-  const mediaList = extractRecordingMedia(await cli.recordingAddress(meetingRecordId))
+  let address
+  try {
+    address = await api.getRecordAddress(recordFileId)
+  } catch (error) {
+    throw new Error(
+      `查询腾讯会议录制下载地址失败：${transcriptErrorDetail(error)}${stsTokenHint(api, stsTokenStore)}`
+    )
+  }
+  const mediaList = extractRecordingMedia(address)
+  const usable = mediaList.filter((item) => item.kind === 'audio' || item.kind === 'video')
   const mode = args.media === 'audio' || args.media === 'video' ? args.media : 'auto'
   const media =
     mode === 'auto'
-      ? mediaList[0]
-      : mediaList.find((item) => item.kind === mode)
+      ? (usable.find((item) => item.kind === 'audio') ?? usable.find((item) => item.kind === 'video'))
+      : usable.find((item) => item.kind === mode)
   if (!media) {
     throw new Error(
       mode === 'audio'
@@ -282,11 +422,13 @@ export async function downloadTencentRecording({
     fileName: path.basename(target),
     kind: media.kind,
     fileType: media.fileType,
-    meetingRecordId,
+    recordFileId,
+    ...(meeting.meetingRecordId ? { meetingRecordId: meeting.meetingRecordId } : {}),
     downloadedAt: Date.now()
   }
   store.upsertMeeting(
     {
+      source: 'tencent-api',
       recordFileId: meeting.recordFileId,
       meetingId: meeting.meetingId,
       title: meeting.title

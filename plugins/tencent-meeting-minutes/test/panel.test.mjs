@@ -23,15 +23,7 @@ async function makePanel(env = {}) {
   const server = await startPanelServer({
     store,
     version: 'test',
-    env: { TMEET_PANEL_PORT: '0', ...env },
-    cli: {
-      status: async () => ({
-        available: true,
-        loggedIn: true,
-        version: 'test',
-        message: 'ok'
-      })
-    }
+    env: { TMEET_PANEL_PORT: '0', ...env }
   })
   return { dir, store, meeting, server }
 }
@@ -44,6 +36,7 @@ test('面板只通过随机路径令牌提供本地页面和 API', async () => {
     assert.match(await page.text(), /腾讯会议纪要/)
     assert.equal((await fetch(`${server.panelUrl()}app.js`)).status, 200)
     assert.equal((await fetch(`${server.panelUrl()}api/bootstrap`)).status, 200)
+    assert.equal((await (await fetch(`${server.panelUrl()}api/bootstrap`)).json()).status.api.configured, false)
     assert.equal((await fetch(`http://127.0.0.1:${server.port}/p/wrong/api/bootstrap`)).status, 404)
 
     const detail = await (await fetch(`${server.panelUrl()}api/meetings/${encodeURIComponent(meeting.id)}`)).json()
@@ -140,6 +133,41 @@ test('删除本地会议会同步删掉该场会议的纪要与逐字稿', async
     })
     assert.equal(response.status, 200)
     assert.equal(store.getMeeting(meeting.id), undefined)
+  } finally {
+    await server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Webhook 的 common.sts-token 会保存票据，但状态与面板不会返回 token 原文', async () => {
+  const { dir, server } = await makePanel({ TMEET_WEBHOOK_TOKEN: TOKEN })
+  try {
+    const expiresAt = Date.now() + 6 * 3600 * 1000
+    const sealed = sealTencentWebhookPost({
+      event: {
+        event: 'common.sts-token',
+        payload: [
+          {
+            token_info: { req_id: 'req-1', sts_token: 'sts-webhook-token', expire_ts: expiresAt }
+          }
+        ]
+      },
+      token: TOKEN,
+      timestamp: '1700000000',
+      nonce: 'nonce-sts'
+    })
+    const response = await fetch(server.webhookUrl(), {
+      method: 'POST',
+      headers: { ...sealed.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(sealed.body)
+    })
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), 'successfully received callback')
+    const status = await server.status(true)
+    assert.equal(status.sts.valid, true)
+    assert.equal(JSON.stringify(status).includes('sts-webhook-token'), false)
+    const bootstrap = await (await fetch(`${server.panelUrl()}api/bootstrap`)).json()
+    assert.equal(bootstrap.status.sts.valid, true)
   } finally {
     await server.close()
     fs.rmSync(dir, { recursive: true, force: true })

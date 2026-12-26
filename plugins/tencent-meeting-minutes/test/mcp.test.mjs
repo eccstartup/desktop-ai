@@ -76,6 +76,7 @@ test('MCP stdio 可以初始化、列工具、读取空会议并通过工具打�
     const names = tools.result.tools.map((tool) => tool.name)
     assert.ok(names.includes('import_tencent_recording'))
     assert.ok(names.includes('save_meeting_minutes'))
+    assert.ok(names.includes('refresh_tencent_sts_token'))
     const empty = await request('tools/call', { name: 'list_meetings', arguments: {} })
     assert.equal(empty.result.isError, undefined)
     assert.deepEqual(JSON.parse(empty.result.content[0].text).meetings, [])

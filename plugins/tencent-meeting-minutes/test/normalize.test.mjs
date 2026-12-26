@@ -6,6 +6,7 @@ import {
   extractRecordingMedia,
   normalizeAsrPush,
   normalizeParagraph,
+  normalizeStsTokenEvent,
   normalizeTranscriptData,
   parseClock
 } from '../server/normalize.mjs'
@@ -150,4 +151,89 @@ test('extractRecordingMedia 优先选择音频下载地址，而不是播放地�
   assert.equal(media[0].fileId, 'audio-1')
   assert.match(media[0].url, /audio\.m4a$/)
   assert.ok(media.some((item) => item.url === 'https://media.example/video.mp4'))
+})
+
+test('API 逐字稿段落的 speaker_info 和 sentences.words 会规范化成发言人和文字', () => {
+  const line = normalizeParagraph({
+    pid: '0',
+    start_time: 4400,
+    end_time: 9500,
+    speaker_info: { userid: 'meeting112233', username: '小张', ms_open_id: 'ms-1' },
+    sentences: [
+      { sid: '0', words: [{ text: '看' }, { text: '一下' }] },
+      { sid: '1', words: [{ text: '这个。' }] }
+    ]
+  })
+  assert.equal(line.id, 'pid:0')
+  assert.equal(line.speaker, '小张')
+  assert.equal(line.speakerId, 'meeting112233')
+  assert.equal(line.startMs, 4_400)
+  assert.equal(line.text, '看一下这个。')
+  const external = normalizeParagraph({
+    pid: '1',
+    speaker_info: { userid: '', username: '测试', ms_open_id: 'ms-open-1' },
+    text: '外部参会人'
+  })
+  assert.equal(external.speakerId, 'ms-open-1')
+})
+
+test('normalizeStsTokenEvent 解析 common.sts-token 的票据与过期时间', () => {
+  const [token] = normalizeStsTokenEvent({
+    event: 'common.sts-token',
+    payload: [
+      {
+        operate_time: 1_700_000_000_000,
+        operator: { userid: 'tester', user_name: 'tester_name' },
+        token_info: { req_id: 'req-1', sts_token: 'sts-abc', expire_ts: 1_700_021_600 }
+      }
+    ]
+  })
+  assert.equal(token.token, 'sts-abc')
+  assert.equal(token.reqId, 'req-1')
+  assert.equal(token.expiresAt, 1_700_021_600_000)
+  assert.deepEqual(normalizeStsTokenEvent({ event: 'meeting.asr-push', payload: [] }), [])
+})
+
+test('API 回顾列表的 media_start_time、逐字稿状态会成为候选字段', () => {
+  const candidates = extractRecordCandidates({
+    record_meetings: [
+      {
+        meeting_record_id: 'record-1',
+        meeting_id: '555',
+        meeting_code: '111222333',
+        subject: '季度复盘',
+        media_start_time: 1_700_000_000_000,
+        record_files: [
+          {
+            record_file_id: 'file-1',
+            record_start_time: 1_700_000_010_000,
+            record_end_time: 1_700_000_090_000,
+            transcript_state: 2,
+            has_transcript_content: true
+          }
+        ]
+      }
+    ]
+  })
+  assert.equal(candidates[0].startTime, '1700000010000')
+  assert.equal(candidates[0].endTime, '1700000090000')
+  assert.equal(candidates[0].transcriptState, '2')
+  assert.equal(candidates[0].hasTranscriptContent, true)
+})
+
+test('智能纪要与下载地址的 API 响应会被正确提取', () => {
+  assert.equal(
+    extractOfficialMinutes({ meeting_minute: { minute: '## 腾讯纪要\n- 决定 C' } }),
+    '## 腾讯纪要\n- 决定 C'
+  )
+  const media = extractRecordingMedia({
+    record_file_id: 'file-1',
+    audio_address: 'https://media.example/audio.m4a',
+    audio_address_file_type: 'm4a',
+    download_address: 'https://media.example/video.mp4',
+    download_address_file_type: 'mp4'
+  })
+  assert.equal(media[0].kind, 'audio')
+  assert.equal(media[0].fileType, 'm4a')
+  assert.ok(media.some((item) => item.kind === 'video' && item.url.endsWith('video.mp4')))
 })

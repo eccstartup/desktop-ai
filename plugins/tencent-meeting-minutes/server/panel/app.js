@@ -13,10 +13,12 @@ const state = {
 
 const $ = (selector) => document.querySelector(selector)
 const els = {
-  cliDot: $('#cliDot'),
+  apiDot: $('#apiDot'),
   liveDot: $('#liveDot'),
-  cliStatus: $('#cliStatus'),
+  apiStatus: $('#apiStatus'),
   liveStatus: $('#liveStatus'),
+  stsDot: $('#stsDot'),
+  stsStatus: $('#stsStatus'),
   statusDetail: $('#statusDetail'),
   search: $('#meetingSearch'),
   count: $('#meetingCount'),
@@ -78,6 +80,7 @@ async function api(pathname, options = {}) {
 }
 
 const SOURCE_LABEL = {
+  'tencent-api': '腾讯会议 · API',
   'tencent-cli': '腾讯会议 · 会后导入',
   'tencent-live': '腾讯会议 · 实时',
   manual: '本机会议'
@@ -119,18 +122,27 @@ function setDot(element, tone) {
 function renderStatus() {
   const status = state.status
   if (!status) return
-  const cli = status.cli || {}
-  if (!cli.available) {
-    setDot(els.cliDot, 'bad')
-    els.cliStatus.textContent = '腾讯会议 CLI 未安装'
-    els.statusDetail.textContent = '在终端执行 npm install -g @tencentcloud/tmeet，再执行 tmeet auth login。'
-  } else if (!cli.loggedIn) {
-    setDot(els.cliDot, 'warn')
-    els.cliStatus.textContent = '腾讯会议 CLI 未登录'
-    els.statusDetail.textContent = '在终端执行 tmeet auth login，完成后刷新上方状态。'
+  const api = status.api || {}
+  const sts = status.sts || {}
+  if (!api.configured) {
+    setDot(els.apiDot, 'bad')
+    els.apiStatus.textContent = '腾讯会议 API 未配置'
+    const missing = Array.isArray(api.missing) && api.missing.length ? api.missing.join('、') : 'AppId、SecretId、SecretKey、操作者 userid'
+    els.statusDetail.textContent = `在知了的 MCP 设置里为 tencent-meeting-minutes.minutes 填写：${missing}。`
   } else {
-    setDot(els.cliDot, 'good')
-    els.cliStatus.textContent = '腾讯会议 CLI 已就绪'
+    setDot(els.apiDot, 'good')
+    els.apiStatus.textContent = '腾讯会议 API 已配置'
+  }
+
+  if (sts.valid) {
+    setDot(els.stsDot, 'good')
+    els.stsStatus.textContent = sts.expiresAt ? `STS Token 有效（至 ${fmtDateTime(sts.expiresAt, true)}）` : 'STS Token 有效'
+  } else if (sts.present) {
+    setDot(els.stsDot, 'warn')
+    els.stsStatus.textContent = 'STS Token 已过期'
+  } else {
+    setDot(els.stsDot, '')
+    els.stsStatus.textContent = 'STS Token 未获取（新自建应用读取逐字稿时需要）'
   }
 
   const live = status.live || {}
@@ -148,7 +160,9 @@ function renderStatus() {
   } else {
     setDot(els.liveDot, '')
     els.liveStatus.textContent = '实时模式未配置'
-    els.statusDetail.textContent = '会后导入只依赖官方 CLI；会中实时文字需要企业自建应用和回调。'
+    if (api.configured) {
+      els.statusDetail.textContent = '会后导入通过腾讯会议开放平台 REST API 完成；会中实时文字还需要配置事件订阅与公网回调。'
+    }
   }
   if (status.loadWarning) toast(status.loadWarning)
 }
@@ -190,7 +204,11 @@ function renderMeetingList() {
     const tag = document.createElement('span')
     tag.className = `tag${meeting.source === 'tencent-live' ? ' is-live' : ''}`
     tag.textContent =
-      meeting.source === 'tencent-live' ? '实时' : meeting.source === 'tencent-cli' ? '腾讯' : '本机'
+      meeting.source === 'tencent-live'
+        ? '实时'
+        : meeting.source === 'tencent-api' || meeting.source === 'tencent-cli'
+          ? '腾讯'
+          : '本机'
     meta.append(tag)
     const count = document.createElement('span')
     count.textContent = `${meeting.lineCount} 段`
