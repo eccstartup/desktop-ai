@@ -618,7 +618,8 @@ export function CapabilityInstallSection({ onNote }: CapProps) {
           <div className="row-desc">
             从本地目录安装可移植能力包；先预览再安装，默认停用。支持 Skills 与 MCP；hooks 只支持
             SessionStart / PostToolUse 的只读上下文，且必须在下面逐项授权后才会在独立子进程里运行。
-            外部 MCP / hook 仍以当前用户权限运行，声明权限不是系统级沙箱。
+            外部 MCP / hook 仍以当前用户权限运行，声明权限不是系统级沙箱。也可以把本机目录路径
+            直接告诉知了，让它预览并安装；装完仍在这里自己启用或停用。
           </div>
         </div>
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void pickAndInstall()}>

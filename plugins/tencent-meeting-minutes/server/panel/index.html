@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>腾讯会议纪要</title>
+    <link rel="stylesheet" href="./app.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">纪</span>
+          <div>
+            <div class="brand-name">会议纪要</div>
+            <div class="brand-sub">腾讯会议 · 知了插件</div>
+          </div>
+        </div>
+
+        <div class="status-card" id="statusCard">
+          <div class="status-row">
+            <span class="dot" id="cliDot"></span>
+            <span id="cliStatus">正在检查腾讯会议 CLI…</span>
+          </div>
+          <div class="status-row">
+            <span class="dot" id="liveDot"></span>
+            <span id="liveStatus">正在检查实时模式…</span>
+          </div>
+          <div class="status-detail" id="statusDetail"></div>
+        </div>
+
+        <label class="search">
+          <span class="sr-only">搜索本机会议</span>
+          <input id="meetingSearch" type="search" placeholder="搜索会议标题或会议号" autocomplete="off" />
+        </label>
+
+        <div class="list-heading">
+          <span>本机会议</span>
+          <span id="meetingCount">0</span>
+        </div>
+        <nav id="meetingList" class="meeting-list" aria-label="本机会议"></nav>
+
+        <div class="sidebar-footer">
+          <span>逐字稿只在本机保存</span>
+          <button id="refreshButton" class="text-btn" type="button">刷新</button>
+        </div>
+      </aside>
+
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">LOCAL MEETING NOTES</div>
+            <h1 id="meetingTitle">腾讯会议纪要</h1>
+            <div class="meeting-meta" id="meetingMeta"></div>
+          </div>
+          <div class="topbar-actions">
+            <button id="copyMinutesButton" class="ghost-btn" type="button" hidden>复制纪要</button>
+            <button id="deleteMeetingButton" class="danger-btn" type="button" hidden>删除本地记录</button>
+            <button id="helpButton" class="icon-btn" type="button" aria-label="使用说明">?</button>
+          </div>
+        </header>
+
+        <section id="emptyState" class="empty-state">
+          <div class="empty-glyph" aria-hidden="true">文</div>
+          <h2>还没有导入会议</h2>
+          <p>
+            在知了对话里说“导入腾讯会议最近一场录制”，或“打开会议纪要面板”。逐字稿和腾讯智能纪要将显示在这里。
+          </p>
+          <p class="empty-hint">
+            会后导入使用腾讯会议官方 <code>tmeet</code> CLI；会中实时文字需要配置企业自建应用和回调。
+            点右上角的 <strong>?</strong> 查看完整步骤。
+          </p>
+        </section>
+
+        <section id="meetingView" class="meeting-view" hidden>
+          <div class="tabs" role="tablist" aria-label="会议内容">
+            <button class="tab is-active" data-tab="transcript" role="tab" type="button">逐字稿</button>
+            <button class="tab" data-tab="minutes" role="tab" type="button">知了纪要</button>
+            <button class="tab" data-tab="official" role="tab" type="button">腾讯智能纪要</button>
+          </div>
+
+          <section id="tab-transcript" class="tab-panel" role="tabpanel">
+            <div class="panel-heading">
+              <div>
+                <h2>逐字稿</h2>
+                <span class="muted" id="speakerSummary"></span>
+              </div>
+              <span class="live-pill" id="livePill" hidden><span class="pulse"></span> 实时接收中</span>
+            </div>
+            <div id="transcriptLines" class="transcript-lines" aria-live="polite"></div>
+            <div id="transcriptEmpty" class="panel-empty" hidden>还没有逐字稿。实时会议的第一段文字到达后会自动出现。</div>
+          </section>
+
+          <section id="tab-minutes" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2>知了纪要</h2>
+                <span class="muted" id="minutesMeta"></span>
+              </div>
+            </div>
+            <div id="minutesEmpty" class="panel-empty">
+              还没有知了纪要。回到知了对话里说：“把这场会议整理成纪要”，结果会保存在这里。
+            </div>
+            <article id="minutesContent" class="markdown-body" hidden></article>
+          </section>
+
+          <section id="tab-official" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2>腾讯智能纪要</h2>
+                <span class="muted">来自腾讯会议官方接口的原始参考资料</span>
+              </div>
+            </div>
+            <div id="officialEmpty" class="panel-empty">这场会议没有读取到腾讯智能纪要。</div>
+            <article id="officialContent" class="markdown-body official-body" hidden></article>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="helpDialog" class="help-dialog">
+      <div class="help-header">
+        <div>
+          <div class="eyebrow">HOW IT WORKS</div>
+          <h2>使用说明</h2>
+        </div>
+        <button id="closeHelpButton" class="icon-btn" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="help-grid">
+        <section>
+          <h3>1. 会后导入</h3>
+          <ol>
+            <li>在终端安装并登录腾讯会议官方 CLI：<code>npm install -g @tencentcloud/tmeet</code>，然后 <code>tmeet auth login</code>。</li>
+            <li>回到知了，说“看看腾讯会议最近有哪些录制”，确认一场后说“把这场导入并整理成纪要”。</li>
+            <li>会议逐字稿、发言人和腾讯智能纪要会写入本机，纪要由知了整理后保存。</li>
+          </ol>
+        </section>
+        <section>
+          <h3>2. 会中实时显示</h3>
+          <ol>
+            <li>使用企业自建应用的 AppId、SecretId、SecretKey 和主持人用户 ID，在知了的 MCP 设置里填写腾讯会议插件密钥。</li>
+            <li>在腾讯会议开放平台为应用订阅 <code>meeting.asr-push</code>，填写回调 Token。建议同时配置 EncodingAESKey。</li>
+            <li>用 HTTPS 中继或隧道把回调转发到本机的 <code>/webhook/tencent</code>。遇到端口变化时，用 <code>TMEET_PANEL_PORT</code> 固定本地面板端口。</li>
+            <li>对知了说“针对会议号 xxx 开启实时纪要”。桌面插件会调用官方接口开启本场逐字稿和推送。</li>
+          </ol>
+        </section>
+        <section>
+          <h3>3. 数据与权限</h3>
+          <ul>
+            <li>逐字稿、录音索引和纪要保存在知了分配的 <code>PLUGIN_DATA</code> 目录；面板只监听 <code>127.0.0.1</code>。</li>
+            <li>插件通过腾讯会议官方 CLI 或官方 API 取数，不读取、不保存你的登录 Token。</li>
+            <li>停用插件会停止它的 MCP 服务，也就无法再访问面板；卸载能力包默认保留这份会议数据。</li>
+            <li>实时接口只传文字，不传音频。录音需要由腾讯会议云录制保存。</li>
+            <li>让知了生成纪要时，相关逐字稿会交给你在知了里配置的模型。请遵守你所在组织的会议隐私要求。</li>
+          </ul>
+        </section>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

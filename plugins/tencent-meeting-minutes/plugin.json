@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tencent-meeting-minutes",
+  "displayName": "腾讯会议纪要",
+  "version": "0.1.0",
+  "description": "读取腾讯会议逐字稿与智能纪要，在本地会议面板展示，并让知了整理成带结论、决定和待办的会议纪要。",
+  "author": {
+    "name": "知了第三方插件"
+  },
+  "license": "MIT",
+  "keywords": [
+    "腾讯会议",
+    "会议纪要",
+    "逐字稿",
+    "transcript",
+    "minutes"
+  ]
+}

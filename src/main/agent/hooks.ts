@@ -87,6 +87,12 @@ export interface RuntimeHooks {
   webFetch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   fsOp(tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   mcpConfigure?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  previewCapabilityPlugin?(sourcePath: string): Promise<{ ok: boolean; content: string; error?: string; contentHash?: string; name?: string }>
+  installCapabilityPlugin?(input: {
+    sourcePath: string
+    expectedHash: string
+  }): Promise<{ ok: boolean; content: string; error?: string; name?: string }>
+  listCapabilityPlugins?(): Promise<{ ok: boolean; content: string; error?: string }>
   listPeerAgents?(): Promise<{ ok: boolean; content: string; error?: string }>
   messagePeer?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   requestPeerWork?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>

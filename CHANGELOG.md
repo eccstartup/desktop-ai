@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布
+
+- 新增第三方插件目录 `plugins/` 和[腾讯会议纪要插件](plugins/tencent-meeting-minutes/README.md)：通过腾讯会议官方 `tmeet` CLI 导入会后逐字稿与智能纪要，通过企业自建应用 AK/SK 接口开启会中实时逐字稿推送，在插件自己的本机回环面板展示发言人与文字，由知了读取逐字稿并保存最终纪要；用户明确要求时可用官方 CLI 把录音保存到 `${PLUGIN_DATA}`。安装、默认停用、启停与卸载复用现有「能力安装」，不改知了主进程业务模块。
+- 腾讯会议插件的 MCP Server 使用 Node 内置模块实现，无第三方 npm 依赖；支持 `${secret:…}` 引用宿主 MCP 密钥、Webhook Token 验签与 EncodingAESKey AES-256-CBC 解密、签名 / 字段 / 存储 / 下载 / MCP stdio 闭环测试。真实腾讯会议账号联调需要用户自己的企业应用和公网回调，自动化测试不包含真实账号。
+- 打包明确排除 `plugins/`：`electron-builder.yml` 增加 `"!plugins/**/*"`，`scripts/package.sh` 在打包后检查 `app.asar`，发现 `/plugins/` 就失败。
+- 更新 [能力包开发规范](docs/capability-authoring.md)（本地面板、长驻进程、MCP `${secret:…}` 与运行时约束）、根 README、文档索引和[腾讯会议插件开发说明](docs/tencent-meeting-minutes-plugin.md)。
+- 新增宿主集成回归：插件预览、导入后默认停用、启用后发现工具、停用关闭服务、卸载删除安装副本；插件自身测试覆盖签名、Webhook、临时转写、存储、录音下载与面板 API。
+- 新增桌面对话安装插件的智能体工具：`preview_capability_plugin`（只读）、`install_capability_plugin`（必须带预览返回的内容哈希、固定二次确认、复制目录后仍停用）与 `list_capability_plugins`。安装成功后设置页立即刷新，但智能体没有启用/停用/卸载入口；只对 `chat` 来源注册，不从 IM / 自动化 / 对等消息开放。只接受本机目录，不接受网址直装。
+- 补智能体安装流程测试：一句话 → 预览 → 确认 → 安装 → 安装项保持停用并可在设置里看到；以及安装工具的 `chat` 来源隔离和写入确认。
+
 ## 0.15.0（统一能力层与长操作等待）
 
 - 在 `zhiliao-core` 新增统一能力层：只读 Capability Catalog 汇总工具、Skill、AGENTS.md、资料知识快照、导入成果、触发器与会话能力；`resolveTaskCapabilityPlan()` 按身份与策略生成确定性的 `TaskCapabilityPlan`（tools / skills / context / triggers / sessions / grants / provenance / excluded / revision）

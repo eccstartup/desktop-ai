@@ -182,6 +182,7 @@
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
+- **第三方插件**：`plugins/` 放不随知了安装包分发的 Agent Plugins。用户既可以在设置 → 能力与连接 → 能力包 → 能力安装里选择目录，也可以在桌面对话里把本机目录告诉知了，让它只读预览、经确认后安装；安装后默认停用，启用、停用或卸载仍由用户在设置里操作。示例[腾讯会议纪要](plugins/tencent-meeting-minutes/README.md)通过腾讯会议官方 CLI / API 读取逐字稿与智能纪要，在插件自己的本机会议面板展示，并由知了生成纪要；`electron-builder.yml` 和打包脚本都保证 `plugins/` 不进入 `app.asar`。
 - **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
 
 ### 更多能力
@@ -301,6 +302,8 @@ npm test         # vitest 纯逻辑单测
 npm run eval     # 脚本化桌面智能体行为评测
 ```
 
+第三方插件源码在 `plugins/`，不随应用打包。插件的安装、停用、卸载仍走设置里已有的「能力安装」；`electron-builder.yml` 显式排除 `plugins/**/*`，`scripts/package.sh` 打包后还会检查 `app.asar`。开发说明见[腾讯会议纪要插件](docs/tencent-meeting-minutes-plugin.md)。
+
 开源自构建不需要 Apple Developer ID：`npm run pack` / `npm run dist` 使用本地固定自签名，并会自动构建原生 Space helper 与逐 Space 窗口绑定 addon。
 
 ### 发布 macOS 版本
@@ -364,6 +367,7 @@ docs/             使用指南、架构、截图
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [腾讯会议纪要插件](docs/tencent-meeting-minutes-plugin.md)：第三方插件的边界、腾讯会议官方接口映射与打包排除
 - [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 

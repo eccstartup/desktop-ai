@@ -10,6 +10,8 @@ artifactName: zhiliao-${version}-${arch}.${ext}
 files:
   - out/**/*
   - package.json
+  # 第三方插件由用户在知了里单独安装，不进入知了安装包。
+  - "!plugins/**/*"
 asar: true
 extraResources:
   - from: vendor/zhiliao-core/src/routerplus/LICENSE

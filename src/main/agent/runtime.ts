@@ -39,6 +39,11 @@ import { skillManager } from '../skills/manager'
 import { addCandidate } from '../skills/candidates'
 import { addReviewCandidate } from './review'
 import { mcpManager } from '../mcp/manager'
+import {
+  installCapabilityPluginForAgent,
+  listCapabilityPluginsForAgent,
+  previewCapabilityPluginForAgent
+} from '../capability/plugin-actions'
 import { formatHookContextNotice, runPluginHooks } from '../capability/hook-runtime'
 import type { McpServerConfig } from '../mcp/client'
 import { auditTool, redactArgs, redactText } from './audit'
@@ -2633,6 +2638,23 @@ export class AgentRuntime {
       },
       fsOp: async () => ({ ok: false, content: '', error: 'not used' }),
       mcpConfigure: (args) => this.mcpConfigure(state, args),
+      previewCapabilityPlugin: async (sourcePath) =>
+        previewCapabilityPluginForAgent(sourcePath, {
+          baseDir: state.env.workspaceRoot || process.cwd()
+        }),
+      installCapabilityPlugin: async (input) => {
+        const result = installCapabilityPluginForAgent(input, {
+          baseDir: state.env.workspaceRoot || process.cwd()
+        })
+        if (result.ok) {
+          // 让已打开的设置页立即看到新安装项；也刷新 Skills 视图。
+          notifySkillsChanged()
+          emitAll({ type: 'capability:changed' })
+          this.notifyCapabilityChanged('plugin-installed')
+        }
+        return result
+      },
+      listCapabilityPlugins: async () => listCapabilityPluginsForAgent(),
       spawnSubagent:
         (state.opts.source ?? 'chat') === 'subagent'
           ? undefined

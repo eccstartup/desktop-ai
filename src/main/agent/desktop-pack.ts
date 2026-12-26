@@ -5,6 +5,7 @@ import { registerScriptTools } from './tools/script-tools'
 import { registerWebTools } from './tools/web-tools'
 import { registerFsTools } from './tools/fs-tools'
 import { registerMcpConfigTool } from './tools/mcp-config'
+import { registerCapabilityPluginTools } from './tools/capability-tools'
 import { registerMaterialTools } from './tools/material-tools'
 import { registerExtraTools } from './runtime-extra-tools'
 import type { ToolRegistry } from './tools/registry'
@@ -25,6 +26,8 @@ export function installDesktopTools(
     allowOutsideWorkspace: env.allowOutsideWorkspace
   })
   registerMcpConfigTool(registry)
+  // 装第三方代码只能在桌面对话里由用户明确要求并确认；不从 IM / 自动化 / 对等消息开放。
+  if (source === 'chat') registerCapabilityPluginTools(registry)
   registerMaterialTools(registry)
   registerExtraTools(registry, source)
 }

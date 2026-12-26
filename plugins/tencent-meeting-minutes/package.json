@@ -1,0 +1,14 @@
+{
+  "name": "zhiliao-plugin-tencent-meeting-minutes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "知了第三方插件：腾讯会议逐字稿与会议纪要",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev:panel": "node server/index.mjs --data ./dev-data --no-mcp"
+  }
+}

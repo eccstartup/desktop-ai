@@ -12,6 +12,7 @@
 
 - [架构说明](architecture.md)：模块、数据流和设计取舍
 - [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [腾讯会议纪要第三方插件开发说明](tencent-meeting-minutes-plugin.md)：插件目录、不进入安装包的边界、腾讯会议接口与 Webhook 映射
 - [能力内核改造记录](capability-kernel.md)：统一能力层与 Interoperable Context 第一批实现
 - [特权能力宿主](privileged-capability-host.md)：会议会话等长生命周期特权能力的宿主层
 - [边界与命名空间 ADR](adr/0001-interoperable-context-boundaries.md)：标准版本、扩展命名空间、hooks 口径
