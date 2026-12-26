@@ -288,7 +288,7 @@
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `b6d4dca`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `aba4b14`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
