@@ -4,6 +4,7 @@ import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
+import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
 import type { ManagedScript } from '../../../shared/scripts'
@@ -336,6 +337,8 @@ interface Msg {
   sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
   /** 任务状态 */
   taskStatus?: string
+  /** 宿主正在等待的外部长操作；由内核事件更新，不需要模型参与 */
+  waitingOperations?: ExternalOperation[]
   /** 任务产物文件 */
   artifacts?: string[]
   /** Agent 回复附带的图片 */
@@ -407,6 +410,31 @@ function AgentToolTimeline({
   )
 }
 
+function OperationWaitingCard({ operations }: { operations: ExternalOperation[] }): ReactElement {
+  const active = operations.filter((operation) => operation.status === 'running' || operation.status === 'unknown')
+  return (
+    <div className="msg-note">
+      {active.length ? '后台操作进行中，模型已休眠，完成或异常时再唤醒：' : '后台操作状态：'}
+      {operations.map((operation) => (
+        <div key={operation.id}>
+          {operation.label} ·{' '}
+          {operation.status === 'running'
+            ? '运行中'
+            : operation.status === 'succeeded'
+              ? '已完成'
+              : operation.status === 'failed'
+                ? '失败'
+                : operation.status === 'cancelled'
+                  ? '已取消'
+                  : '状态未知'}
+          {typeof operation.progress === 'number' ? ` · ${operation.progress}%` : ''}
+          {operation.message ? ` · ${operation.message}` : ''}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function msgsFromStored(turns: StoredTurn[]): Msg[] {
   return turns.map((t) => ({
     id: t.id,
@@ -419,13 +447,20 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     verification: t.verification,
     evidenceId: t.evidenceId,
     taskId: t.taskId,
-    citations: t.citations
+    citations: t.citations,
+    ...(t.waitingOperations?.length
+      ? { pending: true, waitingOperations: t.waitingOperations }
+      : {})
   }))
 }
 
 function savedTurnsOf(turns: Msg[]): StoredTurn[] {
   return turns
-    .filter((m) => !m.pending && (m.text.trim() || m.image))
+    .filter(
+      (m) =>
+        (!m.pending || Boolean(m.waitingOperations?.length)) &&
+        (m.text.trim() || m.image || Boolean(m.waitingOperations?.length))
+    )
     .map((m) => ({
       id: m.id,
       role: m.role,
@@ -438,7 +473,8 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       verification: m.verification,
       evidenceId: m.evidenceId,
       taskId: m.taskId ?? (m.role === 'assistant' && m.id.startsWith('task_') ? m.id : undefined),
-      citations: m.citations
+      citations: m.citations,
+      ...(m.waitingOperations?.length ? { waitingOperations: m.waitingOperations } : {})
     }))
 }
 
@@ -561,7 +597,7 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
         <div className="bot-body">
           {m.text ? (
             <Markdown text={m.text} streaming={m.pending === true} />
-          ) : m.pending ? (
+          ) : m.pending && !m.waitingOperations?.length ? (
             <div className="dots">
               <span />
               <span />
@@ -586,10 +622,11 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
           )}
         </div>
 
+        {m.waitingOperations?.length ? <OperationWaitingCard operations={m.waitingOperations} /> : null}
         {m.plan && planCard(m)}
         {agentPlanCard(m)}
         {m.tools?.length ? (
-          <AgentToolTimeline tools={m.tools} pending={m.pending} />
+          <AgentToolTimeline tools={m.tools} pending={m.pending && !m.waitingOperations?.length} />
         ) : null}
         {m.compaction && <div className="msg-note">{m.compaction}</div>}
         {m.interrupted && (
@@ -1059,9 +1096,14 @@ export function ChatApp() {
   // 每轮对话结束后自动存一份
   useEffect(() => {
     // 流式期间每个 delta 都过滤/映射全部 turns 太浪费；等本轮结束再防抖保存。
-    if (!turns.length || turns.some((m) => m.pending)) return
+    // 等待外部长操作时 pending 会持续很久（甚至跨重启），此时也要把等待状态落盘。
+    if (!turns.length || turns.some((m) => m.pending && !m.waitingOperations?.length)) return
     const timer = window.setTimeout(() => {
-      const usable = turnsRef.current.filter((m) => !m.pending && (m.text.trim() || m.image))
+      const usable = turnsRef.current.filter(
+        (m) =>
+          (!m.pending || Boolean(m.waitingOperations?.length)) &&
+          (m.text.trim() || m.image || Boolean(m.waitingOperations?.length))
+      )
       if (!usable.length) return
       const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
       const owner = agentIdRef.current
@@ -1082,6 +1124,16 @@ export function ChatApp() {
     }, 800)
     return () => window.clearTimeout(timer)
   }, [turns, sessionId])
+
+  // 从会话历史恢复的 waiting 回合：重新接上任务，等待卡片 / 停止按钮才能继续工作。
+  useEffect(() => {
+    if (agentTaskRef.current) return
+    const waiting = turns.find((m) => m.waitingOperations?.length && m.taskId)
+    if (!waiting?.taskId) return
+    agentTaskRef.current = waiting.taskId
+    setAutoRunning(true)
+    setAutoPaused(false)
+  }, [turns])
 
   useEffect(() => {
     if (!toast) return
@@ -2320,10 +2372,44 @@ export function ChatApp() {
           }
           break
         case 'agent:resumed':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId ? { ...m, waitingOperations: undefined } : m
+            )
+          )
           if (agentTaskRef.current === evt.taskId) {
             setAutoRunning(true)
             setAutoPaused(false)
           }
+          break
+        case 'agent:operation-waiting':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? { ...m, waitingOperations: evt.operations as ExternalOperation[] }
+                : m
+            )
+          )
+          break
+        case 'agent:operation-updated':
+          setTurns((list) =>
+            list.map((m) => {
+              if (m.id !== evt.taskId || !m.waitingOperations?.length) return m
+              const operation = evt.operation as ExternalOperation
+              const existing = m.waitingOperations.findIndex((item) => item.id === operation.id)
+              const waitingOperations = [...m.waitingOperations]
+              if (existing >= 0) waitingOperations[existing] = operation
+              else waitingOperations.push(operation)
+              return { ...m, waitingOperations }
+            })
+          )
+          break
+        case 'agent:operation-wake':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId ? { ...m, waitingOperations: undefined } : m
+            )
+          )
           break
         case 'agent:steered':
           if (agentTaskRef.current === evt.taskId) {
@@ -2490,6 +2576,7 @@ export function ChatApp() {
                     text: finishedVoice ? finishedVoice.text : evt.summary || m.text,
                     error: evt.status === 'failed' ? evt.error || evt.summary : undefined,
                     taskStatus: evt.status,
+                    waitingOperations: undefined,
                     usage: evt.usage as Msg['usage'],
                     sources: evt.sources,
                     artifacts: evt.artifacts,
@@ -2538,6 +2625,11 @@ export function ChatApp() {
           break
         }
         case 'agent:stopped':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId ? { ...m, waitingOperations: undefined } : m
+            )
+          )
           setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {

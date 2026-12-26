@@ -3,7 +3,8 @@ import type {
   AgentTask,
   AskRequest,
   ConfirmRequest,
-  PendingInteraction
+  PendingInteraction,
+  ToolSpec
 } from '../../shared/agent'
 import type {
   PeerDelivery,
@@ -13,6 +14,7 @@ import type { AgentSession } from '../../../vendor/zhiliao-core/src/session'
 import type { ScreenSnapshot } from './hooks'
 import type { ToolRegistry } from './tools/registry'
 import type { MaterialCitationRegistry } from '../materials/citations'
+import type { TaskCapabilityPlan } from '../../shared/capability'
 
 export type Source = AgentStartOptions['source']
 
@@ -43,6 +45,12 @@ export interface LiveTask {
   env: ResolvedAgentEnvironment
   /** 本任务启动时的「使用 CUA」开关；中途改设置不会改变正在运行的任务 */
   cuaEnabled: boolean
+  /** 任务开始时（或显式能力变更后）解析的能力计划；工具与提示都从这里消费。 */
+  capabilityPlan: TaskCapabilityPlan
+  /** 启动时 MCP availableTools 的快照（含 deferred 工具），供计划解析时建目录。 */
+  mcpToolSnapshot?: Array<{ spec: ToolSpec; server: string; original: string }>
+  /** 运行中按文件操作目标动态读过的 AGENTS.md 目录链；重算计划时合并去重。 */
+  agentsMdTargets: string[]
   /** 刚执行完 UI 动作、还没等界面稳定；下一次 observe / UI 动作 / 界面检查接手等待 */
   pendingUiSettle: boolean
   /** 上一个 UI 动作名，用来选对应动作的稳定阈值 */
@@ -73,6 +81,10 @@ export interface LiveTask {
   lastObservationLines: string[]
   pauseRequested: boolean
   manualPaused: boolean
+  /** 本轮工具执行完成后进入外部操作等待，不再请求模型。 */
+  waitRequested?: boolean
+  /** 避免宿主监控的同一个候选重复排入唤醒。 */
+  operationWakeScheduled?: boolean
   steerQueue: string[]
   followUpQueue: string[]
   lastObservationAt?: number

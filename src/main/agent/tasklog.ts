@@ -22,6 +22,13 @@ export type TaskEventType =
   | 'compact'
   | 'finish'
   | 'verification'
+  | 'capability_plan'
+  | 'operation_waiting'
+  | 'operation_wake'
+  | 'capability_revoked'
+  | 'agents_md_loaded'
+  | 'plugin_hooks_session_start'
+  | 'plugin_hooks_post_tool_use'
 
 export interface TaskEvent {
   schemaVersion?: number
@@ -44,7 +51,12 @@ export function appendTaskEvent(
   type: TaskEventType,
   payload: Record<string, unknown> = {}
 ): void {
-  const safe = redactArgs(payload) as Record<string, unknown>
+  // capability_plan 的 context.content 是任务的完整指令快照：只做敏感信息遮蔽，
+  // 不能套用普通工具参数的 400 字截断，否则任务结束后的 getCapabilityPlan 会损坏。
+  const safe = redactArgs(
+    payload,
+    type === 'capability_plan' ? Number.MAX_SAFE_INTEGER : 400
+  ) as Record<string, unknown>
   const event: TaskEvent = { schemaVersion: 1, id: newEventId(), ts: Date.now(), type, ...safe }
   appendJsonl(`events/${safeTask(taskId)}.jsonl`, [event])
 }

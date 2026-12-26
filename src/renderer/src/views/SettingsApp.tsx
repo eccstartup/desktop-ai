@@ -23,10 +23,14 @@ import {
 import { JevSettings, ModelKeysSettings } from '../components/settings/ModelSections'
 import { AgentCollabSettings, AgentUsageSettings } from '../components/settings/AgentSections'
 import {
+  CapabilityInstallSection,
   CapabilityPackSection,
   ImSettings,
   PetNetSettings
 } from '../components/settings/ConnectionSections'
+import { ContextBundleSection } from '../components/settings/ContextBundleSection'
+import { AgentPluginExportSection } from '../components/settings/AgentPluginExportSection'
+import { MeetingSection } from '../components/settings/MeetingSection'
 import {
   MaterialsSettings,
   McpSettings,
@@ -242,7 +246,15 @@ export function SettingsApp() {
       case 'capabilities/im':
         return <ImSettings {...common} />
       case 'capabilities/pack':
-        return <CapabilityPackSection {...common} />
+        return (
+          <>
+            <CapabilityPackSection {...common} />
+            <CapabilityInstallSection {...common} />
+            <AgentPluginExportSection onNote={flash} />
+            <ContextBundleSection onNote={flash} />
+            <MeetingSection onNote={flash} />
+          </>
+        )
       case 'proactive/digest':
         return <DigestSettings {...common} />
       case 'proactive/reminders':

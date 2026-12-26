@@ -314,7 +314,7 @@ async function runRealtimeToolCall(
   // Skydive：任务还没结束时的下一句语音是「调整当前任务」，不是另起一个任务。
   if (session.skydive && session.skydiveTaskId) {
     const activeTask = agentRuntime.getTask(session.skydiveTaskId)
-    if (activeTask && ['running', 'queued', 'paused'].includes(activeTask.status)) {
+    if (activeTask && ['running', 'queued', 'waiting', 'paused'].includes(activeTask.status)) {
       const steered = await agentRuntime.steerTask(session.skydiveTaskId, task, 'steer')
       return steered.ok
         ? { ok: true, status: 'steered', message: '已作为当前任务的引导，保留已完成的工作继续执行' }

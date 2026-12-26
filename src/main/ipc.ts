@@ -85,6 +85,35 @@ import { isAppUrl } from './util'
 import { agentRuntime } from './agent/runtime'
 import { materialManager } from './materials/manager'
 import { exportCapabilityPack, importCapabilityPack, parseCapabilityPackFile } from './packages/manager'
+import {
+  installCapability,
+  previewCapabilityInstall,
+  refreshCapabilityInstallHealth,
+  setCapabilityInstallAgents,
+  setCapabilityInstallEnabled,
+  uninstallCapability,
+  upgradeCapability
+} from './capability/installations'
+import {
+  cancelContextBundleImport,
+  commitContextBundleImport,
+  exportContextBundleImportReexport,
+  exportContextSelectionBundle,
+  forgetContextBundleImport,
+  previewContextBundleImportArchive,
+  previewContextBundleImportDirectory,
+  previewContextBundleImportReexport,
+  previewContextSelectionExport,
+  readContextBundleImportRecords,
+  setContextBundleInstructionEnabled
+} from './capability/context-bundles'
+import {
+  exportAgentPluginSelection,
+  listAgentPluginExportOptions,
+  previewAgentPluginSelectionExport
+} from './capability/plugin-export'
+import { listCapabilityHookViews, setCapabilityHookApproval } from './capability/hook-runtime'
+import { meetingSessionService } from './host/meeting'
 import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
 import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
@@ -815,24 +844,34 @@ export function registerIpc(): void {
   })
   handle('skills:save', (_e, name: string, content: string) => {
     const r = skillManager.save(name, content)
-    if (r.ok) notifySkillsChanged()
+    if (r.ok) {
+      notifySkillsChanged()
+      agentRuntime.notifyCapabilityChanged('skill-saved')
+    }
     return r
   })
   handle('skills:import', async () => {
     const picked = await dialog.showOpenDialog({ properties: ['openDirectory'] })
     if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
     const r = skillManager.importFolder(picked.filePaths[0])
-    if (r.ok) notifySkillsChanged()
+    if (r.ok) {
+      notifySkillsChanged()
+      agentRuntime.notifyCapabilityChanged('skill-imported')
+    }
     return r
   })
   handle('skills:delete', (_e, name: string) => {
     const r = skillManager.delete(name)
-    if (r.ok) notifySkillsChanged()
+    if (r.ok) {
+      notifySkillsChanged()
+      agentRuntime.notifyCapabilityChanged('skill-deleted')
+    }
     return r
   })
   handle('skills:toggle', (_e, name: string, enabled: boolean) => {
     skillManager.toggle(name, enabled)
     notifySkillsChanged()
+    agentRuntime.notifyCapabilityChanged(enabled ? 'skill-enabled' : 'skill-disabled')
     return { ok: true }
   })
 
@@ -853,16 +892,32 @@ export function registerIpc(): void {
       ]
     })
     if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
-    return materialManager.importFile(picked.filePaths[0], { ownerAgentId })
+    const result = materialManager.importFile(picked.filePaths[0], { ownerAgentId })
+    if (result.ok) agentRuntime.notifyCapabilityChanged('material-imported')
+    return result
   })
-  handle('materials:importUrl', (_e, url: string, ownerAgentId?: string) =>
-    materialManager.importUrl(url, { ownerAgentId })
-  )
-  handle('materials:delete', (_e, id: string) => materialManager.delete(id))
-  handle('materials:toggle', (_e, id: string, enabled: boolean) =>
-    materialManager.setEnabled(id, enabled)
-  )
-  handle('materials:refresh', (_e, id: string) => materialManager.refresh(id))
+  handle('materials:importUrl', async (_e, url: string, ownerAgentId?: string) => {
+    const result = await materialManager.importUrl(url, { ownerAgentId })
+    if (result.ok) agentRuntime.notifyCapabilityChanged('material-imported')
+    return result
+  })
+  handle('materials:delete', (_e, id: string) => {
+    const result = materialManager.delete(id)
+    if (result.ok) agentRuntime.notifyCapabilityChanged('material-deleted')
+    return result
+  })
+  handle('materials:toggle', (_e, id: string, enabled: boolean) => {
+    const result = materialManager.setEnabled(id, enabled)
+    if (result.ok) {
+      agentRuntime.notifyCapabilityChanged(enabled ? 'material-enabled' : 'material-disabled')
+    }
+    return result
+  })
+  handle('materials:refresh', async (_e, id: string) => {
+    const result = await materialManager.refresh(id)
+    if (result.ok && result.changed) agentRuntime.notifyCapabilityChanged('material-refreshed')
+    return result
+  })
   handle('materials:search', (_event, query: string) => {
     return {
       ok: true,
@@ -922,6 +977,269 @@ export function registerIpc(): void {
     return importCapabilityPack(parsed.pack)
   })
 
+  handle('capability:installations', () => refreshCapabilityInstallHealth())
+  handle('capability:refreshHealth', () => refreshCapabilityInstallHealth())
+  handle('capability:hooks', () => listCapabilityHookViews())
+  handle(
+    'capability:setHookApproval',
+    (_e, installId: string, hookId: string, approved: boolean) => {
+      const result = setCapabilityHookApproval(
+        String(installId ?? ''),
+        String(hookId ?? ''),
+        Boolean(approved)
+      )
+      if (result.ok) emitAll({ type: 'capability:changed' })
+      return result
+    }
+  )
+  handle('capability:setInstallAgents', (_e, id: string, agentIds: string[] | null) => {
+    const result = setCapabilityInstallAgents(String(id ?? ''), agentIds)
+    if (result.ok) {
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('plugin-scope-changed')
+    }
+    return result
+  })
+  handle('capability:previewInstall', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      title: '选择 Agent Plugin 或 Agent Skill 目录'
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true }
+    const preview = previewCapabilityInstall(picked.filePaths[0])
+    return { ok: preview.ok, path: picked.filePaths[0], preview }
+  })
+  handle('capability:install', (_e, sourcePath: string) => {
+    const result = installCapability(String(sourcePath ?? ''))
+    if (result.ok) {
+      notifySkillsChanged()
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('plugin-installed')
+    }
+    return result
+  })
+  handle('capability:setInstallEnabled', (_e, id: string, enabled: boolean) => {
+    const result = setCapabilityInstallEnabled(String(id ?? ''), Boolean(enabled))
+    if (result.ok) {
+      notifySkillsChanged()
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged(enabled ? 'plugin-enabled' : 'plugin-disabled')
+    }
+    return result
+  })
+  handle('capability:upgradeInstall', (_e, id: string) => {
+    const result = upgradeCapability(String(id ?? ''))
+    if (result.ok) {
+      notifySkillsChanged()
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('plugin-upgraded')
+    }
+    return result
+  })
+  handle('capability:uninstall', (_e, id: string, purgeData?: boolean) => {
+    const result = uninstallCapability(String(id ?? ''), { purgeData: Boolean(purgeData) })
+    if (result.ok) {
+      notifySkillsChanged()
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('plugin-uninstalled')
+    }
+    return result
+  })
+
+  handle('contextBundle:previewExport', (_e, selection) => previewContextSelectionExport(selection))
+  handle('contextBundle:pickArtifacts', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'],
+      title: '选择要带走的用户成果'
+    })
+    if (picked.canceled) return { ok: false, canceled: true, files: [] as string[] }
+    return { ok: true, files: picked.filePaths }
+  })
+  handle(
+    'contextBundle:export',
+    async (_e, selection, options?: { allowSensitive?: boolean; overwrite?: boolean }) => {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory'],
+        title: '选择 Context Bundle 导出目录（建议空目录）'
+      })
+      if (picked.canceled || !picked.filePaths[0]) {
+        return { ok: false, canceled: true, error: '已取消' }
+      }
+      const result = exportContextSelectionBundle(picked.filePaths[0], selection, {
+        allowSensitive: Boolean(options?.allowSensitive),
+        overwrite: Boolean(options?.overwrite)
+      })
+      return result
+    }
+  )
+  handle('contextBundle:previewImport', async (_e, kind?: 'directory' | 'archive') => {
+    const archive = kind === 'archive'
+    const picked = await dialog.showOpenDialog({
+      properties: archive ? ['openFile'] : ['openDirectory'],
+      title: archive ? '选择 Context Bundle zip' : '选择 Context Bundle 目录',
+      ...(archive ? { filters: [{ name: 'Context Bundle zip', extensions: ['zip'] }] } : {})
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true }
+    return archive
+      ? previewContextBundleImportArchive(picked.filePaths[0])
+      : previewContextBundleImportDirectory(picked.filePaths[0])
+  })
+  handle('contextBundle:cancelImport', (_e, token: string) => {
+    cancelContextBundleImport(String(token ?? ''))
+    return { ok: true }
+  })
+  handle('contextBundle:import', (_e, options) => {
+    const result = commitContextBundleImport(options)
+    if (result.ok) {
+      notifySkillsChanged()
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('context-bundle-import')
+    }
+    return result
+  })
+  handle('contextBundle:imports', () => readContextBundleImportRecords())
+  handle('contextBundle:forgetImport', (_e, id: string) => {
+    const result = forgetContextBundleImport(String(id ?? ''))
+    if (result.ok) {
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged('context-bundle-forget')
+    }
+    return result
+  })
+  handle('contextBundle:setInstructionEnabled', (_e, id: string, enabled: boolean) => {
+    const result = setContextBundleInstructionEnabled(String(id ?? ''), Boolean(enabled))
+    if (result.ok) {
+      emitAll({ type: 'capability:changed' })
+      agentRuntime.notifyCapabilityChanged(
+        enabled ? 'context-bundle-instruction-enabled' : 'context-bundle-instruction-disabled'
+      )
+    }
+    return result
+  })
+  handle('contextBundle:previewReexport', (_e, id: string) =>
+    previewContextBundleImportReexport(String(id ?? ''))
+  )
+  handle(
+    'contextBundle:reexport',
+    async (_e, id: string, options?: { allowSensitive?: boolean; overwrite?: boolean }) => {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory'],
+        title: '选择 Context Bundle 重新导出目录（建议空目录）'
+      })
+      if (picked.canceled || !picked.filePaths[0]) {
+        return { ok: false, canceled: true, error: '已取消' }
+      }
+      return exportContextBundleImportReexport(picked.filePaths[0], String(id ?? ''), {
+        allowSensitive: Boolean(options?.allowSensitive),
+        overwrite: Boolean(options?.overwrite)
+      })
+    }
+  )
+
+  /* ---------------- Agent Plugins 1.1.0 导出（Skills + MCP 标准格式） ---------------- */
+  handle('agentPlugin:exportOptions', () => listAgentPluginExportOptions())
+  handle('agentPlugin:previewExport', (_e, selection) =>
+    previewAgentPluginSelectionExport(selection)
+  )
+  handle(
+    'agentPlugin:export',
+    async (_e, selection, options?: { allowSensitive?: boolean; overwrite?: boolean }) => {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory'],
+        title: '选择 Agent Plugins 导出目录（建议空目录）'
+      })
+      if (picked.canceled || !picked.filePaths[0]) {
+        return {
+          ok: false,
+          canceled: true,
+          files: [],
+          totals: { files: 0, bytes: 0 },
+          skills: [],
+          mcpServers: [],
+          skipped: [],
+          warnings: [],
+          sensitive: [],
+          error: '已取消'
+        }
+      }
+      return exportAgentPluginSelection(picked.filePaths[0], selection, {
+        allowSensitive: Boolean(options?.allowSensitive),
+        overwrite: Boolean(options?.overwrite)
+      })
+    }
+  )
+
+  /* ---------------- 特权能力：会议会话（阶段 5） ---------------- */
+  // 会议会话是宿主领域服务，不注册成普通工具；用户显式开始、显式授权后才可读转写流。
+  const meetingError = (err: unknown, fallback: string): string =>
+    err instanceof Error ? err.message : String(err ?? fallback)
+  handle('meeting:list', () => meetingSessionService.list())
+  handle('meeting:get', (_e, id: string) => meetingSessionService.get(String(id ?? '')) ?? null)
+  handle(
+    'meeting:start',
+    async (_e, request?: { title?: string; allowedAgentIds?: string[] }) => {
+      try {
+        const title =
+          typeof request?.title === 'string' && request.title.trim()
+            ? request.title.trim().slice(0, 200)
+            : '会议记录'
+        const allowedAgentIds = Array.isArray(request?.allowedAgentIds)
+          ? request.allowedAgentIds.filter(
+              (item): item is string => typeof item === 'string' && Boolean(item)
+            )
+          : []
+        const session = await meetingSessionService.start(title, { allowedAgentIds })
+        emitAll({ type: 'meeting:changed' })
+        return { ok: true, session }
+      } catch (err) {
+        return { ok: false, error: meetingError(err, '会议会话启动失败') }
+      }
+    }
+  )
+  handle('meeting:pause', async (_e, id: string) => {
+    try {
+      const session = await meetingSessionService.pause(String(id ?? ''))
+      emitAll({ type: 'meeting:changed' })
+      return { ok: true, session }
+    } catch (err) {
+      return { ok: false, error: meetingError(err, '暂停失败') }
+    }
+  })
+  handle('meeting:resume', async (_e, id: string) => {
+    try {
+      const session = await meetingSessionService.resume(String(id ?? ''))
+      emitAll({ type: 'meeting:changed' })
+      return { ok: true, session }
+    } catch (err) {
+      return { ok: false, error: meetingError(err, '继续失败') }
+    }
+  })
+  handle('meeting:stop', async (_e, id: string) => {
+    try {
+      const session = await meetingSessionService.stop(String(id ?? ''))
+      emitAll({ type: 'meeting:changed' })
+      return { ok: true, session }
+    } catch (err) {
+      return { ok: false, error: meetingError(err, '结束失败') }
+    }
+  })
+  handle(
+    'meeting:appendTranscript',
+    (
+      _e,
+      id: string,
+      input: { text: string; speaker?: string; at?: number }
+    ) => {
+      try {
+        const line = meetingSessionService.appendTranscript(String(id ?? ''), input ?? { text: '' })
+        emitAll({ type: 'meeting:changed' })
+        return { ok: true, line }
+      } catch (err) {
+        return { ok: false, error: meetingError(err, '写入转写失败') }
+      }
+    }
+  )
+
   handle('review:candidates', () => listReviewCandidates())
   handle('review:acceptCandidate', (_e, id: string) => {
     const r = acceptReviewCandidate(id)
@@ -940,6 +1258,7 @@ export function registerIpc(): void {
   })
   handle('mcp:setEnabled', (_e, name: string, enabled: boolean) => {
     mcpManager.setEnabled(name, enabled)
+    agentRuntime.notifyCapabilityChanged(enabled ? 'mcp-enabled' : 'mcp-disabled')
     return { ok: true }
   })
   handle(
@@ -952,6 +1271,7 @@ export function registerIpc(): void {
   handle('mcp:saveServers', (_e, servers: Record<string, unknown>) => {
     try {
       mcpManager.saveServers(servers as Record<string, McpServerConfig>)
+      agentRuntime.notifyCapabilityChanged('mcp-config')
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -1218,6 +1538,7 @@ export function registerIpc(): void {
     const servers = mcpManager.rawServers()
     delete servers[name]
     mcpManager.saveServers(servers)
+    agentRuntime.notifyCapabilityChanged('mcp-removed')
     return { ok: true }
   })
   handle('mcp:openConfig', async () => {

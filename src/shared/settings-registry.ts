@@ -264,8 +264,8 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'capabilities/pack',
     group: 'capabilities',
     label: '能力包',
-    description: '导出 / 导入 Skills 与 MCP 配置。',
-    aliases: ['能力包', 'pack', '导出', '导入']
+    description: '导出 / 导入 Skills 与 MCP 配置；安装 Agent Plugins；导出 / 导入可携带上下文包。',
+    aliases: ['能力包', 'pack', '导出', '导入', '上下文包', 'context bundle', 'AGENTS.md']
   },
   {
     id: 'proactive/digest',

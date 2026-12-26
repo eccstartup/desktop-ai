@@ -47,7 +47,7 @@ export interface Observation {
   observedAt?: number
 }
 
-export type AgentTaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'stopped'
+export type AgentTaskStatus = 'queued' | 'running' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped'
 
 export interface VerificationCheckInput {
   type:
@@ -104,6 +104,8 @@ export interface AgentTask {
   parentTaskId?: string
   /** 对等消息 / 委托线程 */
   threadId?: string
+  /** 正在由宿主内核等待的外部操作；等待期间模型循环可以休眠。 */
+  waitingOperationIds?: string[]
   /** 完成时的结果验证；没有验证时为 unverified */
   verification?: TaskVerification
   /** 进程中断后待恢复；恢复成功后清除 */
@@ -201,6 +203,8 @@ export interface AgentStartOptions {
   taskLabel?: string
   /** 是否自动观察/附上截图 */
   observe?: boolean
+  /** 内部恢复路径：从外部操作唤醒时无需自动抓屏；下一次界面动作前仍会重新 observe。 */
+  skipResumeObserve?: boolean
   /** 关闭记忆写入（临时对话） */
   noMemory?: boolean
   /** 当前回答会由语音朗读 / 实时语音说出，不再自动重复显示屏幕文字 */
@@ -304,7 +308,7 @@ export interface MaterialSnapshot {
   extractorVersion: number
   chars: number
   chunkCount: number
-  metadata?: { title?: string; pages?: number }
+  metadata?: { title?: string; pages?: number; license?: string }
 }
 
 export interface MaterialMeta {

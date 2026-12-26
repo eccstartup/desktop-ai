@@ -32,6 +32,8 @@ export interface McpServerConfig {
   command?: string
   args?: string[]
   env?: Record<string, string>
+  /** stdio Server 的工作目录（Agent Plugins 的 cwd 字段） */
+  cwd?: string
   url?: string
   headers?: Record<string, string>
   enabled?: boolean
@@ -129,6 +131,7 @@ export class McpClient {
     const env = { ...process.env, ...(this.config.env ?? {}) }
     const child = spawn(command, this.config.args ?? [], {
       env,
+      ...(this.config.cwd ? { cwd: this.config.cwd } : {}),
       stdio: ['pipe', 'pipe', 'pipe']
     })
     this.child = child

@@ -270,6 +270,15 @@ export function emitAll(
 ): void {
   const routed = owner ? emitChatToTaskOwner(event, owner) : false
   if (!routed) emitChat(event)
+  // 设置窗不在 chatWindows 里，但它新增了 capability / meeting 的实时订阅。
+  // 不补发的话，设置页里的 capability:changed / meeting:changed 监听永远不会触发。
+  if (
+    (event['type'] === 'capability:changed' || event['type'] === 'meeting:changed') &&
+    settingsWin &&
+    !settingsWin.isDestroyed()
+  ) {
+    settingsWin.webContents.send('app:event', event)
+  }
   // 桌宠只消费少量事件。以前所有 agent token / 工具输出 / 状态变化都整份广播给每个
   // 宠物窗和同身份的所有对话窗，窗口越多越浪费；这里按实际监听者过滤。
   if (typeof event['type'] === 'string' && PET_EVENT_TYPES.has(event['type'])) emitPet(event)

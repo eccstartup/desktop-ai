@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "meeting-notes-demo",
+  "displayName": "会议纪要示例",
+  "version": "1.0.0",
+  "description": "标准样例：Agent Plugins 1.1.0 的 Skills + MCP + 不执行的 hooks",
+  "license": "MIT",
+  "keywords": ["meeting", "notes", "sample"],
+  "extensions": {
+    "com.eccstartup.zhiliao": {
+      "sample": true,
+      "note": "host-specific extension data lives under the reverse-domain namespace"
+    }
+  }
+}

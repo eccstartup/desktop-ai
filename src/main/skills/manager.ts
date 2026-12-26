@@ -4,59 +4,11 @@ import type { Skill, SkillDraft, SkillMeta } from '../../shared/agent'
 import { dataDir, readDataJson, writeDataJson } from '../store'
 import { BUILTIN_SKILLS } from './builtin'
 import { scriptManager } from '../processes'
+import { listScripts, listResources, hasSymlink } from './fs-scan'
+import { findInstalledSkillRecord, listInstalledSkills } from '../capability/installed-skills'
 
 import { MAX_SKILL_BYTES, validateSkillName, parseSkill } from '../../../vendor/zhiliao-core/src/skills'
 export * from '../../../vendor/zhiliao-core/src/skills'
-
-function listScripts(dir: string): string[] {
-  const out: string[] = []
-  const root = path.join(dir, 'scripts')
-  try {
-    const walk = (d: string, prefix: string): void => {
-      for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
-        const rel = prefix ? `${prefix}/${entry.name}` : entry.name
-        if (entry.isDirectory()) walk(path.join(d, entry.name), rel)
-        else if (entry.isFile()) out.push(rel)
-      }
-    }
-    if (fs.existsSync(root)) walk(root, '')
-  } catch {
-    /* ignore */
-  }
-  return out
-}
-
-function listResources(dir: string): string[] {
-  const out: string[] = []
-  for (const folder of ['references', 'assets']) {
-    const root = path.join(dir, folder)
-    try {
-      const walk = (d: string, prefix: string): void => {
-        for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
-          const rel = prefix ? `${prefix}/${entry.name}` : entry.name
-          if (entry.isDirectory()) walk(path.join(d, entry.name), rel)
-          else if (entry.isFile()) out.push(`${folder}/${rel}`)
-        }
-      }
-      if (fs.existsSync(root)) walk(root, '')
-    } catch {
-      /* ignore */
-    }
-  }
-  return out
-}
-
-function hasSymlink(dir: string): boolean {
-  try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) return true
-      if (entry.isDirectory() && hasSymlink(path.join(dir, entry.name))) return true
-    }
-  } catch {
-    /* 读取失败的目录在导入时会自然失败 */
-  }
-  return false
-}
 
 export class SkillManager {
   private disabledFile = 'skills-disabled.json'
@@ -67,7 +19,12 @@ export class SkillManager {
     writeDataJson(this.disabledFile, [...new Set(list)])
   }
   isEnabled(name: string): boolean {
-    return !this.disabled().includes(name)
+    if (this.disabled().includes(name)) return false
+    const installed = findInstalledSkillRecord(name)
+    if (!installed) return true
+    // 同名时内置 / 用户目录里的 Skill 优先；只有真正来自安装包的才受安装启停影响。
+    if (this.hasDirectoryOrBuiltin(name)) return true
+    return installed.enabled
   }
   toggle(name: string, enabled: boolean): void {
     const cur = this.disabled().filter((n) => n !== name)
@@ -79,7 +36,8 @@ export class SkillManager {
     return path.join(dataDir(), 'skills')
   }
 
-  list(): Skill[] {
+  /** 全部已知 Skill（含被用户停用的）；供能力目录展示与解释禁用原因。 */
+  listAll(): Skill[] {
     const out = new Map<string, Skill>()
     for (const b of BUILTIN_SKILLS) {
       const s = parseSkill(
@@ -111,7 +69,17 @@ export class SkillManager {
     } catch {
       /* ignore */
     }
-    return [...out.values()].filter((s) => this.isEnabled(s.name))
+    // 已安装能力包里的 Skill：优先级低于内置与用户自己的同名 Skill；安装时冲突项
+    // 默认跳过，这里再保底一次（用户可能在安装后新建了同名 Skill）。
+    for (const entry of listInstalledSkills()) {
+      if (out.has(entry.skill.name)) continue
+      out.set(entry.skill.name, entry.skill)
+    }
+    return [...out.values()]
+  }
+
+  list(): Skill[] {
+    return this.listAll().filter((s) => this.isEnabled(s.name))
   }
 
   metas(): SkillMeta[] {
@@ -262,6 +230,13 @@ export class SkillManager {
       if (BUILTIN_SKILLS.some((b) => b.name === name)) {
         this.toggle(name, false)
         return { ok: true }
+      }
+      const installed = findInstalledSkillRecord(name)
+      if (installed) {
+        return {
+          ok: false,
+          error: `这个 Skill 来自已安装的能力包「${installed.name}」，请在设置 → 能力包 → 能力安装中停用或卸载`
+        }
       }
       return { ok: false, error: 'Skill 不存在' }
     }

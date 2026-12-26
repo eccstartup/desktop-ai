@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../../shared/types'
+import type {
+  CapabilityInstallHookView,
+  CapabilityInstallRecord
+} from '../../../../shared/capability'
 import { Num, Toggle } from './controls'
 
 interface CapProps {
@@ -455,6 +459,279 @@ export function PetNetSettings({ settings, patch }: CapProps) {
           </div>
         </div>
       </details>
+    </section>
+  )
+}
+
+const HEALTH_LABEL: Record<CapabilityInstallRecord['health'], string> = {
+  ready: '就绪',
+  'needs-config': '需要配置',
+  'needs-auth': '需要授权',
+  error: '有错误',
+  disabled: '已停用'
+}
+
+export function CapabilityInstallSection({ onNote }: CapProps) {
+  const [items, setItems] = useState<CapabilityInstallRecord[]>([])
+  const [hookViews, setHookViews] = useState<CapabilityInstallHookView[]>([])
+  const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([])
+  const [busy, setBusy] = useState(false)
+
+  const refresh = useCallback(() => {
+    void Promise.all([
+      window.zhiliao.capabilityInstallations(),
+      window.zhiliao.agentsList(),
+      window.zhiliao.capabilityHooks()
+    ])
+      .then(([list, identities, hooks]) => {
+        setItems(list)
+        setAgents(identities.map((item) => ({ id: item.id, name: item.name })))
+        setHookViews(hooks)
+      })
+      .catch(() => undefined)
+  }, [])
+
+  const setHookApproval = async (
+    installId: string,
+    hook: CapabilityInstallHookView,
+    approved: boolean
+  ): Promise<void> => {
+    if (
+      approved &&
+      !window.confirm(
+        `允许「${hook.installName}」在 ${hook.event} 时运行外部命令？\n${hook.command} ${hook.args.join(' ')}\n\n它只能返回 additional_context（只读上下文），仍不能绕过工具确认或权限。`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.capabilitySetHookApproval(installId, hook.hookId, approved)
+    if (!res.ok) onNote(res.error ?? '设置 hook 授权失败')
+    refresh()
+  }
+
+  useEffect(() => {
+    refresh()
+    return window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'capability:changed' || evt.type === 'skills:changed') refresh()
+    })
+  }, [refresh])
+
+  const setScope = async (item: CapabilityInstallRecord, agentIds: string[] | null): Promise<void> => {
+    const res = await window.zhiliao.capabilitySetInstallAgents(item.id, agentIds)
+    if (!res.ok) onNote(res.error ?? '设置启用范围失败')
+    refresh()
+  }
+
+  const refreshHealth = async (): Promise<void> => {
+    await window.zhiliao.capabilityRefreshHealth()
+    refresh()
+    onNote('已重新检查能力安装的健康状态')
+  }
+
+  const pickAndInstall = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const picked = await window.zhiliao.capabilityPreviewInstall()
+      if (picked.canceled) return
+      const preview = picked.preview
+      if (!preview || !preview.ok) {
+        onNote(picked.error ?? preview?.error ?? '无法识别这个目录')
+        return
+      }
+      const skillNames = preview.skills.filter((skill) => skill.ok).map((skill) => skill.name)
+      const serverNames = preview.mcpServers.map((server) => server.name)
+      const lines = [
+        `安装 ${preview.kind === 'agent-plugin' ? 'Agent Plugin' : 'Agent Skill'}「${preview.name ?? ''}」${
+          preview.version ? ` v${preview.version}` : ''
+        }？`,
+        `Skills：${skillNames.join('、') || '无'}`,
+        `MCP Server：${serverNames.join('、') || '无'}`,
+        ...(preview.conflicts.length ? [`将跳过：${preview.conflicts.join('；')}`] : []),
+        ...(preview.hooksPresent
+          ? ['hooks.json：默认不执行；安装后可逐项授权受控子集（SessionStart / PostToolUse 只读上下文）。']
+          : []),
+        `声明需求（提示与审计，不是系统级沙箱）：${preview.requirements.join('、') || '无'}`,
+        ...(preview.unsupported.filter((item) => item !== 'hooks').length
+          ? [`不支持：${preview.unsupported.filter((item) => item !== 'hooks').join('、')}`]
+          : []),
+        '安装后默认停用；启用不会绕过工具确认，MCP 进程仍以当前用户权限运行。'
+      ]
+      if (!window.confirm(lines.join('\n'))) return
+      const res = await window.zhiliao.capabilityInstall(picked.path ?? '')
+      if (!res.ok) {
+        onNote(res.error ?? '安装失败')
+        return
+      }
+      onNote(
+        `已安装「${res.record?.name ?? ''}」，默认停用；启用后才会对后续任务生效${
+          res.skipped?.length ? `；跳过 ${res.skipped.length} 项` : ''
+        }`
+      )
+      refresh()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggle = async (item: CapabilityInstallRecord): Promise<void> => {
+    const res = await window.zhiliao.capabilitySetInstallEnabled(item.id, !item.enabled)
+    if (!res.ok) onNote(res.error ?? '操作失败')
+    refresh()
+  }
+
+  const upgrade = async (item: CapabilityInstallRecord): Promise<void> => {
+    const res = await window.zhiliao.capabilityUpgradeInstall(item.id)
+    if (!res.ok) {
+      onNote(res.error ?? '升级失败')
+      return
+    }
+    onNote(`已更新「${res.record?.name ?? item.name}」${res.record?.version ? ` v${res.record.version}` : ''}`)
+    refresh()
+  }
+
+  const uninstall = async (item: CapabilityInstallRecord): Promise<void> => {
+    if (
+      !window.confirm(
+        `卸载「${item.name}」？安装副本与写入的 MCP 配置会被移除；插件数据目录默认保留。`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.capabilityUninstall(item.id)
+    if (!res.ok) {
+      onNote(res.error ?? '卸载失败')
+      return
+    }
+    onNote(`已卸载「${item.name}」`)
+    refresh()
+  }
+
+  return (
+    <section className="sec">
+      <h2>能力安装</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">Agent Plugins / Agent Skills</div>
+          <div className="row-desc">
+            从本地目录安装可移植能力包；先预览再安装，默认停用。支持 Skills 与 MCP；hooks 只支持
+            SessionStart / PostToolUse 的只读上下文，且必须在下面逐项授权后才会在独立子进程里运行。
+            外部 MCP / hook 仍以当前用户权限运行，声明权限不是系统级沙箱。
+          </div>
+        </div>
+        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void pickAndInstall()}>
+          安装目录…
+        </button>
+        <button className="btn btn--ghost btn--sm" onClick={() => void refreshHealth()}>
+          重新检查
+        </button>
+      </div>
+      {items.length === 0 ? (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-desc">还没有安装任何 Agent Plugin 或 Agent Skill。</div>
+          </div>
+        </div>
+      ) : (
+        items.map((item) => (
+          <div className="row" key={item.id}>
+            <div className="row-main">
+              <div className="row-label">
+                {item.name}
+                {item.version ? ` · v${item.version}` : ''} · {item.enabled ? '已启用' : '已停用'} ·{' '}
+                {HEALTH_LABEL[item.health] ?? item.health}
+              </div>
+              <div className="row-desc">
+                {item.kind === 'agent-plugin' ? 'Agent Plugin' : 'Agent Skill'}
+                {item.skills.length
+                  ? ` · Skills：${item.skills.map((skill) => skill.name).join('、')}`
+                  : ''}
+                {item.mcpServers.length ? ` · MCP：${item.mcpServers.join('、')}` : ''}
+                {hookViews.some((hook) => hook.installId === item.id)
+                  ? ` · hooks ${hookViews.filter((hook) => hook.installId === item.id).length} 个（逐项授权）`
+                  : ''}
+                {item.requirements.length ? ` · 声明需求：${item.requirements.join('、')}` : ''}
+                {item.enabled
+                  ? ` · 已记录授权：${item.grantedPermissions.join('、') || '无'}`
+                  : ' · 尚未授权（启用后才记录）'}
+                {item.enabledAgentIds?.length
+                  ? ` · 启用范围：仅 ${item.enabledAgentIds
+                      .map((id) => agents.find((agent) => agent.id === id)?.name ?? id)
+                      .join('、')}`
+                  : ' · 启用范围：所有身份'}
+                {item.healthIssues?.length
+                  ? ` · ${item.healthIssues.join('；')}`
+                  : item.lastError
+                    ? ` · ${item.lastError}`
+                    : ''}
+              </div>
+              <details>
+                <summary className="row-desc">按身份启用</summary>
+                <div className="row-desc">
+                  不选 = 所有身份；选中时只对这些身份的新任务生效。按住 ⌘ 可多选。
+                </div>
+                <select
+                  multiple
+                  size={Math.min(4, Math.max(1, agents.length))}
+                  value={item.enabledAgentIds ?? []}
+                  onChange={(event) => {
+                    const selected = Array.from(event.target.options)
+                      .filter((option) => option.selected)
+                      .map((option) => option.value)
+                    void setScope(item, selected.length ? selected : null)
+                  }}
+                >
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name}（{agent.id}）
+                    </option>
+                  ))}
+                </select>
+              </details>
+              {hookViews.some((hook) => hook.installId === item.id) && (
+                <details>
+                  <summary className="row-desc">
+                    hooks（{hookViews.filter((hook) => hook.installId === item.id).length}）· 逐项授权
+                  </summary>
+                  <div className="row-desc">
+                    {hookViews
+                      .filter((hook) => hook.installId === item.id)
+                      .map((hook) => (
+                        <label key={hook.hookId} style={{ display: 'block' }}>
+                          <input
+                            type="checkbox"
+                            checked={hook.approved}
+                            disabled={!hook.supported}
+                            onChange={(event) =>
+                              void setHookApproval(item.id, hook, event.target.checked)
+                            }
+                          />{' '}
+                          {hook.event} · {hook.command} {hook.args.join(' ')}
+                          {hook.supported
+                            ? hook.approved
+                              ? ' · 已授权（独立子进程）'
+                              : ' · 未授权，不运行'
+                            : ` · 不支持：${hook.reason ?? ''}`}
+                        </label>
+                      ))}
+                  </div>
+                </details>
+              )}
+            </div>
+            <button className="btn btn--ghost btn--sm" onClick={() => void toggle(item)}>
+              {item.enabled ? '停用' : '启用'}
+            </button>
+            <button className="btn btn--ghost btn--sm" onClick={() => void upgrade(item)}>
+              重新安装
+            </button>
+            <button className="btn btn--ghost btn--sm" onClick={() => void uninstall(item)}>
+              卸载
+            </button>
+          </div>
+        ))
+      )}
     </section>
   )
 }

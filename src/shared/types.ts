@@ -1,4 +1,5 @@
 import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
+import type { ExternalOperation } from './operations'
 
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
@@ -333,6 +334,8 @@ export interface StoredTurn {
   evidenceId?: string
   /** 本次回答引用的资料（定版快照 + 定位 + 摘录），点击可核对旧版本 */
   citations?: MaterialCitation[]
+  /** 任务在等待外部长操作时保存的等待卡片状态；重载后据此恢复“等待中”并接回任务 */
+  waitingOperations?: ExternalOperation[]
 }
 
 export interface ChatSession {

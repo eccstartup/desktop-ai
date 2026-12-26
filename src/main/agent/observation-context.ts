@@ -101,3 +101,26 @@ export function pruneScreenObservationContext(messages: ModelMessage[]): ScreenO
 
   return { messages: next, omitted, imagesDropped }
 }
+
+/**
+ * 进入长时间等待时清掉所有运行时屏幕观察（用户自己上传的截图不动）。
+ * 等待结束后界面很可能已经变化，旧截图和旧 AX 结果不能作为动作依据。
+ */
+export function omitScreenObservationsForWait(
+  messages: ModelMessage[]
+): ScreenObservationContextResult {
+  let omitted = 0
+  let imagesDropped = 0
+  const next = messages.map((message) => {
+    if (!isScreenObservationMessage(message)) return message
+    omitted += 1
+    if (
+      Array.isArray(message.content) &&
+      message.content.some((part) => part.type === 'image_url')
+    ) {
+      imagesDropped += 1
+    }
+    return { ...message, content: OMITTED_OBSERVATION_NOTE }
+  })
+  return { messages: next, omitted, imagesDropped }
+}

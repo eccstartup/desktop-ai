@@ -409,7 +409,7 @@ export class MaterialManager {
     materialId: string,
     text: string,
     now: number,
-    extra: { sourceUpdatedAt?: number; title?: string } = {}
+    extra: { sourceUpdatedAt?: number; title?: string; license?: string } = {}
   ): { snapshot: MaterialSnapshot; data: SnapshotData } {
     const contentHash = sha256(text)
     const snapshotId = snapshotIdFor(contentHash, now)
@@ -424,7 +424,13 @@ export class MaterialManager {
       extractorVersion: 1,
       chars: text.length,
       chunkCount: chunks.length,
-      metadata: extra.title ? { title: extra.title } : undefined
+      metadata:
+        extra.title || extra.license
+          ? {
+              ...(extra.title ? { title: extra.title } : {}),
+              ...(extra.license ? { license: extra.license } : {})
+            }
+          : undefined
     }
     return { snapshot, data: { snapshot, content: text, chunks } }
   }
@@ -477,6 +483,107 @@ export class MaterialManager {
     this.records.set(id, record)
     this.rebuild()
     return { ok: true, material: meta }
+  }
+
+  /**
+   * 从可携带上下文包导入一个知识快照。
+   *
+   * 与 importText 不同：不归一化正文（保留原文与哈希可核对）、允许指定原始
+   * snapshotAt、总是生成新的本地 material id 与本地快照 id，并保留来源 / 许可。
+   * 这样导入不会覆盖或改写任何已有资料，导入后的本地新快照可以立即被检索和引用。
+   */
+  importSnapshot(input: {
+    title: string
+    content: string
+    source: MaterialSource
+    ownerAgentId?: string
+    tags?: string[]
+    snapshotAt?: number
+    contentHash?: string
+    license?: string
+  }): {
+    ok: boolean
+    material?: MaterialMeta
+    snapshot?: MaterialSnapshot
+    error?: string
+  } {
+    this.load()
+    const text = input.content
+    if (!text.trim()) return { ok: false, error: '资料内容为空' }
+    if (text.includes('\u0000')) return { ok: false, error: '知识快照不是文本' }
+    if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES) {
+      return { ok: false, error: '单份资料超过大小上限（约 2MB 文本）' }
+    }
+    const contentHash = sha256(text)
+    if (input.contentHash && input.contentHash !== contentHash) {
+      return { ok: false, error: '知识快照的 sha256 与清单不一致' }
+    }
+    const now = Date.now()
+    const snapshotAt =
+      typeof input.snapshotAt === 'number' && Number.isFinite(input.snapshotAt) && input.snapshotAt > 0
+        ? Math.floor(input.snapshotAt)
+        : now
+    const id = `mat_${crypto.randomBytes(5).toString('hex')}`
+    const { snapshot, data } = this.createSnapshot(id, text, snapshotAt, {
+      sourceUpdatedAt: snapshotAt,
+      title: input.title,
+      ...(input.license ? { license: input.license } : {})
+    })
+    const meta: MaterialMeta = {
+      id,
+      title: safeName(input.title.trim() || '未命名资料'),
+      source: input.source,
+      ...(input.ownerAgentId ? { ownerAgentId: input.ownerAgentId } : {}),
+      tags: (input.tags ?? [])
+        .map((tag) => String(tag).trim())
+        .filter(Boolean)
+        .slice(0, 12),
+      enabled: true,
+      contentHash: snapshot.contentHash,
+      chars: text.length,
+      chunkCount: snapshot.chunkCount,
+      latestSnapshotId: snapshot.id,
+      snapshotCount: 1,
+      status: 'ready',
+      createdAt: now,
+      updatedAt: now
+    }
+    const record: MaterialRecord = {
+      meta,
+      snapshots: [snapshot],
+      data: new Map([[snapshot.id, data]])
+    }
+    this.writeSnapshot(record, data)
+    this.writeManifest(record)
+    this.records.set(id, record)
+    this.rebuild()
+    return { ok: true, material: meta, snapshot }
+  }
+
+  /**
+   * 读取某个不可变快照的原文（导出上下文包用）。不归一化、不截断；
+   * 默认取最新快照。调用方负责只导出用户明确选择的资料。
+   */
+  getSnapshotContent(
+    id: string,
+    snapshotId?: string
+  ): {
+    ok: boolean
+    meta?: MaterialMeta
+    snapshot?: MaterialSnapshot
+    content?: string
+    error?: string
+  } {
+    this.load()
+    const record = this.getRecord(id)
+    if (!record) return { ok: false, error: '资料不存在' }
+    const snapshot = snapshotId
+      ? record.snapshots.find((item) => item.id === snapshotId)
+      : this.latestSnapshot(record)
+    if (!snapshot) return { ok: false, error: '资料快照不存在' }
+    const data = this.snapshotData(record, snapshot.id)
+    if (!data) return { ok: false, error: '资料快照内容不存在' }
+    return { ok: true, meta: record.meta, snapshot, content: data.content }
   }
 
   private readFileSource(target: string): { ok: boolean; text?: string; mtime?: number; error?: string } {

@@ -4,6 +4,7 @@ import type { DesktopEnvironment } from '../src/main/agent/environment'
 import type { ModelMessage } from '../src/main/agent/model'
 import {
   isScreenObservationMessage,
+  omitScreenObservationsForWait,
   OMITTED_OBSERVATION_NOTE,
   pruneScreenObservationContext
 } from '../src/main/agent/observation-context'
@@ -409,5 +410,19 @@ describe('runtime observation requests', () => {
     } finally {
       await runtime.stopAll()
     }
+  })
+
+  it('omits all runtime observations for a long wait but keeps user-provided images', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: '用户原来的问题' }, { type: 'image_url', image_url: { url: PNG } }] },
+      { role: 'tool', name: 'observe', tool_call_id: 'o1', content: `${OBSERVATION_MARKER}\n旧界面` },
+      { role: 'user', content: [{ type: 'text', text: '当前屏幕截图（最近一次 observe）' }, { type: 'image_url', image_url: { url: PNG } }] }
+    ]
+    const result = omitScreenObservationsForWait(messages)
+    expect(result.omitted).toBe(2)
+    expect(result.imagesDropped).toBe(1)
+    expect(result.messages[0]).toEqual(messages[0])
+    expect(result.messages[1]?.content).toBe(OMITTED_OBSERVATION_NOTE)
+    expect(result.messages[2]?.content).toBe(OMITTED_OBSERVATION_NOTE)
   })
 })
