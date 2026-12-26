@@ -232,7 +232,7 @@ describe('Context Bundle v1 desktop wiring', () => {
     makeZipFromDir(target, zipPath)
 
     const preview = previewContextBundleImportArchive(zipPath)
-    expect(preview.ok).toBe(true)
+    expect(preview.ok, preview.error).toBe(true)
     expect(preview.preview?.knowledge).toHaveLength(1)
     expect(preview.preview?.instructions?.present).toBe(true)
     const result = commitContextBundleImport({ token: preview.token! })

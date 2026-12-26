@@ -691,9 +691,11 @@ function listZipEntriesWindows(filePath: string): ZipListing | null {
     maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, ZHILIAO_ZIP_PATH: filePath }
   })
-  if (listed.status !== 0 || !listed.stdout) return null
+  if (listed.status !== 0) return null
+  const stdout = listed.stdout.replace(/^\uFEFF/, '').trim()
+  if (!stdout) return null
   try {
-    const parsed = JSON.parse(listed.stdout) as unknown
+    const parsed = JSON.parse(stdout) as unknown
     const rows = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []) as {
       name?: unknown
       length?: unknown

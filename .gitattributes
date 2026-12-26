@@ -1,0 +1,2 @@
+# Context Bundle 等测试夹具按原始字节校验 sha256；Windows 上禁止 CRLF 转换。
+test/fixtures/** -text
