@@ -1,6 +1,6 @@
 # 特权能力宿主（阶段 5）
 
-> 对应 [interoperable-context-plan.md](./interoperable-context-plan.md) 阶段 5；决策口径见 [ADR 0001](./adr/0001-interoperable-context-boundaries.md)。  
+> 对应 [interoperable-context-plan.md](./archive/interoperable-context-plan.md) 阶段 5；决策口径见 [ADR 0001](./adr/0001-interoperable-context-boundaries.md)。  
 > 日期：2026-12-26。  
 > 首个验证者：会议会话（`session:meeting`）。
 

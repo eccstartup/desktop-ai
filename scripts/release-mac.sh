@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 version="$(node -p 'require("./package.json").version')"
 tag="v${version}"
-notes="docs/release-notes-${tag}.md"
+notes="docs/release-notes/release-notes-${tag}.md"
 dmg="dist/zhiliao-${version}-arm64.dmg"
 app="dist/mac-arm64/知了.app"
 commit="$(git rev-parse HEAD)"

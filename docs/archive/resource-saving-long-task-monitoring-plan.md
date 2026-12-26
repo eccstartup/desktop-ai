@@ -1,9 +1,9 @@
 # 省资源的长任务监督内核方案
 
-> 状态：阶段 1 与阶段 2 的关键部分已实现（2026-12-26）。实现范围与后续缺口见 [长任务监控实现记录](long-task-monitoring-implementation.md)。  
+> 状态：阶段 1 与阶段 2 的关键部分已实现（2026-12-26）。实现范围与后续缺口见 [长任务监控实现记录](../long-task-monitoring-implementation.md)。  
 > 日期：2026-12-26。  
 > 范围：长任务执行期间的等待、监控、唤醒和资源预算。本文保留原始设计与分阶段计划，不规定具体模型或生成服务。  
-> 相关：[架构说明](architecture.md)、[统一能力层与 Interoperable Context 计划](interoperable-context-plan.md)。
+> 相关：[架构说明](../architecture.md)、[统一能力层与 Interoperable Context 计划](interoperable-context-plan.md)。
 
 ## 0. 一页结论
 
@@ -57,9 +57,9 @@
 
 知了已经有几个合适的基础：
 
-- **任务账本与恢复。** [任务事件日志](../src/main/agent/tasklog.ts)记录工具意图、结果、确认和验证；任务检查点保存目标、计划、预算和待恢复状态。结果未知的 UI、写入、执行和网络动作不会在恢复时盲目重放。
-- **后台调度形态。** [WatchManager](../src/main/proactive/watches.ts)用持久化的 `nextRunAt`、单一 tick 和失败退避安排检查，进程重启和休眠后不依赖一个脆弱的长定时器。这套调度思路可以借鉴。
-- **任务预算。** [AgentBudget](../src/shared/agent.ts)已经覆盖轮数、工具调用次数、总时长、连续失败和费用；[runtime.ts](../src/main/agent/runtime.ts)在模型循环和工具边界检查预算。
+- **任务账本与恢复。** [任务事件日志](../../src/main/agent/tasklog.ts)记录工具意图、结果、确认和验证；任务检查点保存目标、计划、预算和待恢复状态。结果未知的 UI、写入、执行和网络动作不会在恢复时盲目重放。
+- **后台调度形态。** [WatchManager](../../src/main/proactive/watches.ts)用持久化的 `nextRunAt`、单一 tick 和失败退避安排检查，进程重启和休眠后不依赖一个脆弱的长定时器。这套调度思路可以借鉴。
+- **任务预算。** [AgentBudget](../../src/shared/agent.ts)已经覆盖轮数、工具调用次数、总时长、连续失败和费用；[runtime.ts](../../src/main/agent/runtime.ts)在模型循环和工具边界检查预算。
 - **桌面资源仲裁。** Runtime 已有一次只允许一个任务持有 UI 租约、暂停时释放、恢复前重新观察的机制；脚本也有可查询、可停止的句柄。
 
 缺的不是“再观察得细一点”，而是把等待和监控从模型循环中独立出来：

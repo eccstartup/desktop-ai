@@ -41,4 +41,4 @@
 - Telegram / 飞书和真实 MCP Server 需要你自己的 Bot Token / 应用凭据或 Server 配置才能联调，代码和 mock 测试已经覆盖主流程。
 - 未做 Apple 公证，首次打开按上面步骤绕过 Gatekeeper 即可。
 
-详细用法见仓库里的 [README](../README.md)、[使用指南](usage.zh-CN.md)、[架构说明](architecture.md)。
+详细用法见仓库里的 [README](../../README.md)、[使用指南](../usage.zh-CN.md)、[架构说明](../architecture.md)。

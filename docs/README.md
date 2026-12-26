@@ -1,0 +1,30 @@
+# 知了文档索引
+
+本目录只保留当前仍需直接查阅的文档。历史版本说明在 [release-notes/](release-notes/README.md)，设计计划与历史方案在 [archive/](archive/README.md)。
+
+## 使用与配置
+
+- [使用指南](usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [桌面多智能体使用指南](desktop-agents-guide.zh-CN.md)：开启、对话、协作和排障
+- [模型与配置](configuration.md)：config.json 全字段与示例
+
+## 开发与扩展
+
+- [架构说明](architecture.md)：模块、数据流和设计取舍
+- [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [能力内核改造记录](capability-kernel.md)：统一能力层与 Interoperable Context 第一批实现
+- [特权能力宿主](privileged-capability-host.md)：会议会话等长生命周期特权能力的宿主层
+- [边界与命名空间 ADR](adr/0001-interoperable-context-boundaries.md)：标准版本、扩展命名空间、hooks 口径
+- [人类控制与能力发现](control-and-capabilities.md)：脚本 / 循环、打断、招呼卡、桌面术语与能力建议
+
+## 实现记录
+
+- [桌面多智能体架构实现记录](desktop-agents-implementation.md)
+- [桌面智能体 · 原生 helper 与 macOS 升级回归记录](desktop-agents-macos-regression.md)
+- [长任务监控实现记录](long-task-monitoring-implementation.md)
+
+## 其它
+
+- [发布说明](release-notes/README.md)
+- [归档文档](archive/README.md)
+- `screenshots/`：README 使用的界面截图

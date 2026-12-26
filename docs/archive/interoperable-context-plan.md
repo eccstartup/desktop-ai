@@ -1,6 +1,6 @@
 # 知了统一能力层与 Interoperable Context 架构计划
 
-> 状态：阶段 0–5 已全部落地（含 Context Bundle v1 桌面端接线、运行中撤销审计、按身份启用、安装记录备份与健康诊断；触发器 Provider、导入历史 / 冲突替换 / 一键重新导出、按文档启停导入指令；阶段 5 特权能力宿主 + 会议会话验证 + hooks 受控子集），并补齐 Agent Plugins 1.1.0 标准导出与知识 / 导入成果的 `TaskCapabilityPlan.context` 绑定。实现记录见 [capability-kernel.md](./capability-kernel.md)，阶段 5 细节见 [privileged-capability-host.md](./privileged-capability-host.md)，边界与命名空间决策见 [ADR 0001](./adr/0001-interoperable-context-boundaries.md)。  
+> 状态：阶段 0–5 已全部落地（含 Context Bundle v1 桌面端接线、运行中撤销审计、按身份启用、安装记录备份与健康诊断；触发器 Provider、导入历史 / 冲突替换 / 一键重新导出、按文档启停导入指令；阶段 5 特权能力宿主 + 会议会话验证 + hooks 受控子集），并补齐 Agent Plugins 1.1.0 标准导出与知识 / 导入成果的 `TaskCapabilityPlan.context` 绑定。实现记录见 [capability-kernel.md](../capability-kernel.md)，阶段 5 细节见 [privileged-capability-host.md](../privileged-capability-host.md)，边界与命名空间决策见 [ADR 0001](../adr/0001-interoperable-context-boundaries.md)。  
 > 日期：2026-12-26  
 > 目标：让知了以后增加能力时不再逐个改主任务循环；让用户能把自己的指令、技能、知识和成果带到其他 AI 工具里，也能从其他工具带回来。
 
@@ -320,7 +320,7 @@ meeting-context/
 
 建议先完成 0–2，它们已经能让“新 Skill/MCP 能力”统一进入，并拿到 Interoperable Context 的最小可验证成果。3–4 再做知识和成果的可携带性与正式安装体验。5 不塞进这次改造。
 
-> 最终状态：0–5 全部落地（阶段 5 作为独立立项完成，见 [privileged-capability-host.md](./privileged-capability-host.md)）。
+> 最终状态：0–5 全部落地（阶段 5 作为独立立项完成，见 [privileged-capability-host.md](../privileged-capability-host.md)）。
 
 ## 9. 验收清单
 
@@ -367,7 +367,7 @@ meeting-context/
 - [x] Catalog 只读；它不能成为新的“什么都做”的服务。
   - Catalog 只聚合 Descriptor 与 issue；执行仍在 ToolRegistry / SkillManager / McpManager 原有路径。
 - [x] 新增特权能力必须走独立的领域服务/宿主接口，并写清谁能调用、谁持有资源、失败和取消怎么处理。
-  - 已落地：`PrivilegedCapabilityHost` + 会议会话领域服务（`session:meeting`），`TaskCapabilityPlan.sessions`、`meeting:*` IPC / 设置页、持久化与重启中断处理；调用者 / 资源归属 / 失败与取消见 [privileged-capability-host.md](./privileged-capability-host.md)。hooks 受控子集（逐项授权、独立子进程、超时、可取消、只贡献 `additional_context`）也在同阶段落地；见 `test/privileged-host.test.ts`、`test/plugin-hooks.test.ts`。
+  - 已落地：`PrivilegedCapabilityHost` + 会议会话领域服务（`session:meeting`），`TaskCapabilityPlan.sessions`、`meeting:*` IPC / 设置页、持久化与重启中断处理；调用者 / 资源归属 / 失败与取消见 [privileged-capability-host.md](../privileged-capability-host.md)。hooks 受控子集（逐项授权、独立子进程、超时、可取消、只贡献 `additional_context`）也在同阶段落地；见 `test/privileged-host.test.ts`、`test/plugin-hooks.test.ts`。
 
 阶段 0–5 的验收项已全部勾上。偏好快照 Memory 导出按 ADR D6 明确不做（有意的隐私边界，不是遗漏）；第三方触发器、`surface` 等仍按原计划保持最小 / 后置。
 
@@ -385,7 +385,7 @@ meeting-context/
 | Hooks 打开攻击面 | 第一期不支持或明确忽略；后续单独设计，默认关、逐项授权、独立进程、可超时 |
 | 私有数据误导出 | 导出用白名单选择，不用“全部减去黑名单”；预览 + 敏感扫描 + 不变量测试 |
 
-原待拍板事项（已由 [ADR 0001](./adr/0001-interoperable-context-boundaries.md) 拍板）：
+原待拍板事项（已由 [ADR 0001](../adr/0001-interoperable-context-boundaries.md) 拍板）：
 
 1. 扩展命名空间：采用 `com.eccstartup.zhiliao`（与 macOS bundle id 一致）；常量见 `vendor/zhiliao-core/src/capability/namespace.ts`。
 2. AGENTS.md 与现有 `settings.project.instructions`：并存、分别展示来源与优先级、显式确认，不静默替换或合并。

@@ -1,6 +1,6 @@
 # 桌面智能体 · 原生 helper 与 macOS 升级回归记录
 
-> 对应计划：[desktop-agents-plan.md](desktop-agents-plan.md)
+> 对应计划：[desktop-agents-plan.md](archive/desktop-agents-plan.md)
 > 对应实现：[desktop-agents-implementation.md](desktop-agents-implementation.md)
 
 ## 1. 原生组件的边界

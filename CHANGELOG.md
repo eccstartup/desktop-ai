@@ -239,7 +239,7 @@
 - 后台任务等待确认时生成高优先级注意力项，系统通知 / 收件箱可一键回到面板；确认超时前台 5 分钟、后台 15 分钟
 - 新通知 API：`notificationFeedback` / `notificationStatus` / `notificationSnooze` / `notificationAct`；`notify_user` 支持 `question` / `evidence` / `confidence` / `actions`
 - 设置页主动智能体区重做：自治级别、触发方式、每日上限、下次运行、最近结果、失败次数、反馈统计与「需要你决定」收件箱
-- 新增 25 个主动智能体测试（注意力收件箱、预算、候选提升、稍后提醒、迁移、补跑、退避、对话工具）；方案文档见 [主动智能体方案](docs/proactive-agent-plan.md)
+- 新增 25 个主动智能体测试（注意力收件箱、预算、候选提升、稍后提醒、迁移、补跑、退避、对话工具）；方案文档见 [主动智能体方案](docs/archive/proactive-agent-plan.md)
 
 ## 0.11.0（资料引用与可靠恢复）
 

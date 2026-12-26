@@ -1,6 +1,6 @@
 # 能力内核改造记录（Interoperable Context · 第一批）
 
-> 对应 [interoperable-context-plan.md](./interoperable-context-plan.md) 的阶段 0–5，全部已落地。  
+> 对应 [interoperable-context-plan.md](./archive/interoperable-context-plan.md) 的阶段 0–5，全部已落地。  
 > 日期：2026-12-26。决策见 [ADR 0001](./adr/0001-interoperable-context-boundaries.md)；阶段 5 细节见 [特权能力宿主](./privileged-capability-host.md)。
 
 ## 已落地

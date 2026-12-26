@@ -4,7 +4,7 @@
 >
 > 范围：可终止的脚本与循环脚本、全局打断、桌面招呼卡、macOS 桌面术语表、能力建议。
 >
-> 相关文档：[架构说明](architecture.md)、[桌面向 Pi 学可迁移能力](desktop-agent-capability-plan.md)、[主动智能体方案](proactive-agent-plan.md)。
+> 相关文档：[架构说明](architecture.md)、[桌面向 Pi 学可迁移能力](archive/desktop-agent-capability-plan.md)、[主动智能体方案](archive/proactive-agent-plan.md)。
 
 ---
 

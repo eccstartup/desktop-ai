@@ -1,7 +1,7 @@
 # 长任务监控实现记录
 
 > 日期：2026-12-26。  
-> 对应方案：[省资源的长任务监督内核方案](resource-saving-long-task-monitoring-plan.md)。  
+> 对应方案：[省资源的长任务监督内核方案](archive/resource-saving-long-task-monitoring-plan.md)。  
 > 本轮落地阶段 1 及阶段 2 的关键部分；阶段 3 的独立监督决策和阶段 4 的更多提供方适配尚未实现。
 
 ## 已落地

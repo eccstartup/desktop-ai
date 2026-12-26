@@ -172,7 +172,7 @@
 
 **自动化与 IM**：自动化支持定时 / 间隔 / 手动目标，按 `allowTools` 限制权限，结果进收件箱并通知。Telegram（Bot API 长轮询）与飞书（官方 Node SDK 长连接）都有带步骤的连接向导和配对码流程，支持 `/new`、`/stop`、`/status`、`/continue` 等命令与按钮；Telegram 可以收发图片（也能用 `send_image` 把截图发回聊天），飞书目前仅文本。
 
-设计细节见 [主动智能体方案](docs/proactive-agent-plan.md)。
+设计细节见 [主动智能体方案](docs/archive/proactive-agent-plan.md)。
 
 ### 记住与扩展：Memory、资料、Skills、MCP、联网
 
@@ -307,7 +307,7 @@ npm run eval     # 脚本化桌面智能体行为评测
 
 应用版本以 `package.json` 为准。运行 `npm version patch --no-git-tag-version` 可同时更新项目版本和锁文件。设置页、关于页、更新检查和安装包文件名会自动使用这个版本。
 
-在 `docs/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
+在 `docs/release-notes/release-notes-v<版本>.md` 写好本次发布说明，更新 CHANGELOG，提交并推送到 `main`。在 Apple Silicon Mac 上登录 GitHub CLI 后运行 `npm run release:mac`，脚本会构建并校验 DMG，再为该提交打标签并发布到 GitHub。
 
 不花钱跑通全链路：
 
@@ -356,13 +356,14 @@ docs/             使用指南、架构、截图
 
 ## 文档
 
+完整索引见 [docs/README.md](docs/README.md)；历史发布说明在 [docs/release-notes/](docs/release-notes/README.md)，已归档的方案在 [docs/archive/](docs/archive/README.md)。
+
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
 - [模型与配置](docs/configuration.md)：config.json 全字段与示例
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
-- [主动智能体方案](docs/proactive-agent-plan.md)：对照 Muse / Grok Bot / Super-agent 的差距与路线
-- [统一能力层与 Interoperable Context 计划](docs/interoperable-context-plan.md)：能力目录 / 任务计划、标准插件与可携带上下文包
+- [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
 - [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 

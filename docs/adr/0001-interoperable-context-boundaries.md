@@ -2,11 +2,11 @@
 
 - 状态：已接受
 - 日期：2026-12-26
-- 相关：[统一能力层与 Interoperable Context 架构计划](../interoperable-context-plan.md)、[能力内核改造记录](../capability-kernel.md)
+- 相关：[统一能力层与 Interoperable Context 架构计划](../archive/interoperable-context-plan.md)、[能力内核改造记录](../capability-kernel.md)
 
 ## 背景
 
-[interoperable-context-plan.md](../interoperable-context-plan.md) 把“用开放格式搬运上下文”和“把能力统一接入任务”放在同一条线上。进入实现前需要先把几件事冻结下来，避免标准字段被私有扩展污染、避免后来者各自决定命名空间，也避免把“声明了权限”误当成“被沙箱隔离”。
+[interoperable-context-plan.md](../archive/interoperable-context-plan.md) 把“用开放格式搬运上下文”和“把能力统一接入任务”放在同一条线上。进入实现前需要先把几件事冻结下来，避免标准字段被私有扩展污染、避免后来者各自决定命名空间，也避免把“声明了权限”误当成“被沙箱隔离”。
 
 本 ADR 记录已拍板的边界与口径。实现变化以新 ADR 取代本决策，不改写历史。
 
@@ -77,7 +77,7 @@
 - 事件不包含原始屏幕、AX、音频流或凭证；对 `tool_input` / `tool_result` 做长度上限与敏感信息遮蔽，遵循与导出扫描相同的隐私边界。
 - 导入不带 hooks 的插件不受影响；带 hooks 的包仍可安装（hooks 不生效），只有用户逐项授予后才生效。
 
-详见 [hooks 实现说明](../capability-kernel.md#hooks-受控子集)。
+详见 [能力内核改造记录 · 第 11 节](../capability-kernel.md)（hooks 受控子集）。
 
 ### D6. 暂不做：用户偏好快照的 Memory 可携带
 

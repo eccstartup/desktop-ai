@@ -35,4 +35,4 @@
 - 历史不保存截图原图
 - 未做 Apple 公证
 
-详细用法见仓库里的 [README](../README.md)、[使用指南](usage.zh-CN.md)、[架构说明](architecture.md)。
+详细用法见仓库里的 [README](../../README.md)、[使用指南](../usage.zh-CN.md)、[架构说明](../architecture.md)。
