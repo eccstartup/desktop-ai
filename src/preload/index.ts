@@ -18,6 +18,7 @@ const api: ZhiliaoApi = {
   hideChat: () => ipcRenderer.invoke('ui:hide'),
   togglePanel: () => ipcRenderer.invoke('ui:togglePanel'),
   chatMode: () => ipcRenderer.invoke('chat:mode'),
+  toggleInputSource: () => ipcRenderer.invoke('input:toggleSource'),
   chatTakePrefill: () => ipcRenderer.invoke('chat:takePrefill'),
   voiceToggle: () => ipcRenderer.invoke('voice:toggle'),
   skydiveToggle: () => ipcRenderer.invoke('skydive:toggle'),

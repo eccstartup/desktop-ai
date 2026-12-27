@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复非激活面板（聊天窗、设置窗）里按 Caps Lock 中英切换不生效：系统只为激活应用处理 Caps Lock 的输入源切换；新增原生 `zhiliao-input-source` helper，面板收到 CapsLock 后经 IPC 用 TIS API 在拉丁 / 非拉丁输入源间切换（遵循系统的 `TISRomanSwitchState` 设置，显式关闭时 no-op）。
+- 修复 Caps Lock 切换时好时坏：之前只在焦点位于 textarea / input 时才处理，焦点落在按钮或消息上时被忽略；现在改为整窗应用级响应，双事件按 80ms 手势去重，切换进行中再按会排队补切。
 - 修复「知了」对已启用 Skill 感知不足：轻量问答（秒懂 / 展开 / 往外挖 / 语音）的系统提示也会带当前身份可用的 Skill 索引；输入命中 Skill 名称或触发词（例如「关闭录音服务」命中录音纪要的「录音」）时，文字、语音和「重答」都会自动交给 Agent Runtime，不再需要先说「看一下技能」。运行时提示同时要求先 `load_skill` 读全文再照做。
 - 第三方插件不随知了安装包分发：`plugins/` 只保留插件源码，打包由 `electron-builder.yml` 显式排除，并在打包后检查 `app.asar`。
 - 更新 [能力包开发规范](docs/capability-authoring.md)（本机回环面板、长驻进程、MCP `${secret:…}` 与运行时约束）。

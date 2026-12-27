@@ -18,6 +18,8 @@ extraResources:
     to: licenses/routerplus-LICENSE
   - from: native/bin/zhiliao-desktop-spaces
     to: zhiliao-desktop-spaces
+  - from: native/bin/zhiliao-input-source
+    to: zhiliao-input-source
   - from: native/bin/zhiliao-space-window.node
     to: zhiliao-space-window.node
 mac:

@@ -75,6 +75,7 @@ import {
   togglePanelFor
 } from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
+import { toggleInputSource } from './input-source'
 import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
 import type { UpdateProgressEvent } from '../shared/update'
 import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
@@ -445,6 +446,7 @@ export function registerIpc(): void {
     else toggleChatPanel()
     return { ok: true }
   })
+  handle('input:toggleSource', () => toggleInputSource())
   handle('capture', async (event) => {
     const ctx = senderContext(event)
     if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)

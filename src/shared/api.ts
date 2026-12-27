@@ -154,6 +154,8 @@ export interface ZhiliaoApi {
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
   chatMode(): Promise<'bubble' | 'panel'>
+  /** 非激活面板里系统不处理 Caps Lock 中英切换，由主进程用 TIS API 切换输入源 */
+  toggleInputSource(): Promise<{ ok: boolean; from?: string; to?: string; reason?: string }>
   chatTakePrefill(): Promise<string | null>
   voiceToggle(): Promise<{ ok: boolean }>
   /** 肚子：进入 / 退出 Skydive 边做边说模式 */
