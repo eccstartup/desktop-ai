@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactElement, UIEvent } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactElement, UIEvent } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
@@ -881,6 +881,81 @@ export function ChatApp() {
   const [realtimeTurns, setRealtimeTurns] = useState<
     Array<{ id: string; user: string; assistant: string; interrupted?: boolean }>
   >([])
+
+  /** 右下角拖拽缩放手柄：指针按下时的屏幕坐标 + 最近一次要发送的增量（rAF 合帧） */
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
+  const resizeDragRef = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    dx: number
+    dy: number
+    frame: number | null
+  } | null>(null)
+  const flushPanelResize = (): void => {
+    const drag = resizeDragRef.current
+    if (!drag) return
+    drag.frame = null
+    void window.zhiliao.chatResizeMove(drag.dx, drag.dy).catch(() => undefined)
+  }
+  const onPanelResizeDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    resizeCleanupRef.current?.()
+    const target = e.currentTarget
+    const pointerId = e.pointerId
+    const startX = e.screenX
+    const startY = e.screenY
+    const drag = { pointerId, x: startX, y: startY, dx: 0, dy: 0, frame: null as number | null }
+    resizeDragRef.current = drag
+    try {
+      target.setPointerCapture(pointerId)
+    } catch {
+      /* 个别环境不支持 pointer capture，窗口级监听仍能完成拖拽 */
+    }
+    void window.zhiliao.chatResizeStart().catch(() => undefined)
+    const cleanup = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
+      window.removeEventListener('blur', onCancel)
+      if (drag.frame !== null) window.cancelAnimationFrame(drag.frame)
+      if (resizeDragRef.current === drag) resizeDragRef.current = null
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+      } catch {
+        /* 指针已释放 */
+      }
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null
+    }
+    const onMove = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return
+      drag.dx = ev.screenX - startX
+      drag.dy = ev.screenY - startY
+      if (drag.frame === null) drag.frame = window.requestAnimationFrame(flushPanelResize)
+    }
+    const end = (lastX: number | null, lastY: number | null): void => {
+      cleanup()
+      if (lastX !== null && lastY !== null) {
+        void window.zhiliao.chatResizeMove(lastX - startX, lastY - startY).catch(() => undefined)
+      }
+      void window.zhiliao.chatResizeEnd().catch(() => undefined)
+    }
+    const onEnd = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return
+      if (ev.type === 'pointerup') end(ev.screenX, ev.screenY)
+      else end(null, null)
+    }
+    const onCancel = (): void => end(null, null)
+    resizeCleanupRef.current = cleanup
+    // 窗口变大会让手柄从指针下方移走，只靠手柄上的 pointermove 会在第一次调整后停住；
+    // 因此拖拽期间在窗口级别监听，直到 pointerup / pointercancel / 失焦。
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
+    window.addEventListener('blur', onCancel)
+  }
+  useEffect(() => () => resizeCleanupRef.current?.(), [])
 
   const turnsRef = useRef<Msg[]>([])
   turnsRef.current = turns
@@ -4051,6 +4126,22 @@ export function ChatApp() {
       </footer>
         </>
       )}
+      <div
+        className="panel-resize"
+        title="拖拽调整窗口大小"
+        aria-label="拖拽调整窗口大小"
+        onPointerDown={onPanelResizeDown}
+      >
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+          <path
+            d="M11 5L5 11M11 9L9 11"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
     </div>
   )
 

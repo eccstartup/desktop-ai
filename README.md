@@ -36,6 +36,8 @@
 | --- | --- |
 | ![框选](docs/screenshots/overlay.png) | ![设置](docs/screenshots/settings.png) |
 
+完整面板右下角可以拖拽调整大小（窗口边缘也可以拖），会记住你调好的尺寸；默认深色，也可以在设置 → 外观与交互 → 桌面与菜单栏切换「浅色 / 深色 / 跟随系统」。
+
 ## 下载安装
 
 到 [Releases](https://github.com/eccstartup/desktop-ai/releases) 下载最新的 `zhiliao-x.y.z-arm64.dmg`：
@@ -179,7 +181,7 @@
 - **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
 - **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。
-- **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」。
+- **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、用表单新增 / 编辑 / 测试服务器（命令、参数、环境变量、工作目录、超时、OAuth 与密钥引用），查看工具与风险；高级 JSON 只作查看 / 导入导出的备用入口，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
 - **第三方插件**：支持从本机目录预览并安装 Agent Plugins，安装后默认停用，启用、停用或卸载仍由用户在设置里操作；第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
@@ -248,7 +250,7 @@
 
 完整字段和示例见 [docs/configuration.md](docs/configuration.md)。
 
-设置页左侧是 7 个分类：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据。顶部的搜索支持「简报」「记忆」「Key」「MCP」等别名，旧入口会自动落到对应子页。
+设置页左侧是 7 个分类：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据。顶部的搜索支持「简报」「记忆」「Key」「MCP」「主题」等别名，旧入口会自动落到对应子页。
 
 ## 数据、权限与隐私
 

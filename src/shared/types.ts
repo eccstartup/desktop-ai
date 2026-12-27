@@ -3,6 +3,9 @@ import type { ExternalOperation } from './operations'
 
 export type AnswerMode = 'quick' | 'explain' | 'expand'
 
+/** 应用主题：深色、浅色，或跟随系统外观 */
+export type ThemeMode = 'system' | 'light' | 'dark'
+
 export type ChatRole = 'user' | 'assistant'
 
 export interface Turn {
@@ -237,6 +240,10 @@ export interface Settings {
   collapseOnBlur: boolean
   /** 悬浮窗置顶等级：floating 温和，screen-saver 强置顶（可盖全屏） */
   topLevel: 'floating' | 'screen-saver'
+  /** 应用主题：system 跟随 macOS 外观；默认深色保持旧版观感 */
+  theme: ThemeMode
+  /** 用户拖拽后的完整聊天面板大小；null 用默认尺寸。单智能体 / 所有桌面一致的模式共用 */
+  chatPanelSize: { width: number; height: number } | null
   openAtLogin: boolean
   showTray: boolean
   orbSize: number

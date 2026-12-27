@@ -85,8 +85,26 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/desktop',
     group: 'appearance',
     label: '桌面与菜单栏',
-    description: '置顶强度、小球大小、开机自启与菜单栏图标。',
-    aliases: ['桌面', '置顶', '小球', '开机自启', '菜单栏', '托盘', 'topLevel', '托盘图标']
+    description: '主题（浅色 / 深色 / 跟随系统）、置顶强度、小球大小、开机自启与菜单栏图标。',
+    aliases: [
+      '主题',
+      '外观',
+      '亮色',
+      '浅色',
+      '深色',
+      '暗色',
+      '跟随系统',
+      'theme',
+      'appearance',
+      '桌面',
+      '置顶',
+      '小球',
+      '开机自启',
+      '菜单栏',
+      '托盘',
+      'topLevel',
+      '托盘图标'
+    ]
   },
   {
     id: 'appearance/greeting',

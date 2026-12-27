@@ -44,6 +44,9 @@ export interface PanelState {
   x: number
   y: number
   displayId?: string
+  /** 用户拖拽调整后的完整面板大小；缺省时使用默认尺寸 */
+  width?: number
+  height?: number
 }
 
 export interface SingleDesktopLayout {

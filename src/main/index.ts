@@ -1,4 +1,4 @@
-import { app, session } from 'electron'
+import { app, nativeTheme, session } from 'electron'
 import { askFromScreen, askFromSelection, toggleVoice, triggerLookAtScreen } from './actions'
 import { startForegroundTracker } from './agent'
 import { registerIpc } from './ipc'
@@ -6,7 +6,7 @@ import { agentRuntime } from './agent/runtime'
 import { startShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
-import { emitAll, openSettings, showChat, togglePanel } from './windows'
+import { applyTheme, emitAll, openSettings, showChat, syncThemeBackgrounds, togglePanel } from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
@@ -56,6 +56,8 @@ if (!locked) {
   void app.whenReady().then(() => {
     app.setActivationPolicy('accessory')
     hardenPermissions()
+    applyTheme()
+    nativeTheme.on('updated', () => syncThemeBackgrounds())
     try {
       ensureConfigFile()
     } catch (err) {

@@ -66,6 +66,10 @@ import {
   openSettings,
   showChat,
   showChatFor,
+  startChatResize,
+  dragChatResize,
+  endChatResize,
+  applyTheme,
   consumePendingBriefingOpen,
   consumePendingInboxOpen,
   consumePendingChatPrefill,
@@ -427,6 +431,16 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     return getChatMode(ctx ? { ...ctx, role: 'chat' } : null)
   })
+  /** 聊天面板右下角拖拽缩放：渲染层传屏幕坐标增量，主进程负责限制尺寸 / 记住大小 */
+  handle('chat:resizeStart', (event) => ({ ok: startChatResize(event.sender) }))
+  handle('chat:resizeMove', (event, dx: number, dy: number) => {
+    dragChatResize(event.sender, Number(dx) || 0, Number(dy) || 0)
+    return { ok: true }
+  })
+  handle('chat:resizeEnd', (event) => {
+    endChatResize(event.sender)
+    return { ok: true }
+  })
   handle('chat:takePrefill', () => consumePendingChatPrefill())
   handle('ui:bubble', (event) => {
     const ctx = senderContext(event)
@@ -485,11 +499,20 @@ export function registerIpc(): void {
     // API 地址只允许通过配置文件修改；不让渲染层改它，避免 Key 被重定向到别的服务器
     const safePatch = { ...patch }
     delete safePatch['baseUrl']
+    if (
+      safePatch['theme'] !== undefined &&
+      safePatch['theme'] !== 'system' &&
+      safePatch['theme'] !== 'light' &&
+      safePatch['theme'] !== 'dark'
+    ) {
+      delete safePatch['theme']
+    }
     const next = setSettings(safePatch as never)
     if (next.openAtLogin !== before.openAtLogin) {
       app.setLoginItemSettings({ openAtLogin: next.openAtLogin })
     }
     if (next.topLevel !== before.topLevel) applyTopLevel()
+    if (next.theme !== before.theme) applyTheme()
     if (next.im.enabled !== before.im.enabled) {
       void channelManager.refreshConnections().catch(() => undefined)
     }
@@ -1550,11 +1573,20 @@ export function registerIpc(): void {
     const file = dataPath('mcp.json')
     try {
       if (!fs.existsSync(file)) fs.writeFileSync(file, '{\n  "mcpServers": {}\n}\n', { mode: 0o600 })
-      const dir = path.dirname(file)
-      const err = await shell.openPath(dir)
-      return err ? { ok: false, error: err, path: dir } : { ok: true, path: dir }
+      const err = await shell.openPath(file)
+      return err ? { ok: false, error: err, path: file } : { ok: true, path: file }
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err), path: path.dirname(file) }
+      return { ok: false, error: err instanceof Error ? err.message : String(err), path: file }
+    }
+  })
+  handle('mcp:revealConfig', () => {
+    const file = dataPath('mcp.json')
+    try {
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '{\n  "mcpServers": {}\n}\n', { mode: 0o600 })
+      shell.showItemInFolder(file)
+      return { ok: true, path: file }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), path: file }
     }
   })
 

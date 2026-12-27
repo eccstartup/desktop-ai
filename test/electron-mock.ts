@@ -64,6 +64,8 @@ let nextWebContentsId = 1
 export class BrowserWindow {
   private bounds = { x: 0, y: 0, width: 400, height: 400 }
   private visible = false
+  private resizable = true
+  private minimum = { width: 0, height: 0 }
   webContents = {
     id: nextWebContentsId++,
     send: () => undefined,
@@ -123,10 +125,25 @@ export class BrowserWindow {
   setBounds(b: { x: number; y: number; width: number; height: number }): void {
     this.bounds = b
   }
+  setResizable(value: boolean): void {
+    this.resizable = value
+  }
+  isResizable(): boolean {
+    return this.resizable
+  }
+  setMinimumSize(width: number, height: number): void {
+    this.minimum = { width, height }
+  }
+  getMinimumSize(): { width: number; height: number } {
+    return this.minimum
+  }
   setPosition(x: number, y: number): void {
     this.bounds = { ...this.bounds, x, y }
   }
   setAlwaysOnTop(): void {
+    /* ignore */
+  }
+  setBackgroundColor(_color: string): void {
     /* ignore */
   }
   setVisibleOnAllWorkspaces(): void {
@@ -153,7 +170,8 @@ export const globalShortcut = {
 
 export const shell = {
   openExternal: async (_url: string) => undefined,
-  openPath: async (_path: string) => ''
+  openPath: async (_path: string) => '',
+  showItemInFolder: (_path: string) => undefined
 }
 
 export const ipcMain = {
@@ -197,6 +215,14 @@ export const nativeImage = {
   createFromDataURL: () => ({})
 }
 
+export const nativeTheme = {
+  themeSource: 'system',
+  shouldUseDarkColors: false,
+  on: () => undefined,
+  once: () => undefined,
+  removeListener: () => undefined
+}
+
 export default {
   app,
   clipboard,
@@ -211,5 +237,6 @@ export default {
   powerMonitor,
   Tray,
   Menu,
-  nativeImage
+  nativeImage,
+  nativeTheme
 }

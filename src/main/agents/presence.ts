@@ -69,6 +69,18 @@ function normalizePetPositions(raw: unknown): Record<string, PetPosition> {
   return out
 }
 
+/** 只接受有限正数宽高，避免损坏的 presence.json 把面板撑出屏幕 */
+function panelSizeFields(p: Record<string, unknown>): Pick<PanelState, 'width' | 'height'> {
+  const size: Pick<PanelState, 'width' | 'height'> = {}
+  if (typeof p['width'] === 'number' && Number.isFinite(p['width']) && p['width'] > 0) {
+    size.width = Math.round(p['width'])
+  }
+  if (typeof p['height'] === 'number' && Number.isFinite(p['height']) && p['height'] > 0) {
+    size.height = Math.round(p['height'])
+  }
+  return size
+}
+
 function normalizePanels(raw: unknown): Record<string, PanelState> {
   const out: Record<string, PanelState> = {}
   if (!isPlainObject(raw)) return out
@@ -78,7 +90,8 @@ function normalizePanels(raw: unknown): Record<string, PanelState> {
         open: p['open'] === true,
         x: p['x'],
         y: p['y'],
-        ...(typeof p['displayId'] === 'string' ? { displayId: p['displayId'] } : {})
+        ...(typeof p['displayId'] === 'string' ? { displayId: p['displayId'] } : {}),
+        ...panelSizeFields(p)
       }
     }
   }
@@ -168,7 +181,8 @@ function normalizePresence(raw: unknown): PresenceSettings {
           open: panel['open'] === true,
           x: panel['x'],
           y: panel['y'],
-          ...(typeof panel['displayId'] === 'string' ? { displayId: panel['displayId'] } : {})
+          ...(typeof panel['displayId'] === 'string' ? { displayId: panel['displayId'] } : {}),
+          ...panelSizeFields(panel)
         }
       }
       desktops[key] = layout
@@ -659,14 +673,28 @@ export class PresenceManager {
     return this.effectiveDesktop(desktopKey).panels[agentId]
   }
 
-  openPanel(agentId: string, desktopKey: string, bounds?: { x: number; y: number; displayId?: string }): PanelState | null {
+  openPanel(
+    agentId: string,
+    desktopKey: string,
+    bounds?: { x: number; y: number; displayId?: string; width?: number; height?: number }
+  ): PanelState | null {
     if (!this.isVisibleOn(agentId, desktopKey)) return null
     const current = this.panelState(agentId, desktopKey)
     const next: PanelState = {
       open: true,
       x: bounds?.x ?? current?.x ?? 0,
       y: bounds?.y ?? current?.y ?? 0,
-      ...(bounds?.displayId ?? current?.displayId ? { displayId: bounds?.displayId ?? current?.displayId } : {})
+      ...(bounds?.displayId ?? current?.displayId ? { displayId: bounds?.displayId ?? current?.displayId } : {}),
+      ...(bounds?.width !== undefined
+        ? { width: bounds.width }
+        : current?.width !== undefined
+          ? { width: current.width }
+          : {}),
+      ...(bounds?.height !== undefined
+        ? { height: bounds.height }
+        : current?.height !== undefined
+          ? { height: current.height }
+          : {})
     }
     if (this.state.mode === 'single') {
       if (agentId !== MAIN_AGENT_ID) return null
@@ -700,11 +728,41 @@ export class PresenceManager {
     if (this.state.mode === 'single') {
       if (agentId !== MAIN_AGENT_ID) return
       const layout = (this.state.single.desktops[desktopKey] ??= {})
-      layout.panel = { open: layout.panel?.open ?? true, x, y, ...(displayId ? { displayId } : {}) }
+      layout.panel = {
+        ...layout.panel,
+        open: layout.panel?.open ?? true,
+        x,
+        y,
+        ...(displayId ? { displayId } : {})
+      }
     } else {
       const d = this.ensureDesktop(desktopKey)
       const cur = d.panels[agentId]
-      d.panels[agentId] = { open: cur?.open ?? true, x, y, ...(displayId ? { displayId } : {}) }
+      d.panels[agentId] = {
+        ...cur,
+        open: cur?.open ?? true,
+        x,
+        y,
+        ...(displayId ? { displayId } : {})
+      }
+    }
+    this.save()
+  }
+
+  /** 记住用户拖拽调整后的完整面板大小；关闭 / 切换模式都不丢 */
+  setPanelSize(agentId: string, desktopKey: string, width: number, height: number): void {
+    const size = panelSizeFields({ width, height })
+    if (size.width === undefined || size.height === undefined) return
+    if (this.state.mode === 'single') {
+      if (agentId !== MAIN_AGENT_ID) return
+      const layout = (this.state.single.desktops[desktopKey] ??= {})
+      if (!layout.panel) return
+      layout.panel = { ...layout.panel, ...size }
+    } else {
+      const d = this.ensureDesktop(desktopKey)
+      const cur = d.panels[agentId]
+      if (!cur) return
+      d.panels[agentId] = { ...cur, ...size }
     }
     this.save()
   }

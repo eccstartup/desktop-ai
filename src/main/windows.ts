@@ -1,4 +1,4 @@
-import { BrowserWindow, app, screen } from 'electron'
+import { BrowserWindow, app, nativeTheme, screen } from 'electron'
 import type { WebContents } from 'electron'
 import {
   MAIN_AGENT_ID,
@@ -6,7 +6,7 @@ import {
   type AgentUsageMode,
   type WindowContext
 } from '../shared/agents'
-import { getSettings } from './store'
+import { getSettings, setSettings } from './store'
 import { clamp, preloadPath, rendererUrl } from './util'
 import { devShot } from './devshot'
 import { hardenWebContents } from './security'
@@ -33,6 +33,42 @@ export const BUBBLE_W = 400
 export const BUBBLE_H = 364
 export const PANEL_W = 460
 export const PANEL_H = 690
+/** 完整面板拖拽缩放的下限；再小标题栏和输入区会放不下 */
+export const PANEL_MIN_W = 420
+export const PANEL_MIN_H = 460
+
+const THEME_BACKGROUND = { dark: '#15161b', light: '#f6f4ef' }
+
+/** 设置 / 关于窗口的原生背景色，跟随当前有效主题（含「跟随系统」） */
+function themeBackground(): string {
+  return nativeTheme.shouldUseDarkColors ? THEME_BACKGROUND.dark : THEME_BACKGROUND.light
+}
+
+/** 把设置里的 theme 同步给 Electron；渲染窗口通过 prefers-color-scheme 自动跟随 */
+export function applyTheme(): void {
+  const theme = getSettings().theme
+  nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system'
+  syncThemeBackgrounds()
+}
+
+/** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
+export function syncThemeBackgrounds(): void {
+  const background = themeBackground()
+  for (const win of [settingsWin, aboutWin]) {
+    if (win && !win.isDestroyed()) {
+      try {
+        win.setBackgroundColor(background)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+interface ChatSize {
+  width: number
+  height: number
+}
 
 const SINGLE_DESKTOP = 'single'
 
@@ -43,6 +79,8 @@ const chatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
+/** 正在拖拽调整聊天面板大小时：webContents id → 起始 bounds */
+const chatResizeStates = new Map<number, { win: BrowserWindow; start: Electron.Rectangle }>()
 /** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
 const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
@@ -795,6 +833,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     chatWindows.delete(key)
     chatModes.delete(key)
     chatShown.delete(key)
+    chatResizeStates.delete(windowContextIds.get(win) ?? -1)
     forgetContext(win)
   })
 
@@ -805,20 +844,88 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     presenceManager.movePanel(agentId, presenceDesktopFor(refreshedContext(ctx)), b.x, b.y, String(display.id))
   })
 
+  // 拖拽窗口边缘（系统缩放）后记住新尺寸。setBounds 的程序化调整也会触发 resize，
+  // 但同值写回无副作用；只在完整面板可见时记录，避免把气泡提醒的尺寸存成面板尺寸。
+  let resizeTimer: NodeJS.Timeout | undefined
+  win.on('resize', () => {
+    if (win.isDestroyed()) return
+    if (resizeTimer) clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      if (win.isDestroyed()) return
+      if (!chatShown.get(key) || chatModes.get(key) !== 'panel') return
+      const b = win.getBounds()
+      const wa = screen.getDisplayMatching(b).workArea
+      const size = clampChatSize({ width: b.width, height: b.height }, 'panel', wa)
+      rememberChatSize(ctx, size.width, size.height)
+    }, 180)
+  })
+  win.on('closed', () => {
+    if (resizeTimer) clearTimeout(resizeTimer)
+  })
+
   return win
+}
+
+function chatWindowForSender(sender: WebContents): BrowserWindow | null {
+  for (const win of chatWindows.values()) {
+    if (!win.isDestroyed() && win.webContents.id === sender.id) return win
+  }
+  return null
+}
+
+/** 渲染层右下角手柄按下：记下起始尺寸，后续按屏幕坐标增量缩放 */
+export function startChatResize(sender: WebContents): boolean {
+  const win = chatWindowForSender(sender)
+  if (!win) return false
+  const ctx = contextForWindow(win)
+  if (!ctx) return false
+  const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+  if (chatModes.get(key) !== 'panel') return false
+  chatResizeStates.set(sender.id, { win, start: win.getBounds() })
+  return true
+}
+
+/** 拖拽缩放中：宽高跟随指针，左上角保持不动，并限制在当前屏幕工作区内 */
+export function dragChatResize(sender: WebContents, dx: number, dy: number): void {
+  const state = chatResizeStates.get(sender.id)
+  if (!state || state.win.isDestroyed()) return
+  const wa = screen.getDisplayMatching(state.start).workArea
+  const size = clampChatSize(
+    { width: state.start.width + dx, height: state.start.height + dy },
+    'panel',
+    wa
+  )
+  state.win.setBounds({ x: state.start.x, y: state.start.y, width: size.width, height: size.height })
+}
+
+/** 拖拽缩放结束：把最终尺寸写入 presence，下次打开仍保持 */
+export function endChatResize(sender: WebContents): void {
+  const state = chatResizeStates.get(sender.id)
+  chatResizeStates.delete(sender.id)
+  if (!state || state.win.isDestroyed()) return
+  const ctx = contextForWindow(state.win)
+  if (!ctx) return
+  const b = state.win.getBounds()
+  const wa = screen.getDisplayMatching(b).workArea
+  const size = clampChatSize({ width: b.width, height: b.height }, 'panel', wa)
+  rememberChatSize(ctx, size.width, size.height)
 }
 
 function computeChatBounds(
   anchor: BrowserWindow | null | undefined,
   mode: ChatMode,
-  fallbackDesktopKey: string
+  fallbackDesktopKey: string,
+  size?: ChatSize
 ): Electron.Rectangle {
-  const width = mode === 'panel' ? PANEL_W : BUBBLE_W
-  const height = mode === 'panel' ? PANEL_H : BUBBLE_H
   const display = anchor && !anchor.isDestroyed()
     ? screen.getDisplayMatching(anchor.getBounds())
     : displayForDesktopKey(fallbackDesktopKey) ?? screen.getPrimaryDisplay()
   const wa = display.workArea
+  const { width, height } = clampChatSize(
+    size ?? (mode === 'panel' ? { width: PANEL_W, height: PANEL_H } : { width: BUBBLE_W, height: BUBBLE_H }),
+    mode,
+    wa
+  )
   const anchorBounds = anchor && !anchor.isDestroyed()
     ? anchor.getBounds()
     : { x: wa.x + wa.width - width - 20, y: wa.y + 20, width: 0, height: 0 }
@@ -834,12 +941,77 @@ function computeChatBounds(
   return { x, y, width, height }
 }
 
+function clampChatSize(size: ChatSize, mode: ChatMode, wa: Electron.Rectangle): ChatSize {
+  if (mode === 'bubble') {
+    return { width: Math.min(size.width, Math.max(200, wa.width - 16)), height: Math.min(size.height, Math.max(200, wa.height - 16)) }
+  }
+  const maxWidth = Math.max(PANEL_MIN_W, wa.width - 16)
+  const maxHeight = Math.max(PANEL_MIN_H, wa.height - 16)
+  return {
+    width: clamp(Math.round(size.width), PANEL_MIN_W, maxWidth),
+    height: clamp(Math.round(size.height), PANEL_MIN_H, maxHeight)
+  }
+}
+
+/** 完整面板记住用户拖拽后的尺寸；气泡提醒保持固定尺寸 */
+function chatSizeFor(ctx: WindowContext, mode: ChatMode): ChatSize {
+  if (mode === 'bubble') return { width: BUBBLE_W, height: BUBBLE_H }
+  // 单智能体 / 所有桌面一致时只有一个全局聊天窗口（跨 Space 共用），尺寸也必须是全局的，
+  // 否则换个 Space 或重启后就回到默认大小。所有桌面分别显示时才按「身份 + 桌面」记。
+  if (windowDesktopFor(ctx) === SINGLE_DESKTOP) {
+    const global = getSettings().chatPanelSize
+    if (
+      global &&
+      typeof global.width === 'number' &&
+      typeof global.height === 'number' &&
+      Number.isFinite(global.width) &&
+      Number.isFinite(global.height) &&
+      global.width > 0 &&
+      global.height > 0
+    ) {
+      return { width: global.width, height: global.height }
+    }
+  }
+  const panel = presenceManager.panelState(ctx.agentId ?? MAIN_AGENT_ID, presenceDesktopFor(ctx))
+  if (panel && typeof panel.width === 'number' && typeof panel.height === 'number') {
+    return { width: panel.width, height: panel.height }
+  }
+  return { width: PANEL_W, height: PANEL_H }
+}
+
+/** 记住拖拽后的面板大小；同步模式写全局设置，多桌面模式写对应桌面的 presence */
+function rememberChatSize(ctx: WindowContext, width: number, height: number): void {
+  const size = { width, height }
+  if (windowDesktopFor(ctx) === SINGLE_DESKTOP) {
+    setSettings({ chatPanelSize: size })
+  }
+  presenceManager.setPanelSize(
+    ctx.agentId ?? MAIN_AGENT_ID,
+    presenceDesktopFor(refreshedContext(ctx)),
+    width,
+    height
+  )
+}
+
+/** 完整面板允许从窗口边缘 / 右下角拖拽缩放；气泡提醒不能缩放 */
+function applyChatModePolicy(win: BrowserWindow, mode: ChatMode): void {
+  if (win.isDestroyed()) return
+  if (mode === 'panel') {
+    win.setResizable(true)
+    win.setMinimumSize(PANEL_MIN_W, PANEL_MIN_H)
+  } else {
+    // 先把下限放开，再关掉缩放，否则气泡模式无法 setBounds 到较小的尺寸
+    win.setMinimumSize(0, 0)
+    win.setResizable(false)
+  }
+}
+
 function positionChatFor(win: BrowserWindow, mode: ChatMode, anchor?: BrowserWindow | null): void {
   if (win.isDestroyed()) return
   const ctx = contextForWindow(win)
   if (!ctx) return
   const pet = anchor ?? petWindows.get(windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx)))
-  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
   win.setBounds(bounds)
 }
 
@@ -855,7 +1027,8 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const previousMode = chatModes.get(key)
   const wasVisible = chat.isVisible() && chatShown.get(key) === true
   chatModes.set(key, mode)
-  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
+  applyChatModePolicy(chat, mode)
   chat.setBounds(bounds)
   if (mode === 'panel') {
     chat.show()
@@ -867,7 +1040,11 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   }
   applyWindowSpacePolicy(chat, desktopKey)
   chatShown.set(key, true)
-  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
+  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), {
+    x: bounds.x,
+    y: bounds.y,
+    ...(mode === 'panel' ? { width: bounds.width, height: bounds.height } : {})
+  })
   emitChat({ type: 'ui:mode', mode }, ctx)
   if (mode === 'panel' && (!wasVisible || previousMode !== 'panel')) {
     // 展开 / 重新显示完整面板后，主进程的 focus 可能仍停在关闭按钮上；
@@ -1246,7 +1423,7 @@ export function openSettings(target?: SettingsTarget): void {
     show: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 16 },
-    backgroundColor: '#15161b',
+    backgroundColor: themeBackground(),
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
@@ -1314,6 +1491,14 @@ h1 { margin: 20px 0 3px; font-size: 24px; letter-spacing: .04em; }
 }
 a { color: #ffb257; text-decoration: none; }
 .footer { margin-top: auto; padding-top: 18px; color: #6f7680; font-size: 10.5px; text-align: center; }
+@media (prefers-color-scheme: light) {
+  body { background: radial-gradient(circle at 50% 10%, #fff8ec 0, #f6f4ef 62%); color: #20242c; }
+  .version { color: #667080; }
+  .tagline { color: #3b4250; }
+  .about-card { border-color: rgba(24,28,36,.12); background: rgba(24,28,36,.04); color: #667080; }
+  a { color: #b45f06; }
+  .footer { color: #7a8290; }
+}
 </style>
 </head>
 <body>
@@ -1348,7 +1533,7 @@ export function openAbout(): void {
     show: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 16 },
-    backgroundColor: '#15161b',
+    backgroundColor: themeBackground(),
     ...panelWindowOptions(),
     webPreferences: {
       sandbox: true,

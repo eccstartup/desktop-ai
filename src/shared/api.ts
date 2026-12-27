@@ -154,6 +154,10 @@ export interface ZhiliaoApi {
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
   chatMode(): Promise<'bubble' | 'panel'>
+  /** 拖拽聊天面板右下角调整大小：dx / dy 是相对按下时的屏幕坐标增量 */
+  chatResizeStart(): Promise<{ ok: boolean }>
+  chatResizeMove(dx: number, dy: number): Promise<{ ok: boolean }>
+  chatResizeEnd(): Promise<{ ok: boolean }>
   /** 非激活面板里系统不处理 Caps Lock 中英切换，由主进程用 TIS API 切换输入源 */
   toggleInputSource(): Promise<{ ok: boolean; from?: string; to?: string; reason?: string }>
   chatTakePrefill(): Promise<string | null>
@@ -419,6 +423,8 @@ export interface ZhiliaoApi {
   mcpRaw(): Promise<Record<string, unknown>>
   mcpRemoveServer(name: string): Promise<{ ok: boolean }>
   mcpOpenConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** 在访达中显示 mcp.json */
+  mcpRevealConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
   mcpTest(name: string): Promise<{ ok: boolean; error?: string; tools?: number }>
   mcpOAuthLogin(name: string): Promise<{ ok: boolean; error?: string }>
   mcpOAuthLogout(name: string): Promise<{ ok: boolean }>

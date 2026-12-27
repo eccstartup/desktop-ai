@@ -20,6 +20,8 @@ const DEFAULTS: Settings = {
   asrEnabled: true,
   collapseOnBlur: false,
   topLevel: 'floating',
+  theme: 'dark',
+  chatPanelSize: null,
   openAtLogin: false,
   showTray: true,
   orbSize: 132,
@@ -325,6 +327,8 @@ function mergeSettings(base: Settings, patch: Partial<Settings> | Record<string,
       if (value !== null && !isPlainObject(value)) continue
       out[key] = value
     } else if (typeof value !== typeof def) {
+      continue
+    } else if (key === 'theme' && value !== 'system' && value !== 'light' && value !== 'dark') {
       continue
     } else {
       out[key] = value
