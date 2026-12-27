@@ -4,14 +4,13 @@ import { writeFileSync } from 'node:fs'
 const PORT = process.env.CDP_PORT || '9222'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function targets() {
+async function waitTarget(predicate, timeoutMs = 20000) {
   const start = Date.now()
-  while (Date.now() - start < 20000) {
+  while (Date.now() - start < timeoutMs) {
     try {
       const list = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json())
-      const pet = list.find((t) => t.type === 'page' && t.url.includes('/pet'))
-      const chat = list.find((t) => t.type === 'page' && t.url.includes('/chat'))
-      if (pet && chat) return { pet, chat }
+      const hit = list.find(predicate)
+      if (hit) return hit
     } catch {
       /* not ready */
     }
@@ -50,9 +49,8 @@ async function connect(target) {
   return { ws, send, evaluate }
 }
 
-const { pet: petTarget, chat: chatTarget } = await targets()
-const pet = await connect(petTarget)
-const chat = await connect(chatTarget)
+// 0.15.1 起启动后只有宠物窗口，展开面板后才会创建 chat 窗口。
+const pet = await connect(await waitTarget((t) => t.type === 'page' && t.url.includes('/pet')))
 
 const rects = await pet.evaluate(`(() => {
   const q = (s) => {
@@ -82,6 +80,7 @@ await pet.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy,
 await pet.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 })
 await sleep(800)
 
+const chat = await connect(await waitTarget((t) => t.type === 'page' && t.url.includes('/chat')))
 const panelOpen = await chat.evaluate("!!document.querySelector('.panel')")
 console.log('点头 → 展开面板:', panelOpen ? 'OK' : 'FAILED')
 

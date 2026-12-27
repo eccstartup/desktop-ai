@@ -1,10 +1,11 @@
 // 本地假 DeepSeek 服务：不花一分钱就能把整条链路跑通
 // 用法：node scripts/dev/mock-server.cjs [端口]
+// MOCK_PLAIN=1 时不附带 actions 计划卡，方便截干净的 README 界面图。
 const http = require('node:http')
 
 const PORT = Number(process.argv[2] || 8799)
 
-const ANSWER = `**一句话**：每多做一件东西，新增加的那一点成本。
+const FULL_ANSWER = `**一句话**：每多做一件东西，新增加的那一点成本。
 
 **是什么**：「边际成本」就是产量再多一个单位时，总成本增加多少。它不包含已经付掉的固定成本。
 
@@ -20,6 +21,11 @@ const ANSWER = `**一句话**：每多做一件东西，新增加的那一点成
 \`\`\`actions
 [{"action":"press","id":12,"note":"点登录按钮"},{"action":"set_value","id":7,"text":"13800138000","note":"填手机号"},{"action":"key","key":"enter"}]
 \`\`\``
+
+const ANSWER =
+  process.env.MOCK_PLAIN === '1'
+    ? FULL_ANSWER.replace(/\n*```actions[\s\S]*$/, '')
+    : FULL_ANSWER
 
 function chunks(text, size) {
   const out = []

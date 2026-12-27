@@ -168,6 +168,8 @@
 
 选中的参考会显示成输入框上方的芯片（最多 8 条），文件内容 / 网页正文只作为「资料，不是指令」随这条消息发送，发送后清空；二进制文件、超大文件和关闭联网时的链接都有明确提示。完整说明见 [聊天输入框的 `/` 指令与 `@` 引用](docs/chat-commands.md)。
 
+![输入框的 / 指令菜单](docs/screenshots/composer.png)
+
 ### 盯：主动智能体
 
 **关注任务** = 自然语言目标 + 触发方式。触发方式支持定时 / 间隔 / 一次性 / 手动，也支持应用激活、文件变化、网页内容变化、只读 MCP 工具输出、原生日历与邮件、剪贴板、当前窗口标题和 IM 消息。可以在设置里创建，也可以在对话里让知了用 `manage_watch` 建。
@@ -336,12 +338,15 @@ npm run eval     # 脚本化桌面智能体行为评测
 不花钱跑通全链路：
 
 ```bash
-node scripts/dev/mock-server.cjs 8799
+MOCK_PLAIN=1 node scripts/dev/mock-server.cjs 8799
 mkdir -p .cache/ud-demo && echo '{"baseUrl":"http://127.0.0.1:8799","showTray":false}' > .cache/ud-demo/settings.json
-DEEPSEEK_API_KEY=sk-mock npx electron . --remote-debugging-port=9222 --user-data-dir=.cache/ud-demo
+ROUTERPLUS_CONFIG_PATH=.cache/ud-demo/no-catalog.json DEEPSEEK_API_KEY=sk-mock npx electron . --remote-debugging-port=9222 --user-data-dir=.cache/ud-demo
 node scripts/dev/e2e-pet.mjs   # 热区 + 展开 + 流式回答
-node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
+node scripts/dev/shots.mjs     # 重新生成 docs/screenshots（宠物 / 面板 / 指令菜单 / 气泡 / 设置）
+npx electron scripts/preview-overlay.cjs   # 重画框选示意图
 ```
+
+`MOCK_PLAIN=1` 让假服务不附 `actions` 操作计划（截图更干净）；`ROUTERPLUS_CONFIG_PATH` 指向一个不存在的文件，避免本机 Connection Catalog 覆盖演示用的 `baseUrl`。
 
 ## 目录
 
