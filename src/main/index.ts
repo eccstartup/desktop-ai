@@ -11,7 +11,7 @@ import {
   emitAll,
   openSettings,
   showChat,
-  showPeerConversationWindow,
+  showMessagesWindow,
   syncThemeBackgrounds,
   togglePanel
 } from './windows'
@@ -35,6 +35,7 @@ import { pruneSpeechBubbles } from './speech'
 import { pruneScreenTexts } from './screenText'
 import { stopSpeaking } from './tts'
 import { stopRealtimeVoice } from './voiceRealtime'
+import { listPeerThreads } from './agents/peer'
 
 app.setName('知了')
 let quitCleanupStarted = false
@@ -115,28 +116,27 @@ if (!locked) {
     void inboxFeedServer.start()
     greetingManager.start()
     void channelManager.start().catch(() => undefined)
-    const peerMessageCounts = new Map<string, number>()
+    // 启动时已经在的 session 不自动弹窗；之后新建的 session（包括智能体拉的新群聊）
+    // 会在后台打开唯一的消息中心并定位过去。新消息只更新未读角标，不反复弹窗。
+    const knownPeerThreads = new Set(listPeerThreads().map((thread) => thread.id))
     agentRuntime.onEvent((evt) => {
       stageHandleEvent(evt)
       if (String(evt['type'] ?? '').startsWith('peer:')) scheduleLinesUpdate()
       if (evt['type'] === 'peer:thread') {
-        const thread = evt['thread'] as
-          | { id?: unknown; messages?: unknown }
-          | undefined
+        const thread = evt['thread'] as { id?: unknown } | undefined
         if (typeof thread?.id === 'string') {
-          // 只有新会话 / 新消息到达时自动打开；用户手动关掉窗口后，
-          // 运行状态更新不会把窗口反复弹回来。
-          const count = Array.isArray(thread.messages) ? thread.messages.length : 0
-          const previous = peerMessageCounts.get(thread.id)
-          peerMessageCounts.set(thread.id, count)
-          if (previous === undefined || count > previous) showPeerConversationWindow(thread.id)
+          if (!knownPeerThreads.has(thread.id)) {
+            knownPeerThreads.add(thread.id)
+            showMessagesWindow({ threadId: thread.id }, false)
+          }
         }
+        refreshTray()
       }
       if (
         (evt['type'] === 'agent:ask' || evt['type'] === 'agent:confirm-request') &&
         typeof evt['threadId'] === 'string'
       ) {
-        showPeerConversationWindow(evt['threadId'])
+        showMessagesWindow({ threadId: evt['threadId'] }, false)
       }
     })
 

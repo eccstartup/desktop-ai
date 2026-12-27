@@ -35,6 +35,7 @@
 | `/auto` `/自动` | 开关自动模式（和 ⚡ 按钮同一个开关） |
 | `/deep` `/深度` | 开关首轮深度规划（thinking） |
 | `/history` `/历史` | 打开当前身份的历史对话 |
+| `/messages` `/消息` `/消息中心` | 打开消息中心：私聊、智能体协作、群聊与全部 session |
 | `/settings` `/设置` | 打开设置 |
 | `/model` `/模型` | 打开模型与密钥设置 |
 | `/agents` `/智能体` | 打开智能体与协作设置 |
@@ -44,7 +45,7 @@
 
 - 指令名称不区分大小写；中英文别名都可用。菜单会按名称、标题和说明模糊匹配。
 - 菜单只展示匹配项；菜单还开着又没有匹配时，按 `Enter` 会提示「没有这个指令」。按 `Esc` 关掉菜单后，不认识的 `/…` 按普通文本发送——所以以 `/Users/...` 开头的路径仍然可以正常发（`parseSlashCommand` 只认已知指令名）。
-- 运行中也可以 `/stop`、`/new`、`/call` 等；`/new` 会停掉当前任务。`/call` 直接把消息投到独立会话窗口，**不会**启动当前智能体的新任务，所以不会把输入框留在运行中状态。
+- 运行中也可以 `/stop`、`/new`、`/call` 等；`/new` 会停掉当前任务。`/call` 直接把消息投到消息中心，**不会**启动当前智能体的新任务，所以不会把输入框留在运行中状态。
 
 ## `@` 可以引用什么
 
@@ -53,8 +54,8 @@
 1. **链接**：当查询本身是一个 `http(s)://…` 网址时，出现「添加链接」。选中后把网址放进正文，并挂上链接引用。
 2. **文件与文件夹**：按文件名模糊搜索当前身份的**工作区**（不跟随符号链接，跳过 `node_modules`、`.git`，隐藏目录默认不列）。选中文件后输入框里写入 `@路径`；带空格的路径用 `@"my file"`。文件夹可以继续用手打路径下钻。也可以用 `/file` / `/folder` 走原生选择器选工作区之外的位置。
 3. **桌面智能体**：只列出此刻可见且「可被呼叫」的其他身份，每个身份只有一项「`小美 · 呼叫`」：
-   - 等价于 `/call 小美 你后面写的正文`，也等价于在独立会话窗口里直接发一条消息。选中后输入框写入 `@小美 `，并出现一条「呼叫」参考芯片。
-   - 发送时 `@小美` 会被去掉，正文由**当前窗口的智能体**直接发到与「小美」的会话窗口；不再先启动一次当前智能体的模型任务，因此不会出现“模型只回了你好、消息其实没发”或发完窗口无法输入的情况。默认复用这个逻辑对话的最近 session，`--new` 才另开。
+   - 等价于 `/call 小美 你后面写的正文`，也等价于在消息中心里直接发一条消息。选中后输入框写入 `@小美 `，并出现一条「呼叫」参考芯片。
+   - 发送时 `@小美` 会被去掉，正文由**当前窗口的智能体**直接发到与「小美」的对话，并在消息中心打开；不再先启动一次当前智能体的模型任务，因此不会出现“模型只回了你好、消息其实没发”或发完窗口无法输入的情况。默认复用这个逻辑对话最近有消息的 session，`--new` 才另开。
 4. **最近对话**：当前身份最近的历史对话（只列自己的；最多 3 条，按名字过滤）。选中后引用一段该对话的摘录，作为参考。
 
 `@` 的具体规则：
@@ -64,7 +65,7 @@
 - 也可以用 `@` 菜单选中「最近对话」后，在正文里写问题；同身份之外的会话永远不会被列出或引用。
 - 菜单打开时，底部会显示「↑↓ 选择 · Enter / Tab 确认 · Esc 关闭」；点别处或切换焦点也会关闭。
 - 每条消息最多挂 8 条参考。同一引用重复选择只保留一条。
-- 会话窗口目前只收文字：`@智能体` / `/call` 与文件 / 链接等参考混在同一条消息里时会被拦下，请分开发送。
+- 发给智能体的对等消息目前只收文字：`@智能体` / `/call` 与文件 / 链接等参考混在同一条消息里时会被拦下，请分开发送（消息中心里和智能体的日常私聊仍可直接发文字）。
 
 ## 添加文件、链接之后，模型怎么看到
 
@@ -105,10 +106,11 @@
 前提：设置 → 智能体与协作 中开启多智能体，并且目标**当前在至少一个桌面可见**。`@` 菜单只列「可见 + 可被呼叫」的身份，所以选不到时先到菜单栏 / 右键把对方显示出来或打开「可被呼叫」。
 
 - `@小美 正文`、`/call 小美 正文` 是同一个动作：以当前窗口的身份，把消息直接发到与「小美」的独立会话。默认复用最近一个 session；`/call --new 小美 正文` 强制新开一个上下文隔离的 session；`/call 小美,小工 正文` 创建 / 进入群聊，两个成员都会被触发回复。目标忙时默认排队，不打断对方正在做的事。
-- 对方完成后 `finish` 的回复会自动写回同一会话窗口；调用方下次运行时也能在实时状态里看到未读回复摘要。所以不会出现“消息发出去，小蜜没看到，知了也不知道收到了什么”。
-- 会话窗口和某个智能体的日常聊天完全分开。窗口里可以看到完整共享时间线、谁正在处理，也能由用户以自己身份插话、指定回复人、`@` 群成员、新开会话或停止任务。默认**不抢焦点**地打开新会话窗口，避免让人以为原来的输入框不能输入。
+- 对方完成后 `finish` 的回复会自动写回消息中心里的同一个 session；调用方下次运行时也能在实时状态里看到未读回复摘要。所以不会出现“消息发出去，小蜜没看到，知了也不知道收到了什么”。
+- 消息中心里一个窗口管理全部对话：左边选私聊 / 智能体协作 / 群聊，右边顶部切换该对话的多个 session，时间线里能看到谁在处理、用户插话、确认 / 提问卡片；还能新建 session、群管理（改名 / 加人 / 移人）或停止任务。`/call` 会直接打开并定位到消息中心；新消息和新的群聊只更新未读角标，不反复弹窗。
+- 也可以从消息中心的「发起」直接和任一智能体身份聊；这些私聊复用各自的 `ChatSession` 历史，与对应的日常对话一致。
 - 第一次由智能体主动调用 `call_agent` 仍会请求确认并记住信任（设置里可撤销）；用户在输入框里明确 `/call` / `@` 是自己发出的指令。对方做界面动作时仍会单独确认 UI 交权；选择 `@小美` 不会获得对方的工具权限，也不会绕过任何确认。
-- 想看对方做到哪了：可以直接说「看看小美现在做到哪了」，或在会话窗口里看状态 / 停止任务。
+- 想看对方做到哪了：可以直接说「看看小美现在做到哪了」，或在消息中心里看状态 / 停止任务。
 - 设计背景和内核调整见 [智能体交流重新设计](agent-conversations-redesign.md)。
 
 ## 和 DSH 的对应关系（设计参考）
@@ -128,5 +130,6 @@
 - 主进程：`src/main/composer.ts`（工作区文件候选、`composer:files / pickFiles / targets` IPC、`resolveComposerReferences`）。
 - IPC / preload：`src/main/ipc.ts`、`src/preload/index.ts`、`src/shared/api.ts`（`composerFiles`、`composerPickFiles`、`composerTargets`；`AskPayload.references` 与 `AgentStartOptions.references`）。
 - 界面：`src/renderer/src/views/ChatApp.tsx` 的输入框、键盘处理与参考芯片；菜单组件 `src/renderer/src/components/ComposerMenu.tsx`；样式在 `src/renderer/src/styles.css` 的「输入框：/ 指令 与 @ 引用」段落。
-- 独立会话窗口：`src/renderer/src/views/PeerChatApp.tsx`（视图 `/peer-chat`）、`src/main/windows.ts` 的 `showPeerConversationWindow`、`src/main/agent/runtime.ts` 的 `sendPeerConversation` / `sendPeerThreadUserMessage` / `newPeerSession`。
+- 消息中心：`src/renderer/src/views/MessengerApp.tsx`（视图 `/messages`）、`src/main/agents/messenger.ts` 的会话聚合 / 未读、`src/main/windows.ts` 的 `showMessagesWindow`。
+- 群聊与会话：`src/main/agents/peer.ts` 的 `PeerGroup` / `createPeerGroup` / `updatePeerGroup`，以及 `src/main/agent/runtime.ts` 的 `sendPeerConversation` / `sendPeerThreadUserMessage` / `newPeerSession` / `createUserGroupConversation` / `updateUserGroupConversation`。
 - 测试：`test/composer-trigger.test.ts`、`test/composer-references.test.ts`、`test/peer-conversations.test.ts`（以及上下文隔离的 `test/agent-context-isolation.test.ts`）。

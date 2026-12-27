@@ -134,29 +134,29 @@
   - 名单包含名字、id、描述、是否可被呼叫、是否允许读取工作内容；只列出此刻至少在一个桌面可见的身份。
   - 同时写明 `message_agent` / `call_agent` / `request_agent_work` / `observe_agent_task` / `share_context` 的用途与确认规则，并明确要求用户点名时直接发起协作，不要声称「无法联系其他智能体」。
   - 实时状态里的活动线程只保留与当前身份有关的（`peerThreadsForAgent`）；其他身份之间的线程不互相暴露。
-  - 输入框的 `@` 可选此刻可见且可被呼叫的桌面智能体，每个身份提供「发消息 / 委托任务」；`/call` `/msg` 是同一动作的指令写法，最终仍走这里的工具面。
+  - 输入框的 `@` 可选此刻可见且可被呼叫的桌面智能体，每个身份只有「呼叫」；`/call` 是唯一联络指令。
   - 单智能体模式、无可见对等身份或当前身份没有对等工具时不注入，避免诱导模型尝试不存在的协作。
 - `src/shared/peer-intent.ts` 负责识别用户是否在说对等智能体：优先匹配动态读取的身份名字（支持用户自定义名字），也识别「其他智能体」「桌面上还有哪一个智能」等问法。
 - ChatApp 在普通输入和「重答」前调用该判断；命中的请求交给 Agent Runtime，因此能看到屏幕、看到对等名单并调用协作工具。普通知识问答仍走原来的轻量问答路径。
 - 任务发起桌面优先：`ensureUiAccess` 在目标于多个桌面都是当前宠物时，优先使用 `task.originDesktopKey`（只要目标在该桌面仍是当前宠物）；只有发起桌面不适用时才弹出桌面选择。详见第 3 节。
 - 设置页版本号改为通过 IPC 读取 `app.getVersion()`，不再写死版本。
 
-### 10. 会话化重做：多 session、群聊与独立会话窗口（2026-12-27）
+### 10. 消息中心、多 session 与群聊（2026-12-27，第二版）
 
 - `PeerThread` 从一个“一次性消息 / 委托线程”升级为 **session**：新增 `conversationId`（逻辑对话，稳定复用）、`conversationKind`（direct / group）、`participantAgentIds`、`title`、`sessionIndex`、`activeTaskIds`、`unreadForAgentIds`；旧 `peer-threads.json` 读入时自动补齐并由稳定双人 id 归并。
 - 统一入口：
   - `AgentRuntime.sendPeerConversation()`：当前窗口身份直接发送消息，默认复用同一逻辑对话的最近 session，`newSession: true` 新建上下文隔离 session；`targetAgentIds` 多个即群聊；
-  - `sendPeerThreadUserMessage()`：用户在会话窗口里插话，支持按所选回复人或正文 `@名字` 路由；
+  - `sendPeerThreadUserMessage()`：用户在消息中心插话，支持按所选回复人、`targetAgentIds`（群聊「全部成员」）或正文 `@名字` 路由；
   - `newPeerSession()`：同参与者新建空白 session；
   - 旧 `dispatchPeer` / `message_agent` / `call_agent` 工具改为同一会话引擎的薄封装。
 - 异步默认：`call_agent` 默认不等结果，调用者任务可以正常收尾；`wait: true` 才同步等待（兼容旧 `async: false`）。目标任务完成后 `finish` summary 自动作为回复追加到共享时间线，并给原发送方写未读提醒。
-- 群聊：多个 `to` 目标创建 / 复用同一群聊；一个 session 可并行多个目标任务的 `activeTaskIds`，全部完成才归档；正文 `@名字` 触发对应成员，支持把活跃新成员加入当前会话并转为群聊。
-- 每个 session 一个独立 `PeerChatApp` 窗口（`/peer-chat`，`showPeerConversationWindow`），固定在所有 Space，不占用目标身份的日常浮层；窗口支持查看共享消息、用户插话、指定回复人、新开会话、停止任务。`WindowContext.threadId` 绑定窗口，不把会话 id 放 URL。
-- 目标任务的确认 / 提问事件通过 `taskOwners.threadId` 只发给对应会话窗口；窗口里的确认 / 回答 IPC 会先验证 task 属于本 session，再调用运行时，避免串会话。主进程只在 session 新消息到达时自动打开窗口（`agent:ask` / `agent:confirm-request` 也会打开），用户手动关闭后状态更新不会把它反复弹回来。
+- 群聊与多个群聊：新增 `peer-groups.json` 里的 `PeerGroup`（`id` / `title` / `participantAgentIds` / `createdBy`），与 session 分离；一个 session 可并行多个目标任务的 `activeTaskIds`，全部完成才归档；正文 `@名字` 触发对应成员，支持把活跃新成员加入当前会话并转为群聊。多个 `to` 目标默认创建 / 复用群聊，`newGroup: true` 允许同一组成员再拉一个独立群聊；用户可以从消息中心创建群聊，`updateUserGroupConversation` 支持改名 / 加人 / 移人并同步到该群所有 session。
+- **统一的 `MessengerApp` 消息中心**（`/messages`，`showMessagesWindow` 只创建一个窗口）：左侧导航 / 对话列表，右侧共享时间线；聚合现有 `ChatSession`（用户 ↔ 某身份，复用原本历史）和 `PeerThread`（智能体协作 / 群聊）。顶部 session 条可切换 / 新开多个上下文隔离 session；群管理、搜索、未读、确认 / 提问卡片都在这里。旧的每 session 一个 `PeerChatApp` 窗口与 `/peer-chat` 视图已删除；`showPeerConversationWindow` 只保留为打开消息中心并定位的兼容别名。
+- 未读与打开策略：`agents/messenger.ts` 的 `buildMessengerSnapshot()` / `markMessengerRead()` / `messengerUnreadCount()` 维护 `messenger-state.json`；主进程不再为新消息反复弹窗，只在 `/call`、显式打开、新 session 首次出现以及任务等待确认 / 回答时展示消息中心。聊天顶栏「消息」图标与托盘菜单同步未读角标。
 - 上下文隔离：Peer 任务的 `contextNote` 只读本 session 的消息 transcript；新 session 不包含旧 session 内容，也不会读取用户与该身份的日常会话。
 - 输入框只剩 `/call`（`--new`、逗号分隔多目标群聊）；`@` 菜单每个智能体只有「呼叫」一项；`/msg` 移除。`@` / `/call` 直接调用 `peer:call`，不再先启动一次模型任务；发完不会把当前窗口留在运行中状态。
-- 设置 → 智能体 → 智能体会话显示对话标题、参与者、session 序号，增加「打开会话」；`peer:thread` 同步更新独立窗口（由主进程在事件到达时自动打开，不抢焦点）。
-- 新增 `test/peer-conversations.test.ts` 覆盖 session 复用 / 隔离、群聊 `@` 触发、新成员加入、`call_agent` 默认异步；`npm test`（107 文件 / 514 测试）与 `npm run typecheck` 通过。
+- 设置 → 智能体 → 智能体会话显示对话标题、参与者、session 序号，按钮改为「在消息中心打开」。
+- 新增 `test/messenger.test.ts`（聚合 / 未读基线 / 用户建群与群管理 / 多群 / 多 session 隔离）和 `test/peer-conversations.test.ts`；`npm test` 与 `npm run typecheck` 通过。
 
 ## 验证
 

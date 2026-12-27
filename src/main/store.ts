@@ -521,6 +521,13 @@ export function listSessions(agentId?: string): SessionMeta[] {
     }))
 }
 
+/** 消息中心需要预览与最后发送者，直接拿完整 session；调用方不要修改返回值。 */
+export function listSessionRecords(agentId?: string): ChatSession[] {
+  return readJSON<ChatSession[]>(sessionFile(agentId), [])
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
 export function getSession(id: string, agentId?: string): ChatSession | null {
   const all = readJSON<ChatSession[]>(sessionFile(agentId), [])
   return all.find((s) => s.id === id) ?? null

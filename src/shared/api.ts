@@ -37,6 +37,10 @@ import type {
   AgentWorkContent,
   CreateAgentInput,
   HideAgentResult,
+  MessengerGroupInput,
+  MessengerGroupUpdate,
+  MessengerOpenTarget,
+  MessengerSnapshot,
   ModeSwitchResult,
   PeerThread,
   PeerTrust,
@@ -73,7 +77,7 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages' }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
@@ -110,6 +114,7 @@ export type AppEvent =
   | { type: 'agent:peer-result'; taskId: string; result?: unknown }
   | { type: 'agent:peer-delivery'; taskId: string; requestId: string; targetAgentId: string; targetName: string }
   | { type: 'peer:thread'; thread?: PeerThread }
+  | { type: 'messenger:open'; target?: MessengerOpenTarget }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
   | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
@@ -329,14 +334,36 @@ export interface ZhiliaoApi {
     newSession?: boolean
     title?: string
   }): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
-  /** 在独立会话窗口里以用户身份插话。 */
-  peerChatSend(
+  /** 在消息中心里以用户身份往某个共享会话插话。 */
+  peerUserSend(
+    threadId: string,
     text: string,
-    targetAgentId?: string
+    targetAgentId?: string,
+    targetAgentIds?: string[]
   ): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
-  /** 在独立会话窗口里新开一个同参与者的空白 session。 */
-  peerChatNewSession(): Promise<{ ok: boolean; error?: string; threadId?: string }>
-  peerChatClose(): Promise<{ ok: boolean }>
+  /** 在消息中心里给某个共享会话另开一个上下文隔离的空白 session。 */
+  peerNewSession(threadId: string): Promise<{ ok: boolean; error?: string; threadId?: string }>
+  /* ---------------- 消息中心 ---------------- */
+  messengerSnapshot(): Promise<MessengerSnapshot>
+  messengerUnreadCount(): Promise<number>
+  messengerMarkRead(input: {
+    kind: 'chat' | 'peer'
+    id: string
+    agentId?: string
+  }): Promise<{ ok: boolean; error?: string }>
+  /** 消息中心读取任意智能体的日常对话 session（与 ChatApp 的存储完全一致）。 */
+  messengerChatGet(sessionId: string, agentId: string): Promise<ChatSession | null>
+  messengerChatSave(session: ChatSession & { agentId: string }): Promise<{ ok: boolean }>
+  messengerChatDelete(sessionId: string, agentId: string): Promise<{ ok: boolean; error?: string }>
+  messengerNewChatSession(
+    agentId: string
+  ): Promise<{ ok: boolean; sessionId?: string; error?: string }>
+  openMessages(target?: MessengerOpenTarget): Promise<{ ok: boolean }>
+  messengerTakeOpen(): Promise<MessengerOpenTarget | null>
+  messengerCreateGroup(
+    input: MessengerGroupInput
+  ): Promise<{ ok: boolean; conversationId?: string; threadId?: string; error?: string }>
+  messengerUpdateGroup(input: MessengerGroupUpdate): Promise<{ ok: boolean; error?: string }>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>

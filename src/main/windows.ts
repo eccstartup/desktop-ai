@@ -4,6 +4,7 @@ import {
   MAIN_AGENT_ID,
   isSynchronizedVisibility,
   type AgentUsageMode,
+  type MessengerOpenTarget,
   type WindowContext
 } from '../shared/agents'
 import { getSettings, setSettings } from './store'
@@ -56,7 +57,7 @@ export function applyTheme(): void {
 /** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
 export function syncThemeBackgrounds(): void {
   const background = themeBackground()
-  for (const win of [settingsWin, aboutWin]) {
+  for (const win of [settingsWin, aboutWin, messagesWin]) {
     if (win && !win.isDestroyed()) {
       try {
         win.setBackgroundColor(background)
@@ -78,8 +79,6 @@ type ChatMode = 'bubble' | 'panel'
 
 const petWindows = new Map<string, BrowserWindow>()
 const chatWindows = new Map<string, BrowserWindow>()
-/** 每个智能体对话 session 一个独立窗口；同一 session 的窗口全局共享，固定在所有 Space。 */
-const peerChatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
@@ -97,6 +96,10 @@ const floatingListeners = new Set<() => void>()
 const captureHideHooks = new Set<() => () => void>()
 let settingsWin: BrowserWindow | null = null
 let aboutWin: BrowserWindow | null = null
+/** 唯一的消息中心窗口：私聊、智能体协作、群聊和它们的多个 session 都在这个窗口里。 */
+let messagesWin: BrowserWindow | null = null
+let messagesLoaded = false
+let pendingMessagesOpen: MessengerOpenTarget | null = null
 let quitting = false
 /** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
 let pendingSettingsTarget: SettingsTarget | null = null
@@ -127,12 +130,14 @@ function windowKey(agentId: string, desktopKey: string): string {
 }
 
 function normalizeContext(ctx: Partial<WindowContext>): WindowContext {
+  const role = ctx.role ?? 'pet'
   return {
-    role: ctx.role ?? 'pet',
+    role,
     mode: presenceManager.mode,
-    agentId: ctx.agentId ?? MAIN_AGENT_ID,
-    desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP,
-    ...(ctx.threadId ? { threadId: ctx.threadId } : {})
+    // 消息中心没有自己的智能体身份：它只是用户查看 / 选择身份的界面，
+    // 不能把主身份默认塞进去，否则会挡住“和任意身份开始任务”。
+    ...(role === 'messages' ? {} : { agentId: ctx.agentId ?? MAIN_AGENT_ID }),
+    desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP
   }
 }
 
@@ -248,7 +253,22 @@ export function raisePetWindows(): void {
 export function raiseFloatingWindows(): void {
   raisePetWindows()
   for (const win of chatWindows.values()) raiseIfVisible(win)
-  for (const win of peerChatWindows.values()) raiseIfVisible(win)
+}
+
+/**
+ * 消息中心是普通桌面窗口，但聊天面板常驻置顶。消息中心获得焦点时先把聊天面板
+ * 降回普通层，避免它们互相遮挡；消息中心失焦或关闭后再恢复原层级。
+ */
+function setChatFloatingForMessages(floating: boolean): void {
+  const level = getSettings().topLevel
+  for (const win of chatWindows.values()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.setAlwaysOnTop(floating, level)
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export function contextForSender(sender: WebContents): WindowContext | null {
@@ -281,10 +301,12 @@ export function targetContextForPoint(point?: { x: number; y: number }): WindowC
 
 export function emitChat(event: Record<string, unknown>, context?: WindowContext | null): void {
   const targetAgentId = typeof event['agentId'] === 'string' ? event['agentId'] : undefined
+  const mirror = MESSENGER_LIST_EVENTS.has(String(event['type'] ?? ''))
   if (context?.agentId) {
     const key = windowKey(context.agentId, windowDesktopFor(context))
     const win = chatWindows.get(key)
     if (win && !win.isDestroyed()) win.webContents.send('app:event', event)
+    if (mirror) emitMessages(event)
     return
   }
   for (const [key, win] of chatWindows) {
@@ -293,23 +315,29 @@ export function emitChat(event: Record<string, unknown>, context?: WindowContext
     if (targetAgentId && keyAgentId !== targetAgentId) continue
     win.webContents.send('app:event', event)
   }
+  if (mirror) emitMessages(event)
 }
 
-/** 智能体会话窗口订阅会话状态、身份名称与主题变化；窗口很少，直接广播即可。 */
-function emitPeerChat(event: Record<string, unknown>): void {
-  const threadId = typeof event['threadId'] === 'string' ? event['threadId'] : undefined
-  const needsThread = new Set([
-    'agent:ask',
-    'agent:confirm-request',
-    'agent:budget-exceeded',
-    'agent:done',
-    'agent:stopped'
-  ]).has(String(event['type'] ?? ''))
-  if (needsThread && !threadId) return
-  for (const [id, win] of peerChatWindows) {
-    if (threadId && id !== threadId) continue
-    if (!win.isDestroyed()) win.webContents.send('app:event', event)
-  }
+/** 消息中心的列表只关心低频变化：会话内容、身份、在线状态与 session 列表。 */
+const MESSENGER_LIST_EVENTS = new Set([
+  'peer:thread',
+  'agents:changed',
+  'presence:changed',
+  'sessions:changed'
+])
+
+/** 消息中心里的 peer 任务卡片需要这些事件；它们都带 threadId（由 runtime 补上）。 */
+const MESSENGER_RUNTIME_EVENTS = new Set([
+  'agent:ask',
+  'agent:confirm-request',
+  'agent:budget-exceeded',
+  'agent:done',
+  'agent:stopped'
+])
+
+function emitMessages(event: Record<string, unknown>): void {
+  if (!messagesWin || messagesWin.isDestroyed()) return
+  messagesWin.webContents.send('app:event', event)
 }
 
 export function emitPet(event: Record<string, unknown>, context?: WindowContext | null): void {
@@ -330,21 +358,20 @@ export function emitPet(event: Record<string, unknown>, context?: WindowContext 
 
 export function emitAll(
   event: Record<string, unknown>,
-  owner?: { agentId: string; originDesktopKey: string } | null
+  owner?: { agentId: string; originDesktopKey: string; messages?: boolean } | null
 ): void {
-  const routed = owner ? emitChatToTaskOwner(event, owner) : false
+  const ownerIsMessages = owner?.messages === true
+  const routed = ownerIsMessages
+    ? (emitMessages(event), true)
+    : owner
+      ? emitChatToTaskOwner(event, owner)
+      : false
   if (!routed) emitChat(event)
   if (
-    event['type'] === 'peer:thread' ||
-    event['type'] === 'agents:changed' ||
-    event['type'] === 'settings:changed' ||
-    event['type'] === 'agent:ask' ||
-    event['type'] === 'agent:confirm-request' ||
-    event['type'] === 'agent:budget-exceeded' ||
-    event['type'] === 'agent:done' ||
-    event['type'] === 'agent:stopped'
+    !ownerIsMessages &&
+    MESSENGER_RUNTIME_EVENTS.has(String(event['type'] ?? ''))
   ) {
-    emitPeerChat(event)
+    emitMessages(event)
   }
   // 设置窗不在 chatWindows 里，但它新增了 capability / meeting 的实时订阅。
   // 不补发的话，设置页里的 capability:changed / meeting:changed 监听永远不会触发。
@@ -904,97 +931,112 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
   return win
 }
 
+function cleanMessagesTarget(target?: MessengerOpenTarget | null): MessengerOpenTarget | null {
+  if (!target || typeof target !== 'object') return null
+  const out: MessengerOpenTarget = {}
+  for (const key of ['conversationId', 'sessionId', 'threadId', 'agentId'] as const) {
+    const value = target[key]
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim()
+  }
+  if (target.newSession === true) out.newSession = true
+  return Object.keys(out).length ? out : null
+}
+
+/** 把“打开消息中心并定位到…”排给渲染进程；加载完成前后都不会丢。 */
+function queueMessagesTarget(target?: MessengerOpenTarget | null): void {
+  const clean = cleanMessagesTarget(target)
+  if (!clean) return
+  // 新的定位目标整体替换旧目标；不要合并旧 threadId + 新 agentId，否则会定位到旧会话。
+  pendingMessagesOpen = clean
+  if (messagesLoaded && messagesWin && !messagesWin.isDestroyed()) {
+    messagesWin.webContents.send('app:event', {
+      type: 'messenger:open',
+      target: pendingMessagesOpen
+    })
+  }
+}
+
+export function consumePendingMessagesOpen(): MessengerOpenTarget | null {
+  const target = pendingMessagesOpen
+  pendingMessagesOpen = null
+  return target
+}
+
+function presentMessagesWindow(win: BrowserWindow, focus: boolean): void {
+  if (win.isDestroyed()) return
+  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  if (focus) {
+    setChatFloatingForMessages(false)
+    raiseWindowToFront(win)
+  } else if (!win.isVisible()) {
+    win.showInactive()
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  }
+}
+
 /**
- * 每个智能体会话（session）一个独立窗口，像社交软件的聊天窗口。
- * 窗口固定在所有 Space，用户可以在任意桌面查看 / 插话；与某个智能体的日常浮层解耦。
+ * 唯一的消息中心窗口：左侧是会话与群聊，右侧是当前 session 的时间线。
+ * 不再为每个 session 创建独立窗口；微信 / Telegram 式的对话切换都发生在这里。
  */
-export function showPeerConversationWindow(threadId: string, focus = false): boolean {
-  const thread = getPeerThread(threadId)
-  if (!thread) return false
-  const existing = peerChatWindows.get(threadId)
-  if (existing && !existing.isDestroyed()) {
-    if (!existing.isVisible()) {
-      if (focus) existing.show()
-      else existing.showInactive()
-    }
-    if (focus) existing.focus()
-    applyWindowSpacePolicy(existing, SINGLE_DESKTOP)
+export function showMessagesWindow(target?: MessengerOpenTarget | null, focus = true): boolean {
+  const clean = cleanMessagesTarget(target)
+  if (clean) queueMessagesTarget(clean)
+  if (messagesWin && !messagesWin.isDestroyed()) {
+    presentMessagesWindow(messagesWin, focus)
     return true
   }
-  const width = 540
-  const height = 700
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
-  const offset = (peerChatWindows.size % 5) * 22
+  const width = Math.min(1080, Math.max(720, wa.width - 24))
+  const height = Math.min(740, Math.max(480, wa.height - 24))
   const win = new BrowserWindow({
-    width: Math.min(width, wa.width),
-    height: Math.min(height, wa.height),
-    x: clamp(Math.round(wa.x + (wa.width - width) / 2 + offset), wa.x, wa.x + Math.max(0, wa.width - width)),
-    y: clamp(Math.round(wa.y + (wa.height - height) / 2 + offset), wa.y, wa.y + Math.max(0, wa.height - height)),
+    width,
+    height,
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
+    minWidth: Math.min(840, width),
+    minHeight: Math.min(560, height),
     show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    hasShadow: true,
-    resizable: true,
-    movable: true,
-    minimizable: true,
-    maximizable: true,
-    fullscreenable: false,
-    skipTaskbar: true,
-    acceptFirstMouse: true,
+    title: '知了 · 消息',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: themeBackground(),
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
   disableWindowAnimations(win)
-  win.setMinimumSize(360, 420)
-  win.setAlwaysOnTop(true, getSettings().topLevel)
-  peerChatWindows.set(threadId, win)
-  rememberContext(
-    win,
-    normalizeContext({
-      role: 'peer-chat',
-      agentId: thread.targetAgentId || thread.callerAgentId,
-      desktopKey: SINGLE_DESKTOP,
-      threadId
-    })
-  )
-  void win.loadURL(rendererUrl('/peer-chat'))
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
+  messagesWin = win
+  messagesLoaded = false
+  rememberContext(win, normalizeContext({ role: 'messages' }))
+  void win.loadURL(rendererUrl('/messages'))
   hardenWebContents(win.webContents)
-  win.on('closed', () => {
-    peerChatWindows.delete(threadId)
-    forgetContext(win)
+  win.webContents.once('did-finish-load', () => {
+    messagesLoaded = true
   })
   win.once('ready-to-show', () => {
-    if (win.isDestroyed()) return
-    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
-    if (focus) {
-      win.show()
-      win.focus()
-    } else {
-      win.showInactive()
-    }
-    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+    presentMessagesWindow(win, focus)
+    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'messages', 2200)
+  })
+  win.on('focus', () => setChatFloatingForMessages(false))
+  win.on('blur', () => setChatFloatingForMessages(true))
+  win.on('closed', () => {
+    setChatFloatingForMessages(true)
+    forgetContext(win)
+    if (messagesWin === win) messagesWin = null
+    messagesLoaded = false
+    pendingMessagesOpen = null
   })
   return true
 }
 
-export function closePeerConversationForSender(sender: WebContents): boolean {
-  for (const [threadId, win] of peerChatWindows) {
-    if (win.isDestroyed() || win.webContents.id !== sender.id) continue
-    peerChatWindows.delete(threadId)
-    win.destroy()
-    return true
-  }
-  return false
-}
-
-export function closePeerConversationWindow(threadId: string): boolean {
-  const win = peerChatWindows.get(threadId)
-  if (!win || win.isDestroyed()) return false
-  peerChatWindows.delete(threadId)
-  win.destroy()
-  return true
+/** 兼容旧调用：现在“打开智能体会话”统一落到唯一的消息中心窗口。 */
+export function showPeerConversationWindow(threadId: string, focus = false): boolean {
+  if (!getPeerThread(threadId)) return false
+  return showMessagesWindow({ threadId }, focus)
 }
 
 function chatWindowForSender(sender: WebContents): BrowserWindow | null {
@@ -1491,9 +1533,20 @@ export function applyOrbSize(): void {
 
 export function applyTopLevel(): void {
   const s = getSettings()
-  for (const win of [...petWindows.values(), ...chatWindows.values(), ...peerChatWindows.values()]) {
+  for (const win of petWindows.values()) {
     if (win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
+    const ctx = contextForWindow(win)
+    applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+  }
+  const messagesFocused = Boolean(
+    messagesWin &&
+      !messagesWin.isDestroyed() &&
+      (messagesWin as unknown as { isFocused?: () => boolean }).isFocused?.()
+  )
+  for (const win of chatWindows.values()) {
+    if (win.isDestroyed()) continue
+    win.setAlwaysOnTop(!messagesFocused, s.topLevel)
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
@@ -1511,7 +1564,9 @@ export function hideAllFloatingForCapture(): () => void {
   const greetingWasVisible = Boolean(
     greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible()
   )
-  const shownPeerChats: BrowserWindow[] = []
+  const messagesWasVisible = Boolean(
+    messagesWin && !messagesWin.isDestroyed() && messagesWin.isVisible()
+  )
   for (const win of petWindows.values()) {
     if (!win.isDestroyed() && win.isVisible()) {
       shownPets.push(win)
@@ -1524,12 +1579,7 @@ export function hideAllFloatingForCapture(): () => void {
       win.hide()
     }
   }
-  for (const win of peerChatWindows.values()) {
-    if (!win.isDestroyed() && win.isVisible()) {
-      shownPeerChats.push(win)
-      win.hide()
-    }
-  }
+  if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) messagesWin.hide()
   if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) greetingWin.hide()
   return () => {
     for (const win of shownPets) {
@@ -1551,10 +1601,9 @@ export function hideAllFloatingForCapture(): () => void {
       win.showInactive()
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
     }
-    for (const win of shownPeerChats) {
-      if (win.isDestroyed()) continue
-      win.showInactive()
-      applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+    if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) {
+      messagesWin.showInactive()
+      applyWindowSpacePolicy(messagesWin, SINGLE_DESKTOP)
     }
     if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {
       greetingWin.showInactive()

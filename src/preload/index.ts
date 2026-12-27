@@ -155,10 +155,23 @@ const api: ZhiliaoApi = {
   peerTrustRevoke: (callerAgentId, targetAgentId) =>
     ipcRenderer.invoke('peer:trustRevoke', callerAgentId, targetAgentId),
   peerCall: (input) => ipcRenderer.invoke('peer:call', input),
-  peerChatSend: (text, targetAgentId) =>
-    ipcRenderer.invoke('peer:chatSend', text, targetAgentId),
-  peerChatNewSession: () => ipcRenderer.invoke('peer:chatNewSession'),
-  peerChatClose: () => ipcRenderer.invoke('peer:chatClose'),
+  peerUserSend: (threadId, text, targetAgentId, targetAgentIds) =>
+    ipcRenderer.invoke('peerUserSend', threadId, text, targetAgentId, targetAgentIds),
+  peerNewSession: (threadId) => ipcRenderer.invoke('peerNewSession', threadId),
+  messengerSnapshot: () => ipcRenderer.invoke('messengerSnapshot'),
+  messengerUnreadCount: () => ipcRenderer.invoke('messengerUnreadCount'),
+  messengerMarkRead: (input) => ipcRenderer.invoke('messengerMarkRead', input),
+  messengerChatGet: (sessionId, agentId) =>
+    ipcRenderer.invoke('messengerChatGet', sessionId, agentId),
+  messengerChatSave: (session) => ipcRenderer.invoke('messengerChatSave', session),
+  messengerChatDelete: (sessionId, agentId) =>
+    ipcRenderer.invoke('messengerChatDelete', sessionId, agentId),
+  messengerNewChatSession: (agentId) =>
+    ipcRenderer.invoke('messengerNewChatSession', agentId),
+  openMessages: (target) => ipcRenderer.invoke('app:openMessages', target),
+  messengerTakeOpen: () => ipcRenderer.invoke('messengerTakeOpen'),
+  messengerCreateGroup: (input) => ipcRenderer.invoke('messengerCreateGroup', input),
+  messengerUpdateGroup: (input) => ipcRenderer.invoke('messengerUpdateGroup', input),
   memoryList: () => ipcRenderer.invoke('memory:list'),
   memorySearch: (query, opts) => ipcRenderer.invoke('memory:search', query, opts),
   memoryWrite: (input) => ipcRenderer.invoke('memory:write', input),

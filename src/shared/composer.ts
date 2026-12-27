@@ -357,6 +357,13 @@ export const COMPOSER_COMMANDS: readonly ComposerCommandDef[] = [
     group: 'mode'
   },
   {
+    id: 'messages',
+    names: ['messages', '消息', '消息中心', '群聊'],
+    title: '消息中心',
+    description: '打开私聊、智能体协作、群聊与全部聊天记录',
+    group: 'view'
+  },
+  {
     id: 'history',
     names: ['history', '历史', '历史对话'],
     title: '历史对话',

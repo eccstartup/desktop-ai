@@ -931,7 +931,7 @@ export function AgentCollabSettings({
                         className="btn btn--ghost btn--sm"
                         onClick={() => void window.zhiliao.peerThreadOpen(thread.id)}
                       >
-                        打开会话
+                        在消息中心打开
                       </button>
                       {active && (
                         <button

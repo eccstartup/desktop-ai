@@ -119,6 +119,8 @@ export interface AgentTask {
   pendingInteractions?: PendingInteraction[]
   /** 任务来源，恢复时沿用（旧任务缺省按 chat 处理） */
   source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'notification'
+  /** 任务由哪个界面发起：消息中心发起的 chat 任务把流式事件发回消息中心。 */
+  originSurface?: 'chat' | 'messages'
   /** 是否允许自动观察/截图 */
   observe?: boolean
   /** 恢复时必须沿用的执行策略，避免中断后放宽权限或改变任务语义 */
@@ -188,6 +190,8 @@ export interface AskRequest {
 export interface AgentStartOptions {
   sessionId?: string
   source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'notification'
+  /** 仅消息中心的直接私聊使用：把 agent 任务事件发回消息中心，而不是某个身份的聊天浮层。 */
+  originSurface?: 'chat' | 'messages'
   /** 任务所属身份；不传用主身份（自动化 / 关注 / IM 仍固定用主身份） */
   agentId?: string
   /** 发起桌面；不传时前台任务取当前指针桌面，系统任务记为 system */

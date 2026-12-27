@@ -306,6 +306,80 @@ export interface PeerThread {
   updatedAt: number
 }
 
+/** 群聊本身的信息。一个群聊可以有多个独立的 session，由 PeerThread 承载。 */
+export interface PeerGroup {
+  id: string
+  title: string
+  participantAgentIds: string[]
+  /** 建群者：'user' 或某个智能体 id */
+  createdBy: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 统一消息中心里的对话类型。 */
+export type MessengerConversationKind = 'human-agent' | 'agent-agent' | 'group'
+
+/** 消息中心左侧的一条对话（逻辑对话，下面可以展开多个 session）。 */
+export interface MessengerSessionSummary {
+  /** 跨对话 / 类型的稳定键，用于已读位置与选中状态。 */
+  key: string
+  id: string
+  kind: 'chat' | 'peer'
+  /** human-agent 对话所属的智能体；agent-agent / group 为空。 */
+  agentId?: string
+  title: string
+  preview: string
+  updatedAt: number
+  unread: number
+  active: boolean
+  status?: PeerThreadStatus
+  messageCount: number
+  sessionIndex?: number
+}
+
+export interface MessengerConversationSummary {
+  id: string
+  kind: MessengerConversationKind
+  title: string
+  participantAgentIds: string[]
+  createdBy?: string
+  updatedAt: number
+  unread: number
+  active: boolean
+  lastMessage?: {
+    from: string
+    text: string
+    ts: number
+  }
+  sessions: MessengerSessionSummary[]
+}
+
+export interface MessengerSnapshot {
+  conversations: MessengerConversationSummary[]
+  generatedAt: number
+}
+
+/** 打开消息中心时要定位到的界面状态。 */
+export interface MessengerOpenTarget {
+  conversationId?: string
+  sessionId?: string
+  threadId?: string
+  agentId?: string
+  newSession?: boolean
+}
+
+export interface MessengerGroupInput {
+  title?: string
+  participantAgentIds: string[]
+}
+
+export interface MessengerGroupUpdate {
+  conversationId: string
+  title?: string
+  participantAgentIds?: string[]
+}
+
 export interface PeerAgentSummary {
   id: string
   name: string
@@ -387,10 +461,8 @@ export interface LinesState {
 /* ---------------------------- 窗口上下文 ---------------------------- */
 
 export interface WindowContext {
-  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'peer-chat'
+  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages'
   mode: AgentUsageMode
   agentId?: string
   desktopKey?: string
-  /** 智能体对话窗口对应的 session id（role = peer-chat 时） */
-  threadId?: string
 }

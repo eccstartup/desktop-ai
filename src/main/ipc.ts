@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, screen, shell, systemPreferences } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
@@ -47,8 +48,6 @@ import {
   applyOrbSize,
   applyTopLevel,
   contextForSender,
-  closePeerConversationWindow,
-  closePeerConversationForSender,
   desktopKeyForSender,
   emitChat,
   emitPet,
@@ -68,7 +67,8 @@ import {
   openSettings,
   showChat,
   showChatFor,
-  showPeerConversationWindow,
+  showMessagesWindow,
+  consumePendingMessagesOpen,
   startChatResize,
   dragChatResize,
   endChatResize,
@@ -172,7 +172,10 @@ import {
   MAIN_AGENT_ID,
   type AgentUpdate,
   type AgentUsageMode,
-  type CreateAgentInput
+  type CreateAgentInput,
+  type MessengerGroupInput,
+  type MessengerGroupUpdate,
+  type MessengerOpenTarget
 } from '../shared/agents'
 import { getAgent, listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
@@ -201,6 +204,11 @@ import {
   prunePeerThreadsByRetention,
   revokePeerTrust
 } from './agents/peer'
+import {
+  buildMessengerSnapshot,
+  markMessengerRead,
+  messengerUnreadCount
+} from './agents/messenger'
 
 const inflight = new Map<string, AbortController>()
 
@@ -244,7 +252,16 @@ export function registerIpc(): void {
     const id = payload?.id
     if (!id) return { ok: false, error: 'bad request' }
 
-    const chatAgentId = senderAgentId(event)
+    const requestContext = contextForSender(event.sender)
+    const requestedAgentId =
+      requestContext?.role === 'messages' && typeof payload.agentId === 'string'
+        ? payload.agentId.trim()
+        : ''
+    const chatAgentId = requestedAgentId || senderAgentId(event)
+    if (requestedAgentId && !getAgent(requestedAgentId)) {
+      event.sender.send('app:event', { type: 'chat:done', id, error: '找不到这个智能体身份' })
+      return { ok: false, error: '找不到这个智能体身份' }
+    }
     const chatEnv = resolveAgentEnvironment(chatAgentId)
     const chatModelOverride = chatEnv.model
       ? `${chatEnv.model.providerId ? `${chatEnv.model.providerId}/` : ''}${chatEnv.model.model}`
@@ -648,6 +665,9 @@ export function registerIpc(): void {
       if (denied) return { taskId: '', error: denied }
       nextOpts.agentId = ctx.agentId
     }
+    // 只有消息中心发起的直接私聊任务把事件发回消息中心；其他窗口忽略这个标记。
+    if (ctx?.role === 'messages') nextOpts.originSurface = 'messages'
+    else if (nextOpts.originSurface === 'messages') delete nextOpts.originSurface
     if (!nextOpts.originDesktopKey) {
       nextOpts.originDesktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     }
@@ -694,30 +714,12 @@ export function registerIpc(): void {
     const desktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     return agentRuntime.takeOverDesktop(desktopKey)
   })
-  const peerTaskAllowedForSender = (sender: Electron.WebContents, taskId: string): boolean => {
-    const ctx = contextForSender(sender)
-    if (ctx?.role !== 'peer-chat' || !ctx.threadId || !taskId) return false
-    const thread = getPeerThread(ctx.threadId)
-    return Boolean(
-      thread && (thread.taskId === taskId || thread.activeTaskIds?.includes(taskId))
-    )
-  }
-  handle('agent:answer', (event, questionId: string, text: string, taskId?: string) => {
-    const ctx = contextForSender(event.sender)
-    if (ctx?.role === 'peer-chat') {
-      if (!taskId || !peerTaskAllowedForSender(event.sender, taskId)) return { ok: false }
-      return agentRuntime.answer(questionId, text)
-    }
+  handle('agent:answer', (event, questionId: string, text: string) => {
     return agentRuntime.answer(questionId, text, agentIdForSender(event.sender) ?? undefined)
   })
   handle(
     'agent:confirm',
     (event, callId: string, allow: boolean, _remember?: boolean, taskId?: string) => {
-      const ctx = contextForSender(event.sender)
-      if (ctx?.role === 'peer-chat') {
-        if (!taskId || !peerTaskAllowedForSender(event.sender, taskId)) return { ok: false }
-        return agentRuntime.confirm(callId, allow, taskId)
-      }
       return agentRuntime.confirm(callId, allow, taskId, agentIdForSender(event.sender) ?? undefined)
     }
   )
@@ -787,19 +789,6 @@ export function registerIpc(): void {
     return agentRuntime.listEvidence(taskId)
   })
   handle('agent:pending', (event) => {
-    const ctx = contextForSender(event.sender)
-    if (ctx?.role === 'peer-chat') {
-      const thread = ctx.threadId ? getPeerThread(ctx.threadId) : null
-      const taskIds = new Set([
-        ...(thread?.taskId ? [thread.taskId] : []),
-        ...(thread?.activeTaskIds ?? [])
-      ])
-      const all = agentRuntime.listPendingInteractions()
-      return {
-        asks: all.asks.filter((item) => taskIds.has(item.taskId)),
-        confirms: all.confirms.filter((item) => taskIds.has(item.taskId))
-      }
-    }
     return agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
   })
   handle('evidence:clear', () => agentRuntime.clearEvidence())
@@ -904,13 +893,13 @@ export function registerIpc(): void {
   handle('peer:threadGet', (_e, id: string) => getPeerThread(id))
   handle('peer:threadOpen', (_e, id: string) => {
     if (!getPeerThread(id)) return { ok: false, error: '会话不存在或已删除' }
-    showPeerConversationWindow(id, true)
+    showMessagesWindow({ threadId: id }, true)
     return { ok: true }
   })
   handle('peer:threadStop', (_e, id: string) => agentRuntime.stopPeerThread(id))
   handle('peer:threadDelete', (_e, id: string) => {
     const res = deletePeerThreadSafe(id)
-    if (res.ok) closePeerConversationWindow(id)
+    if (res.ok) emitAll({ type: 'peer:thread' })
     return res
   })
   handle('peer:prune', (_e, days?: number) => {
@@ -939,7 +928,7 @@ export function registerIpc(): void {
       if (!targetAgentIds.length) return { ok: false, error: '没有指定目标智能体' }
       const text = typeof input.text === 'string' ? input.text : ''
       if (!text.trim()) return { ok: false, error: '消息不能为空' }
-      return agentRuntime.sendPeerConversation({
+      const result = await agentRuntime.sendPeerConversation({
         fromAgentId: ctx.agentId,
         targetAgentIds,
         text,
@@ -949,34 +938,128 @@ export function registerIpc(): void {
           : {}),
         originDesktopKey: desktopKeyForSender(event.sender) ?? undefined
       })
+      if (result.ok && result.threadId) {
+        // /call 是用户主动“去聊天”的动作：打开唯一的消息中心并定位到该会话；
+        // 不再为每个 session 创建独立弹窗。
+        showMessagesWindow({ threadId: result.threadId }, true)
+      }
+      return result
     }
   )
-  handle('peer:chatSend', (event, text: string, targetAgentId?: string) => {
+  handle(
+    'peerUserSend',
+    (event, threadId: string, text: string, targetAgentId?: string, targetAgentIds?: string[]) => {
+      const ctx = contextForSender(event.sender)
+      if (ctx?.role !== 'messages') return { ok: false, error: '这个窗口不能操作智能体会话' }
+      if (typeof threadId !== 'string' || !getPeerThread(threadId)) {
+        return { ok: false, error: '会话不存在或已删除' }
+      }
+      return agentRuntime.sendPeerThreadUserMessage(
+        threadId,
+        typeof text === 'string' ? text : '',
+        typeof targetAgentId === 'string' ? targetAgentId : undefined,
+        Array.isArray(targetAgentIds)
+          ? targetAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+          : undefined
+      )
+    }
+  )
+  handle('peerNewSession', (event, threadId: string) => {
     const ctx = contextForSender(event.sender)
-    if (ctx?.role !== 'peer-chat' || !ctx.threadId) {
-      return { ok: false, error: '这个窗口不是智能体会话窗口' }
-    }
-    return agentRuntime.sendPeerThreadUserMessage(
-      ctx.threadId,
-      typeof text === 'string' ? text : '',
-      typeof targetAgentId === 'string' ? targetAgentId : undefined
-    )
-  })
-  handle('peer:chatNewSession', (event) => {
-    const ctx = contextForSender(event.sender)
-    if (ctx?.role !== 'peer-chat' || !ctx.threadId) {
-      return { ok: false, error: '这个窗口不是智能体会话窗口' }
-    }
-    const result = agentRuntime.newPeerSession(ctx.threadId)
-    if (result.ok && result.thread) {
-      showPeerConversationWindow(result.thread.id, true)
-      return { ok: true, threadId: result.thread.id }
-    }
+    if (ctx?.role !== 'messages') return { ok: false, error: '这个窗口不能创建智能体会话' }
+    const result = agentRuntime.newPeerSession(threadId)
+    if (result.ok && result.thread) return { ok: true, threadId: result.thread.id }
     return { ok: false, error: result.error ?? '创建新会话失败' }
   })
-  handle('peer:chatClose', (event) => ({
-    ok: closePeerConversationForSender(event.sender)
-  }))
+
+  /* ---------------- 消息中心 ---------------- */
+  handle('messengerSnapshot', () => buildMessengerSnapshot())
+  handle('messengerUnreadCount', () => messengerUnreadCount())
+  handle('messengerMarkRead', (_e, input: { kind?: unknown; id?: unknown; agentId?: unknown }) => {
+    if (!input || typeof input !== 'object') return { ok: false, error: '请求无效' }
+    return markMessengerRead({
+      kind: input.kind === 'peer' ? 'peer' : 'chat',
+      id: typeof input.id === 'string' ? input.id : '',
+      ...(typeof input.agentId === 'string' ? { agentId: input.agentId } : {})
+    })
+  })
+  handle('messengerChatGet', (event, sessionId: string, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') return null
+    if (typeof agentId !== 'string' || !getAgent(agentId)) return null
+    return getSession(sessionId, agentId)
+  })
+  handle('messengerChatSave', (event, session: ChatSession & { agentId: string }) => {
+    if (contextForSender(event.sender)?.role !== 'messages') return { ok: false }
+    const agentId = typeof session?.agentId === 'string' ? session.agentId : ''
+    if (!session?.id || !getAgent(agentId)) return { ok: false }
+    const saved: ChatSession = { ...session, agentId }
+    saveSession(saved, agentId)
+    emitChat({ type: 'sessions:changed', sessionId: saved.id, agentId })
+    return { ok: true }
+  })
+  handle('messengerChatDelete', (event, sessionId: string, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能删除会话' }
+    }
+    if (!sessionId || !getAgent(agentId)) return { ok: false, error: '会话不存在或已删除' }
+    deleteSession(sessionId, agentId)
+    emitChat({ type: 'sessions:changed', sessionId, agentId })
+    return { ok: true }
+  })
+  handle('messengerNewChatSession', (event, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能创建会话' }
+    }
+    const agent = typeof agentId === 'string' ? getAgent(agentId) : null
+    if (!agent) return { ok: false, error: '找不到这个智能体身份' }
+    const now = Date.now()
+    const id = crypto.randomUUID()
+    saveSession(
+      { id, agentId: agent.id, title: '新对话', createdAt: now, updatedAt: now, turns: [] },
+      agent.id
+    )
+    emitChat({ type: 'sessions:changed', sessionId: id, agentId: agent.id })
+    return { ok: true, sessionId: id }
+  })
+  handle('app:openMessages', (_e, target?: MessengerOpenTarget) => {
+    showMessagesWindow(target, true)
+    return { ok: true }
+  })
+  handle('messengerTakeOpen', () => consumePendingMessagesOpen())
+  handle('messengerCreateGroup', (event, input: MessengerGroupInput) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能创建群聊' }
+    }
+    const participantAgentIds = Array.isArray(input?.participantAgentIds)
+      ? input.participantAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+      : []
+    const result = agentRuntime.createUserGroupConversation(
+      participantAgentIds,
+      typeof input?.title === 'string' ? input.title : undefined
+    )
+    if (!result.ok) return { ok: false, error: result.error }
+    return {
+      ok: true,
+      conversationId: result.conversationId,
+      threadId: result.threadId
+    }
+  })
+  handle('messengerUpdateGroup', (event, input: MessengerGroupUpdate) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能修改群聊' }
+    }
+    return agentRuntime.updateUserGroupConversation({
+      conversationId: typeof input?.conversationId === 'string' ? input.conversationId : '',
+      ...(typeof input?.title === 'string' ? { title: input.title } : {}),
+      ...(Array.isArray(input?.participantAgentIds)
+        ? {
+            participantAgentIds: input.participantAgentIds.filter(
+              (id): id is string => typeof id === 'string' && Boolean(id)
+            )
+          }
+        : {})
+    })
+  })
 
   /* ---------------- Memory ---------------- */
   handle('memory:list', () => memoryManager.list())

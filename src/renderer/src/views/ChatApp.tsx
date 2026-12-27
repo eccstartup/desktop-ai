@@ -66,7 +66,8 @@ import {
   RefreshIcon,
   SendIcon,
   SpeakerIcon,
-  StopIcon
+  StopIcon,
+  MessagesIcon
 } from '../components/Icons'
 import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
@@ -369,6 +370,7 @@ interface Msg {
   id: string
   role: 'user' | 'assistant'
   text: string
+  ts?: number
   image?: string
   note?: string
   fromVoice?: boolean
@@ -514,6 +516,7 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     id: t.id,
     role: t.role,
     text: t.text,
+    ts: t.ts,
     error: t.error,
     fromVoice: t.fromVoice,
     usage: t.usage,
@@ -539,6 +542,7 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       id: m.id,
       role: m.role,
       text: m.text,
+      ts: m.ts,
       error: m.error,
       fromVoice: m.fromVoice,
       hasImage: Boolean(m.image),
@@ -898,6 +902,8 @@ export function ChatApp() {
   const [briefingUnread, setBriefingUnread] = useState(0)
   const [inboxOpen, setInboxOpen] = useState(false)
   const [inboxCount, setInboxCount] = useState(0)
+  /** 消息中心未读（智能体私聊 / 群聊 / 你和其他智能体的对话）；不在这里弹窗，只给入口角标。 */
+  const [messengerUnread, setMessengerUnread] = useState(0)
   const [scriptsOpen, setScriptsOpen] = useState(false)
   const [scripts, setScripts] = useState<ManagedScript[]>([])
   const [suggestions, setSuggestions] = useState<CapabilitySuggestion[]>(() =>
@@ -2442,6 +2448,27 @@ export function ChatApp() {
       .catch(() => undefined)
   }, [])
 
+  useEffect(() => {
+    const refresh = (): void => {
+      void window.zhiliao
+        .messengerUnreadCount()
+        .then(setMessengerUnread)
+        .catch(() => undefined)
+    }
+    refresh()
+    const off = window.zhiliao.onEvent((evt) => {
+      if (
+        evt.type === 'peer:thread' ||
+        evt.type === 'sessions:changed' ||
+        evt.type === 'agents:changed' ||
+        evt.type === 'presence:changed'
+      ) {
+        refresh()
+      }
+    })
+    return off
+  }, [])
+
   // 主进程在窗口还没加载完时打开简报，会把请求暂存下来，这里挂载后取走
   useEffect(() => {
     void window.zhiliao
@@ -3147,7 +3174,7 @@ export function ChatApp() {
   )
 
   /**
-   * `/call` 和 `@智能体` 都走这里：直接以当前智能体身份把消息投到独立会话窗口。
+   * `/call` 和 `@智能体` 都走这里：直接以当前智能体身份把消息投到消息中心。
    * 不再先启动一次“代理任务”再让模型决定是否调用工具，所以发完消息不会把
    * 当前窗口留在运行中状态，也不会出现模型把消息当普通聊天回复的问题。
    */
@@ -3169,7 +3196,7 @@ export function ChatApp() {
         return false
       }
       showToast(
-        targetAgentIds.length > 1 ? '已发到群聊会话窗口' : '已发到智能体会话窗口',
+        targetAgentIds.length > 1 ? '已发到群聊 · 正在打开消息中心' : '已发到会话 · 正在打开消息中心',
         'info',
         2400
       )
@@ -3205,7 +3232,7 @@ export function ChatApp() {
         return
       }
       if (refs.some((ref) => ref.kind !== 'agent')) {
-        showToast('呼叫智能体时会话窗口只收文字，文件 / 链接参考请单独发送', 'warn', 3600)
+        showToast('发给智能体时暂只收文字，文件 / 链接参考请单独发送', 'warn', 3600)
         return
       }
       if (await callPeerDirect(refs.filter((ref) => ref.kind === 'agent'), goal, false)) {
@@ -4162,6 +4189,11 @@ export function ChatApp() {
         setInput('')
         void openHistory()
         return true
+      case 'messages':
+        resetComposerMenu()
+        setInput('')
+        void window.zhiliao.openMessages()
+        return true
       case 'settings':
         resetComposerMenu()
         setInput('')
@@ -4581,6 +4613,21 @@ export function ChatApp() {
         </div>
 
         <div className="head-actions">
+          <button
+            className="icon-btn"
+            title={
+              messengerUnread
+                ? `消息中心（${messengerUnread} 条未读）`
+                : '消息中心：私聊、智能体协作与群聊'
+            }
+            aria-label="打开消息中心"
+            onClick={() => void window.zhiliao.openMessages()}
+          >
+            <MessagesIcon />
+            {messengerUnread > 0 ? (
+              <span className="icon-badge">{messengerUnread > 9 ? '9+' : messengerUnread}</span>
+            ) : null}
+          </button>
           <button
             className={`icon-btn ${todayOpen ? 'icon-btn--on' : ''}`}
             title={briefingUnread ? `每日简报（${briefingUnread} 条未读）` : '每日简报'}

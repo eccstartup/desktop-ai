@@ -33,6 +33,8 @@ export interface AskPayload {
   voiceCall?: boolean
   /** 输入框里用 @ / 指令显式添加的参考资料（主进程负责读取与校验） */
   references?: ComposerReference[]
+  /** 仅消息中心可以指定：这条消息发给哪个智能体身份。普通对话窗忽略此字段。 */
+  agentId?: string
 }
 
 export interface Usage {
@@ -329,6 +331,8 @@ export interface StoredTurn {
   id: string
   role: 'user' | 'assistant'
   text: string
+  /** 写入时间；旧历史可能没有。 */
+  ts?: number
   error?: string
   fromVoice?: boolean
   hasImage?: boolean

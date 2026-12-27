@@ -110,7 +110,7 @@ export function buildPeerPrompt(state: LiveTask, specs: ToolSpec[]): string {
   }
   if (toolNames.has('call_agent')) {
     usage.push(
-      '- 和另一个（或一组）智能体说话 → call_agent。它把消息发到独立会话窗口，默认复用这个逻辑对话的最近 session；传 newSession=true 可强制开一个上下文隔离的新会话（例如换话题，避免混淆上下文）。to 传多个目标会创建 / 使用群聊。消息默认异步，在独立窗口里继续看往来；确实要等结果再回答用户时传 wait=true。首次呼叫某个身份需要用户确认，之后记住这条委托信任。'
+      '- 和另一个（或一组）智能体说话 → call_agent。它把消息发到消息中心（一个会话列表 + 时间线的窗口），默认复用这个逻辑对话的最近 session；传 newSession=true 可强制开一个上下文隔离的新会话（例如换话题，避免混淆上下文）。to 传多个目标会创建 / 使用群聊；多人时 newGroup=true 可再拉一个参与者相同的独立群聊。消息默认异步，在消息中心里继续看往来；确实要等结果再回答用户时传 wait=true。首次呼叫某个身份需要用户确认，之后记住这条委托信任。'
     )
     usage.push(
       '- 在会话正文里写 @某个参与者名字，会触发那个成员回复；群聊里不用把所有话都发给所有人。会话和用户与智能体的日常聊天、其他 session 的上下文互相隔离，不要混用。'

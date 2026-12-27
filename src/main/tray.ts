@@ -1,7 +1,16 @@
 import { app, dialog, Menu, Tray } from 'electron'
 import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
-import { openAbout, openBriefing, openInbox, openScripts, openSettings, showChat, togglePanel } from './windows'
+import {
+  openAbout,
+  openBriefing,
+  openInbox,
+  openScripts,
+  openSettings,
+  showChat,
+  showMessagesWindow,
+  togglePanel
+} from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
 import { commitmentManager } from './proactive/commitments'
@@ -33,6 +42,7 @@ import { greetingManager } from './proactive/greeting'
 import { showSpeechBubble } from './speech'
 import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
 import { partitionAgentMenu } from '../shared/agent-menu'
+import { messengerUnreadCount } from './agents/messenger'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -58,6 +68,7 @@ function buildMenu(): Menu {
   const mode = presenceManager.mode
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
   const runningScripts = scriptManager.listRunning()
+  const messengerUnread = messengerUnreadCount()
   const showSpeechPreview = (): void => {
     const agentId = presenceManager.currentAgent(desktopKey) ?? MAIN_AGENT_ID
     showSpeechBubble(agentId, SPEECH_PREVIEW_TEXT, desktopKey)
@@ -223,6 +234,10 @@ function buildMenu(): Menu {
     },
     { type: 'separator' },
     { label: '显示 / 收起完整对话窗口', accelerator: 'Alt+Z', click: () => togglePanel() },
+    {
+      label: messengerUnread ? `消息 · ${messengerUnread} 条未读` : '消息',
+      click: () => showMessagesWindow()
+    },
     { label: '打开对话气泡', click: () => showChat('bubble') },
     { label: '在桌角显示说话气泡', click: showSpeechPreview },
     { label: '让知了打个招呼', click: () => greetingManager.show('manual') },

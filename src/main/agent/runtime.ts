@@ -61,6 +61,7 @@ import {
   agentDisplayName,
   getAgent,
   getAgentOrMain,
+  listAgents,
   resolveAgentEnvironment
 } from '../agents/identity-registry'
 import { presenceManager } from '../agents/presence'
@@ -70,9 +71,11 @@ import {
   checkPeerSend,
   checkPeerTarget,
   checkWorkAccess,
+  createPeerGroup,
   createPeerThread,
   directConversationId,
   findPeerGroupConversation,
+  getPeerGroup,
   getPeerThread,
   latestPeerThreadForConversation,
   listPeerThreadsForConversation,
@@ -83,7 +86,10 @@ import {
   markPeerThreadRead,
   peerConversationTitle,
   stopPeerThread,
+  syncPeerGroupParticipants,
+  touchPeerGroup,
   trustPeer,
+  updatePeerGroup,
   updatePeerThread
 } from '../agents/peer'
 import { getConfig } from '../config'
@@ -154,7 +160,14 @@ export class AgentRuntime {
   /** 任务结束会从 live 删除，但收尾事件仍要按原窗口投递 */
   private taskOwners = new Map<
     string,
-    { agentId: string; originDesktopKey: string; chat: boolean; threadId?: string }
+    {
+      agentId: string
+      originDesktopKey: string
+      chat: boolean
+      threadId?: string
+      /** 消息中心发起的 chat 任务：事件只回消息中心，不串到身份浮层。 */
+      messages?: boolean
+    }
   >()
   /** 每个身份当前正在执行的前台任务；不同身份可以并行 */
   private foregroundByAgent = new Map<string, string>()
@@ -450,6 +463,7 @@ export class AgentRuntime {
           waitingOperationIds: undefined,
           budget,
           source,
+          originSurface: opts.originSurface ?? resumeFrom.originSurface,
           observe: opts.observe ?? resumeFrom.observe ?? true,
           interrupted: false,
           summary: undefined,
@@ -465,6 +479,7 @@ export class AgentRuntime {
           status: 'running',
           budget,
           source,
+          ...(opts.originSurface ? { originSurface: opts.originSurface } : {}),
           observe: opts.observe !== false,
           ...(opts.allowTools ? { allowTools: [...opts.allowTools] } : {}),
           ...(opts.denyTools ? { denyTools: [...opts.denyTools] } : {}),
@@ -649,6 +664,7 @@ export class AgentRuntime {
       agentId: task.agentId,
       originDesktopKey: task.originDesktopKey,
       chat: !task.source || task.source === 'chat',
+      ...(task.originSurface === 'messages' ? { messages: true } : {}),
       ...(task.threadId ? { threadId: task.threadId } : {})
     })
     appendTaskEvent(taskId, resumeFrom ? 'resumed' : 'task_created', {
@@ -834,6 +850,8 @@ export class AgentRuntime {
       source: state.opts.source ?? 'chat',
       budget: state.task.budget,
       agentId: state.task.agentId,
+      ...(state.task.sessionId ? { sessionId: state.task.sessionId } : {}),
+      ...(state.task.originSurface ? { originSurface: state.task.originSurface } : {}),
       originDesktopKey: state.task.originDesktopKey,
       ...(state.opts.displayText ? { displayText: state.opts.displayText } : {})
     })
@@ -3262,6 +3280,7 @@ export class AgentRuntime {
       typeof args['threadId'] === 'string' ? args['threadId'] : undefined,
       {
         newSession: args['newSession'] === true,
+        newGroup: args['newGroup'] === true,
         ...(typeof args['title'] === 'string' && args['title'].trim()
           ? { title: args['title'].trim() }
           : {})
@@ -3270,7 +3289,7 @@ export class AgentRuntime {
   }
 
   private peerDelegate(state: LiveTask, args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }> {
-    // 会话消息默认异步：发出去即返回，回复留在独立会话窗口。
+    // 会话消息默认异步：发出去即返回，回复留在消息中心。
     // 只有明确 wait=true（或旧调用方 async=false）才同步等结果。
     const waitForResult = args['wait'] === true || args['async'] === false
     const delivery =
@@ -3290,6 +3309,7 @@ export class AgentRuntime {
         waitForResult,
         timeoutMs,
         newSession: args['newSession'] === true,
+        newGroup: args['newGroup'] === true,
         ...(typeof args['title'] === 'string' && args['title'].trim()
           ? { title: args['title'].trim() }
           : {})
@@ -3422,7 +3442,7 @@ export class AgentRuntime {
       '本 session 此前的消息（按时间）：',
       this.peerSessionTranscript(thread),
       '',
-      '请只回应当前这条消息。完成后用 finish 的 summary 写出要发回这个会话的回复；系统会把它作为你的消息显示在会话窗口。不要再用 call_agent 重复发送同一份回复。'
+      '请只回应当前这条消息。完成后用 finish 的 summary 写出要发回这个会话的回复；系统会把它作为你的消息显示在消息中心。不要再用 call_agent 重复发送同一份回复。'
     ].join('\n')
   }
 
@@ -3438,6 +3458,8 @@ export class AgentRuntime {
     delivery?: PeerDelivery
     threadId?: string
     newSession?: boolean
+    /** to 传多人时，即使参与者相同也新建一个独立群聊。 */
+    newGroup?: boolean
     title?: string
     sharedContext?: boolean
     callerState?: LiveTask
@@ -3499,11 +3521,27 @@ export class AgentRuntime {
       if (fromIsUser) return { ok: false, content: '', error: '请先打开一个已有会话再以用户身份发送' }
       const participants = [...new Set([from, ...targetAgentIds])]
       const conversationKind: PeerConversationKind = participants.length > 2 ? 'group' : 'direct'
-      const conversationId =
-        conversationKind === 'direct'
-          ? directConversationId(participants[0], participants[1])
-          : findPeerGroupConversation(participants) ??
-            `grp_${crypto.randomBytes(5).toString('hex')}`
+      let conversationId: string
+      let groupTitle: string | undefined
+      if (conversationKind === 'direct') {
+        conversationId = directConversationId(participants[0], participants[1])
+      } else {
+        const existingId = input.newGroup
+          ? null
+          : findPeerGroupConversation(participants, input.title)
+        if (existingId) {
+          conversationId = existingId
+          groupTitle = getPeerGroup(existingId)?.title
+        } else {
+          const group = createPeerGroup({
+            title: input.title,
+            participantAgentIds: participants,
+            createdBy: from
+          })
+          conversationId = group.id
+          groupTitle = group.title
+        }
+      }
       const maxMessages = Math.max(1, Math.floor(settings.maxMessagesPerThread || 24))
       const latest = input.newSession ? null : latestPeerThreadForConversation(conversationId)
       if (latest && latest.messages.length < maxMessages - 1) {
@@ -3515,7 +3553,7 @@ export class AgentRuntime {
           participantAgentIds: participants,
           conversationKind,
           conversationId,
-          ...(input.title ? { title: input.title } : {}),
+          ...((groupTitle ?? input.title) ? { title: groupTitle ?? input.title } : {}),
           originDesktopKey: input.originDesktopKey ?? targetDesktopKey(),
           delivery,
           kind,
@@ -3536,11 +3574,15 @@ export class AgentRuntime {
         ...targetAgentIds
       ])
     ]
+    const wasGroup =
+      thread.conversationKind === 'group' || Boolean(getPeerGroup(thread.conversationId))
+    const existingGroup = wasGroup ? getPeerGroup(thread.conversationId) : null
     const conversationKind: PeerConversationKind =
-      conversationParticipants.length > 2 ? 'group' : 'direct'
+      wasGroup || conversationParticipants.length > 2 ? 'group' : 'direct'
     const conversationTitle =
-      thread.conversationKind === 'direct' && conversationKind === 'group'
-        ? peerConversationTitle(conversationParticipants, 'group')
+      conversationKind === 'group'
+        ? existingGroup?.title ??
+          peerConversationTitle(conversationParticipants, 'group', input.title)
         : thread.title
     const prior = thread
     const appended = appendPeerMessage(thread.id, {
@@ -3570,6 +3612,15 @@ export class AgentRuntime {
       archivedAt: undefined
     })
     if (prepared) thread = prepared
+    if (conversationKind === 'group') {
+      syncPeerGroupParticipants(
+        thread.conversationId,
+        conversationParticipants,
+        conversationTitle,
+        fromIsUser ? 'user' : from
+      )
+      touchPeerGroup(thread.conversationId)
+    }
     this.emit({ type: 'peer:thread', thread })
 
     const callerName = fromIsUser ? '用户' : sender?.name ?? agentDisplayName(from)
@@ -3578,7 +3629,7 @@ export class AgentRuntime {
       `[来自「${callerName}」；收件人：${targets.map((target) => target.name).join('、')}]`,
       text,
       '',
-      '这是会话窗口里的一条消息，不是用户的日常对话。请按你自己的身份与环境处理；完成后用 finish 的 summary 回这个会话。'
+      '这是消息中心里的一条消息，不是用户的日常对话。请按你自己的身份与环境处理；完成后用 finish 的 summary 回这个会话。'
     ].join('\n')
     const startedTasks: Array<{
       target: PeerAgentSummary
@@ -3699,18 +3750,19 @@ export class AgentRuntime {
       : ''
     return {
       ok: true,
-      content: `消息已发到「${thread.title}」第 ${thread.sessionIndex} 个会话（${thread.id}）${busyNote}。回复会显示在这个会话窗口。`,
+      content: `消息已发到「${thread.title}」第 ${thread.sessionIndex} 个会话（${thread.id}）${busyNote}。回复会显示在消息中心。`,
       threadId: thread.id,
       taskId: primaryStarted.taskId
     }
   }
 
-  /** 给独立会话窗口 / `/call` 直接发消息用：用户侧发起时不阻塞当前任务。 */
+  /** 给消息中心 / `/call` 直接发消息用：用户侧发起时不阻塞当前任务。 */
   async sendPeerConversation(input: {
     fromAgentId: string
     targetAgentIds: string[]
     text: string
     newSession?: boolean
+    newGroup?: boolean
     title?: string
     delivery?: PeerDelivery
     originDesktopKey?: string
@@ -3722,29 +3774,46 @@ export class AgentRuntime {
       kind: 'message',
       delivery: input.delivery ?? 'queue',
       newSession: input.newSession === true,
+      newGroup: input.newGroup === true,
       ...(input.title ? { title: input.title } : {}),
       ...(input.originDesktopKey ? { originDesktopKey: input.originDesktopKey } : {})
     })
   }
 
-  /** 用户在会话窗口里插话：发件人是用户，不是任何一个智能体。 */
+  /** 用户在消息中心里插话：发件人是用户，不是任何一个智能体。 */
   async sendPeerThreadUserMessage(
     threadId: string,
     text: string,
-    targetAgentId?: string
+    targetAgentId?: string,
+    targetAgentIds?: string[]
   ): Promise<{ ok: boolean; content: string; error?: string; threadId?: string }> {
     const thread = getPeerThread(threadId)
     if (!thread) return { ok: false, content: '', error: '会话不存在或已删除' }
     const mentioned = this.peerMentionedAgentIds(text).filter(
       (id) => checkPeerTarget(id).ok && id !== 'user'
     )
-    const target = mentioned[0] ?? targetAgentId?.trim() ?? thread.targetAgentId
-    if (!mentioned.length && !thread.participantAgentIds.includes(target)) {
+    const selected = (targetAgentIds ?? []).filter((id) =>
+      thread.participantAgentIds.includes(id)
+    )
+    const targets = mentioned.length
+      ? mentioned
+      : selected.length
+        ? [...new Set(selected)]
+        : targetAgentId?.trim()
+          ? [targetAgentId.trim()]
+          : [thread.targetAgentId]
+    if (
+      !mentioned.length &&
+      !targets.some((id) => thread.participantAgentIds.includes(id))
+    ) {
+      return { ok: false, content: '', error: '这个身份不在会话里' }
+    }
+    if (targetAgentIds?.length && !selected.length && !mentioned.length) {
       return { ok: false, content: '', error: '这个身份不在会话里' }
     }
     return this.sendPeerConversationInternal({
       fromAgentId: 'user',
-      targetAgentIds: mentioned.length ? mentioned : [target],
+      targetAgentIds: targets,
       text,
       threadId,
       kind: 'message',
@@ -3757,6 +3826,7 @@ export class AgentRuntime {
   newPeerSession(threadId: string): { ok: boolean; thread?: PeerThread; error?: string } {
     const thread = getPeerThread(threadId)
     if (!thread) return { ok: false, error: '会话不存在或已删除' }
+    const group = getPeerGroup(thread.conversationId)
     const index =
       Math.max(
         ...listPeerThreadsForConversation(thread.conversationId).map((item) => item.sessionIndex),
@@ -3768,7 +3838,7 @@ export class AgentRuntime {
       participantAgentIds: thread.participantAgentIds,
       conversationId: thread.conversationId,
       conversationKind: thread.conversationKind,
-      title: thread.title,
+      title: group?.title ?? thread.title,
       sessionIndex: index,
       originDesktopKey: thread.originDesktopKey,
       delivery: 'queue',
@@ -3779,6 +3849,91 @@ export class AgentRuntime {
     if (!created.ok || !created.thread) return { ok: false, error: created.error ?? '创建会话失败' }
     this.emit({ type: 'peer:thread', thread: created.thread })
     return { ok: true, thread: created.thread }
+  }
+
+  /** 用户在消息中心创建群聊：先有一个空 session，第一条消息再触发回复。 */
+  createUserGroupConversation(
+    participantAgentIds: string[],
+    title?: string
+  ): {
+    ok: boolean
+    error?: string
+    conversationId?: string
+    threadId?: string
+    group?: ReturnType<typeof createPeerGroup>
+  } {
+    const participants = [
+      ...new Set(participantAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id)))
+    ]
+    if (participants.length < 2) return { ok: false, error: '群聊至少需要两位智能体成员' }
+    const known = new Set(listAgents().map((agent) => agent.id))
+    const missing = participants.filter((id) => !known.has(id))
+    if (missing.length) return { ok: false, error: '有成员身份不存在或已被删除' }
+    const group = createPeerGroup({
+      title,
+      participantAgentIds: participants,
+      createdBy: 'user'
+    })
+    const created = createPeerThread({
+      callerAgentId: 'user',
+      targetAgentId: participants[0],
+      conversationId: group.id,
+      conversationKind: 'group',
+      participantAgentIds: participants,
+      title: group.title,
+      originDesktopKey: targetDesktopKey(),
+      status: 'done',
+      allowEmpty: true
+    })
+    if (!created.ok || !created.thread) {
+      return { ok: false, error: created.error ?? '创建群聊失败' }
+    }
+    this.emit({ type: 'peer:thread', thread: created.thread })
+    return {
+      ok: true,
+      conversationId: group.id,
+      threadId: created.thread.id,
+      group
+    }
+  }
+
+  /** 改群名 / 加人 / 移人；消息记录与 session 保留。 */
+  updateUserGroupConversation(input: {
+    conversationId: string
+    title?: string
+    participantAgentIds?: string[]
+  }): { ok: boolean; error?: string } {
+    const group = getPeerGroup(input.conversationId)
+    if (!group) return { ok: false, error: '群聊不存在或已被删除' }
+    let participants = group.participantAgentIds
+    if (input.participantAgentIds) {
+      participants = [
+        ...new Set(
+          input.participantAgentIds.filter(
+            (id): id is string => typeof id === 'string' && Boolean(id)
+          )
+        )
+      ]
+      if (participants.length < 2) return { ok: false, error: '群聊至少需要两位智能体成员' }
+      const known = new Set(listAgents().map((agent) => agent.id))
+      if (participants.some((id) => !known.has(id))) {
+        return { ok: false, error: '有成员身份不存在或已被删除' }
+      }
+    }
+    const updated = updatePeerGroup(input.conversationId, {
+      ...(input.title?.trim() ? { title: input.title } : {}),
+      ...(input.participantAgentIds ? { participantAgentIds: participants } : {})
+    })
+    if (!updated) return { ok: false, error: '群聊不存在或已被删除' }
+    for (const thread of listPeerThreadsForConversation(input.conversationId)) {
+      const next = updatePeerThread(thread.id, {
+        title: updated.title,
+        participantAgentIds: updated.participantAgentIds,
+        conversationKind: 'group'
+      })
+      if (next) this.emit({ type: 'peer:thread', thread: next })
+    }
+    return { ok: true }
   }
 
   private async dispatchPeer(
@@ -3793,6 +3948,7 @@ export class AgentRuntime {
       timeoutMs?: number
       sharedContext?: boolean
       newSession?: boolean
+      newGroup?: boolean
       title?: string
     } = {}
   ): Promise<{ ok: boolean; content: string; error?: string }> {
@@ -3837,6 +3993,7 @@ export class AgentRuntime {
       delivery: resolvedDelivery,
       threadId,
       newSession: options.newSession === true,
+      newGroup: options.newGroup === true,
       ...(options.title ? { title: options.title } : {}),
       sharedContext: options.sharedContext === true,
       callerState: state,
@@ -5332,8 +5489,14 @@ ${text}`
   private async ensureConfirm(state: LiveTask, call: ToolCall, spec: ToolSpec): Promise<boolean> {
     const settings = getSettings()
     if (spec.name === 'call_agent' || spec.name === 'handoff_task') {
-      const target = this.resolvePeerTarget(call.args['to'])
-      if (target && isPeerTrusted(state.task.agentId, target.id)) return true
+      const targets = this.resolvePeerTargets(call.args['to']).targets ?? []
+      // 群聊必须每个成员都被信任才免确认；按数组中的每个目标分别记录方向信任。
+      if (
+        targets.length > 0 &&
+        targets.every((target) => isPeerTrusted(state.task.agentId, target.id))
+      ) {
+        return true
+      }
     }
     const profileConfirm = state.env.permissionProfile.confirmRisks?.includes(spec.risk) === true
     const peerUiHandoff = (state.opts.source ?? 'chat') === 'peer' && spec.risk === 'ui'
@@ -5435,8 +5598,9 @@ ${text}`
       notificationManager.setStatus(confirmNotice, allowed ? 'done' : 'dismissed')
     }
     if (allowed && (spec.name === 'call_agent' || spec.name === 'handoff_task')) {
-      const target = this.resolvePeerTarget(call.args['to'])
-      if (target) trustPeer(state.task.agentId, target.id)
+      for (const target of this.resolvePeerTargets(call.args['to']).targets ?? []) {
+        trustPeer(state.task.agentId, target.id)
+      }
     }
     return allowed
   }
