@@ -2,7 +2,7 @@
  * 判断一句话是否在说「桌面上的其他智能体」。
  *
  * 普通问答不会带上 Agent 工具；只有把这类请求交给 Agent Runtime，
- * 它才能看到对等智能体名单并调用 message_agent / call_agent。
+ * 它才能看到对等智能体名单并调用统一的 call_agent 会话入口。
  */
 export function looksLikePeerRequest(text: string, peerNames: readonly string[] = []): boolean {
   const input = text.trim()

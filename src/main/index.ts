@@ -6,7 +6,15 @@ import { agentRuntime } from './agent/runtime'
 import { startShortcuts, unregisterShortcuts } from './shortcuts'
 import { getSettings } from './store'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
-import { applyTheme, emitAll, openSettings, showChat, syncThemeBackgrounds, togglePanel } from './windows'
+import {
+  applyTheme,
+  emitAll,
+  openSettings,
+  showChat,
+  showPeerConversationWindow,
+  syncThemeBackgrounds,
+  togglePanel
+} from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
@@ -107,9 +115,29 @@ if (!locked) {
     void inboxFeedServer.start()
     greetingManager.start()
     void channelManager.start().catch(() => undefined)
+    const peerMessageCounts = new Map<string, number>()
     agentRuntime.onEvent((evt) => {
       stageHandleEvent(evt)
       if (String(evt['type'] ?? '').startsWith('peer:')) scheduleLinesUpdate()
+      if (evt['type'] === 'peer:thread') {
+        const thread = evt['thread'] as
+          | { id?: unknown; messages?: unknown }
+          | undefined
+        if (typeof thread?.id === 'string') {
+          // 只有新会话 / 新消息到达时自动打开；用户手动关掉窗口后，
+          // 运行状态更新不会把窗口反复弹回来。
+          const count = Array.isArray(thread.messages) ? thread.messages.length : 0
+          const previous = peerMessageCounts.get(thread.id)
+          peerMessageCounts.set(thread.id, count)
+          if (previous === undefined || count > previous) showPeerConversationWindow(thread.id)
+        }
+      }
+      if (
+        (evt['type'] === 'agent:ask' || evt['type'] === 'agent:confirm-request') &&
+        typeof evt['threadId'] === 'string'
+      ) {
+        showPeerConversationWindow(evt['threadId'])
+      }
     })
 
     app.on('activate', () => showChat('panel'))

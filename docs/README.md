@@ -21,6 +21,7 @@
 ## 实现记录
 
 - [桌面多智能体架构实现记录](desktop-agents-implementation.md)
+- [智能体交流重新设计：会话、多 session 与群聊](agent-conversations-redesign.md)
 - [桌面智能体 · 原生 helper 与 macOS 升级回归记录](desktop-agents-macos-regression.md)
 - [长任务监控实现记录](long-task-monitoring-implementation.md)
 

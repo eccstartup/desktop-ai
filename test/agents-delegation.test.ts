@@ -163,11 +163,11 @@ describe('peer delegation lifecycle', () => {
       const n = (callerCounts.get(firstUser) ?? 0) + 1
       callerCounts.set(firstUser, n)
       if (firstUser.includes('测试同步委托')) {
-        if (n === 1) return toolCall('call_agent', { to: target.id, goal: '执行同步子任务' })
+        if (n === 1) return toolCall('call_agent', { to: target.id, goal: '执行同步子任务', wait: true })
         return finish('第一次委托完成')
       }
       if (firstUser.includes('第二次委托')) {
-        if (n === 1) return toolCall('call_agent', { to: target.id, goal: '执行同步子任务二' })
+        if (n === 1) return toolCall('call_agent', { to: target.id, goal: '执行同步子任务二', wait: true })
         return finish('第二次委托完成')
       }
       return finish('其他完成')

@@ -230,6 +230,7 @@ export interface ResolvedAgentEnvironment {
 
 export type PeerDelivery = 'insert' | 'queue'
 export type PeerThreadKind = 'message' | 'delegation'
+export type PeerConversationKind = 'direct' | 'group'
 export type PeerThreadStatus =
   | 'pending-confirm'
   | 'queued'
@@ -241,11 +242,14 @@ export type PeerThreadStatus =
 
 export interface PeerMessage {
   id: string
+  /** 发送者：智能体 id、`user`（用户）或 `system`（状态消息） */
   from: string
   text: string
   ts: number
   /** message = 调用方消息；response = 目标回复；work = 工作内容返回；system = 状态 */
   kind?: 'message' | 'response' | 'work' | 'system'
+  /** 这一条消息点名给谁看 / 由谁处理。群聊里可以只点名部分成员。 */
+  recipients?: string[]
   contextRefs?: string[]
 }
 
@@ -258,6 +262,21 @@ export interface PeerResult {
 
 export interface PeerThread {
   id: string
+  /**
+   * 逻辑会话 id。同一个智能体对话的所有 session 共享这个 id；
+   * `id` 表示其中一个独立上下文 / 窗口（session）。
+   */
+  conversationId: string
+  /** direct = 两个身份；group = 三个及以上身份（用户也可以旁观 / 插话） */
+  conversationKind: PeerConversationKind
+  /** 这个对话的全部参与者（不含用户；用户始终可以查看和插话） */
+  participantAgentIds: string[]
+  /** 对话标题，例如「知了 ↔ 小蜜」或群聊名 */
+  title: string
+  /** 会话内第几个 session，从 1 开始；用于窗口标题和排序 */
+  sessionIndex: number
+  /** 尚未被对应智能体读取的消息提醒（用于实时状态 / 未读提示） */
+  unreadForAgentIds?: string[]
   callerAgentId: string
   targetAgentId: string
   /** 工作来源桌面：用于停止 / 隐藏 / 归属；消息本身可以跨桌面 */
@@ -273,8 +292,10 @@ export interface PeerThread {
   messages: PeerMessage[]
   workRefs?: string[]
   result?: PeerResult
-  /** 当前承载这次对等请求的任务 */
+  /** 当前最近一条消息对应的目标任务 */
   taskId?: string
+  /** 这个 session 里仍在运行 / 排队的任务（@ 多人时可以并行存在多个） */
+  activeTaskIds?: string[]
   /** 发起这次对等请求的调用者任务；用于把异步委托结果推回调用者 / 收件箱 */
   callerTaskId?: string
   /** 异步委托完成后是否把结果推回调用者或收件箱；同步等待时由工具直接返回，不重复投递 */
@@ -366,8 +387,10 @@ export interface LinesState {
 /* ---------------------------- 窗口上下文 ---------------------------- */
 
 export interface WindowContext {
-  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines'
+  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'peer-chat'
   mode: AgentUsageMode
   agentId?: string
   desktopKey?: string
+  /** 智能体对话窗口对应的 session id（role = peer-chat 时） */
+  threadId?: string
 }

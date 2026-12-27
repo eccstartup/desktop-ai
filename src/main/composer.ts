@@ -327,17 +327,10 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 function agentDirective(ref: Extract<ComposerReference, { kind: 'agent' }>, targetName: string): string {
-  if (ref.action === 'delegate') {
-    return [
-      `- 「${targetName}」（id: ${ref.agentId}）：用户选择的是【委托任务】。`,
-      `  请调用 call_agent：to 用 "${targetName}"，goal 用用户消息里的正文（去掉点名用的 @${targetName}），保持用户原意。`,
-      '  这是第一次委托时按现有流程请求用户确认；拿到结果后把要点复述给用户。不要把当前对话的私密历史、系统提示、工作区或环境塞进 goal。'
-    ].join('\n')
-  }
   return [
-    `- 「${targetName}」（id: ${ref.agentId}）：用户选择的是【发消息】。`,
-    `  请调用 message_agent：to 用 "${targetName}"，text 用用户消息里的正文（去掉点名用的 @${targetName}），不要改写或替对方回答。`,
-    '  工具返回后简短告诉用户消息是否送达；对方忙时按现有流程让用户选择插进来 / 排队。'
+    `- 「${targetName}」（id: ${ref.agentId}）：用户希望联系这只智能体。`,
+    `  请调用 call_agent：to 用 "${targetName}"，goal 用用户消息里的正文（去掉点名用的 @${targetName}），保持用户原意。`,
+    '  这会打开 / 继续一个独立对话会话；不要替对方回答，也不要把当前对话的私密历史、系统提示、工作区或环境塞进消息。'
   ].join('\n')
 }
 

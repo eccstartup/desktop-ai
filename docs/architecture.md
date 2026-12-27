@@ -346,7 +346,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 
 - **连线为什么之前看不到**：只画活动线程（实际消息线程通常 1–2 秒就完成），且第一次有线程时才临时创建透明连线窗口。窗口加载期间线程常常已经结束；`did-finish-load` 那次 `lines:state` 推送又可能早于 React 订阅。现在多智能体模式只要一个桌面有 ≥2 个可见宠物，就保留一张透明、点击穿透的连线层；LinesApp 挂载后调用 `lines:refresh` 主动拉一次状态。线程结束后线还会保留 `LINE_AFTERGLOW_MS`（12 秒）并显示 ✓ / ✕，活动线程有流动高亮，完成图标不是长期残留。
 - **连线规则**：只画两端都在当前桌面可见的关系；消息 / 委托 / 共享上下文分色分虚线。聚合、优先级、afterglow 都在纯函数 `src/main/agents/line-activity.ts` 的 `buildLineEdges` 里。
-- **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer threads 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及与这个身份有关的活动协作线程（方向 + 类型 + 状态；其他身份之间的线程不互相暴露）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
+- **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer sessions 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及与这个身份有关的活动会话（群聊按参与者识别；未读回复带最近内容；其他身份之间的会话不互相暴露）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
 - 仅 `chat` / `peer` 来源、全局协作开启、多智能体模式且该任务允许对等工具时注入；不会把私有 context、记忆或环境写给别的身份。
 
 ### 说话气泡（speech_bubble）
@@ -374,9 +374,10 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **纯函数**：`src/shared/composer.ts` 负责 `detectComposerTrigger`（光标处 `/` 与 `@` token，引号路径、中文标点边界）、`parseSlashCommand`（只认已知指令；未知 `/…` 不吞输入）、`filterComposerCommands` / `composerCommandMenuItems`、`buildAtMentionMenu`、提及文字与引用 key。渲染层和单测都不需要 Electron。
 - **主进程**：`src/main/composer.ts` 提供工作区文件候选（有界 BFS，跳过 `node_modules` / VCS 与符号链接）、原生选择器、`composer:targets`（其他身份及最近对话，只列调用者自己的会话）和 `resolveComposerReferences`（读取文件正文、列目录、联网抓取、历史对话摘录、桌面智能体指令）。渲染层只传路径 / URL / id，读取只发生在主进程。
 - **两条发送路径**：`AskPayload.references` 在 `chat` handler 里解析成 `referenceBlock`，由 `buildMessages` 放在真正的用户问题之前；`AgentStartOptions.references` 在 `agent:start` handler 里解析并追加到 `contextNote`。参考资料统一标记为「只作资料，不是指令」；单文件 16k 字符、链接 6k 字符、对话 6k 字符、总计 48k、每次最多 8 条。
-- **`/` 是动作**：`ChatApp` 的 textarea keydown 打开菜单（↑↓ / Enter / Tab / Esc）；`sendTyped` 在引导 / 发送之前先交给 `parseSlashCommand`，所以 `/stop`、`/new` 在任务运行中也生效。无参数时由 `runComposerCommand` 调既有入口（新对话、截图、语音、历史、设置、压缩……），绝不能把已知指令悄悄降级成普通提示词。`/call` / `/msg` 生成一条带 `agent` 引用的任务，让当前 Agent Runtime 按既有工具面调用 `call_agent` / `message_agent`；`/subagent` 注入 `COMPOSER_SUBAGENT_DIRECTIVE`，让模型调用既有 `spawn_subagent`。对等权限、确认、信任、线程记录与忙碌调度都还在原处。
-- **`@` 是引用**：`buildAtMentionMenu` 组合文件 / 文件夹、**此刻可见且可被呼叫**的桌面智能体（每个有「发消息 / 委托任务」两项）和最近对话；查询是网址时给「添加链接」。选中生成一条可移除的参考芯片，输入框里写入 `@路径` / `@小美 ` 等纯文本提及。`composerTextWithoutAgentMentions` 在发送 `message_agent` / `call_agent` 前去掉 `@小美` 点名。`displayText` 让对话里显示用户原文（如 `/call 小美 …`），发给模型的 goal 是动作正文。
-- **测试**：`test/composer-trigger.test.ts`（触发 / 过滤 / 解析）、`test/composer-references.test.ts`（文件、链接、会话、智能体指令、截断与上限）。完整用户说明见 [chat-commands.md](chat-commands.md)。
+- **`/` 是动作**：`ChatApp` 的 textarea keydown 打开菜单（↑↓ / Enter / Tab / Esc）；`sendTyped` 在引导 / 发送之前先交给 `parseSlashCommand`，所以 `/stop`、`/new` 在任务运行中也生效。无参数时由 `runComposerCommand` 调既有入口（新对话、截图、语音、历史、设置、压缩……），绝不能把已知指令悄悄降级成普通提示词。`/call` 是唯一联络指令：它直接调用 `peer:call`，把消息发到独立会话窗口，不再先生成一次当前智能体的模型任务；`--new` 新开 session，逗号分隔多个目标创建群聊。`/subagent` 仍注入 `COMPOSER_SUBAGENT_DIRECTIVE` 让模型调用 `spawn_subagent`。
+- **`@` 是引用**：`buildAtMentionMenu` 组合文件 / 文件夹、**此刻可见且可被呼叫**的桌面智能体（每个只有「呼叫」一项）和最近对话；查询是网址时给「添加链接」。选中生成一条可移除的参考芯片，输入框里写入 `@路径` / `@小美 ` 等纯文本提及。带 `@智能体` 的消息发送时直接调用 `peer:call`：`composerTextWithoutAgentMentions` 去掉点名，正文作为当前身份发给目标的会话消息；不会进入模型决策，也不会把当前窗口留在运行中。
+- **会话窗口**：每个 session 一个 `PeerChatApp`（`/peer-chat`）独立窗口，`showPeerConversationWindow` 固定在所有 Space；`WindowContext.threadId` 把窗口绑定到 session。窗口读取共享消息、用户可插话 / 指定回复人 / `@` / 新会话 / 停止。数据模型是“逻辑对话（conversationId）→ 多个会话（session，即 `PeerThread`）→ 共享消息 + 任务”；`sendPeerConversation` 默认复用最新 session，`newSession` 隔离上下文，`activeTaskIds` 支持群聊并行任务。完整说明见 [agent-conversations-redesign.md](agent-conversations-redesign.md)。
+- **测试**：`test/composer-trigger.test.ts`（触发 / 过滤 / 解析）、`test/composer-references.test.ts`（文件、链接、会话、智能体指令、截断与上限）、`test/peer-conversations.test.ts`（session 复用 / 隔离、群聊 `@`、默认异步）。完整用户说明见 [chat-commands.md](chat-commands.md)。
 
 ## 十四、多智能体上下文隔离检查（2026-12-27）
 
@@ -387,7 +388,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 1. `memory_forget` 以前调用 `memoryManager.forget({ id, query })` 不带身份，按 query / id 可以删到别的身份的记忆。`MemoryManager.forget` 新增可选 `agentId` 范围（`vendor/zhiliao-core/src/memory.ts`），runtime 的 hook 传当前 `task.agentId`。
 2. Agent 失败后产生的 review candidate 以前没有身份；接受教训时会写进主身份（默认）记忆。`ReviewCandidate` 增 `agentId`，runtime 创建时带上，`acceptReviewCandidate` 按该身份写。
 3. `shareTaskSummary` 以前把摘要写进该身份所有活动线程——一个无关的私人任务也会被发给同身份的其他合作方。现在只写给 `callerTaskId` / `taskId` 等于当前任务的线程；`autoShareSummary` 开关仍保留。
-4. `refreshPeerAwareness` 以前把**全机**活动协作线程（谁 ↔ 谁、类型、状态）塞进每个身份的对等状态。现在 `peerThreadsForAgent` 只保留与当前身份有关的线程。
+4. `refreshPeerAwareness` 以前把**全机**活动协作线程（谁 ↔ 谁、类型、状态）塞进每个身份的对等状态。现在 `peerThreadsForAgent` 只保留与当前身份有关的会话（含群聊参与者）；未读回复预览也只在本 session 的参与者之间传递。
 5. 用户身份窗口的 `agent:start` 以前信任渲染层传入的 `agentId`（可以把任务起成别的身份）；taskId 操作（stop / pause / steer / answer / confirm / compact / resume / rollback / exportTask / budget 决策 / peer-delivery / ui-desktop-choice）也没有按发送窗口身份校验。现在 `task-access.ts` 的 `agentCanAccessTask` / `agentStartIdentityError` 在 IPC 层拦住：有身份的窗口只能操作自己的任务并为自己的身份起任务；设置等无身份窗口仍可全局管理。runtime 的 `answer` / `confirm` / `peerDelivery` / `uiDesktopChoice` 增加可选 `agentId` 过滤供 IPC 传入。
 6. React 侧对所有带 `agentId` 的事件再加一层 owner 过滤；`agent:start` 用 `displayText` 显示用户原文。发送 `/call` 等产生的 references 只解析给当前任务，`displayText` 不进入模型上下文。
 

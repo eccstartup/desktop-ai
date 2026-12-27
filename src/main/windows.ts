@@ -29,6 +29,7 @@ import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
 import type { GreetingContent } from '../shared/nudge'
 import type { ChatResizeEdge } from '../shared/types'
+import { getPeerThread } from './agents/peer'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -77,6 +78,8 @@ type ChatMode = 'bubble' | 'panel'
 
 const petWindows = new Map<string, BrowserWindow>()
 const chatWindows = new Map<string, BrowserWindow>()
+/** 每个智能体对话 session 一个独立窗口；同一 session 的窗口全局共享，固定在所有 Space。 */
+const peerChatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
@@ -128,7 +131,8 @@ function normalizeContext(ctx: Partial<WindowContext>): WindowContext {
     role: ctx.role ?? 'pet',
     mode: presenceManager.mode,
     agentId: ctx.agentId ?? MAIN_AGENT_ID,
-    desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP
+    desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP,
+    ...(ctx.threadId ? { threadId: ctx.threadId } : {})
   }
 }
 
@@ -244,6 +248,7 @@ export function raisePetWindows(): void {
 export function raiseFloatingWindows(): void {
   raisePetWindows()
   for (const win of chatWindows.values()) raiseIfVisible(win)
+  for (const win of peerChatWindows.values()) raiseIfVisible(win)
 }
 
 export function contextForSender(sender: WebContents): WindowContext | null {
@@ -290,6 +295,23 @@ export function emitChat(event: Record<string, unknown>, context?: WindowContext
   }
 }
 
+/** 智能体会话窗口订阅会话状态、身份名称与主题变化；窗口很少，直接广播即可。 */
+function emitPeerChat(event: Record<string, unknown>): void {
+  const threadId = typeof event['threadId'] === 'string' ? event['threadId'] : undefined
+  const needsThread = new Set([
+    'agent:ask',
+    'agent:confirm-request',
+    'agent:budget-exceeded',
+    'agent:done',
+    'agent:stopped'
+  ]).has(String(event['type'] ?? ''))
+  if (needsThread && !threadId) return
+  for (const [id, win] of peerChatWindows) {
+    if (threadId && id !== threadId) continue
+    if (!win.isDestroyed()) win.webContents.send('app:event', event)
+  }
+}
+
 export function emitPet(event: Record<string, unknown>, context?: WindowContext | null): void {
   const targetAgentId = typeof event['agentId'] === 'string' ? event['agentId'] : undefined
   if (context?.agentId) {
@@ -312,6 +334,18 @@ export function emitAll(
 ): void {
   const routed = owner ? emitChatToTaskOwner(event, owner) : false
   if (!routed) emitChat(event)
+  if (
+    event['type'] === 'peer:thread' ||
+    event['type'] === 'agents:changed' ||
+    event['type'] === 'settings:changed' ||
+    event['type'] === 'agent:ask' ||
+    event['type'] === 'agent:confirm-request' ||
+    event['type'] === 'agent:budget-exceeded' ||
+    event['type'] === 'agent:done' ||
+    event['type'] === 'agent:stopped'
+  ) {
+    emitPeerChat(event)
+  }
   // 设置窗不在 chatWindows 里，但它新增了 capability / meeting 的实时订阅。
   // 不补发的话，设置页里的 capability:changed / meeting:changed 监听永远不会触发。
   if (
@@ -870,6 +904,99 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
   return win
 }
 
+/**
+ * 每个智能体会话（session）一个独立窗口，像社交软件的聊天窗口。
+ * 窗口固定在所有 Space，用户可以在任意桌面查看 / 插话；与某个智能体的日常浮层解耦。
+ */
+export function showPeerConversationWindow(threadId: string, focus = false): boolean {
+  const thread = getPeerThread(threadId)
+  if (!thread) return false
+  const existing = peerChatWindows.get(threadId)
+  if (existing && !existing.isDestroyed()) {
+    if (!existing.isVisible()) {
+      if (focus) existing.show()
+      else existing.showInactive()
+    }
+    if (focus) existing.focus()
+    applyWindowSpacePolicy(existing, SINGLE_DESKTOP)
+    return true
+  }
+  const width = 540
+  const height = 700
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  const offset = (peerChatWindows.size % 5) * 22
+  const win = new BrowserWindow({
+    width: Math.min(width, wa.width),
+    height: Math.min(height, wa.height),
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2 + offset), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2 + offset), wa.y, wa.y + Math.max(0, wa.height - height)),
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: true,
+    resizable: true,
+    movable: true,
+    minimizable: true,
+    maximizable: true,
+    fullscreenable: false,
+    skipTaskbar: true,
+    acceptFirstMouse: true,
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  disableWindowAnimations(win)
+  win.setMinimumSize(360, 420)
+  win.setAlwaysOnTop(true, getSettings().topLevel)
+  peerChatWindows.set(threadId, win)
+  rememberContext(
+    win,
+    normalizeContext({
+      role: 'peer-chat',
+      agentId: thread.targetAgentId || thread.callerAgentId,
+      desktopKey: SINGLE_DESKTOP,
+      threadId
+    })
+  )
+  void win.loadURL(rendererUrl('/peer-chat'))
+  hardenWebContents(win.webContents)
+  win.on('closed', () => {
+    peerChatWindows.delete(threadId)
+    forgetContext(win)
+  })
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+    if (focus) {
+      win.show()
+      win.focus()
+    } else {
+      win.showInactive()
+    }
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  })
+  return true
+}
+
+export function closePeerConversationForSender(sender: WebContents): boolean {
+  for (const [threadId, win] of peerChatWindows) {
+    if (win.isDestroyed() || win.webContents.id !== sender.id) continue
+    peerChatWindows.delete(threadId)
+    win.destroy()
+    return true
+  }
+  return false
+}
+
+export function closePeerConversationWindow(threadId: string): boolean {
+  const win = peerChatWindows.get(threadId)
+  if (!win || win.isDestroyed()) return false
+  peerChatWindows.delete(threadId)
+  win.destroy()
+  return true
+}
+
 function chatWindowForSender(sender: WebContents): BrowserWindow | null {
   for (const win of chatWindows.values()) {
     if (!win.isDestroyed() && win.webContents.id === sender.id) return win
@@ -1364,7 +1491,7 @@ export function applyOrbSize(): void {
 
 export function applyTopLevel(): void {
   const s = getSettings()
-  for (const win of [...petWindows.values(), ...chatWindows.values()]) {
+  for (const win of [...petWindows.values(), ...chatWindows.values(), ...peerChatWindows.values()]) {
     if (win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
     const ctx = contextForWindow(win)
@@ -1384,6 +1511,7 @@ export function hideAllFloatingForCapture(): () => void {
   const greetingWasVisible = Boolean(
     greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible()
   )
+  const shownPeerChats: BrowserWindow[] = []
   for (const win of petWindows.values()) {
     if (!win.isDestroyed() && win.isVisible()) {
       shownPets.push(win)
@@ -1393,6 +1521,12 @@ export function hideAllFloatingForCapture(): () => void {
   for (const [key, win] of chatWindows) {
     if (!win.isDestroyed() && chatShown.get(key) && win.isVisible()) {
       shownChats.push({ key, win })
+      win.hide()
+    }
+  }
+  for (const win of peerChatWindows.values()) {
+    if (!win.isDestroyed() && win.isVisible()) {
+      shownPeerChats.push(win)
       win.hide()
     }
   }
@@ -1416,6 +1550,11 @@ export function hideAllFloatingForCapture(): () => void {
       }
       win.showInactive()
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+    }
+    for (const win of shownPeerChats) {
+      if (win.isDestroyed()) continue
+      win.showInactive()
+      applyWindowSpacePolicy(win, SINGLE_DESKTOP)
     }
     if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {
       greetingWin.showInactive()

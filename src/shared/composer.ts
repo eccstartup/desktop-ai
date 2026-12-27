@@ -14,7 +14,7 @@ export type ComposerReference =
   | { kind: 'file'; path: string }
   | { kind: 'folder'; path: string }
   | { kind: 'link'; url: string; title?: string }
-  | { kind: 'agent'; agentId: string; name: string; action: 'message' | 'delegate' }
+  | { kind: 'agent'; agentId: string; name: string }
   | { kind: 'session'; sessionId: string; title: string }
 
 export type ComposerAgentReference = Extract<ComposerReference, { kind: 'agent' }>
@@ -27,7 +27,7 @@ export function composerReferenceKey(ref: ComposerReference): string {
     case 'link':
       return `link:${ref.url}`
     case 'agent':
-      return `agent:${ref.agentId}:${ref.action}`
+      return `agent:${ref.agentId}`
     case 'session':
       return `session:${ref.sessionId}`
   }
@@ -307,21 +307,12 @@ export const COMPOSER_COMMANDS: readonly ComposerCommandDef[] = [
   },
   {
     id: 'call',
-    names: ['call', '委托', '呼叫'],
-    title: '委托桌面智能体',
-    description: '让桌面上的另一只智能体用自己的环境完成一件事（首次需确认）',
+    names: ['call', '呼叫', '委托'],
+    title: '呼叫桌面智能体',
+    description: '打开 / 继续与另一只智能体的对话并发送消息；默认复用上次会话',
     group: 'agent',
     args: 'required',
-    argHint: '/call 小美 帮我核对一下…'
-  },
-  {
-    id: 'msg',
-    names: ['msg', 'message', '发消息'],
-    title: '给桌面智能体发消息',
-    description: '给另一只智能体发一句话，然后等它回话（免确认）',
-    group: 'agent',
-    args: 'required',
-    argHint: '/msg 小美 那边的进展如何？'
+    argHint: '/call 小美 帮我核对一下…（--new 新开会话，小美,小工 建群聊）'
   },
   {
     id: 'new',
@@ -497,9 +488,9 @@ export interface ComposerMenuItem {
   action:
     | { type: 'command'; commandId: string }
     | { type: 'file'; candidate: ComposerFileCandidate }
-    | { type: 'folder'; candidate: ComposerFileCandidate }
-    | { type: 'link'; url: string }
-    | { type: 'agent'; agentId: string; name: string; mode: 'message' | 'delegate' }
+  | { type: 'folder'; candidate: ComposerFileCandidate }
+  | { type: 'link'; url: string }
+  | { type: 'agent'; agentId: string; name: string }
     | { type: 'session'; sessionId: string; title: string }
 }
 
@@ -585,18 +576,11 @@ export function buildAtMentionMenu(input: {
   for (const peer of matchedPeers.slice(0, 8)) {
     const desc = peer.description || '桌面智能体'
     items.push({
-      id: `agent:${peer.id}:message`,
+      id: `agent:${peer.id}`,
       group: '桌面智能体',
-      label: `${peer.name} · 发消息`,
-      description: `${desc}${peer.busy ? ' · 正忙' : ''}`,
-      action: { type: 'agent', agentId: peer.id, name: peer.name, mode: 'message' }
-    })
-    items.push({
-      id: `agent:${peer.id}:delegate`,
-      group: '桌面智能体',
-      label: `${peer.name} · 委托任务`,
-      description: `${desc} · 用她自己的环境完成`,
-      action: { type: 'agent', agentId: peer.id, name: peer.name, mode: 'delegate' }
+      label: `${peer.name} · 呼叫`,
+      description: `${desc}${peer.busy ? ' · 正忙，会排队' : ''} · 打开 / 继续对话`,
+      action: { type: 'agent', agentId: peer.id, name: peer.name }
     })
   }
 
@@ -653,10 +637,28 @@ export function isSingleUrl(text: string): string | null {
   }
 }
 
-/** 从 `/call 小美 帮我……` 的 rawInput 里拆出目标与正文。 */
-export function splitAgentCommandInput(rawInput: string): { target: string; text: string } {
-  const value = rawInput.trim()
+/**
+ * `/call` 是唯一的智能体联络指令：`/call 小美 正文` 默认复用对话的最近 session；
+ * `--new` 强制开一个上下文隔离的新会话，`小美,小工` 则创建 / 使用群聊。
+ */
+export function splitAgentCommandInput(rawInput: string): {
+  targets: string[]
+  text: string
+  newSession: boolean
+} {
+  let value = rawInput.trim()
+  let newSession = false
+  const flag = /^(?:--new|-n)\s+/i.exec(value)
+  if (flag) {
+    newSession = true
+    value = value.slice(flag[0].length).trim()
+  }
   const match = /^(\S+)\s*([\s\S]*)$/.exec(value)
-  if (!match) return { target: '', text: '' }
-  return { target: match[1].replace(/^@/, ''), text: match[2].trim() }
+  if (!match) return { targets: [], text: '', newSession }
+  const targets = match[1]
+    .replace(/^@/, '')
+    .split(/[,，、]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return { targets, text: match[2].trim(), newSession }
 }

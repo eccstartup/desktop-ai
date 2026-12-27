@@ -94,7 +94,8 @@ const api: ZhiliaoApi = {
   agentPause: (taskId) => ipcRenderer.invoke('agent:pause', taskId),
   agentSteer: (taskId, text, mode) => ipcRenderer.invoke('agent:steer', taskId, text, mode),
   agentTakeover: () => ipcRenderer.invoke('agent:takeover'),
-  agentAnswer: (questionId, text) => ipcRenderer.invoke('agent:answer', questionId, text),
+  agentAnswer: (questionId, text, taskId) =>
+    ipcRenderer.invoke('agent:answer', questionId, text, taskId),
   agentConfirm: (callId, allow, remember, taskId) =>
     ipcRenderer.invoke('agent:confirm', callId, allow, remember, taskId),
   agentBudgetDecision: (taskId, decision, extension) =>
@@ -146,12 +147,18 @@ const api: ZhiliaoApi = {
   presenceSetFavorite: (agentId, favorite) => ipcRenderer.invoke('presence:setFavorite', agentId, favorite),
   peerThreads: () => ipcRenderer.invoke('peer:threads'),
   peerThreadGet: (id) => ipcRenderer.invoke('peer:threadGet', id),
+  peerThreadOpen: (id) => ipcRenderer.invoke('peer:threadOpen', id),
   peerThreadStop: (id) => ipcRenderer.invoke('peer:threadStop', id),
   peerThreadDelete: (id) => ipcRenderer.invoke('peer:threadDelete', id),
   peerPruneFinished: (days) => ipcRenderer.invoke('peer:prune', days),
   peerTrusts: () => ipcRenderer.invoke('peer:trusts'),
   peerTrustRevoke: (callerAgentId, targetAgentId) =>
     ipcRenderer.invoke('peer:trustRevoke', callerAgentId, targetAgentId),
+  peerCall: (input) => ipcRenderer.invoke('peer:call', input),
+  peerChatSend: (text, targetAgentId) =>
+    ipcRenderer.invoke('peer:chatSend', text, targetAgentId),
+  peerChatNewSession: () => ipcRenderer.invoke('peer:chatNewSession'),
+  peerChatClose: () => ipcRenderer.invoke('peer:chatClose'),
   memoryList: () => ipcRenderer.invoke('memory:list'),
   memorySearch: (query, opts) => ipcRenderer.invoke('memory:search', query, opts),
   memoryWrite: (input) => ipcRenderer.invoke('memory:write', input),

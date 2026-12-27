@@ -195,7 +195,7 @@ export interface CollaborationSettings {
   enabled: boolean
   /** 允许读取工作内容（目标的 shareWork 还要单独开启） */
   allowWorkAccess: boolean
-  /** 任务成功后自动把摘要共享给当前活动协作线程；只共享摘要，不包含私有 context */
+  /** 任务成功后自动把摘要共享给当前活动的智能体会话；只共享摘要，不包含私有 context */
   autoShareSummary: boolean
   /** 单条对等线程最多消息数；防止两个智能体无限互发 */
   maxMessagesPerThread: number

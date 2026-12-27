@@ -3146,14 +3146,77 @@ export function ChatApp() {
     [sessionId, showToast, tempChat, agentDeep]
   )
 
+  /**
+   * `/call` 和 `@智能体` 都走这里：直接以当前智能体身份把消息投到独立会话窗口。
+   * 不再先启动一次“代理任务”再让模型决定是否调用工具，所以发完消息不会把
+   * 当前窗口留在运行中状态，也不会出现模型把消息当普通聊天回复的问题。
+   */
+  const callPeerDirect = useCallback(
+    async (
+      agentRefs: Array<Extract<ComposerReference, { kind: 'agent' }>>,
+      text: string,
+      newSession = false
+    ): Promise<boolean> => {
+      const targetAgentIds = [...new Set(agentRefs.map((ref) => ref.agentId))]
+      if (!targetAgentIds.length) return false
+      const res = await window.zhiliao.peerCall({
+        targetAgentIds,
+        text,
+        newSession
+      })
+      if (!res.ok) {
+        showToast(res.error ?? '消息未发送', 'warn', 3600)
+        return false
+      }
+      showToast(
+        targetAgentIds.length > 1 ? '已发到群聊会话窗口' : '已发到智能体会话窗口',
+        'info',
+        2400
+      )
+      return true
+    },
+    [showToast]
+  )
+
   const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
     const refs = composerRefs
 
-    // / 指令先于普通发送 / 引导处理：运行中的 /stop、/new、/msg 也要能立即生效。
+    if (/^\/(?:msg|message|发消息)(?=\s|$)/i.test(text)) {
+      setInput(text.replace(/^\/(?:msg|message|发消息)/i, '/call'))
+      showToast('发消息和布置任务已经合并为一个 /call，已帮你改写；再按 Enter 发送', 'info', 3600)
+      return
+    }
+
+    // / 指令先于普通发送 / 引导处理：运行中的 /stop、/new、/call 也要能立即生效。
     const commandLine = parseSlashCommand(text)
     if (commandLine && (await composerCommandRef.current(commandLine, text))) return
+
+    const hasAgentRef = refs.some((ref) => ref.kind === 'agent')
+    const goal = composerTextWithoutAgentMentions(text, refs)
+    if (hasAgentRef) {
+      if (img) {
+        showToast('呼叫智能体的会话暂不支持同时发送图片；请分开发送', 'warn', 3200)
+        return
+      }
+      if (!goal) {
+        showToast('在 @ 智能体 后面写下要发送的内容或任务', 'warn')
+        return
+      }
+      if (refs.some((ref) => ref.kind !== 'agent')) {
+        showToast('呼叫智能体时会话窗口只收文字，文件 / 链接参考请单独发送', 'warn', 3600)
+        return
+      }
+      if (await callPeerDirect(refs.filter((ref) => ref.kind === 'agent'), goal, false)) {
+        setInput('')
+        setComposerRefs([])
+        setComposerTrigger(null)
+        setComposerLauncherOpen(false)
+        setComposerDismissed('')
+      }
+      return
+    }
 
     if (agentTaskRef.current && (autoRunning || autoPaused)) {
       if (img) {
@@ -3176,19 +3239,11 @@ export function ChatApp() {
     }
     if (!text && refs.length === 0) return
 
-    const hasAgentRef = refs.some((ref) => ref.kind === 'agent')
-    const goal = composerTextWithoutAgentMentions(text, refs)
-    if (hasAgentRef && !goal) {
-      showToast('在 @ 智能体 后面写下要发送的内容或任务', 'warn')
-      return
-    }
-
-    // 自动模式、明确的动手 / 能力配置意图，或用 @ 点名了桌面智能体：交给主进程 Agent Runtime
-    if (hasAgentRef || (await shouldUseAgent(text || '请看看我添加的参考资料。'))) {
+    // 自动模式、明确的动手 / 能力配置意图：交给主进程 Agent Runtime
+    if (await shouldUseAgent(text || '请看看我添加的参考资料。')) {
       if (
         await runAuto(goal || '请看看我添加的参考资料。', undefined, {
-          ...(refs.length ? { references: refs } : {}),
-          ...(hasAgentRef ? { displayText: text } : {})
+          ...(refs.length ? { references: refs } : {})
         })
       ) {
         setInput('')
@@ -3223,6 +3278,7 @@ export function ChatApp() {
   }, [
     autoPaused,
     autoRunning,
+    callPeerDirect,
     followUpNext,
     composerRefs,
     image,
@@ -4141,11 +4197,10 @@ export function ChatApp() {
         }
         return true
       }
-      case 'call':
-      case 'msg': {
+      case 'call': {
         if (!arg) return awaitArg()
-        const { target: targetRaw, text: body } = splitAgentCommandInput(arg)
-        if (!targetRaw || !body) {
+        const { targets: targetNames, text: body, newSession } = splitAgentCommandInput(arg)
+        if (!targetNames.length || !body) {
           showToast(def.argHint ?? `用法：/${canonical} 智能体名字 内容`, 'warn', 3600)
           return true
         }
@@ -4156,34 +4211,30 @@ export function ChatApp() {
         } catch {
           /* 继续用已有名单 */
         }
-        const key = targetRaw.toLowerCase()
-        const target = targets?.peers.find(
-          (peer) => peer.id === targetRaw || peer.name === targetRaw || peer.name.toLowerCase() === key
-        )
-        if (!target) {
-          showToast(`没有这个桌面智能体：${targetRaw}`, 'warn')
-          return true
+        const refs: Array<Extract<ComposerReference, { kind: 'agent' }>> = []
+        for (const targetRaw of targetNames) {
+          const key = targetRaw.toLowerCase()
+          const target = targets?.peers.find(
+            (peer) =>
+              peer.id === targetRaw ||
+              peer.name === targetRaw ||
+              peer.name.toLowerCase() === key
+          )
+          if (!target) {
+            showToast(`没有这个桌面智能体：${targetRaw}`, 'warn')
+            return true
+          }
+          if (!target.active) {
+            showToast(`「${target.name}」现在不在桌面上显示，先让它显示出来`, 'warn')
+            return true
+          }
+          if (!target.callable) {
+            showToast(`「${target.name}」已关闭「可被呼叫」`, 'warn')
+            return true
+          }
+          refs.push({ kind: 'agent', agentId: target.id, name: target.name })
         }
-        if (!target.active) {
-          showToast(`「${target.name}」现在不在桌面上显示，先让它显示出来`, 'warn')
-          return true
-        }
-        if (!target.callable) {
-          showToast(`「${target.name}」已关闭「可被呼叫」`, 'warn')
-          return true
-        }
-        const started = await runAuto(body, undefined, {
-          references: [
-            {
-              kind: 'agent',
-              agentId: target.id,
-              name: target.name,
-              action: commandId === 'call' ? 'delegate' : 'message'
-            }
-          ],
-          displayText: displayLine
-        })
-        if (started) {
+        if (await callPeerDirect(refs, body, newSession)) {
           setInput('')
           resetComposerMenu()
         }
@@ -4219,8 +4270,7 @@ export function ChatApp() {
         !addComposerReference({
           kind: 'agent',
           agentId: action.agentId,
-          name: action.name,
-          action: action.mode
+          name: action.name
         })
       ) {
         return
@@ -4726,9 +4776,7 @@ export function ChatApp() {
                     : ref.kind === 'link'
                       ? ref.url
                       : ref.kind === 'agent'
-                        ? ref.action === 'delegate'
-                          ? '委托任务给这个智能体'
-                          : '给这个智能体发消息'
+                        ? '打开 / 继续与这个智能体的独立会话'
                         : '引用历史对话'
                 }
               >
@@ -4740,9 +4788,7 @@ export function ChatApp() {
                       : ref.kind === 'link'
                         ? '链接'
                         : ref.kind === 'agent'
-                          ? ref.action === 'delegate'
-                            ? '委托'
-                            : '消息'
+                          ? '呼叫'
                           : '对话'}
                 </span>
                 <span className="composer-ref-name">{composerReferenceLabel(ref)}</span>

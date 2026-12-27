@@ -47,6 +47,8 @@ import {
   applyOrbSize,
   applyTopLevel,
   contextForSender,
+  closePeerConversationWindow,
+  closePeerConversationForSender,
   desktopKeyForSender,
   emitChat,
   emitPet,
@@ -66,6 +68,7 @@ import {
   openSettings,
   showChat,
   showChatFor,
+  showPeerConversationWindow,
   startChatResize,
   dragChatResize,
   endChatResize,
@@ -691,13 +694,32 @@ export function registerIpc(): void {
     const desktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     return agentRuntime.takeOverDesktop(desktopKey)
   })
-  handle('agent:answer', (event, questionId: string, text: string) =>
-    agentRuntime.answer(questionId, text, agentIdForSender(event.sender) ?? undefined)
-  )
+  const peerTaskAllowedForSender = (sender: Electron.WebContents, taskId: string): boolean => {
+    const ctx = contextForSender(sender)
+    if (ctx?.role !== 'peer-chat' || !ctx.threadId || !taskId) return false
+    const thread = getPeerThread(ctx.threadId)
+    return Boolean(
+      thread && (thread.taskId === taskId || thread.activeTaskIds?.includes(taskId))
+    )
+  }
+  handle('agent:answer', (event, questionId: string, text: string, taskId?: string) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx?.role === 'peer-chat') {
+      if (!taskId || !peerTaskAllowedForSender(event.sender, taskId)) return { ok: false }
+      return agentRuntime.answer(questionId, text)
+    }
+    return agentRuntime.answer(questionId, text, agentIdForSender(event.sender) ?? undefined)
+  })
   handle(
     'agent:confirm',
-    (event, callId: string, allow: boolean, _remember?: boolean, taskId?: string) =>
-      agentRuntime.confirm(callId, allow, taskId, agentIdForSender(event.sender) ?? undefined)
+    (event, callId: string, allow: boolean, _remember?: boolean, taskId?: string) => {
+      const ctx = contextForSender(event.sender)
+      if (ctx?.role === 'peer-chat') {
+        if (!taskId || !peerTaskAllowedForSender(event.sender, taskId)) return { ok: false }
+        return agentRuntime.confirm(callId, allow, taskId)
+      }
+      return agentRuntime.confirm(callId, allow, taskId, agentIdForSender(event.sender) ?? undefined)
+    }
   )
   handle(
     'agent:budget-decision',
@@ -764,9 +786,22 @@ export function registerIpc(): void {
     }
     return agentRuntime.listEvidence(taskId)
   })
-  handle('agent:pending', (event) =>
-    agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
-  )
+  handle('agent:pending', (event) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx?.role === 'peer-chat') {
+      const thread = ctx.threadId ? getPeerThread(ctx.threadId) : null
+      const taskIds = new Set([
+        ...(thread?.taskId ? [thread.taskId] : []),
+        ...(thread?.activeTaskIds ?? [])
+      ])
+      const all = agentRuntime.listPendingInteractions()
+      return {
+        asks: all.asks.filter((item) => taskIds.has(item.taskId)),
+        confirms: all.confirms.filter((item) => taskIds.has(item.taskId))
+      }
+    }
+    return agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
+  })
   handle('evidence:clear', () => agentRuntime.clearEvidence())
   handle('agent:stopAll', async () => {
     const stopped = agentRuntime.stopAll()
@@ -867,8 +902,17 @@ export function registerIpc(): void {
 
   handle('peer:threads', () => listPeerThreads())
   handle('peer:threadGet', (_e, id: string) => getPeerThread(id))
+  handle('peer:threadOpen', (_e, id: string) => {
+    if (!getPeerThread(id)) return { ok: false, error: '会话不存在或已删除' }
+    showPeerConversationWindow(id, true)
+    return { ok: true }
+  })
   handle('peer:threadStop', (_e, id: string) => agentRuntime.stopPeerThread(id))
-  handle('peer:threadDelete', (_e, id: string) => deletePeerThreadSafe(id))
+  handle('peer:threadDelete', (_e, id: string) => {
+    const res = deletePeerThreadSafe(id)
+    if (res.ok) closePeerConversationWindow(id)
+    return res
+  })
   handle('peer:prune', (_e, days?: number) => {
     const removed =
       typeof days === 'number' && Number.isFinite(days) && days > 0
@@ -880,6 +924,58 @@ export function registerIpc(): void {
   handle('peer:trustRevoke', (_e, callerAgentId: string, targetAgentId: string) => ({
     ok: true,
     removed: revokePeerTrust(callerAgentId, targetAgentId)
+  }))
+  handle(
+    'peer:call',
+    async (
+      event,
+      input: { targetAgentIds?: unknown; text?: unknown; newSession?: unknown; title?: unknown } = {}
+    ) => {
+      const ctx = contextForSender(event.sender)
+      if (!ctx?.agentId) return { ok: false, error: '当前窗口没有可用的发送方身份' }
+      const targetAgentIds = Array.isArray(input.targetAgentIds)
+        ? input.targetAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+        : []
+      if (!targetAgentIds.length) return { ok: false, error: '没有指定目标智能体' }
+      const text = typeof input.text === 'string' ? input.text : ''
+      if (!text.trim()) return { ok: false, error: '消息不能为空' }
+      return agentRuntime.sendPeerConversation({
+        fromAgentId: ctx.agentId,
+        targetAgentIds,
+        text,
+        newSession: input.newSession === true,
+        ...(typeof input.title === 'string' && input.title.trim()
+          ? { title: input.title.trim() }
+          : {}),
+        originDesktopKey: desktopKeyForSender(event.sender) ?? undefined
+      })
+    }
+  )
+  handle('peer:chatSend', (event, text: string, targetAgentId?: string) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx?.role !== 'peer-chat' || !ctx.threadId) {
+      return { ok: false, error: '这个窗口不是智能体会话窗口' }
+    }
+    return agentRuntime.sendPeerThreadUserMessage(
+      ctx.threadId,
+      typeof text === 'string' ? text : '',
+      typeof targetAgentId === 'string' ? targetAgentId : undefined
+    )
+  })
+  handle('peer:chatNewSession', (event) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx?.role !== 'peer-chat' || !ctx.threadId) {
+      return { ok: false, error: '这个窗口不是智能体会话窗口' }
+    }
+    const result = agentRuntime.newPeerSession(ctx.threadId)
+    if (result.ok && result.thread) {
+      showPeerConversationWindow(result.thread.id, true)
+      return { ok: true, threadId: result.thread.id }
+    }
+    return { ok: false, error: result.error ?? '创建新会话失败' }
+  })
+  handle('peer:chatClose', (event) => ({
+    ok: closePeerConversationForSender(event.sender)
   }))
 
   /* ---------------- Memory ---------------- */

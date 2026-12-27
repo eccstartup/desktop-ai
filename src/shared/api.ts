@@ -257,7 +257,7 @@ export interface ZhiliaoApi {
   agentPause(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentSteer(taskId: string, text: string, mode?: 'steer' | 'followup'): Promise<{ ok: boolean; error?: string }>
   agentTakeover(): Promise<{ ok: boolean; paused: string[]; error?: string }>
-  agentAnswer(questionId: string, text: string): Promise<{ ok: boolean }>
+  agentAnswer(questionId: string, text: string, taskId?: string): Promise<{ ok: boolean }>
   agentConfirm(
     callId: string,
     allow: boolean,
@@ -316,11 +316,27 @@ export interface ZhiliaoApi {
   presenceSetFavorite(agentId: string, favorite: boolean): Promise<{ ok: boolean }>
   peerThreads(): Promise<PeerThread[]>
   peerThreadGet(id: string): Promise<PeerThread | null>
+  peerThreadOpen(id: string): Promise<{ ok: boolean; error?: string }>
   peerThreadStop(id: string): Promise<{ ok: boolean; stoppedTaskIds?: string[]; error?: string }>
   peerThreadDelete(id: string): Promise<{ ok: boolean; error?: string }>
   peerPruneFinished(days?: number): Promise<{ ok: boolean; removed: number }>
   peerTrusts(): Promise<PeerTrust[]>
   peerTrustRevoke(callerAgentId: string, targetAgentId: string): Promise<{ ok: boolean; removed: boolean }>
+  /** 从聊天输入框 `/call` / `@` 直接发给另一个智能体（当前窗口身份为发送方）。 */
+  peerCall(input: {
+    targetAgentIds: string[]
+    text: string
+    newSession?: boolean
+    title?: string
+  }): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
+  /** 在独立会话窗口里以用户身份插话。 */
+  peerChatSend(
+    text: string,
+    targetAgentId?: string
+  ): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
+  /** 在独立会话窗口里新开一个同参与者的空白 session。 */
+  peerChatNewSession(): Promise<{ ok: boolean; error?: string; threadId?: string }>
+  peerChatClose(): Promise<{ ok: boolean }>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>

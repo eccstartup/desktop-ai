@@ -34,6 +34,13 @@ export interface PeerAwarenessThread {
   kind: PeerThreadKind
   status: PeerThreadStatus
   updatedAt: number
+  /** 群聊 / 多人会话的参与者；旧调用方可以省略，此时按 caller / target 识别。 */
+  participantAgentIds?: string[]
+  title?: string
+  sessionIndex?: number
+  unreadForSelf?: boolean
+  /** 未读回复的最近一条内容（同会话内可见，像聊天应用的消息预览） */
+  latestText?: string
 }
 
 const STATUS_LABEL: Record<PeerThreadStatus, string> = {
@@ -58,9 +65,16 @@ function oneLine(value: string, max = 120): string {
 
 /** 只把与这个身份有关的线程放进它的实时状态；其他身份之间的协作不互相暴露。 */
 export function peerThreadsForAgent<
-  T extends Pick<PeerAwarenessThread, 'callerAgentId' | 'targetAgentId'>
+  T extends Pick<PeerAwarenessThread, 'callerAgentId' | 'targetAgentId'> & {
+    participantAgentIds?: string[]
+  }
 >(threads: readonly T[], selfId: string): T[] {
-  return threads.filter((t) => t.callerAgentId === selfId || t.targetAgentId === selfId)
+  return threads.filter(
+    (t) =>
+      t.callerAgentId === selfId ||
+      t.targetAgentId === selfId ||
+      t.participantAgentIds?.includes(selfId) === true
+  )
 }
 
 /** 用于判断实时状态是否有变化；包含忙碌、当前任务与线程状态。 */
@@ -82,7 +96,18 @@ export function peerAwarenessSignature(
     ]),
     threads: threads
       .filter((t) => isPeerThreadActive(t.status))
-      .map((t) => [t.id, t.callerAgentId, t.targetAgentId, t.kind, t.status, t.updatedAt])
+      .map((t) => [
+        t.id,
+        t.callerAgentId,
+        t.targetAgentId,
+        t.kind,
+        t.status,
+        t.updatedAt,
+        t.title ?? '',
+        t.sessionIndex ?? 1,
+        t.unreadForSelf === true,
+        t.latestText ?? ''
+      ])
   })
 }
 
@@ -120,19 +145,24 @@ export function renderPeerAwareness(
   }
 
   const activeThreads = threads.filter((t) => isPeerThreadActive(t.status))
-  lines.push('', '当前进行中的对等协作线程：')
+  lines.push('', '当前进行中的智能体会话：')
   if (!activeThreads.length) {
     lines.push('- 无')
   } else {
     for (const t of activeThreads.slice(0, 8)) {
       const caller = t.callerAgentId === selfId ? '你' : t.callerName
       const target = t.targetAgentId === selfId ? '你' : t.targetName
+      const label = t.title
+        ? `「${t.title}」第 ${t.sessionIndex ?? 1} 个 session`
+        : `${caller} → ${target}：${t.kind === 'delegation' ? '委托' : '消息'}`
       lines.push(
-        `- ${caller} → ${target}：${t.kind === 'delegation' ? '委托' : '消息'} · ${STATUS_LABEL[t.status]}`
+        `- ${label} · ${STATUS_LABEL[t.status]}${t.unreadForSelf ? ' · 有新回复' : ''}${
+          t.unreadForSelf && t.latestText ? `：「${oneLine(t.latestText, 240)}」` : ''
+        }`
       )
     }
     if (activeThreads.length > 8) {
-      lines.push(`- …还有 ${activeThreads.length - 8} 条正在进行的线程`)
+      lines.push(`- …还有 ${activeThreads.length - 8} 个正在进行的会话`)
     }
   }
   return lines.join('\n')

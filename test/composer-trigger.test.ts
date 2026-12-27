@@ -153,7 +153,7 @@ const sampleTargets: ComposerTargets = {
 }
 
 describe('@ mention menu', () => {
-  it('groups files, active peers (message + delegate) and recent sessions', () => {
+  it('groups files, one call action per active peer, and recent sessions', () => {
     const file = { path: '/w/src/a.ts', relative: 'src/a.ts', name: 'a.ts', kind: 'file' as const, size: 1024 }
     const items = buildAtMentionMenu({
       query: '',
@@ -167,8 +167,7 @@ describe('@ mention menu', () => {
       candidate: { path: '/w/src/a.ts' }
     })
     expect(items.filter((item) => item.group === '桌面智能体').map((item) => item.label)).toEqual([
-      '小美 · 发消息',
-      '小美 · 委托任务'
+      '小美 · 呼叫'
     ])
     // 隐藏的或者关闭呼叫的身份不出现在可选菜单里
     expect(items.some((item) => item.label.includes('小工') || item.label.includes('小蜜'))).toBe(false)
@@ -204,11 +203,11 @@ describe('composer reference helpers', () => {
     const refs: ComposerReference[] = [
       { kind: 'file', path: '/w/a.ts' },
       { kind: 'file', path: '/w/a.ts' },
-      { kind: 'agent', agentId: 'peer-a', name: '小美', action: 'message' },
-      { kind: 'agent', agentId: 'peer-a', name: '小美', action: 'delegate' }
+      { kind: 'agent', agentId: 'peer-a', name: '小美' },
+      { kind: 'agent', agentId: 'peer-a', name: '小美' }
     ]
-    expect(dedupeComposerReferences(refs)).toHaveLength(3)
-    expect(new Set(refs.map(composerReferenceKey)).size).toBe(3)
+    expect(dedupeComposerReferences(refs)).toHaveLength(2)
+    expect(new Set(refs.map(composerReferenceKey)).size).toBe(2)
     expect(composerReferenceLabel(refs[0])).toBe('a.ts')
     expect(composerReferenceLabel(refs[2])).toBe('@小美')
     expect(composerTextWithoutAgentMentions('@小美 帮我看看这个文件', refs)).toBe('帮我看看这个文件')
@@ -216,17 +215,29 @@ describe('composer reference helpers', () => {
     expect(composerTextWithoutAgentMentions('没有点名', [refs[0]])).toBe('没有点名')
   })
 
-  it('splits /call and /msg arguments into target and body', () => {
+  it('splits the unified /call arguments into targets, body, and new-session flag', () => {
     expect(splitAgentCommandInput('小美 帮我核对一下这个数字')).toEqual({
-      target: '小美',
-      text: '帮我核对一下这个数字'
+      targets: ['小美'],
+      text: '帮我核对一下这个数字',
+      newSession: false
     })
     expect(splitAgentCommandInput('@小工 修一下测试')).toEqual({
-      target: '小工',
-      text: '修一下测试'
+      targets: ['小工'],
+      text: '修一下测试',
+      newSession: false
     })
-    expect(splitAgentCommandInput('小美')).toEqual({ target: '小美', text: '' })
-    expect(splitAgentCommandInput('')).toEqual({ target: '', text: '' })
+    expect(splitAgentCommandInput('--new 小美 换个话题')).toEqual({
+      targets: ['小美'],
+      text: '换个话题',
+      newSession: true
+    })
+    expect(splitAgentCommandInput('小美,小工 一起看下')).toEqual({
+      targets: ['小美', '小工'],
+      text: '一起看下',
+      newSession: false
+    })
+    expect(splitAgentCommandInput('小美')).toEqual({ targets: ['小美'], text: '', newSession: false })
+    expect(splitAgentCommandInput('')).toEqual({ targets: [], text: '', newSession: false })
   })
 
   it('recognises only a bare http(s) URL and builds stable menu keys', () => {

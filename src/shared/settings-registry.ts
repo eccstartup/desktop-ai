@@ -203,9 +203,9 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'agents/collab',
     group: 'agents',
-    label: '协作与信任',
-    description: '协作线程与委托信任；按摘要查看、需要时打开抽屉。',
-    aliases: ['协作', '线程', '委托', '信任', 'peer', 'thread']
+    label: '智能体会话与信任',
+    description: '每个智能体对话的多个 session、独立会话窗口与委托信任；需要时打开抽屉。',
+    aliases: ['协作', '会话', '线程', '群聊', '委托', '信任', 'peer', 'thread']
   },
   {
     id: 'agents/runtime',

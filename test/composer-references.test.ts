@@ -204,41 +204,34 @@ describe('composer reference resolution', () => {
     expect(cross.block).not.toContain('DOLPHIN-3344')
   })
 
-  it('turns an @ desktop agent reference into a concrete message_agent / call_agent directive', async () => {
+  it('turns an @ desktop agent reference into the unified call_agent directive', async () => {
     const targetId = makeAgent(tmpRoot(), '小美')
     showAllOnDesktop([targetId])
 
     const delegate = await resolveComposerReferences(
-      [{ kind: 'agent', agentId: targetId, name: '小美', action: 'delegate' }],
+      [{ kind: 'agent', agentId: targetId, name: '小美' }],
       MAIN_AGENT_ID
     )
     expect(delegate.problems).toEqual([])
     expect(delegate.block).toContain('call_agent')
     expect(delegate.block).toContain(targetId)
-    expect(delegate.block).toContain('用户选择的是【委托任务】')
-
-    const message = await resolveComposerReferences(
-      [{ kind: 'agent', agentId: targetId, name: '小美', action: 'message' }],
-      MAIN_AGENT_ID
-    )
-    expect(message.problems).toEqual([])
-    expect(message.block).toContain('message_agent')
-    expect(message.block).toContain('用户选择的是【发消息】')
+    expect(delegate.block).not.toContain('message_agent')
+    expect(delegate.block).toContain('独立对话会话')
 
     presenceManager.hideAgent(targetId, DESKTOP)
     const hidden = await resolveComposerReferences(
-      [{ kind: 'agent', agentId: targetId, name: '小美', action: 'message' }],
+      [{ kind: 'agent', agentId: targetId, name: '小美' }],
       MAIN_AGENT_ID
     )
     expect(hidden.problems.some((p) => p.includes('无法联系'))).toBe(true)
-    expect(hidden.block).not.toContain('message_agent：to')
+    expect(hidden.block).not.toContain('call_agent：to')
   })
 
   it('rejects a self-reference and a non-callable peer', async () => {
     const targetId = makeAgent(tmpRoot(), '小工')
     showAllOnDesktop([targetId])
     const self = await resolveComposerReferences(
-      [{ kind: 'agent', agentId: MAIN_AGENT_ID, name: '知了', action: 'message' }],
+      [{ kind: 'agent', agentId: MAIN_AGENT_ID, name: '知了' }],
       MAIN_AGENT_ID
     )
     expect(self.problems.some((p) => p.includes('自己'))).toBe(true)
@@ -246,7 +239,7 @@ describe('composer reference resolution', () => {
     const { updateAgent } = await import('../src/main/agents/identity-registry')
     updateAgent(targetId, { callable: false })
     const blocked = await resolveComposerReferences(
-      [{ kind: 'agent', agentId: targetId, name: '小工', action: 'delegate' }],
+      [{ kind: 'agent', agentId: targetId, name: '小工' }],
       MAIN_AGENT_ID
     )
     expect(blocked.problems.some((p) => p.includes('可被呼叫'))).toBe(true)

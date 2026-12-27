@@ -1,7 +1,7 @@
 import type { LineEdge, PeerThread } from '../../shared/agents'
 import { isPeerThreadActive } from '../agent/runtime-peer-awareness'
 
-/** 协作线程结束后连线短暂停留，避免 1~2 秒的消息往来完全看不见。 */
+/** 智能体会话结束后连线短暂停留，避免 1~2 秒的消息往来完全看不见。 */
 export const LINE_AFTERGLOW_MS = 12_000
 
 const STATUS_PRIORITY: Record<string, number> = {

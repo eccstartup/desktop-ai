@@ -103,7 +103,7 @@ export interface AgentTask {
   uiDesktopKey?: string
   /** 父子任务关系；子任务继承父任务的发起桌面与身份 */
   parentTaskId?: string
-  /** 对等消息 / 委托线程 */
+  /** 对等智能体会话（session） */
   threadId?: string
   /** 正在由宿主内核等待的外部操作；等待期间模型循环可以休眠。 */
   waitingOperationIds?: string[]
