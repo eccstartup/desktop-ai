@@ -25,6 +25,7 @@
 - **一桌子的智能体**：直接说「让小美查一下」「让小工修一下」。消息、委托、工作进度、共享上下文和协作连线都有记录。
 - **不用你一直盯着**：关注任务按定时、应用、文件、网页、日历、邮件、剪贴板、窗口、IM 等触发；提醒进收件箱，能反馈、稍后提醒，也能「让他去做」。每天还有分好组的简报。
 - **会记住，也能扩展**：Memory 记住偏好，资料库沉淀长期材料，Skills / MCP 复用工作流，DeepSeek 联网搜索查最新信息，能力包方便换机与分享。
+- **输入框里的快捷入口**：输入 `/` 打开指令菜单，输入 `@` 打开引用菜单，也可以点输入框左下角的 `＋`；`/file`、`/folder`、`/link` 添加参考，`/new`、`/compact`、`/subagent`、`/call` 等直接执行动作。
 
 ## 界面预览
 
@@ -115,6 +116,8 @@
 
 **过程可引导、可接管**：执行中在输入框按 Enter 会作为**引导**送到下一个安全边界；工具栏可以暂停 / 继续、接管当前桌面，或把下一条输入排到任务后。右侧停止键会立即停止，未处理的引导会退回输入框。暂停会释放 UI 执行权，恢复前重新观察界面。
 
+设置 → 智能体与协作 → 运行与工具 里的「使用 CUA（操作桌面）」默认开启。关闭后，新任务不再提供 `observe`、点击、输入、拖拽等桌面工具，也不会自动抓屏、做界面验证或发送截图；聊天、文件、终端和联网等能力不受影响。修改对下一个任务生效。
+
 动作集（参考 Selenium）：
 
 | 动作 | 说明 |
@@ -191,12 +194,14 @@
 
 - **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
-- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。
+- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。启用后，文字和语音的轻量问答也会带上当前身份可见的 Skill 索引，命中名称或触发词会自动交给 Agent Runtime，并先加载 Skill 全文。
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、用表单新增 / 编辑 / 测试服务器（命令、参数、环境变量、工作目录、超时、OAuth 与密钥引用），查看工具与风险；高级 JSON 只作查看 / 导入导出的备用入口，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
-- **第三方插件**：支持从本机目录预览并安装 Agent Plugins，安装后默认停用，启用、停用或卸载仍由用户在设置里操作；第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
-- **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
+- **能力安装**：设置 → 能力与连接 → 能力包 → 能力安装，从本地目录先预览再安装 Agent Plugin 或 Agent Skill，安装后默认停用；可启用 / 停用 / 重新安装 / 卸载，按身份限定生效范围，查看健康问题，并保留最近 10 份安装记录备份。安装上限 2,000 个文件 / 50 MB / 8 层目录，拒绝符号链接。
+- **可携带上下文包**：同一页的「可携带上下文包」（Context Bundle v1）按资料快照、Skills、项目 AGENTS.md 和成果文件导出，导入目录或 zip 前也先预览；导入的资料成为新的本地快照并保留来源 / 标签 / 许可 / 快照时间，导入的 Skill 默认停用，同名冲突默认跳过、可显式替换。疑似密钥默认拒绝导出，可查看导入历史与一键重新导出。
+- **第三方插件**：可以在设置里从本机目录预览并安装 Agent Plugins，也可以在桌面对话里让知了用 `preview_capability_plugin` → `install_capability_plugin` 安装（必须带预览返回的内容哈希并二次确认）；只接受本地目录，装完仍默认停用，启用、停用、卸载由用户在设置里操作。`hooks.json` 默认不执行，逐项授权后只运行 `SessionStart` / `PostToolUse` 的只读 `additional_context`（独立子进程、最小环境、3 秒超时），其他事件不支持。第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
+- **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；文件工具进入子目录时会读取「工作区根 → 目标目录」的 AGENTS.md 链并记下来源与哈希。Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
 
 ### 更多能力
 
@@ -204,7 +209,10 @@
 | --- | --- |
 | 文件与工作区 | 内置 `fs_list / fs_read / fs_search / fs_write / fs_append / fs_move / fs_delete`、`clipboard_*`、`get_context`；写 / 删前备份，任务卡上可回滚 |
 | 子代理宠物网 | `spawn_subagent` 派生的子代理会变成桌面上透明舞台里的小猫（15 只不同品种），头顶有实时状态，父子 / 兄弟通信有连线；关掉舞台不影响子代理执行 |
+| 统一能力层 | 每个任务启动时生成一份能力计划，统一列出工具、Skills、项目 AGENTS.md、资料快照、导入成果、触发器与会议会话，并记录来源、授权、排除原因与 revision；运行中停用 / 卸载能力会立即收紧当前任务，新启用的能力只对后续任务生效 |
 | 可恢复任务 | 检查点与事件日志让同一个任务身份可恢复预算、计划与上下文；工具执行前先记意图，崩溃后不盲目重放 UI、写入、网络等副作用，先把结果标为未知再观察；重启后仍在等待回答 / 确认的交互会恢复成原来的界面 |
+| 长操作等待 | `start_script` 可传 `waitForCompletion`，`wait_for_operation` / `list_operations` 查看并等待本地长操作；任务在等待期间休眠、释放界面与前台执行位，只在完成 / 失败 / 取消 / 停滞 / 超时 / 状态未知时唤醒一次，带着最新结果继续。默认最多自动唤醒 4 次，超过后暂停等你恢复 |
+| 会议会话 | 设置 → 能力与连接 → 能力包 → 会议会话：由特权能力宿主管理，用户开始 / 暂停 / 继续 / 结束并勾选哪些智能体可以阅读；只通过事件流提供文本转写并持久化，不接收或传递原始音频，应用重启后中断的会话标为失败 |
 | 证据与完成验证 | 截图 / AX 观察和超长工具输出存进本地 evidence / artifact，可按需回看或分段读取；`finish` 可带文件、窗口、应用、界面文本等检查，通过才标为已验证；任务卡里能打开完整视觉历史浏览器逐帧回看；保留天数与清空入口在设置 → 权限与数据 → 证据 |
 | 视觉增强 | `observe` 支持 Set-of-mark 控件编号、区域放大、AX 变化提示；AX 读不到时用系统 OCR 兜底 |
 | 运行中的脚本 | `shell`、Skill 脚本、自定义工具、界面动作里的命令和 `start_script` 都进同一份运行列表；宠物徽标 / 输入框旁「脚本 N」/ 托盘里能看到并逐个停止 |
@@ -253,7 +261,7 @@
 
 供应商、模型、API Key、提示词、工具和运行参数都在本地配置里。模型 API 的基础连接（provider / endpoint / URL / params / api_key）由 **routerplus Connection Catalog** 管理：`~/.config/routerplus/config.json` 里一条 connection 一个 id，同一个模型多把 Key 就写多条不同 id；知了的 `config.json` 只保留模型清单、能力、价格、思考参数和 `models.roles` 选择（`<connection id>/<model>`）。`ROUTERPLUS_CONFIG_PATH` 可覆盖路径。
 
-- 设置 → 模型与判断 → 模型与密钥，可以按引导添加供应商与模型：内置 [routerplus](https://github.com/eccstartup/routerplus) 的丰富目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也能直接从接口拉取模型列表。
+- 设置 → 模型与判断 → 模型与密钥，可以按引导添加供应商与模型：内置 [routerplus](https://github.com/eccstartup/routerplus) 的丰富目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也能直接从接口拉取模型列表；下方「已配置的供应商」可以用表单再改名称、连接、Key 和模型清单。
 - 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试与模型列表都由它解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）。
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立。
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示；换工具：按名字禁用、改描述 / 风险 / 超时，或用外部命令注册新工具、同名替换内置工具。
