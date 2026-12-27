@@ -14,7 +14,7 @@
 | 智能体执行 | [agent/runtime.ts](../src/main/agent/runtime.ts)、[agent/tools/](../src/main/agent/tools/)、[agent/environment.ts](../src/main/agent/environment.ts) | 任务排队、工具策略与确认、桌面操作资格、执行验证与恢复 |
 | 模型与语音 | [config/](../src/main/config/)、[routerplusClient.ts](../src/main/routerplusClient.ts)、[voiceRealtime.ts](../src/main/voiceRealtime.ts) | 解析角色配置，用 RouterPlus 接入供应商，桥接流式模型和实时语音 |
 | 后台能力 | [automation/](../src/main/automation/)、[proactive/](../src/main/proactive/)、[channels/](../src/main/channels/)、[mcp/](../src/main/mcp/) | 定时触发、关注与通知、Telegram 和飞书、MCP 工具接入 |
-| 协作任务 | [missions/](../src/main/missions/)、[mission-tools.ts](../src/main/agent/mission-tools.ts)、[MissionsApp.tsx](../src/renderer/src/views/MissionsApp.tsx) | 独立于会话的 Mission / 子任务依赖 / 验收 / 共享产物 / 确定性调度与停止 |
+| 协作任务 | [missions/](../src/main/missions/)、[mission-tools.ts](../src/main/agent/mission-tools.ts)、[MissionsApp.tsx](../src/renderer/src/views/MissionsApp.tsx) | 消息中心「任务」标签里的 Mission / 负责人自主组队 / 子任务依赖 / 验收 / 共享产物 / 确定性调度与停止 |
 | 状态与契约 | [store.ts](../src/main/store.ts)、[agent/tasklog.ts](../src/main/agent/tasklog.ts)、[shared/](../src/shared/) | 本地设置和会话、任务检查点与事件日志、跨进程接口和数据类型 |
 
 普通对话从 `ChatApp` 经 preload 进入 `chat` IPC，由主进程解析模型配置并将流式回复送回对应窗口。需要工具时，入口改走 `agent:start`。语音工具调用、自动化和 IM 也会启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。

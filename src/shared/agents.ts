@@ -362,11 +362,15 @@ export interface MessengerSnapshot {
 
 /** 打开消息中心时要定位到的界面状态。 */
 export interface MessengerOpenTarget {
+  /** 会话或协作任务标签；缺省打开会话。 */
+  view?: 'chats' | 'missions'
   conversationId?: string
   sessionId?: string
   threadId?: string
   agentId?: string
   newSession?: boolean
+  /** 打开任务标签时要定位到的协作任务。 */
+  missionId?: string
 }
 
 export interface MessengerGroupInput {
@@ -461,7 +465,7 @@ export interface LinesState {
 /* ---------------------------- 窗口上下文 ---------------------------- */
 
 export interface WindowContext {
-  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages' | 'missions'
+  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages'
   mode: AgentUsageMode
   agentId?: string
   desktopKey?: string

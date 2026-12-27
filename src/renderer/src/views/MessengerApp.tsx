@@ -10,10 +10,12 @@ import type {
 } from '../../../shared/agents'
 import type { AskRequest, ConfirmRequest } from '../../../shared/agent'
 import type { ChatSession, StoredTurn } from '../../../shared/types'
+import { isMissionTerminal } from '../../../shared/mission'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { PetAvatar } from '../components/Avatar'
 import { Markdown } from '../components/Markdown'
 import {
+  ChevronIcon,
   CloseIcon,
   GearIcon,
   MissionIcon,
@@ -23,6 +25,12 @@ import {
   SendIcon,
   StopIcon
 } from '../components/Icons'
+import {
+  filterSessions,
+  groupSessionsByDay,
+  sessionLabel
+} from '../lib/messenger-sessions'
+import { MissionsApp } from './MissionsApp'
 
 type Filter = 'all' | 'human' | 'agent' | 'group'
 const ALL_TARGETS = '__all__'
@@ -100,6 +108,114 @@ function kindLabel(kind: MessengerConversationSummary['kind']): string {
   if (kind === 'human-agent') return '我和智能体'
   if (kind === 'agent-agent') return '智能体之间'
   return '群聊'
+}
+
+function SessionSwitcher({
+  sessions,
+  activeSessionKey,
+  onSelect,
+  onNew
+}: {
+  sessions: MessengerSessionSummary[]
+  activeSessionKey: string
+  onSelect: (key: string) => void
+  onNew: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const searchable = sessions.length > 4
+  const groups = groupSessionsByDay(filterSessions(sessions, query))
+
+  useEffect(() => {
+    if (searchable) window.setTimeout(() => searchRef.current?.focus(), 30)
+  }, [searchable])
+
+  return (
+    <div
+      className="msgr-session-popover"
+      role="dialog"
+      aria-label="会话记录"
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <div className="msgr-session-popover-head">
+        <div>
+          <b>会话记录</b>
+          <span>每个会话都有独立的上下文</span>
+        </div>
+        <span className="msgr-session-total">{sessions.length}</span>
+      </div>
+      {searchable ? (
+        <label className="msgr-session-search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m16 16 4.5 4.5" />
+          </svg>
+          <input
+            ref={searchRef}
+            value={query}
+            placeholder="搜索标题或最近消息"
+            aria-label="搜索会话"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query ? (
+            <button type="button" aria-label="清除搜索" onClick={() => setQuery('')}>
+              <CloseIcon size={12} />
+            </button>
+          ) : null}
+        </label>
+      ) : null}
+      <div className="msgr-session-list" role="listbox" aria-label="会话">
+        {groups.map((group) => (
+          <div className="msgr-session-group" role="group" aria-label={group.label} key={group.label}>
+            <div className="msgr-session-group-label">{group.label}</div>
+            {group.items.map((session) => {
+              const active = session.key === activeSessionKey
+              const preview =
+                session.messageCount > 0 && session.preview ? session.preview : '还没有消息'
+              return (
+                <button
+                  type="button"
+                  key={session.key}
+                  role="option"
+                  aria-selected={active}
+                  className={`msgr-session-item${active ? ' msgr-session-item--on' : ''}`}
+                  onClick={() => onSelect(session.key)}
+                >
+                  <span className="msgr-session-item-mark" aria-hidden="true">
+                    {session.active ? (
+                      <i className="msgr-live-dot" />
+                    ) : active ? (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m5 12.5 4.2 4.2L19 7" />
+                      </svg>
+                    ) : (
+                      <span>{session.kind === 'chat' ? '私' : '协'}</span>
+                    )}
+                  </span>
+                  <span className="msgr-session-item-main">
+                    <span className="msgr-session-item-top">
+                      <b>{sessionLabel(session)}</b>
+                      <time>{shortTime(session.updatedAt)}</time>
+                    </span>
+                    <span className="msgr-session-item-preview">{preview}</span>
+                  </span>
+                  {session.unread > 0 ? (
+                    <span className="msgr-session-unread">{session.unread > 9 ? '9+' : session.unread}</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        ))}
+        {!groups.length ? <div className="msgr-session-list-empty">没有找到匹配的会话</div> : null}
+      </div>
+      <button type="button" className="msgr-session-popover-new" onClick={onNew}>
+        <span>＋</span>
+        <span>新开一个会话</span>
+        <small>与原会话上下文隔离</small>
+      </button>
+    </div>
+  )
 }
 
 function senderOfConversation(
@@ -509,6 +625,10 @@ function GroupSettingsDialog({
 export function MessengerApp() {
   const [snapshot, setSnapshot] = useState<MessengerSnapshot | null>(null)
   const [agents, setAgents] = useState<AgentIdentity[]>([])
+  /** 会话与协作任务是同一个消息窗口里的两个标签，不再为任务另开窗口。 */
+  const [workspace, setWorkspace] = useState<'chats' | 'missions'>('chats')
+  const [missionTargetId, setMissionTargetId] = useState<string | undefined>(undefined)
+  const [missionActiveCount, setMissionActiveCount] = useState(0)
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [activeConvId, setActiveConvId] = useState<string | null>(null)
@@ -536,6 +656,7 @@ export function MessengerApp() {
   const [targetChoice, setTargetChoice] = useState('')
   const [streams, setStreams] = useState<Record<string, ChatStream>>({})
   const [loadingSession, setLoadingSession] = useState(false)
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
 
   const snapshotRef = useRef<MessengerSnapshot | null>(snapshot)
   snapshotRef.current = snapshot
@@ -555,6 +676,7 @@ export function MessengerApp() {
   const refreshSeqRef = useRef(0)
   const refreshTimerRef = useRef<number | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const sessionMenuRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -608,6 +730,21 @@ export function MessengerApp() {
       void refreshSnapshot()
     }, 90)
   }, [refreshSnapshot])
+
+  const refreshMissionCount = useCallback(async (): Promise<void> => {
+    try {
+      const snapshot = await window.zhiliao.missionSnapshot()
+      setMissionActiveCount(
+        snapshot.missions.filter((mission) => !isMissionTerminal(mission.status)).length
+      )
+    } catch {
+      /* 任务数量只是标签角标，取不到不影响消息中心 */
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshMissionCount()
+  }, [refreshMissionCount])
 
   const loadPendingForTaskIds = useCallback(async (taskIds: Set<string>) => {
     if (!taskIds.size) {
@@ -682,6 +819,20 @@ export function MessengerApp() {
       let target = input
       if (!target) target = await window.zhiliao.messengerTakeOpen()
       if (!target) return
+      if (target.view === 'missions') {
+        setWorkspace('missions')
+        setMissionTargetId(
+          typeof target.missionId === 'string' && target.missionId.trim()
+            ? target.missionId.trim()
+            : undefined
+        )
+        setSessionMenuOpen(false)
+        setError('')
+        setNotice('')
+        return
+      }
+      setWorkspace('chats')
+      setSessionMenuOpen(false)
       let snap = await refreshSnapshot()
       if (!snap) return
       let conversationId = target.conversationId ?? ''
@@ -965,12 +1116,22 @@ export function MessengerApp() {
           if (streamForActiveSession(evt.taskId)) setNotice('任务已继续。')
           break
         }
+        case 'mission:changed':
+          void refreshMissionCount()
+          break
         default:
           break
       }
     })
     return off
-  }, [applyOpenTarget, finalizeChat, loadPendingForThread, scheduleRefresh, setStreamsBoth])
+  }, [
+    applyOpenTarget,
+    finalizeChat,
+    loadPendingForThread,
+    refreshMissionCount,
+    scheduleRefresh,
+    setStreamsBoth
+  ])
 
   /* 快照刷新时保持当前选择合法 */
   useEffect(() => {
@@ -1079,15 +1240,36 @@ export function MessengerApp() {
   }, [scheduleRefresh])
 
   useEffect(() => {
+    if (!sessionMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !sessionMenuRef.current?.contains(event.target)) {
+        setSessionMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [sessionMenuOpen])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !startOpen && !groupEditOpen) {
+      if (event.key !== 'Escape') return
+      if (sessionMenuOpen) {
+        event.preventDefault()
+        setSessionMenuOpen(false)
+        return
+      }
+      if (!startOpen && !groupEditOpen) {
         event.preventDefault()
         window.close()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [startOpen, groupEditOpen])
+  }, [startOpen, groupEditOpen, sessionMenuOpen])
+
+  useEffect(() => {
+    setSessionMenuOpen(false)
+  }, [activeConvId, activeSessionKey])
 
   useEffect(() => {
     if (!activeSession) return
@@ -1142,6 +1324,8 @@ export function MessengerApp() {
   }, [snapshot, filter, query, agents])
 
   const changeFilter = (next: Filter): void => {
+    setWorkspace('chats')
+    setSessionMenuOpen(false)
     setFilter(next)
     if (activeConversation && !filterMatches(activeConversation.kind, next)) {
       const first = snapshot?.conversations.find((conversation) =>
@@ -1152,6 +1336,8 @@ export function MessengerApp() {
   }
 
   const openStartDialog = (initialTab: 'direct' | 'group' = 'direct'): void => {
+    setWorkspace('chats')
+    setSessionMenuOpen(false)
     setStartTab(initialTab)
     setStartOpen(true)
   }
@@ -1546,10 +1732,42 @@ export function MessengerApp() {
       ? activeConversation.participantAgentIds
       : activeThreadParticipants(activeConversation, peerThread)
   const canChooseTarget = activeConversation?.kind !== 'human-agent' && Boolean(peerThread)
+  const switchWorkspace = (next: 'chats' | 'missions'): void => {
+    setWorkspace(next)
+    setSessionMenuOpen(false)
+    setError('')
+    setNotice('')
+  }
 
   return (
     <div className="msgr">
       <div className="msgr-titlebar" aria-hidden="true">知了 · 消息</div>
+      <nav className="msgr-tabs" role="tablist" aria-label="消息中心">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspace === 'chats'}
+          className={`msgr-tab${workspace === 'chats' ? ' msgr-tab--on' : ''}`}
+          onClick={() => switchWorkspace('chats')}
+        >
+          <MessagesIcon size={15} />
+          <span>会话</span>
+          <span className="msgr-tab-count">{counts.all}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspace === 'missions'}
+          className={`msgr-tab${workspace === 'missions' ? ' msgr-tab--on' : ''}`}
+          onClick={() => switchWorkspace('missions')}
+        >
+          <MissionIcon size={15} />
+          <span>任务</span>
+          {missionActiveCount > 0 ? (
+            <span className="msgr-tab-count msgr-tab-count--live">{missionActiveCount}</span>
+          ) : null}
+        </button>
+      </nav>
       <div className="msgr-body">
         <aside className="msgr-rail">
           <div className="msgr-brand">
@@ -1560,7 +1778,7 @@ export function MessengerApp() {
             {FILTERS.map((item) => (
               <button
                 key={item.id}
-                className={`msgr-nav-btn${filter === item.id ? ' msgr-nav-btn--on' : ''}`}
+                className={`msgr-nav-btn${filter === item.id && workspace === 'chats' ? ' msgr-nav-btn--on' : ''}`}
                 onClick={() => changeFilter(item.id)}
                 title={item.label}
               >
@@ -1570,12 +1788,15 @@ export function MessengerApp() {
               </button>
             ))}
             <button
-              className="msgr-nav-btn msgr-nav-btn--missions"
-              onClick={() => void window.zhiliao.openMissions()}
+              className={`msgr-nav-btn msgr-nav-btn--missions${workspace === 'missions' ? ' msgr-nav-btn--on' : ''}`}
+              onClick={() => switchWorkspace('missions')}
               title="协作任务"
             >
               <span className="msgr-nav-icon"><MissionIcon size={17} /></span>
               <span>任务</span>
+              {missionActiveCount > 0 ? (
+                <span className="msgr-nav-count">{missionActiveCount > 99 ? '99+' : missionActiveCount}</span>
+              ) : null}
             </button>
           </nav>
           <div className="msgr-rail-spacer" />
@@ -1588,6 +1809,17 @@ export function MessengerApp() {
           </button>
         </aside>
 
+        {workspace === 'missions' ? (
+          <div className="msgr-missions-pane">
+            <MissionsApp
+              embedded
+              initialMissionId={missionTargetId}
+              onMissionSelect={(id) => setMissionTargetId(id)}
+              onBackToChats={() => switchWorkspace('chats')}
+            />
+          </div>
+        ) : (
+          <>
         <section className="msgr-list-pane" aria-label="对话列表">
           <header className="msgr-list-head">
             <div>
@@ -1696,43 +1928,65 @@ export function MessengerApp() {
                       群管理
                     </button>
                   )}
-                  <button className="btn btn--ghost btn--sm" onClick={() => void newSession()} title="新开一个上下文隔离的会话">
-                    新会话
-                  </button>
                   <button className="icon-btn" onClick={() => void refreshSnapshot()} title="刷新">
                     <RefreshIcon size={16} />
                   </button>
                 </div>
               </header>
 
-              <div className="msgr-session-bar">
-                <span className="msgr-session-label">会话</span>
-                <div className="msgr-session-scroll">
-                  {activeConversation.sessions.map((session) => (
-                    <button
-                      key={session.key}
-                      className={`msgr-session-chip${session.key === activeSession.key ? ' msgr-session-chip--on' : ''}`}
-                      onClick={() => {
-                        setActiveSessionKey(session.key)
-                        setError('')
-                        setNotice('')
-                      }}
-                      title={`${session.title} · ${fullTime(session.updatedAt)}`}
-                    >
-                      {session.active ? <i className="msgr-live-dot" /> : null}
-                      <span className="msgr-session-name">
-                        {session.kind === 'chat' && session.title && session.title !== '新对话'
-                          ? session.title
-                          : session.title || (session.kind === 'peer' ? `第 ${session.sessionIndex ?? 1} 次会话` : '会话')}
-                      </span>
-                      {session.unread > 0 ? <span className="msgr-session-unread">{session.unread > 9 ? '9+' : session.unread}</span> : null}
-                      <time>{shortTime(session.updatedAt)}</time>
-                    </button>
-                  ))}
-                </div>
-                <button className="msgr-new-session" onClick={() => void newSession()} title="新会话">
-                  ＋
+              <div className="msgr-session-bar" ref={sessionMenuRef}>
+                <button
+                  type="button"
+                  className="msgr-session-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded={sessionMenuOpen}
+                  onClick={() => setSessionMenuOpen((open) => !open)}
+                >
+                  <span className="msgr-session-trigger-icon"><MessagesIcon size={16} /></span>
+                  <span className="msgr-session-trigger-main">
+                    <small>当前会话</small>
+                    <b>
+                      {activeSession.active ? <i className="msgr-live-dot" /> : null}
+                      {sessionLabel(activeSession)}
+                    </b>
+                  </span>
+                  {activeSession.unread > 0 ? (
+                    <span className="msgr-session-unread">{activeSession.unread > 9 ? '9+' : activeSession.unread}</span>
+                  ) : null}
+                  <span className="msgr-session-trigger-count">{activeConversation.sessions.length} 个</span>
+                  <ChevronIcon size={14} className={`msgr-session-trigger-chevron${sessionMenuOpen ? ' msgr-session-trigger-chevron--open' : ''}`} />
                 </button>
+                <div className="msgr-session-bar-actions">
+                  <span className="msgr-session-context">独立上下文</span>
+                  <button
+                    type="button"
+                    className="msgr-session-new"
+                    onClick={() => {
+                      setSessionMenuOpen(false)
+                      void newSession()
+                    }}
+                    title="新开一个上下文隔离的会话"
+                  >
+                    <span className="msgr-session-new-plus">＋</span>
+                    <span>新会话</span>
+                  </button>
+                </div>
+                {sessionMenuOpen ? (
+                  <SessionSwitcher
+                    sessions={activeConversation.sessions}
+                    activeSessionKey={activeSession.key}
+                    onSelect={(key) => {
+                      setActiveSessionKey(key)
+                      setError('')
+                      setNotice('')
+                      setSessionMenuOpen(false)
+                    }}
+                    onNew={() => {
+                      setSessionMenuOpen(false)
+                      void newSession()
+                    }}
+                  />
+                ) : null}
               </div>
 
               <div className="msgr-timeline" ref={scrollRef} onScroll={onTimelineScroll}>
@@ -1914,6 +2168,8 @@ export function MessengerApp() {
             </>
           )}
         </main>
+          </>
+        )}
       </div>
 
       {startOpen && (

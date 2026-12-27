@@ -15,7 +15,6 @@ const GreetingApp = lazy(() => import('./views/GreetingApp').then((m) => ({ defa
 const SpeechApp = lazy(() => import('./views/SpeechApp').then((m) => ({ default: m.SpeechApp })))
 const ScreenTextApp = lazy(() => import('./views/ScreenTextApp').then((m) => ({ default: m.ScreenTextApp })))
 const MessengerApp = lazy(() => import('./views/MessengerApp').then((m) => ({ default: m.MessengerApp })))
-const MissionsApp = lazy(() => import('./views/MissionsApp').then((m) => ({ default: m.MissionsApp })))
 const DocumentsApp = lazy(() => import('./views/DocumentsApp').then((m) => ({ default: m.DocumentsApp })))
 
 const view = (location.hash.replace(/^#\/?/, '') || 'assistant').split('?')[0]
@@ -74,11 +73,9 @@ function Root() {
                     ? ScreenTextApp
                     : view === 'messages'
                       ? MessengerApp
-                      : view === 'missions'
-                        ? MissionsApp
-                        : view === 'documents'
-                          ? DocumentsApp
-                    : ChatApp
+                      : view === 'documents'
+                        ? DocumentsApp
+                        : ChatApp
   return (
     <Suspense fallback={null}>
       <View />

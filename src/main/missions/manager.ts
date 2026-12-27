@@ -18,7 +18,7 @@ import type {
   MissionSnapshot
 } from '../../shared/mission'
 import { isMissionActive, isMissionTerminal } from '../../shared/mission'
-import { getAgent } from '../agents/identity-registry'
+import { getAgent, listAgents } from '../agents/identity-registry'
 import { emitMission } from '../windows'
 import {
   deleteMissionRecord,
@@ -669,7 +669,7 @@ export class MissionManager {
     }
     const subtask = mission.subtasks.find((s) => s.id === subtaskId)
     if (!subtask) return { ok: false, error: '子任务不存在' }
-    if (subtask.role === 'finalizer') return { ok: false, error: '汇总子任务由宿主自动维护' }
+    if (subtask.role) return { ok: false, error: '统筹与汇总子任务由宿主自动维护' }
     if (subtask.status !== 'pending') return { ok: false, error: '只能修改尚未开始执行的子任务' }
     if (input.assigneeAgentId !== undefined && !getAgent(input.assigneeAgentId)) {
       return { ok: false, error: '子任务负责人不存在' }
@@ -734,6 +734,7 @@ export class MissionManager {
     }
     const subtask = mission.subtasks.find((s) => s.id === subtaskId)
     if (!subtask) return { ok: false, error: '子任务不存在' }
+    if (subtask.role) return { ok: false, error: '统筹与汇总子任务由宿主自动维护' }
     if (subtask.status !== 'pending') return { ok: false, error: '只能删除尚未开始执行的子任务' }
     if (mission.subtasks.some((s) => s.dependencyIds.includes(subtaskId))) {
       return { ok: false, error: '还有子任务依赖它，不能删除' }
@@ -1302,16 +1303,18 @@ export class MissionManager {
   private ensureRootSubtask(missionId: string): void {
     const mission = getMission(missionId)
     if (!mission || mission.rootSubtaskCreated || mission.subtasks.length) return
-    const owner = getAgent(mission.ownerAgentId)
     updateMissionRecord(missionId, (m) => {
       if (m.rootSubtaskCreated || m.subtasks.length) return
       const now = Date.now()
       m.subtasks.push({
         id: newMissionSubtaskId(),
-        title: '执行任务',
-        instructions: m.goal,
-        assigneeAgentId: owner?.id ?? m.ownerAgentId,
+        title: '统筹与执行',
+        instructions:
+          '你是这项任务的负责人。评估目标后决定：直接完成，或用 mission_add_subtask 按需召集其他智能体并分配子任务。' +
+          '记录并完成你本轮直接负责的工作后调用 finish；宿主会推进已委派的工作，全部结束后再启动你做最终汇总与验收。',
+        assigneeAgentId: m.ownerAgentId,
         dependencyIds: [],
+        role: 'orchestrator',
         status: 'pending',
         attempts: 0,
         attempt: 0,
@@ -1320,7 +1323,7 @@ export class MissionManager {
         updatedAt: now
       })
       m.rootSubtaskCreated = true
-      appendMissionEvent(m, 'updated', '没有显式子任务，已自动创建执行子任务并交给负责人')
+      appendMissionEvent(m, 'updated', '没有显式子任务，已创建负责人统筹子任务：由负责人自行拆解、组队与分派')
     })
     this.emitChanged(missionId)
   }
@@ -1888,6 +1891,26 @@ export class MissionManager {
       lines.push('- 结论必须区分“已证明通过 / 未通过 / 证据不足”，不能把未验证的内容写成通过。')
       lines.push('- 如果有验收条件未满足，请调用 mission_fail_subtask 说明缺项，而不是假装完成。')
       lines.push('- 你的 finish 摘要会成为最终报告的主体，宿主会把它保存到任务共享目录的 final-report.md。')
+    }
+    if (subtask.role === 'orchestrator') {
+      lines.push('')
+      lines.push('## 负责人自主统筹')
+      lines.push('- 用户或创建者只把目标交给你一个人。不要等用户替你选人、拆子任务或分配工作。')
+      lines.push('- 先判断怎么做：简单任务直接自己完成；需要其他专长、并行推进或独立复核时，由你决定召集谁、怎么分工、依赖如何安排。')
+      lines.push('- 需要别人参与时，用 mission_add_subtask 给每个协作者创建自包含的子任务（写清交付物、验收要求和依赖），然后把任务列入你的统筹结果。不要用对等聊天代替任务交接。')
+      const teammates = listAgents().filter((agent) => agent.id !== mission.ownerAgentId)
+      lines.push('- 可召集的智能体：')
+      if (teammates.length) {
+        for (const teammate of teammates.slice(0, 40)) {
+          const description = teammate.description.trim().replace(/\s+/g, ' ').slice(0, 140)
+          lines.push(`  - ${teammate.name}（id: ${teammate.id}）${description ? `：${description}` : ''}`)
+        }
+      } else {
+        lines.push('  - 当前没有其他智能体身份，你可以自己完成全部工作。')
+      }
+      lines.push('- 需要子智能体做独立研究时也可以用 spawn_subagent；但如果要由宿主跨轮追踪、汇总和验收，应把工作登记为协作子任务。')
+      lines.push('- 你本人该做的工作也要实际做完。已委派的工作登记完毕后即可 finish，汇总本轮直接完成与已委派的内容；不要停下来等待协作者。宿主会按依赖派发，全部子任务结束后会再次启动你，对全部结果做最终汇总和验收。')
+      lines.push('- 只有当交付物和证据都真正满足目标时，才能在最终验收中给出通过结论；未完成项必须明确指出。')
     }
     lines.push('')
     lines.push('## 验收条件')

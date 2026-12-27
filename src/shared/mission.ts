@@ -90,8 +90,12 @@ export interface MissionSubtask {
   assigneeAgentId: string
   /** 依赖的子任务；全部 done 后才可派发 */
   dependencyIds: string[]
-  /** finalizer 由调度器自动创建，负责汇总与验收 */
-  role?: 'finalizer'
+  /**
+   * orchestrator = 只指定负责人时由宿主自动创建的统筹子任务；
+   * finalizer = 全部普通子任务结束后由宿主自动创建的汇总验收子任务。
+   * 两者都由宿主维护，不能当普通子任务删除或改写。
+   */
+  role?: 'orchestrator' | 'finalizer'
   status: MissionSubtaskStatus
   /** 已经失败的次数（暂停 / 停止不算失败） */
   attempts: number

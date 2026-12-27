@@ -58,7 +58,7 @@ export function applyTheme(): void {
 /** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
 export function syncThemeBackgrounds(): void {
   const background = themeBackground()
-  for (const win of [settingsWin, aboutWin, messagesWin, missionsWin, documentsWin]) {
+  for (const win of [settingsWin, aboutWin, messagesWin, documentsWin]) {
     if (win && !win.isDestroyed()) {
       try {
         win.setBackgroundColor(background)
@@ -101,10 +101,6 @@ let aboutWin: BrowserWindow | null = null
 let messagesWin: BrowserWindow | null = null
 let messagesLoaded = false
 let pendingMessagesOpen: MessengerOpenTarget | null = null
-/** 协作任务窗口：任务列表、子任务依赖、验收、共享产物与事件时间线。 */
-let missionsWin: BrowserWindow | null = null
-let missionsLoaded = false
-let pendingMissionsOpen: MissionOpenTarget | null = null
 /** 独立文稿阅读器：在当前窗口内切换文件，不随某个聊天气泡关闭。 */
 let documentsWin: BrowserWindow | null = null
 let documentsLoaded = false
@@ -143,9 +139,9 @@ function normalizeContext(ctx: Partial<WindowContext>): WindowContext {
   return {
     role,
     mode: presenceManager.mode,
-    // 消息中心 / 协作任务窗口没有自己的智能体身份：它们只是用户查看、选择与管理的界面，
+    // 消息中心（含任务标签）没有自己的智能体身份：它只是用户查看、选择与管理的界面，
     // 不能把主身份默认塞进去，否则会挡住“和任意身份开始任务”。
-    ...(role === 'messages' || role === 'missions' ? {} : { agentId: ctx.agentId ?? MAIN_AGENT_ID }),
+    ...(role === 'messages' ? {} : { agentId: ctx.agentId ?? MAIN_AGENT_ID }),
     desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP
   }
 }
@@ -349,10 +345,10 @@ function emitMessages(event: Record<string, unknown>): void {
   messagesWin.webContents.send('app:event', event)
 }
 
-/** 协作任务窗口只消费 mission:* 事件；其它窗口不需要为任务面板刷新而醒来。 */
+/** 协作任务现在嵌在消息中心里；只通知消息中心，避免其它窗口为任务面板刷新而醒来。 */
 export function emitMission(event: Record<string, unknown>): void {
-  if (!missionsWin || missionsWin.isDestroyed()) return
-  missionsWin.webContents.send('app:event', event)
+  if (!messagesWin || messagesWin.isDestroyed()) return
+  messagesWin.webContents.send('app:event', event)
 }
 
 export function emitPet(event: Record<string, unknown>, context?: WindowContext | null): void {
@@ -949,10 +945,13 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
 function cleanMessagesTarget(target?: MessengerOpenTarget | null): MessengerOpenTarget | null {
   if (!target || typeof target !== 'object') return null
   const out: MessengerOpenTarget = {}
+  if (target.view === 'missions' || target.view === 'chats') out.view = target.view
   for (const key of ['conversationId', 'sessionId', 'threadId', 'agentId'] as const) {
     const value = target[key]
     if (typeof value === 'string' && value.trim()) out[key] = value.trim()
   }
+  const missionId = target.missionId
+  if (typeof missionId === 'string' && missionId.trim()) out.missionId = missionId.trim()
   if (target.newSession === true) out.newSession = true
   return Object.keys(out).length ? out : null
 }
@@ -974,30 +973,6 @@ function queueMessagesTarget(target?: MessengerOpenTarget | null): void {
 export function consumePendingMessagesOpen(): MessengerOpenTarget | null {
   const target = pendingMessagesOpen
   pendingMessagesOpen = null
-  return target
-}
-
-function cleanMissionsTarget(target?: MissionOpenTarget | null): MissionOpenTarget | null {
-  if (!target || typeof target !== 'object') return null
-  const missionId = typeof target.missionId === 'string' ? target.missionId.trim() : ''
-  return missionId ? { missionId } : null
-}
-
-function queueMissionsTarget(target?: MissionOpenTarget | null): void {
-  const clean = cleanMissionsTarget(target)
-  if (!clean) return
-  pendingMissionsOpen = clean
-  if (missionsLoaded && missionsWin && !missionsWin.isDestroyed()) {
-    missionsWin.webContents.send('app:event', {
-      type: 'mission:open',
-      target: pendingMissionsOpen
-    })
-  }
-}
-
-export function consumePendingMissionsOpen(): MissionOpenTarget | null {
-  const target = pendingMissionsOpen
-  pendingMissionsOpen = null
   return target
 }
 
@@ -1084,72 +1059,19 @@ export function showDocumentWindow(filePath?: string, focus = true): boolean {
   return true
 }
 
-function presentMissionsWindow(win: BrowserWindow, focus: boolean): void {
-  if (win.isDestroyed()) return
-  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
-  if (focus) {
-    setChatFloatingForMessages(false)
-    raiseWindowToFront(win)
-  } else if (!win.isVisible()) {
-    win.showInactive()
-    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
-  }
-}
-
-/** 协作任务是独立于聊天窗口的工作台：列表、子任务、验收、产物与时间线都在这里。 */
+/**
+ * 兼容旧入口：协作任务不再单独开窗，统一在消息中心的任务标签里展示。
+ * target.missionId 仍可把任务列表定位到指定任务。
+ */
 export function showMissionsWindow(target?: MissionOpenTarget | null, focus = true): boolean {
-  const clean = cleanMissionsTarget(target)
-  if (clean) queueMissionsTarget(clean)
-  if (missionsWin && !missionsWin.isDestroyed()) {
-    presentMissionsWindow(missionsWin, focus)
-    return true
-  }
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
-  const width = Math.min(1180, Math.max(860, wa.width - 24))
-  const height = Math.min(800, Math.max(560, wa.height - 24))
-  const win = new BrowserWindow({
-    width,
-    height,
-    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
-    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
-    minWidth: Math.min(920, width),
-    minHeight: Math.min(600, height),
-    show: false,
-    title: '知了 · 协作任务',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
-    backgroundColor: themeBackground(),
-    ...panelWindowOptions(),
-    webPreferences: baseWebPreferences()
-  })
-  disableWindowAnimations(win)
-  if (process.platform === 'darwin') {
-    win.setAlwaysOnTop(false)
-    pinToAllSpaces(win)
-  }
-  missionsWin = win
-  missionsLoaded = false
-  rememberContext(win, normalizeContext({ role: 'missions' }))
-  void win.loadURL(rendererUrl('/missions'))
-  hardenWebContents(win.webContents)
-  win.webContents.once('did-finish-load', () => {
-    missionsLoaded = true
-  })
-  win.once('ready-to-show', () => {
-    presentMissionsWindow(win, focus)
-    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'missions', 2200)
-  })
-  win.on('focus', () => setChatFloatingForMessages(false))
-  win.on('blur', () => setChatFloatingForMessages(true))
-  win.on('closed', () => {
-    setChatFloatingForMessages(true)
-    forgetContext(win)
-    if (missionsWin === win) missionsWin = null
-    missionsLoaded = false
-    pendingMissionsOpen = null
-  })
-  return true
+  const missionId =
+    target && typeof target.missionId === 'string' && target.missionId.trim()
+      ? target.missionId.trim()
+      : undefined
+  return showMessagesWindow(
+    { view: 'missions', ...(missionId ? { missionId } : {}) },
+    focus
+  )
 }
 
 function presentMessagesWindow(win: BrowserWindow, focus: boolean): void {
@@ -1734,14 +1656,9 @@ export function applyTopLevel(): void {
       !messagesWin.isDestroyed() &&
       (messagesWin as unknown as { isFocused?: () => boolean }).isFocused?.()
   )
-  const missionsFocused = Boolean(
-    missionsWin &&
-      !missionsWin.isDestroyed() &&
-      (missionsWin as unknown as { isFocused?: () => boolean }).isFocused?.()
-  )
   for (const win of chatWindows.values()) {
     if (win.isDestroyed()) continue
-    win.setAlwaysOnTop(!(messagesFocused || missionsFocused), s.topLevel)
+    win.setAlwaysOnTop(!messagesFocused, s.topLevel)
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
@@ -1762,9 +1679,6 @@ export function hideAllFloatingForCapture(): () => void {
   const messagesWasVisible = Boolean(
     messagesWin && !messagesWin.isDestroyed() && messagesWin.isVisible()
   )
-  const missionsWasVisible = Boolean(
-    missionsWin && !missionsWin.isDestroyed() && missionsWin.isVisible()
-  )
   for (const win of petWindows.values()) {
     if (!win.isDestroyed() && win.isVisible()) {
       shownPets.push(win)
@@ -1778,7 +1692,6 @@ export function hideAllFloatingForCapture(): () => void {
     }
   }
   if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) messagesWin.hide()
-  if (missionsWasVisible && missionsWin && !missionsWin.isDestroyed()) missionsWin.hide()
   if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) greetingWin.hide()
   return () => {
     for (const win of shownPets) {
@@ -1803,10 +1716,6 @@ export function hideAllFloatingForCapture(): () => void {
     if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) {
       messagesWin.showInactive()
       applyWindowSpacePolicy(messagesWin, SINGLE_DESKTOP)
-    }
-    if (missionsWasVisible && missionsWin && !missionsWin.isDestroyed()) {
-      missionsWin.showInactive()
-      applyWindowSpacePolicy(missionsWin, SINGLE_DESKTOP)
     }
     if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {
       greetingWin.showInactive()

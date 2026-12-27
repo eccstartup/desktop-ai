@@ -79,7 +79,6 @@ import {
   showMissionsWindow,
   showDocumentWindow,
   consumePendingDocumentOpen,
-  consumePendingMissionsOpen,
   consumePendingMessagesOpen,
   startChatResize,
   dragChatResize,
@@ -1081,7 +1080,7 @@ export function registerIpc(): void {
 
   /* ---------------- 协作任务（Mission） ---------------- */
   const requireMissionsWindow = (event: IpcMainInvokeEvent): boolean =>
-    contextForSender(event.sender)?.role === 'missions'
+    contextForSender(event.sender)?.role === 'messages'
 
   handle('missionSnapshot', (event) => {
     if (!requireMissionsWindow(event)) return { missions: [], generatedAt: Date.now() }
@@ -1232,10 +1231,6 @@ export function registerIpc(): void {
   handle('app:openMissions', (_e, target) => {
     showMissionsWindow(target, true)
     return { ok: true }
-  })
-  handle('missionTakeOpen', (event) => {
-    if (!requireMissionsWindow(event)) return null
-    return consumePendingMissionsOpen()
   })
 
   /* ---------------- Memory ---------------- */

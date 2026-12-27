@@ -260,7 +260,9 @@ function normalizeSubtask(raw: unknown, existingIds: Set<string>): MissionSubtas
     status,
     attempts: num(raw['attempts'], 0, 0, 1000),
     attempt: num(raw['attempt'], 0, 0, 1000),
-    ...(raw['role'] === 'finalizer' ? { role: 'finalizer' as const } : {}),
+    ...(raw['role'] === 'finalizer' || raw['role'] === 'orchestrator'
+      ? { role: raw['role'] as 'finalizer' | 'orchestrator' }
+      : {}),
     artifactIds: uniqueStrings(raw['artifactIds'], 200),
     ...(typeof raw['maxAttempts'] === 'number' && Number.isFinite(raw['maxAttempts'])
       ? { maxAttempts: num(raw['maxAttempts'], 1, 1, 20) }

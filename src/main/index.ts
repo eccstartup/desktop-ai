@@ -12,7 +12,6 @@ import {
   openSettings,
   showChat,
   showMessagesWindow,
-  showMissionsWindow,
   syncThemeBackgrounds,
   togglePanel
 } from './windows'
@@ -29,7 +28,6 @@ import { isAppUrl } from './util'
 import { ensureConfigFile } from './config'
 import { initializeAgentCoordination, onAgentStateChange, stopCurrentDesktop } from './agents/coordinator'
 import { missionManager } from './missions/manager'
-import { getMission, listMissions } from './missions/store'
 import { stopSpaceMonitor } from './agents/desktop-space'
 import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './lines'
 import { scriptManager } from './processes'
@@ -80,13 +78,8 @@ if (!locked) {
     initializeAgentCoordination()
     // 协作任务：重启后只恢复可确认的暂停态，不自动重放中断的子任务。
     missionManager.initialize()
-    const knownMissionIds = new Set(listMissions().map((mission) => mission.id))
-    missionManager.onEvent((evt) => {
+    missionManager.onEvent(() => {
       refreshTray()
-      if (evt.type === 'mission:changed' && !knownMissionIds.has(evt.missionId)) {
-        knownMissionIds.add(evt.missionId)
-        if (getMission(evt.missionId)) showMissionsWindow({ missionId: evt.missionId }, false)
-      }
     })
     startLinesManager()
     onAgentStateChange(() => {

@@ -195,7 +195,6 @@ const api: ZhiliaoApi = {
     ipcRenderer.invoke('mission:readArtifact', id, artifactIdOrName, version),
   missionReveal: (id, artifactId) => ipcRenderer.invoke('mission:reveal', id, artifactId),
   openMissions: (target) => ipcRenderer.invoke('app:openMissions', target),
-  missionTakeOpen: () => ipcRenderer.invoke('missionTakeOpen'),
   memoryList: () => ipcRenderer.invoke('memory:list'),
   memorySearch: (query, opts) => ipcRenderer.invoke('memory:search', query, opts),
   memoryWrite: (input) => ipcRenderer.invoke('memory:write', input),

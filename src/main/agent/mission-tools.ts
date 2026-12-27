@@ -31,7 +31,7 @@ export function registerMissionTools(registry: ToolRegistry, source: Source): vo
       title: '列出我参与的协作任务',
       description:
         '列出当前智能体参与的协作任务（含状态、目标、负责人、进度与待处理原因）。协作任务是独立于消息线程的任务对象。',
-      guidance:
+        guidance:
         '当用户要求多个智能体围绕一个复杂目标分工、按依赖推进并在完成后验收停止时，先用 mission_list / mission_create，而不是只发消息或临时委派。协作任务会由宿主按子任务依赖自动调度。',
       inputSchema: { type: 'object', properties: {}, required: [] },
       source: 'builtin',
@@ -69,9 +69,9 @@ export function registerMissionTools(registry: ToolRegistry, source: Source): vo
         name: 'mission_create',
         title: '创建协作任务',
         description:
-          '创建一个由宿主调度的协作任务：负责人、参与者、子任务（可带 key / dependsOn 依赖）、文本验收条件、机器验收检查、预算；默认创建后立即开始调度并逐个派发子任务。子任务完成后宿主会自动推进依赖，全部完成后创建汇总验收子任务；验收通过才 completed。创建可能触发多次模型调用，需用户确认。',
-        guidance:
-          '用户希望“让几个智能体一起完成一个复杂任务，并在真正完成后停下”时使用：把可并行的工作拆成带依赖的子任务，安排负责人做最终汇总，写清验收条件。不要把所有工作都塞给一个子任务，也不要用 call_agent 代替任务调度。除非用户明确要求，默认立即开始。',
+          '创建一个由宿主调度的协作任务；默认只指定一位负责人，由 TA 自行拆解目标、按需召集其他智能体并分配任务，不需要调用者或用户预先挑团队、列子任务。也支持显式传入参与者 / 子任务（可带 key / dependsOn 依赖）、文本验收条件、机器验收检查与预算。默认创建后立即开始调度；负责人统筹子任务完成后宿主自动推进依赖，全部完成后创建汇总验收子任务，验收通过才 completed。创建可能触发多次模型调用，需用户确认。',
+      guidance:
+          '用户希望“把一件复杂的事交给谁负责并在真正完成后停下”时使用：先只填 owner（用户点名的人，否则自己），不要把选人、拆子任务变成用户的负担；负责人会在任务里看到可召集的智能体，并自行用 mission_add_subtask 组队与分工，宿主负责推进和最终验收。只有用户已经明确指定分工时才传 participants / subtasks。写清目标和验收标准即可；不要用 call_agent 代替任务调度。除非用户明确要求，默认立即开始。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -79,16 +79,16 @@ export function registerMissionTools(registry: ToolRegistry, source: Source): vo
             goal: { type: 'string', description: '完整目标 / 交付物' },
             owner: {
               type: 'string',
-              description: '负责人（智能体 id 或名字）；默认当前智能体。负责人负责汇总与验收'
+              description: '唯一负责人（智能体 id 或名字）；默认当前智能体。负责人自行决定组队、拆解与分配，并负责最终汇总与验收'
             },
             participants: {
               type: 'array',
               items: { type: 'string' },
-              description: '其他参与者（id 或名字）；子任务负责人会自动加入'
+              description: '可选：仅当用户已明确指定参与者时填写。通常留空，让负责人按需通过 mission_add_subtask 召集其他智能体'
             },
             subtasks: {
               type: 'array',
-              description: '初始子任务；依赖通过 key / dependsOn 表达',
+              description: '可选：初始子任务，仅当用户已明确指定分工时填写；依赖通过 key / dependsOn 表达。通常留空，让负责人自行拆解',
               items: {
                 type: 'object',
                 properties: {
@@ -179,7 +179,7 @@ export function registerMissionTools(registry: ToolRegistry, source: Source): vo
       name: 'mission_add_subtask',
       title: '追加协作子任务',
       description:
-        '给仍在执行中的协作任务追加一个待执行子任务（负责人在任务进入验收前可用）。依赖用 dependencyIds 指定已有子任务 id；依赖全部完成后宿主自动派发。',
+        '给仍在执行中的协作任务追加一个待执行子任务。负责人用它在任务进入验收前按需召集其他智能体、分配交付物和依赖，不需要用户事先指定团队；子任务负责人会自动加入协作成员。依赖用 dependencyIds 指定已有子任务 id；依赖全部完成后宿主自动派发。',
       inputSchema: {
         type: 'object',
         properties: {

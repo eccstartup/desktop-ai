@@ -248,6 +248,72 @@ describe('协作任务模型', () => {
     expect(mission?.usage.toolCalls).toBe(6)
   })
 
+  it('只指定负责人也能委派；负责人自行组队，全部工作验收通过才结束', async () => {
+    const result = manager.createMission({
+      title: '只交给负责人',
+      goal: '完成一份需要多方协作的交付',
+      ownerAgentId: owner.id,
+      startImmediately: true
+    })
+    expect(result.ok).toBe(true)
+    const id = result.mission?.id as string
+    await manager.flush()
+    let mission = manager.get(id)
+    expect(mission?.status).toBe('running')
+    expect(mission?.participantAgentIds).toEqual([owner.id])
+    expect(mission?.subtasks).toHaveLength(1)
+    const orchestrator = mission?.subtasks[0]
+    expect(orchestrator?.role).toBe('orchestrator')
+    expect(orchestrator?.assigneeAgentId).toBe(owner.id)
+
+    const ownerTask = runtime.taskFor(owner.id)
+    expect(ownerTask?.task.goal).toContain('负责人自主统筹')
+    expect(ownerTask?.task.goal).toContain(workerA.id)
+    expect(ownerTask?.task.goal).toContain('mission_add_subtask')
+    expect(
+      manager.updateSubtask(id, orchestrator?.id as string, { title: '改成普通任务' }, 'user').ok
+    ).toBe(false)
+    expect(manager.removeSubtask(id, orchestrator?.id as string, 'user').ok).toBe(false)
+
+    // 负责人根据自己的判断召集协作者；宿主负责派发，并把新成员纳入任务。
+    const added = manager.addSubtask(
+      id,
+      {
+        title: '协作者调研',
+        instructions: '核对数据来源并交付摘要',
+        assigneeAgentId: workerA.id
+      },
+      owner.id
+    )
+    expect(added.ok).toBe(true)
+    await manager.flush()
+    expect(runtime.taskFor(workerA.id)).toBeTruthy()
+    expect(manager.get(id)?.participantAgentIds).toContain(workerA.id)
+
+    await completeTask(workerA, {}, '调研完成')
+    mission = manager.get(id)
+    expect(mission?.status).toBe('running')
+    expect(mission?.finalizerSubtaskId).toBeUndefined()
+
+    // 负责人本轮结束只代表“已委派 + 自己该做的部分完成”，不会提前关闭任务。
+    await completeTask(owner, {}, '已拆解、组队并完成直接负责的工作')
+    mission = manager.get(id)
+    expect(mission?.status).toBe('verifying')
+    const finalizer = mission?.subtasks.find((subtask) => subtask.role === 'finalizer')
+    expect(finalizer?.assigneeAgentId).toBe(owner.id)
+    expect(runtime.taskFor(owner.id)?.task.goal).toContain('汇总与验收要求')
+
+    await completeTask(owner, {}, '核对全部交付物与验收标准，全部通过')
+    mission = manager.get(id)
+    expect(mission?.status).toBe('completed')
+    expect(mission?.subtasks.map((subtask) => subtask.role ?? 'ordinary')).toEqual([
+      'orchestrator',
+      'ordinary',
+      'finalizer'
+    ])
+    expect(mission?.finalReport).toContain('核对全部交付物与验收标准')
+  })
+
   it('同一身份的不同子任务不会同时执行', async () => {
     const id = createBasicMission({
       subtasks: [

@@ -134,7 +134,6 @@ export type AppEvent =
   | { type: 'peer:thread'; thread?: PeerThread }
   | { type: 'messenger:open'; target?: MessengerOpenTarget }
   | { type: 'mission:changed'; missionId?: string }
-  | { type: 'mission:open'; target?: MissionOpenTarget }
   | { type: 'documents:open'; path?: string }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
@@ -414,7 +413,6 @@ export interface ZhiliaoApi {
   ): Promise<{ ok: boolean; artifact?: MissionArtifact; path?: string; text?: string; binary?: boolean; error?: string }>
   missionReveal(id: string, artifactId?: string): Promise<{ ok: boolean; error?: string }>
   openMissions(target?: MissionOpenTarget): Promise<{ ok: boolean }>
-  missionTakeOpen(): Promise<MissionOpenTarget | null>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>

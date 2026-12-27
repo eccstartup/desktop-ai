@@ -303,18 +303,11 @@ function MissionForm({
   const [ownerAgentId, setOwnerAgentId] = useState(
     mission?.ownerAgentId ?? agents[0]?.id ?? ''
   )
-  const [participantIds, setParticipantIds] = useState<string[]>(
-    (mission?.participantAgentIds ?? []).filter((id) => id !== mission?.ownerAgentId)
-  )
   const [acceptanceText, setAcceptanceText] = useState(
     (mission?.acceptanceCriteria ?? []).join('\n')
   )
   const [checks, setChecks] = useState<DraftCheck[]>(
     mission ? toFormChecks(mission.checks) : []
-  )
-  const [autoFinalize, setAutoFinalize] = useState(mission?.autoFinalize !== false)
-  const [requireUserApproval, setRequireUserApproval] = useState(
-    mission?.requireUserApproval === true
   )
   const [maxParallel, setMaxParallel] = useState(String(mission?.budget.maxParallel ?? 2))
   const [maxAgentRuns, setMaxAgentRuns] = useState(String(mission?.budget.maxAgentRuns ?? 0))
@@ -328,6 +321,8 @@ function MissionForm({
     mission?.budget.maxCostUsd ? String(mission.budget.maxCostUsd) : ''
   )
   const [deadline, setDeadline] = useState(localDateTime(mission?.budget.deadlineAt))
+  const [advancedOpen, setAdvancedOpen] = useState(mode === 'edit')
+  const ownerAgent = agents.find((agent) => agent.id === ownerAgentId) ?? null
 
   const submit = (startImmediately: boolean): void => {
     const criteria = acceptanceText
@@ -348,11 +343,11 @@ function MissionForm({
           title,
           goal,
           ownerAgentId,
-          participantAgentIds: participantIds,
           acceptanceCriteria: criteria,
           checks: cleanChecks(checks),
-          autoFinalize,
-          requireUserApproval,
+          // 委派任务由宿主保证收口：全部子任务完成后必须汇总验收，不把“是否再验收”交给用户配置。
+          autoFinalize: true,
+          requireUserApproval: false,
           budget,
           startImmediately
         },
@@ -364,14 +359,11 @@ function MissionForm({
       title,
       acceptanceCriteria: criteria,
       checks: cleanChecks(checks),
-      requireUserApproval,
       budget
     }
     if (structureEditable) {
       update.goal = goal
       update.ownerAgentId = ownerAgentId
-      update.participantAgentIds = participantIds
-      update.autoFinalize = autoFinalize
     }
     onUpdate?.(update)
   }
@@ -382,10 +374,12 @@ function MissionForm({
         <div className="mission-modal-head">
           <div>
             <div className="mission-modal-title">
-              {mode === 'create' ? '新建协作任务' : '协作任务设置'}
+              {mode === 'create' ? '委派协作任务' : '协作任务设置'}
             </div>
             <div className="mission-modal-sub">
-              协作任务由宿主按子任务依赖调度；结束时通过验收才进入“已完成”。
+              {mode === 'create'
+                ? '你只需要把目标交给一位负责人。它会自行拆解、按需召集其他智能体并分配任务；全部工作验收通过才算完成。'
+                : '负责人统筹团队；完成后仍要汇总验收，通过才会进入“已完成”。'}
             </div>
           </div>
           <button className="mission-icon-btn" onClick={onClose} title="关闭" aria-label="关闭">
@@ -393,14 +387,23 @@ function MissionForm({
           </button>
         </div>
         <div className="mission-modal-body">
+          {mode === 'create' ? (
+            <div className="mission-delegation-flow" aria-label="任务如何完成">
+              <div><b>1</b><span>委派给一位负责人</span></div>
+              <i>→</i>
+              <div><b>2</b><span>负责人自行组队与分配</span></div>
+              <i>→</i>
+              <div><b>3</b><span>宿主调度并汇总验收</span></div>
+            </div>
+          ) : null}
           <label className="mission-field">
             <span>任务名称</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成 Q4 竞品报告" />
+            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：做一份 Q4 竞品报告" />
           </label>
           <label className="mission-field">
             <span>任务目标 / 最终交付物</span>
             <textarea
-              rows={4}
+              rows={3}
               value={goal}
               disabled={!structureEditable}
               onChange={(event) => setGoal(event.target.value)}
@@ -410,117 +413,92 @@ function MissionForm({
               <small>任务已开始执行，目标和负责人不能再改；可以继续修改验收条件和预算。</small>
             ) : null}
           </label>
-          <div className="mission-form-grid">
-            <label className="mission-field">
-              <span>负责人 / 汇总者</span>
-              <select
-                value={ownerAgentId}
-                disabled={!structureEditable}
-                onChange={(event) => {
-                  const next = event.target.value
-                  setOwnerAgentId(next)
-                  setParticipantIds((ids) => ids.filter((id) => id !== next))
-                }}
-              >
-                {agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="mission-field">
-              <span>参与团队</span>
-              <div className="mission-participant-list">
-                {agents.filter((agent) => agent.id !== ownerAgentId).length === 0 ? (
-                  <span className="mission-muted">还没有其他智能体身份；可在设置中创建。</span>
+          <div className="mission-field">
+            <span>委派给</span>
+            <div className="mission-owner-card">
+              <span className="mission-owner-avatar">
+                {ownerAgent ? (
+                  <PetAvatar avatar={ownerAgent.avatar} size={42} animate={false} />
                 ) : (
-                  agents
-                    .filter((agent) => agent.id !== ownerAgentId)
-                    .map((agent) => (
-                      <label key={agent.id} className="mission-participant">
-                        <input
-                          type="checkbox"
-                          checked={participantIds.includes(agent.id)}
-                          disabled={!structureEditable}
-                          onChange={(event) =>
-                            setParticipantIds((ids) =>
-                              event.target.checked
-                                ? [...ids.filter((id) => id !== agent.id), agent.id]
-                                : ids.filter((id) => id !== agent.id)
-                            )
-                          }
-                        />
-                        <span>{agent.name}</span>
-                      </label>
-                    ))
+                  <span className="mission-owner-avatar-empty">?</span>
                 )}
-              </div>
+              </span>
+              <span className="mission-owner-main">
+                <select
+                  value={ownerAgentId}
+                  disabled={!structureEditable}
+                  aria-label="任务负责人"
+                  onChange={(event) => setOwnerAgentId(event.target.value)}
+                >
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name}
+                    </option>
+                  ))}
+                </select>
+                <small>{ownerAgent?.description || '这位负责人会自行规划、按需组队并完成汇总验收。'}</small>
+              </span>
+            </div>
+            <div className="mission-owner-note">
+              <b>负责人自主组队</b>
+              <span>不需要你现在挑成员或拆子任务。负责人会决定找谁、如何分工与安排依赖；简单任务也可以自己完成。</span>
             </div>
           </div>
           <label className="mission-field">
-            <span>验收条件（每行一条，由汇总智能体和最终用户核对）</span>
+            <span>验收标准（可选，每行一条）</span>
             <textarea
-              rows={3}
+              rows={2}
               value={acceptanceText}
               onChange={(event) => setAcceptanceText(event.target.value)}
-              placeholder={'每行一条，例如：\n- 报告包含 5 家竞品的价格与来源\n- 所有结论都有可追溯证据'}
+              placeholder={'- 报告包含 5 家竞品的价格与来源\n- 所有结论都有可追溯证据'}
             />
+            <small>负责人会逐条汇总验收，宿主保证全部子任务完成后必须验收；没有通过就不会结束。不填时按任务目标核对。</small>
           </label>
-          <div className="mission-field">
-            <span>机器验收检查（可自动验证共享目录 / 共享产物）</span>
-            <ChecksEditor checks={checks} onChange={setChecks} />
-          </div>
-          <div className="mission-toggle-row">
-            <label className="mission-toggle">
-              <input
-                type="checkbox"
-                checked={autoFinalize}
-                disabled={!structureEditable}
-                onChange={(event) => setAutoFinalize(event.target.checked)}
-              />
-              <span>全部子任务完成后自动汇总并验收</span>
-            </label>
-            <label className="mission-toggle">
-              <input
-                type="checkbox"
-                checked={requireUserApproval}
-                onChange={(event) => setRequireUserApproval(event.target.checked)}
-              />
-              <span>自动验收通过后仍需我确认</span>
-            </label>
-          </div>
-          <div className="mission-form-grid mission-form-grid--budget">
-            <label className="mission-field">
-              <span>同时执行子任务数</span>
-              <input type="number" min={1} max={32} value={maxParallel} onChange={(event) => setMaxParallel(event.target.value)} />
-            </label>
-            <label className="mission-field">
-              <span>每子任务最多尝试</span>
-              <input type="number" min={1} max={20} value={maxAttempts} onChange={(event) => setMaxAttempts(event.target.value)} />
-            </label>
-            <label className="mission-field">
-              <span>最多派发次数（0 = 不限）</span>
-              <input type="number" min={0} value={maxAgentRuns} onChange={(event) => setMaxAgentRuns(event.target.value)} />
-            </label>
-            <label className="mission-field">
-              <span>最长执行时间（分钟，空 = 不限）</span>
-              <input type="number" min={0} value={maxWallMinutes} onChange={(event) => setMaxWallMinutes(event.target.value)} />
-            </label>
-            <label className="mission-field">
-              <span>费用上限 USD（0 = 不限）</span>
-              <input type="number" min={0} step="0.01" value={maxCostUsd} onChange={(event) => setMaxCostUsd(event.target.value)} />
-            </label>
-            <label className="mission-field">
-              <span>截止时间（可选）</span>
-              <input type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
-            </label>
-          </div>
-          {structureEditable && mode === 'edit' ? (
-            <div className="mission-hint">
-              修改验收条件或预算不会重置已完成子任务；预算耗尽 / 截止时间到达后任务会停在“需要你处理”，不会假装完成。
+          <details
+            className="mission-advanced"
+            open={advancedOpen}
+            onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+          >
+            <summary>
+              <span>高级设置</span>
+              <small>机器检查、预算与截止时间（可选）</small>
+            </summary>
+            <div className="mission-advanced-body">
+              <div className="mission-field">
+                <span>机器验收检查（可自动验证共享目录 / 共享产物）</span>
+                <ChecksEditor checks={checks} onChange={setChecks} />
+              </div>
+              <div className="mission-form-grid mission-form-grid--budget">
+                <label className="mission-field">
+                  <span>同时执行子任务数</span>
+                  <input type="number" min={1} max={32} value={maxParallel} onChange={(event) => setMaxParallel(event.target.value)} />
+                </label>
+                <label className="mission-field">
+                  <span>每子任务最多尝试</span>
+                  <input type="number" min={1} max={20} value={maxAttempts} onChange={(event) => setMaxAttempts(event.target.value)} />
+                </label>
+                <label className="mission-field">
+                  <span>最多派发次数（0 = 不限）</span>
+                  <input type="number" min={0} value={maxAgentRuns} onChange={(event) => setMaxAgentRuns(event.target.value)} />
+                </label>
+                <label className="mission-field">
+                  <span>最长执行时间（分钟，空 = 不限）</span>
+                  <input type="number" min={0} value={maxWallMinutes} onChange={(event) => setMaxWallMinutes(event.target.value)} />
+                </label>
+                <label className="mission-field">
+                  <span>费用上限 USD（0 = 不限）</span>
+                  <input type="number" min={0} step="0.01" value={maxCostUsd} onChange={(event) => setMaxCostUsd(event.target.value)} />
+                </label>
+                <label className="mission-field">
+                  <span>截止时间（可选）</span>
+                  <input type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
+                </label>
+              </div>
+              <div className="mission-hint">
+                修改验收条件或预算不会重置已完成子任务；预算耗尽 / 截止时间到达后会停在“需要你处理”，不会假装完成。
+              </div>
             </div>
-          ) : null}
+          </details>
           {error ? <div className="mission-error">{error}</div> : null}
         </div>
         <div className="mission-modal-foot">
@@ -533,7 +511,7 @@ function MissionForm({
                 仅创建
               </button>
               <button className="btn btn--primary" onClick={() => submit(true)} disabled={busy}>
-                {busy ? '创建中…' : '创建并启动'}
+                {busy ? '正在委派…' : '委派并启动'}
               </button>
             </>
           ) : (
@@ -760,10 +738,24 @@ function TextDialog({
 
 /* ------------------------------ 主界面 ------------------------------ */
 
-export function MissionsApp() {
+interface MissionsAppProps {
+  /** 嵌在消息中心的任务标签里时，不显示独立窗口标题栏。 */
+  embedded?: boolean
+  /** 从托盘 / 对话打开时定位到某个任务。 */
+  initialMissionId?: string
+  onMissionSelect?: (id: string) => void
+  onBackToChats?: () => void
+}
+
+export function MissionsApp({
+  embedded = false,
+  initialMissionId,
+  onMissionSelect,
+  onBackToChats
+}: MissionsAppProps = {}) {
   const [summaries, setSummaries] = useState<MissionSummary[]>([])
   const [agents, setAgents] = useState<AgentIdentity[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialMissionId ?? null)
   const [mission, setMission] = useState<MissionView | null>(null)
   const [tab, setTab] = useState<Tab>('subtasks')
   const [busy, setBusy] = useState(false)
@@ -785,13 +777,17 @@ export function MissionsApp() {
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null)
   const [addingSubtask, setAddingSubtask] = useState(false)
   const [noteText, setNoteText] = useState('')
-  const selectedRef = useRef<string | null>(null)
+  const selectedRef = useRef<string | null>(initialMissionId ?? null)
+  const initialTargetRef = useRef(initialMissionId)
+  const onMissionSelectRef = useRef(onMissionSelect)
+  onMissionSelectRef.current = onMissionSelect
   const listSeq = useRef(0)
   const missionSeq = useRef(0)
 
   const selectMission = useCallback((id: string | null): void => {
     selectedRef.current = id
     setSelectedId(id)
+    if (id) onMissionSelectRef.current?.(id)
     missionSeq.current += 1
     setMission(null)
     setTab('subtasks')
@@ -833,31 +829,23 @@ export function MissionsApp() {
     const off = window.zhiliao.onEvent((event) => {
       if (event.type === 'mission:changed') {
         void refreshAll()
-      } else if (event.type === 'mission:open') {
-        const id = event.target?.missionId
-        if (id) {
-          selectedRef.current = id
-          setSelectedId(id)
-          void loadMission(id)
-        }
       }
     })
     void (async () => {
-      const [open, snapshot, identityList] = await Promise.all([
-        window.zhiliao.missionTakeOpen(),
+      const [snapshot, identityList] = await Promise.all([
         window.zhiliao.missionSnapshot(),
         window.zhiliao.agentsList()
       ])
       if (!alive) return
       setSummaries(snapshot.missions)
       setAgents(identityList)
+      const requested = initialTargetRef.current
       const target =
-        open?.missionId && snapshot.missions.some((item) => item.id === open.missionId)
-          ? open.missionId
+        requested && snapshot.missions.some((item) => item.id === requested)
+          ? requested
           : snapshot.missions[0]?.id
       if (target) {
-        selectedRef.current = target
-        setSelectedId(target)
+        selectMission(target)
         await loadMission(target)
       }
     })()
@@ -865,7 +853,16 @@ export function MissionsApp() {
       alive = false
       off()
     }
-  }, [loadMission, refreshAll])
+  }, [loadMission, refreshAll, selectMission])
+
+  /* 窗口已经打开时，托盘 / 智能体再次定位另一个任务也能切换过去。 */
+  useEffect(() => {
+    if (!initialMissionId) return
+    if (selectedRef.current === initialMissionId) return
+    if (!summaries.some((item) => item.id === initialMissionId)) return
+    selectMission(initialMissionId)
+    void loadMission(initialMissionId)
+  }, [initialMissionId, loadMission, selectMission, summaries])
 
   const runAction = async (
     action: () => Promise<{ ok: boolean; error?: string }>
@@ -986,16 +983,18 @@ export function MissionsApp() {
   const canAttach = Boolean(mission && !isMissionTerminal(mission.status))
 
   return (
-    <div className="missions-app">
-      <div className="missions-titlebar" aria-hidden="true">
-        知了 · 协作任务
-      </div>
+    <div className={`missions-app${embedded ? ' missions-app--embedded' : ''}`}>
+      {embedded ? null : (
+        <div className="missions-titlebar" aria-hidden="true">
+          知了 · 协作任务
+        </div>
+      )}
       <div className="missions-body">
         <aside className="missions-sidebar">
           <div className="missions-side-head">
             <div>
               <div className="missions-side-title">任务</div>
-              <div className="missions-side-sub">任务驱动，消息只是协作的一部分</div>
+              <div className="missions-side-sub">只指定负责人，其余交给它和宿主</div>
             </div>
             <button
               className="btn btn--primary btn--sm"
@@ -1005,14 +1004,14 @@ export function MissionsApp() {
               }}
               disabled={busy}
             >
-              ＋ 新建
+              ＋ 委派
             </button>
           </div>
           <div className="missions-list">
             {summaries.length === 0 ? (
               <div className="missions-list-empty">
                 <div className="missions-list-empty-title">还没有协作任务</div>
-                <p>给一个复杂目标、几位智能体和验收条件，让宿主负责派发、追踪、汇总和停止。</p>
+                <p>只指定一位负责人和最终目标；它会自行拆解、按需组队和分配任务，宿主负责调度到验收结束。</p>
               </div>
             ) : (
               summaries.map((item) => {
@@ -1050,13 +1049,19 @@ export function MissionsApp() {
             <button className="btn btn--ghost btn--sm" onClick={() => void refreshAll()} disabled={busy}>
               <RefreshIcon size={14} /> 刷新
             </button>
-            <button
-              className="btn btn--ghost btn--sm"
-              onClick={() => void window.zhiliao.openMessages()}
-              disabled={busy}
-            >
-              打开消息中心
-            </button>
+            {embedded && onBackToChats ? (
+              <button className="btn btn--ghost btn--sm" onClick={onBackToChats} disabled={busy}>
+                返回会话
+              </button>
+            ) : (
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => void window.zhiliao.openMessages()}
+                disabled={busy}
+              >
+                打开消息中心
+              </button>
+            )}
           </div>
         </aside>
 
@@ -1072,10 +1077,10 @@ export function MissionsApp() {
           {!mission ? (
             <div className="missions-empty">
               <div className="missions-empty-mark">◎</div>
-              <h2>把复杂任务交给一个可验收的团队</h2>
+              <h2>交给一位负责人，直到任务真正完成</h2>
               <p>
-                子任务按依赖自动派发；智能体在各自的工作区执行，通过共享产物交接文件。
-                全部完成后汇总验收，只有通过验收才会结束，任何迟到结果都不会重新打开已关闭的任务。
+                你只需要选择负责人并写清目标。负责人会自行拆解任务、按需召集其他智能体并分配工作；
+                宿主按依赖持续派发，全部完成并汇总验收通过后才结束，任何迟到结果都不会重新打开已关闭的任务。
               </p>
               <button
                 className="btn btn--primary"
@@ -1084,7 +1089,7 @@ export function MissionsApp() {
                   setCreateOpen(true)
                 }}
               >
-                新建协作任务
+                委派新任务
               </button>
             </div>
           ) : (
@@ -1257,7 +1262,7 @@ export function MissionsApp() {
                     </div>
                   ) : null}
                   {mission.subtasks.length === 0 ? (
-                    <div className="mission-empty-inline">还没有子任务。启动时会给负责人自动创建一个执行子任务。</div>
+                    <div className="mission-empty-inline">还没有子任务。启动时会先创建“负责人统筹”步骤，由负责人自行拆解、组队与分配。</div>
                   ) : (
                     mission.subtasks.map((subtask) => (
                       <div key={subtask.id} className="mission-subtask-card">
@@ -1265,11 +1270,15 @@ export function MissionsApp() {
                           <div className="mission-subtask-title">
                             <span className={`mission-dot mission-dot--${subtask.status}`} />
                             <strong>{subtask.title}</strong>
-                            {subtask.role === 'finalizer' ? <span className="chip">汇总验收</span> : null}
+                            {subtask.role === 'finalizer' ? (
+                              <span className="chip">汇总验收</span>
+                            ) : subtask.role === 'orchestrator' ? (
+                              <span className="chip">负责人统筹</span>
+                            ) : null}
                           </div>
                           <div className="mission-subtask-actions">
                             <StatusBadge status={subtask.status} />
-                            {subtask.status === 'pending' && subtask.role !== 'finalizer' && canAddSubtask ? (
+                            {subtask.status === 'pending' && !subtask.role && canAddSubtask ? (
                               <>
                                 <button className="mission-icon-btn" title="编辑子任务" onClick={() => setEditingSubtaskId(subtask.id)} disabled={busy}>
                                   ✎
