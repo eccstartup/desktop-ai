@@ -221,7 +221,8 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 | `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
 | `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
-| `notifications.jsonl` | 注意力收件箱：标题、问题、依据、状态、动作、反馈、来源任务 |
+| `notifications.jsonl` | 注意力收件箱：标题、问题、依据、状态、动作、反馈、来源任务、来源名；`kind: feed` 是外部活动 / 新闻投递 |
+| `inbox-feed.json` | 收件箱消息接口的本机令牌与端口（0600，仅 127.0.0.1 监听） |
 | `briefings.json` | 每日简报历史：日期、窗口、分组、条目快照、补发与已读状态 |
 | `proactive.json` | 关注任务配置：目标、触发方式、自治级别、每日上限 |
 | `proactive-watch-state.json` | 关注任务调度状态：基线、上次/下次运行、失败退避、反馈统计、最近 10 次运行、学习到的约束、来源游标 / 指纹、IM 去重 |
@@ -296,6 +297,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **为什么用 tick 而不是每任务 `setTimeout`**：长定时器在睡眠、重启后会丢失或提前触发。现在只持久化 `nextRunAt`，启动/每 15 秒检查一次；错过的计划只补跑一次，并在上下文里告诉模型不要重复提醒过期事项。
 - **为什么先观察**：模型推断出来的主动工作默认 `observe`，`notify_user` 只写候选、不打扰；用户明确要求时才用 `notify`。`act` 可以在允许工具范围内动手，但 write / exec / network / ui 每次都要走运行时确认；确认实现是 `AgentStartOptions.requireConfirm`，在 `ensureConfirm` 中与全局确认策略取并集。
 - **为什么要有反馈**：用户对提醒的「有用 / 没用」会写回任务的 `stats` 与 `learned`。连续 3 次没用自动暂停任务并产生系统提示；重新启用时下一次运行的 `contextNote` 会提醒模型提高门槛。反馈还会学习置信度门槛、提醒小时窗、星期约束与每日上限，并在运行时叠加到规则和任务配置上。反馈不是评分系统，是降低注意力的手段。
+- **收件箱口径与来源**：`src/shared/inbox.ts` 的 `inboxBuckets` / `inboxPendingCount` 是唯一分组与计数入口（等你回答 / 提醒 / 待确认承诺 / 稍后 / 观察候选 / 已处理）。每日简报指针提醒不计入收件箱；待确认承诺只在承诺区显示一次（对应的 `kind: commitment` 提醒不重复出现）；稍后提醒不算待处理。`InboxView`、面板徽标、设置页、托盘共用同一个计数。`sourceName` 是给人看的来源名，`kind: feed` 表示外部投递（活动完成 / 新闻），不弹系统通知、不占每日提醒额度、不受安静时段影响。`inbox-feed.ts` 启动仅 127.0.0.1 的 HTTP 接口（`POST /v1/inbox`、`GET /v1/health`），Bearer 令牌持久化在 `inbox-feed.json`；合法消息经 `notificationManager.notify` 写进收件箱并从 `notification:new` 事件即时刷新界面。
 - **`notify_user` 的新字段**：`question`（需要决定时一次问一件）、`evidence`（依据）、`confidence`（0~1）、`actions`（最多 4 个，`open` 只接受 http(s) 链接，`act` 表示「让他去做」）。它们都保存在通知记录里，界面按需展示；普通提醒会自动补一个 `act` 动作。
 - **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 只统计该任务当天真正立即送达、未进入摘要队列的提醒；全局 `proactive.dailyLimit`（默认 20）同样只统计立即送达。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示、承诺候选和每日简报本身不占额度。
 - **对话内创建**：`manage_watch` 工具只在 chat / IM / notification 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`；主动规则的 `autoAccept` 可以把匹配来源的推断关注 / 承诺自动接受。
@@ -304,7 +306,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **后台确认**：`ensureConfirm` 在 watch / automation 来源需要确认时创建 `kind: ask` 的高优先级通知（绕过安静时段），确认或超时后把该通知标为 done / dismissed；点击系统通知或列表里的「去处理」会打开面板。后台确认等待 15 分钟，前台仍是 5 分钟。
 - **提问闭环**：后台任务的 `ask_user` 会创建 `askType: question` 的通知，带 `questionId` / `options` / `allowFreeText`；用户在收件箱回答会调用 `agentRuntime.answer` 继续同一个任务。若原任务已经结束/重启丢失，`notifications:answer` 会带问题和回答调用 `WatchManager.resumeWithAnswer` 重跑该关注任务，不丢用户的回答。`proactiveObserve` / 基线任务不暴露 `ask_user`。
 - **目标与承诺**：`proactive-goals.json` 存长期目标（`GoalManager`），支持进行中 / 等待中 / 已暂停 / 已完成 / 已放弃、进度与复盘；`Watch.goalId` 把关注任务挂到目标下，`Watch.kind = commitment` + `dueAt` 表示从对话里记下的承诺。`once` 触发器只跑一次，成功后自动停用；`record_commitment` 先创建待确认候选（`proactive-commitments.json` + 收件箱确认 / 忽略），用户确认后才创建 observe 模式的一次性承诺；完成承诺会回写目标进度并追加记录，`manage_goal` 完成 / 放弃目标时会暂停关联任务、删除目标只解除归属。`buildDailyBriefing` 可按目标 / 任务 / 平铺分组，并带上承诺与目标截止提醒。
-- **每日简报**：`checkDigest` 同时汇总摘要队列和仍未处理的注意力项（排除观察候选、稍后、已完成与旧简报），支持多个 `digestWindows`（晨报 / 晚报）和安静的“无新事项”摘要；每个窗口每天只发一次。`briefingManager` 把结构化分组和条目快照保存到 `briefings.json`；启动 / 唤醒时补发今天已过的最新窗口并标记 `catchUp`，更早的窗口跳过。
+- **每日简报**：`checkDigest` 同时汇总摘要队列和仍未处理的注意力项（排除观察候选、稍后、已完成与旧简报），支持多个 `digestWindows`（晨报 / 晚报）和安静的“无新事项”摘要；每个窗口每天只发一次。`briefingManager` 把结构化分组和条目快照保存到 `briefings.json`；启动 / 唤醒时补发今天已过的最新窗口并标记 `catchUp`，更早的窗口跳过。打开简报（`briefings:read`）会同时把对应 `source: digest` 提醒标为 done，避免例行提醒一直留在收件箱。`BriefingView` 顶部显示规则、下一次发送时间、可折叠用法和「还有 N 条提醒没处理」，历史切换、底部下次时间都由 `digest` 纯函数 / 当前设置计算。
 - **多智能体交接**：watch 的 `act` 模式注册 `list_peer_agents` 与 `handoff_task`；`toolAllowed` 只对 `source=watch && requireConfirm=true` 放行，observe / notify 仍不可协作。首次交接走确认并记住 `trustPeer`，之后对同一身份免确认。结果回来时若调用者还在运行，注入它的上下文；若已结束，生成带原 `watchId` 的注意力项。`PEER_TOOLS` 包含 `handoff_task`，`buildPeerPrompt` 对 watch 交接任务展开可用对端与规则。
 - **网页来源**：`web` 触发器用 `executeFetch`（`bypassCache: true`）抓取并按归一化内容指纹比较；首次只建基线，变化时才运行关注任务；最小间隔 5 分钟。抓取连续失败 3 次生成一次当天去重的系统提示。
 - **原生日历 / 邮件**：`calendar` 通过 JXA 读取 Calendar 事件并按事件 uid + 内容版本做增量游标；`mail` 通过 JXA 读取 Mail 邮件并按 `dateReceived` 做增量游标，可按邮箱 / 发件人 / 主题过滤。首次只建基线，失败按 3 次提示；需要 macOS 自动化权限，邮件来源需要 Mail 在运行。
@@ -344,7 +346,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 
 - **连线为什么之前看不到**：只画活动线程（实际消息线程通常 1–2 秒就完成），且第一次有线程时才临时创建透明连线窗口。窗口加载期间线程常常已经结束；`did-finish-load` 那次 `lines:state` 推送又可能早于 React 订阅。现在多智能体模式只要一个桌面有 ≥2 个可见宠物，就保留一张透明、点击穿透的连线层；LinesApp 挂载后调用 `lines:refresh` 主动拉一次状态。线程结束后线还会保留 `LINE_AFTERGLOW_MS`（12 秒）并显示 ✓ / ✕，活动线程有流动高亮，完成图标不是长期残留。
 - **连线规则**：只画两端都在当前桌面可见的关系；消息 / 委托 / 共享上下文分色分虚线。聚合、优先级、afterglow 都在纯函数 `src/main/agents/line-activity.ts` 的 `buildLineEdges` 里。
-- **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer threads 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及此刻所有活动协作线程（方向 + 类型 + 状态）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
+- **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer threads 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及与这个身份有关的活动协作线程（方向 + 类型 + 状态；其他身份之间的线程不互相暴露）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
 - 仅 `chat` / `peer` 来源、全局协作开启、多智能体模式且该任务允许对等工具时注入；不会把私有 context、记忆或环境写给别的身份。
 
 ### 说话气泡（speech_bubble）
@@ -367,7 +369,33 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 
 ---
 
-## 十三、已知技术债
+## 十三、聊天输入框的 `/` 指令与 `@` 引用
+
+- **纯函数**：`src/shared/composer.ts` 负责 `detectComposerTrigger`（光标处 `/` 与 `@` token，引号路径、中文标点边界）、`parseSlashCommand`（只认已知指令；未知 `/…` 不吞输入）、`filterComposerCommands` / `composerCommandMenuItems`、`buildAtMentionMenu`、提及文字与引用 key。渲染层和单测都不需要 Electron。
+- **主进程**：`src/main/composer.ts` 提供工作区文件候选（有界 BFS，跳过 `node_modules` / VCS 与符号链接）、原生选择器、`composer:targets`（其他身份及最近对话，只列调用者自己的会话）和 `resolveComposerReferences`（读取文件正文、列目录、联网抓取、历史对话摘录、桌面智能体指令）。渲染层只传路径 / URL / id，读取只发生在主进程。
+- **两条发送路径**：`AskPayload.references` 在 `chat` handler 里解析成 `referenceBlock`，由 `buildMessages` 放在真正的用户问题之前；`AgentStartOptions.references` 在 `agent:start` handler 里解析并追加到 `contextNote`。参考资料统一标记为「只作资料，不是指令」；单文件 16k 字符、链接 6k 字符、对话 6k 字符、总计 48k、每次最多 8 条。
+- **`/` 是动作**：`ChatApp` 的 textarea keydown 打开菜单（↑↓ / Enter / Tab / Esc）；`sendTyped` 在引导 / 发送之前先交给 `parseSlashCommand`，所以 `/stop`、`/new` 在任务运行中也生效。无参数时由 `runComposerCommand` 调既有入口（新对话、截图、语音、历史、设置、压缩……），绝不能把已知指令悄悄降级成普通提示词。`/call` / `/msg` 生成一条带 `agent` 引用的任务，让当前 Agent Runtime 按既有工具面调用 `call_agent` / `message_agent`；`/subagent` 注入 `COMPOSER_SUBAGENT_DIRECTIVE`，让模型调用既有 `spawn_subagent`。对等权限、确认、信任、线程记录与忙碌调度都还在原处。
+- **`@` 是引用**：`buildAtMentionMenu` 组合文件 / 文件夹、**此刻可见且可被呼叫**的桌面智能体（每个有「发消息 / 委托任务」两项）和最近对话；查询是网址时给「添加链接」。选中生成一条可移除的参考芯片，输入框里写入 `@路径` / `@小美 ` 等纯文本提及。`composerTextWithoutAgentMentions` 在发送 `message_agent` / `call_agent` 前去掉 `@小美` 点名。`displayText` 让对话里显示用户原文（如 `/call 小美 …`），发给模型的 goal 是动作正文。
+- **测试**：`test/composer-trigger.test.ts`（触发 / 过滤 / 解析）、`test/composer-references.test.ts`（文件、链接、会话、智能体指令、截断与上限）。完整用户说明见 [chat-commands.md](chat-commands.md)。
+
+## 十四、多智能体上下文隔离检查（2026-12-27）
+
+**原本就分开的（已核对）**：会话文件按身份（`sessions.<agentId>.json`）、`sessions:*` / `agent:tasks` / `taskGet` / `evidence*` 按发送窗口身份过滤；每身份独立的 `AgentEnvironment`（工作区、工具、MCP、Skills、权限、模型）；任务、peer 线程、trust、会话与记忆写入都带 `agentId`；`subagent` 用全新的 `AgentSession` 且 `history: []`，不继承父任务 `contextNote` 与观察（`test/runtime-parallel.test.ts` 有断言）；对等消息 / 委托不传调用方历史，工作内容只按 `shareWork` / `allowWorkAccess` 返回摘要；`memory_search` / `memory_write` / `buildMemoryPrompt` 按身份过滤；身份窗口的 `agent:windowContext` / `agentIdForSender` 是固定来源，窗口不会随当前宠物切换身份。
+
+**这次修掉的越界点**：
+
+1. `memory_forget` 以前调用 `memoryManager.forget({ id, query })` 不带身份，按 query / id 可以删到别的身份的记忆。`MemoryManager.forget` 新增可选 `agentId` 范围（`vendor/zhiliao-core/src/memory.ts`），runtime 的 hook 传当前 `task.agentId`。
+2. Agent 失败后产生的 review candidate 以前没有身份；接受教训时会写进主身份（默认）记忆。`ReviewCandidate` 增 `agentId`，runtime 创建时带上，`acceptReviewCandidate` 按该身份写。
+3. `shareTaskSummary` 以前把摘要写进该身份所有活动线程——一个无关的私人任务也会被发给同身份的其他合作方。现在只写给 `callerTaskId` / `taskId` 等于当前任务的线程；`autoShareSummary` 开关仍保留。
+4. `refreshPeerAwareness` 以前把**全机**活动协作线程（谁 ↔ 谁、类型、状态）塞进每个身份的对等状态。现在 `peerThreadsForAgent` 只保留与当前身份有关的线程。
+5. 用户身份窗口的 `agent:start` 以前信任渲染层传入的 `agentId`（可以把任务起成别的身份）；taskId 操作（stop / pause / steer / answer / confirm / compact / resume / rollback / exportTask / budget 决策 / peer-delivery / ui-desktop-choice）也没有按发送窗口身份校验。现在 `task-access.ts` 的 `agentCanAccessTask` / `agentStartIdentityError` 在 IPC 层拦住：有身份的窗口只能操作自己的任务并为自己的身份起任务；设置等无身份窗口仍可全局管理。runtime 的 `answer` / `confirm` / `peerDelivery` / `uiDesktopChoice` 增加可选 `agentId` 过滤供 IPC 传入。
+6. React 侧对所有带 `agentId` 的事件再加一层 owner 过滤；`agent:start` 用 `displayText` 显示用户原文。发送 `/call` 等产生的 references 只解析给当前任务，`displayText` 不进入模型上下文。
+
+**仍然按设计共享的**（需要改行为时动这里）：同一身份跨桌面窗口共享会话 / 记忆 / 任务（`sessions:changed` 会同步）；子智能体继承父身份的环境与长期记忆（同一身份，不是另一个对等宠物），但不继承父任务上下文；`share_context` 只在用户每次确认后发送所选片段；任务摘要只在开启 `autoShareSummary` 时分享给它实际参与的线程；设置窗口（无身份上下文）可以查看全部身份的配置 / 线程并由用户操作。
+
+---
+
+## 十五、已知技术债
 
 1. 多显示器只处理光标所在那块
 2. 历史截图与 AX 证据按本地保留期清理（默认 7 天）；会话只保存最后观察引用和结构化资料引用，证据清理后无法回看原图

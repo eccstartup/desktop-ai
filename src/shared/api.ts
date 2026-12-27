@@ -28,6 +28,7 @@ import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
 import type { ScreenTextContent } from './screenText'
+import type { ComposerFileCandidate, ComposerTargets } from './composer'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -72,7 +73,7 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
@@ -139,6 +140,15 @@ export interface OverlaySource {
   cssHeight: number
   pixelWidth: number
   pixelHeight: number
+}
+
+/** 收件箱消息接口：活动完成 / 抓到新闻时，本机脚本可以 POST 消息进来。 */
+export interface InboxFeedInfo {
+  running: boolean
+  /** 形如 http://127.0.0.1:45913 */
+  url: string
+  token: string
+  port: number
 }
 
 export interface ZhiliaoApi {
@@ -238,6 +248,10 @@ export interface ZhiliaoApi {
     map: ScreenMap
   ): Promise<{ ok: boolean; done: number; error?: string; results: AgentStepResult[] }>
   /* ---------------- Agent Runtime ---------------- */
+  /** 输入框里的 `/` 指令、`@` 引用：文件候选、原生选择器、桌面智能体 / 最近对话、引用解析 */
+  composerFiles(query: string): Promise<ComposerFileCandidate[]>
+  composerPickFiles(kind: 'file' | 'folder'): Promise<{ canceled: boolean; items: ComposerFileCandidate[] }>
+  composerTargets(): Promise<ComposerTargets>
   agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
   agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentPause(taskId: string): Promise<{ ok: boolean; error?: string }>
@@ -437,7 +451,7 @@ export interface ZhiliaoApi {
   webTest(query: string): Promise<{ ok: boolean; results?: Array<{ title: string; url: string; snippet: string }>; error?: string }>
   webClearCache(): Promise<{ ok: boolean }>
   /* ---------------- Proactive / Notifications / Automations ---------------- */
-  notificationsList(): Promise<AppNotification[]>
+  notificationsList(limit?: number): Promise<AppNotification[]>
   notificationRead(id: string): Promise<{ ok: boolean }>
   notificationDelete(id: string): Promise<{ ok: boolean }>
   notificationsClear(): Promise<{ ok: boolean }>
@@ -458,6 +472,8 @@ export interface ZhiliaoApi {
   briefingRead(id: string): Promise<DailyBriefing | null>
   briefingOpen(id?: string): Promise<{ ok: boolean }>
   briefingTakeOpen(): Promise<{ briefingId?: string }>
+  inboxFeedInfo(): Promise<InboxFeedInfo>
+  inboxFeedTest(): Promise<{ ok: boolean; id?: string; duplicate?: boolean; error?: string }>
   watchesList(): Promise<Watch[]>
   watchSave(watch: Partial<Watch> & { name: string; goal: string }): Promise<{ ok: boolean; watch?: Watch; error?: string }>
   watchDelete(id: string): Promise<{ ok: boolean }>

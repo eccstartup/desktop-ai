@@ -151,6 +151,14 @@ describe('proactive notification inbox', () => {
       expect(ask.queued).toBeUndefined()
       const digest = manager.notify({ ...base, title: '每日简报', source: 'digest', dedupeKey: 'g5' })
       expect(digest.queued).toBeUndefined()
+      // 活动完成 / 抓到新闻这类收件箱投递不占每日提醒额度
+      const feed = manager.notify({
+        ...base,
+        title: '活动完成',
+        kind: 'feed',
+        dedupeKey: 'g6'
+      })
+      expect(feed.queued).toBeUndefined()
     } finally {
       setSettings({ proactive: previous })
     }

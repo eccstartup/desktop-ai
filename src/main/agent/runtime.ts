@@ -118,6 +118,7 @@ import { buildWebHooks } from './runtime-web'
 import {
   isPeerThreadActive,
   peerAwarenessSignature,
+  peerThreadsForAgent,
   renderPeerAwareness,
   type PeerAwarenessEntry,
   type PeerAwarenessThread
@@ -661,7 +662,14 @@ export class AgentRuntime {
     }
 
     if (source === 'subagent') {
-      this.emit({ type: 'agent:start', taskId, goal: text, source, budget })
+      this.emit({
+        type: 'agent:start',
+        taskId,
+        goal: text,
+        source,
+        budget,
+        ...(opts.displayText ? { displayText: opts.displayText } : {})
+      })
       this.runLoop(state)
       return { taskId }
     }
@@ -805,7 +813,8 @@ export class AgentRuntime {
       source: state.opts.source ?? 'chat',
       budget: state.task.budget,
       agentId: state.task.agentId,
-      originDesktopKey: state.task.originDesktopKey
+      originDesktopKey: state.task.originDesktopKey,
+      ...(state.opts.displayText ? { displayText: state.opts.displayText } : {})
     })
   }
 
@@ -2451,7 +2460,7 @@ export class AgentRuntime {
         if (!id && input['confirm'] !== true) {
           return { ok: false, content: '', error: '按 query 删除需要 confirm: true' }
         }
-        const r = memoryManager.forget({ id, query })
+        const r = memoryManager.forget({ id, query, agentId: state.task.agentId })
         return { ok: true, content: r.removed ? `已删除 ${r.removed} 条记忆` : '没有找到要删除的记忆' }
       },
       saveSkill: (draft) => {
@@ -3137,7 +3146,7 @@ export class AgentRuntime {
             : {})
         }
       })
-    const threads: PeerAwarenessThread[] = listPeerThreads()
+    const threads: PeerAwarenessThread[] = peerThreadsForAgent(listPeerThreads(), selfId)
       .filter((t) => isPeerThreadActive(t.status))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((t) => ({
@@ -3269,8 +3278,13 @@ export class AgentRuntime {
     })
   }
 
-  async peerDelivery(requestId: string, delivery: PeerDelivery): Promise<{ ok: boolean }> {
+  async peerDelivery(
+    requestId: string,
+    delivery: PeerDelivery,
+    agentId?: string
+  ): Promise<{ ok: boolean }> {
     for (const state of this.live.values()) {
+      if (agentId && state.task.agentId !== agentId) continue
       const pending = state.pendingPeerDeliveries.get(requestId)
       if (!pending) continue
       state.pendingPeerDeliveries.delete(requestId)
@@ -3849,8 +3863,13 @@ export class AgentRuntime {
     })
   }
 
-  async uiDesktopChoice(requestId: string, desktopKey: string): Promise<{ ok: boolean }> {
+  async uiDesktopChoice(
+    requestId: string,
+    desktopKey: string,
+    agentId?: string
+  ): Promise<{ ok: boolean }> {
     for (const state of this.live.values()) {
+      if (agentId && state.task.agentId !== agentId) continue
       const pending = state.pendingUiChoices.get(requestId)
       if (!pending) continue
       state.pendingUiChoices.delete(requestId)
@@ -4014,7 +4033,8 @@ export class AgentRuntime {
     if (!text) return
     for (const thread of listPeerThreads()) {
       if (!['queued', 'running', 'pending-confirm', 'waiting-user'].includes(thread.status)) continue
-      if (thread.callerAgentId !== state.task.agentId && thread.targetAgentId !== state.task.agentId) continue
+      // 只把摘要分享给这条任务实际参与的线程；同身份的其他活动线程不接收这次任务的摘要。
+      if (thread.callerTaskId !== state.task.id && thread.taskId !== state.task.id) continue
       const appended = appendPeerMessage(thread.id, {
         from: state.task.agentId,
         kind: 'system',
@@ -4816,8 +4836,9 @@ ${text}`
     return answer
   }
 
-  async answer(questionId: string, text: string): Promise<{ ok: boolean }> {
+  async answer(questionId: string, text: string, agentId?: string): Promise<{ ok: boolean }> {
     for (const state of this.live.values()) {
+      if (agentId && state.task.agentId !== agentId) continue
       const p = state.pendingAsks.get(questionId)
       if (p) {
         state.pendingAsks.delete(questionId)
@@ -4837,10 +4858,16 @@ ${text}`
     return { ok: false }
   }
 
-  async confirm(callId: string, allow: boolean, taskId?: string): Promise<{ ok: boolean }> {
-    const candidates = taskId
+  async confirm(
+    callId: string,
+    allow: boolean,
+    taskId?: string,
+    agentId?: string
+  ): Promise<{ ok: boolean }> {
+    const candidates = (taskId
       ? [this.live.get(taskId)].filter((s): s is LiveTask => Boolean(s))
       : [...this.live.values()]
+    ).filter((s) => !agentId || s.task.agentId === agentId)
     for (const state of candidates) {
       const p = state.pendingConfirms.get(callId)
       if (p) {
@@ -5820,6 +5847,7 @@ ${text}`
         .join('；')
       const candidate = addReviewCandidate({
         taskId: state.task.id,
+        agentId: state.task.agentId,
         goal: state.task.goal,
         lesson,
         evidence: summary.slice(0, 800)
@@ -5916,7 +5944,8 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意\n这是从一次成功�
         source: next.opts.source,
         budget: next.task.budget,
         agentId: next.task.agentId,
-        originDesktopKey: next.task.originDesktopKey
+        originDesktopKey: next.task.originDesktopKey,
+        ...(next.opts.displayText ? { displayText: next.opts.displayText } : {})
       })
       this.runLoop(next)
       return

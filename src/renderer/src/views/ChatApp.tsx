@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent, ReactElement, UIEvent } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactElement, UIEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, ChatResizeEdge, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
@@ -7,11 +8,37 @@ import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep,
 import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
+import type {
+  ComposerFileCandidate,
+  ComposerMenuItem,
+  ComposerReference,
+  ComposerTargets,
+  ComposerTrigger,
+  ParsedSlashCommand
+} from '../../../shared/composer'
+import {
+  COMPOSER_SUBAGENT_DIRECTIVE,
+  applyComposerTrigger,
+  buildAtMentionMenu,
+  composerAgentMentionText,
+  composerCommandMenuItems,
+  composerMentionText,
+  composerReferenceKey,
+  composerReferenceLabel,
+  composerTextWithoutAgentMentions,
+  composerTriggerKey,
+  dedupeComposerReferences,
+  detectComposerTrigger,
+  findComposerCommand,
+  parseSlashCommand,
+  splitAgentCommandInput
+} from '../../../shared/composer'
 import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { looksLikeSkillRequest } from '../../../shared/skill-intent'
 import { settingsTarget } from '../../../shared/settings-registry'
+import { inboxPendingCount } from '../../../shared/inbox'
 import { isChatModelReady } from '../../../shared/config'
 import { Mascot } from '../components/Mascot'
 import { Markdown } from '../components/Markdown'
@@ -20,6 +47,7 @@ import { EvidenceHistory } from '../components/EvidenceHistory'
 import { BriefingView } from '../components/BriefingView'
 import { InboxView } from '../components/InboxView'
 import { ThemeMenu } from '../components/ThemeMenu'
+import { ComposerMenu } from '../components/ComposerMenu'
 import { ScriptsView } from '../components/ScriptsView'
 import {
   BriefingIcon,
@@ -126,6 +154,46 @@ function ShotActions({
         {busy === 'save' ? '保存中' : '保存'}
       </button>
     </div>
+  )
+}
+
+interface PreviewImage {
+  src: string
+  alt: string
+}
+
+/**
+ * 可点开放大的截图。点一下进入大图预览，再点一下（或 Esc）收起；
+ * 大图由 ChatApp 统一渲染，方便同时接管 Esc，避免误把聊天窗口一起关掉。
+ */
+function ZoomImage({
+  src,
+  alt,
+  className,
+  onZoom
+}: {
+  src: string
+  alt: string
+  className?: string
+  onZoom: (image: PreviewImage) => void
+}) {
+  return (
+    <img
+      className={`zoomable${className ? ` ${className}` : ''}`}
+      src={src}
+      alt={alt}
+      role="button"
+      tabIndex={0}
+      title="点击放大查看"
+      draggable={false}
+      onClick={() => onZoom({ src, alt })}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onZoom({ src, alt })
+        }
+      }}
+    />
   )
 }
 
@@ -487,6 +555,7 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
 
 interface TurnRowActions {
   showToast: (text: string, kind?: string, timeout?: number) => void
+  openImage: (image: PreviewImage) => void
   loadEvidenceImage: (messageId: string, taskId: string, evidenceId: string) => void
   speakOrStop: (text?: string) => void
   retry: (botId: string) => void
@@ -507,7 +576,7 @@ interface TurnRowProps {
  * 其它消息的文本对象没变，就直接复用上一次的渲染结果。
  */
 const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: TurnRowProps) {
-  const { showToast, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
+  const { showToast, openImage, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
     actions
 
   const planCard = (m: Msg) => (
@@ -586,7 +655,7 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
       <div className="msg msg--user">
         {m.image && (
           <div className="shot-figure">
-            <img className="msg-image" src={m.image} alt="框选区域" />
+            <ZoomImage src={m.image} alt="框选区域" className="msg-image" onZoom={openImage} />
             <ShotActions src={m.image} notify={showToast} className="shot-actions--overlay" />
           </div>
         )}
@@ -612,7 +681,7 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
           ) : null}
           {m.images?.map((img, i) => (
             <div className="shot-figure" key={i}>
-              <img className="msg-image" src={img} alt="回复图片" />
+              <ZoomImage src={img} alt="回复图片" className="msg-image" onZoom={openImage} />
               <ShotActions src={img} notify={showToast} className="shot-actions--overlay" />
             </div>
           ))}
@@ -702,7 +771,12 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
         )}
         {m.evidenceImage && (
           <div className="shot-figure">
-            <img className="msg-image" src={m.evidenceImage} alt="任务最后画面" />
+            <ZoomImage
+              src={m.evidenceImage}
+              alt="任务最后画面"
+              className="msg-image"
+              onZoom={openImage}
+            />
             <ShotActions src={m.evidenceImage} notify={showToast} className="shot-actions--overlay" />
           </div>
         )}
@@ -788,6 +862,8 @@ interface ChatArgs {
   history: Array<{ role: 'user' | 'assistant'; text: string }>
   /** 这一轮是在语音通话里说的，允许模型主动结束通话 */
   voiceCall?: boolean
+  /** 输入框里用 @ / 指令添加的参考资料 */
+  references?: ComposerReference[]
 }
 
 export function ChatApp() {
@@ -807,6 +883,10 @@ export function ChatApp() {
     return null
   })
   const [image, setImage] = useState<string | null>(null)
+  const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null)
+  const previewImageRef = useRef<PreviewImage | null>(previewImage)
+  previewImageRef.current = previewImage
+  const openImage = useCallback((img: PreviewImage) => setPreviewImage(img), [])
   const [busyId, setBusyId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; kind: string; timeout?: number } | null>(null)
   const [speaking, setSpeaking] = useState(false)
@@ -830,6 +910,7 @@ export function ChatApp() {
   sessionIdRef.current = sessionId
   const agentIdRef = useRef<string | undefined>(agent?.id)
   agentIdRef.current = agent?.id
+
   /** 全部身份（含隐藏的）；发送时用来识别用户是否点名了某个对等智能体 */
   const knownAgentsRef = useRef<AgentIdentity[]>([])
   const restoredSessionRef = useRef(false)
@@ -852,6 +933,39 @@ export function ChatApp() {
   const [followUpNext, setFollowUpNext] = useState(false)
   const [tempChat, setTempChat] = useState(false)
   const [agentDeep, setAgentDeep] = useState(false)
+  /** 输入框里用 @ / 指令显式添加的参考资料（发送后清空） */
+  const [composerRefs, setComposerRefs] = useState<ComposerReference[]>([])
+  const [composerTrigger, setComposerTrigger] = useState<ComposerTrigger | null>(null)
+  /** Esc 关闭之后同一个触发 token 不再复弹；查询一变就自然失效 */
+  const [composerDismissed, setComposerDismissed] = useState('')
+  const [composerIndex, setComposerIndex] = useState(0)
+  const [composerLauncherOpen, setComposerLauncherOpen] = useState(false)
+  const [composerFiles, setComposerFiles] = useState<ComposerFileCandidate[]>([])
+  const [composerTargets, setComposerTargets] = useState<ComposerTargets | null>(null)
+  const [composerLoading, setComposerLoading] = useState(false)
+  const composerTriggerRef = useRef<ComposerTrigger | null>(null)
+  composerTriggerRef.current = composerTrigger
+  const composerMenuOpenRef = useRef(false)
+  const composerFileSeqRef = useRef(0)
+  const composerCommandRef = useRef<(line: ParsedSlashCommand, original: string) => Promise<boolean>>(
+    async () => false
+  )
+
+  const composerMenuOpen =
+    composerLauncherOpen ||
+    Boolean(composerTrigger && composerTriggerKey(composerTrigger) !== composerDismissed)
+  composerMenuOpenRef.current = composerMenuOpen
+  const composerMenuItems = useMemo(() => {
+    if (composerLauncherOpen) return composerCommandMenuItems('')
+    if (!composerTrigger) return []
+    if (composerTrigger.kind === 'slash') return composerCommandMenuItems(composerTrigger.query)
+    return buildAtMentionMenu({
+      query: composerTrigger.query,
+      files: composerFiles,
+      targets: composerTargets,
+      selfAgentId: agentIdRef.current
+    })
+  }, [composerLauncherOpen, composerTrigger, composerFiles, composerTargets, agent?.id])
   const agentTaskRef = useRef<string | null>(null)
   const [agentAsk, setAgentAsk] = useState<{ taskId: string; request: AskRequest } | null>(null)
   const [agentAnswerText, setAgentAnswerText] = useState('')
@@ -1231,6 +1345,91 @@ export function ChatApp() {
     return off
   }, [])
 
+  // 输入框 @ / 指令：桌面智能体与最近对话的候选（打开菜单时取最新状态）。
+  useEffect(() => {
+    const refresh = (): void => {
+      void window.zhiliao.composerTargets().then(setComposerTargets).catch(() => undefined)
+    }
+    refresh()
+    const off = window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'agents:changed') refresh()
+    })
+    return off
+  }, [agent?.id])
+
+  useEffect(() => {
+    if (!composerMenuOpen) return
+    let alive = true
+    void window.zhiliao
+      .composerTargets()
+      .then((targets) => {
+        if (alive) setComposerTargets(targets)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [composerMenuOpen, agent?.id])
+
+  const composerAtQuery = composerTrigger?.kind === 'at' ? composerTrigger.query : null
+  useEffect(() => {
+    if (composerAtQuery === null) {
+      setComposerLoading(false)
+      return
+    }
+    if (/^https?:\/\//i.test(composerAtQuery)) {
+      // 网址查询只需要「添加链接」候选，不需要扫工作区。
+      setComposerFiles([])
+      setComposerLoading(false)
+      return
+    }
+    let alive = true
+    const seq = ++composerFileSeqRef.current
+    setComposerLoading(true)
+    // 连续打字时不要每个字符都扫一次工作区目录。
+    const timer = window.setTimeout(() => {
+      void window.zhiliao
+        .composerFiles(composerAtQuery)
+        .then((files) => {
+          if (!alive || seq !== composerFileSeqRef.current) return
+          setComposerFiles(files)
+          setComposerLoading(false)
+        })
+        .catch(() => {
+          if (!alive || seq !== composerFileSeqRef.current) return
+          setComposerFiles([])
+          setComposerLoading(false)
+        })
+    }, 70)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [composerAtQuery])
+
+  useEffect(() => {
+    setComposerIndex(0)
+  }, [composerTrigger?.kind, composerTrigger?.start, composerTrigger?.query, composerLauncherOpen])
+
+  // 点菜单 / 输入框 / ＋ 按钮以外的地方关闭菜单；键盘 Esc 由 keydown 处理。
+  useEffect(() => {
+    if (!composerMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Element | null
+      if (!target || typeof target.closest !== 'function') return
+      if (target.closest('.composer-menu, .composer-plus, .input')) return
+      setComposerLauncherOpen(false)
+      setComposerDismissed(composerTriggerKey(composerTriggerRef.current))
+      setComposerTrigger(null)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [composerMenuOpen])
+
+  useEffect(() => {
+    setComposerIndex((index) => Math.min(index, Math.max(0, composerMenuItems.length - 1)))
+  }, [composerMenuItems.length])
+
   // 窗口打开 / 重连时，把主进程里仍在等待用户回答或确认的卡片恢复出来
   useEffect(() => {
     let alive = true
@@ -1359,7 +1558,8 @@ export function ChatApp() {
       imageDataUrl: args.imageDataUrl,
       context: args.appName ? { appName: args.appName } : undefined,
       history: args.history,
-      voiceCall: args.voiceCall
+      voiceCall: args.voiceCall,
+      ...(args.references?.length ? { references: args.references } : {})
       })
       .catch((err: unknown) => {
         const error = err instanceof Error ? err.message : String(err)
@@ -2230,16 +2430,14 @@ export function ChatApp() {
   refreshBriefingUnreadRef.current = refreshBriefingUnread
 
   const refreshInboxCount = useCallback((): void => {
-    void Promise.all([window.zhiliao.notificationsList(), window.zhiliao.commitmentsList()])
+    void Promise.all([
+      window.zhiliao.notificationsList(1000),
+      window.zhiliao.commitmentsList()
+    ])
       .then(([notifications, commitments]) => {
-        const pendingNotifications = notifications.filter(
-          (n) =>
-            n.status !== 'candidate' &&
-            n.status !== 'done' &&
-            n.status !== 'dismissed'
-        ).length
-        const pendingCommitments = commitments.filter((c) => c.status === 'pending').length
-        setInboxCount(pendingNotifications + pendingCommitments)
+        // 与收件箱页的分组同一口径：不含稍后提醒、观察候选、每日简报的指针提醒，
+        // 待确认承诺只算一次（不再同时把它对应的 commitment 提醒也算进待处理）。
+        setInboxCount(inboxPendingCount(notifications, commitments))
       })
       .catch(() => undefined)
   }, [])
@@ -2318,6 +2516,11 @@ export function ChatApp() {
 
   useEffect(() => {
     const off = window.zhiliao.onEvent((evt: AppEvent) => {
+      // 带身份归属的事件只由该身份的窗口消费（主进程已按窗口路由，这里再兜底一层）。
+      const ownerAgent = agentIdRef.current
+      if (ownerAgent && 'agentId' in evt && typeof evt.agentId === 'string' && evt.agentId !== ownerAgent) {
+        return
+      }
       switch (evt.type) {
         case 'ui:mode':
           modeEventSeenRef.current = true
@@ -2332,6 +2535,8 @@ export function ChatApp() {
         case 'briefing:new':
         case 'briefing:updated':
           refreshBriefingUnreadRef.current()
+          // 打开简报会把它对应的「简报已生成」提醒标为已处理，顺便同步收件箱徽标
+          refreshInboxCount()
           break
         case 'inbox:open':
           setInboxOpen(true)
@@ -2339,6 +2544,7 @@ export function ChatApp() {
           setScriptsOpen(false)
           setMode('panel')
           setHistoryOpen(false)
+          refreshInboxCount()
           void window.zhiliao.inboxTakeOpen()
           break
         case 'scripts:open':
@@ -2370,9 +2576,12 @@ export function ChatApp() {
             evt.briefingId && evt.briefingId !== 'latest' ? evt.briefingId : null
           )
           setTodayOpen(true)
+          // 从收件箱里的「查看简报」/ 系统通知过来时，面板可能还停在收件箱
+          setInboxOpen(false)
           setScriptsOpen(false)
           setMode('panel')
           setHistoryOpen(false)
+          refreshBriefingUnreadRef.current()
           void window.zhiliao.briefingTakeOpen()
           break
         case 'ask':
@@ -2522,7 +2731,7 @@ export function ChatApp() {
               ? prev
               : [
                   ...prev,
-                  { id: `${taskId}-q`, role: 'user', text: evt.goal },
+                  { id: `${taskId}-q`, role: 'user', text: evt.displayText ?? evt.goal },
                   { id: taskId, role: 'assistant', text: '', pending: true, taskId }
                 ]
           )
@@ -2843,6 +3052,19 @@ export function ChatApp() {
         return
       }
       if (e.key !== 'Escape') return
+      if (composerMenuOpenRef.current) {
+        e.preventDefault()
+        composerMenuOpenRef.current = false
+        setComposerLauncherOpen(false)
+        setComposerDismissed(composerTriggerKey(composerTriggerRef.current))
+        setComposerTrigger(null)
+        return
+      }
+      if (previewImageRef.current) {
+        e.preventDefault()
+        setPreviewImage(null)
+        return
+      }
       if (callRef.current) {
         endCallRef.current()
         return
@@ -2895,7 +3117,11 @@ export function ChatApp() {
   /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，预算可配置 */
   /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
   const runAuto = useCallback(
-    async (goal: string, priorHistory?: ChatArgs['history']) => {
+    async (
+      goal: string,
+      priorHistory?: ChatArgs['history'],
+      extra?: { references?: ComposerReference[]; contextNote?: string; displayText?: string }
+    ) => {
       autoStopRef.current = false
       setAutoRunning(true)
       setAutoPaused(false)
@@ -2904,7 +3130,10 @@ export function ChatApp() {
         sessionId,
         noMemory: tempChat,
         deepPlan: agentDeep,
-        history: priorHistory ?? historyOf(turnsRef.current)
+        history: priorHistory ?? historyOf(turnsRef.current),
+        ...(extra?.references?.length ? { references: extra.references } : {}),
+        ...(extra?.contextNote ? { contextNote: extra.contextNote } : {}),
+        ...(extra?.displayText ? { displayText: extra.displayText } : {})
       })
       if (res.error || !res.taskId) {
         setAutoRunning(false)
@@ -2920,6 +3149,12 @@ export function ChatApp() {
   const sendTyped = useCallback(async () => {
     const text = input.trim()
     const img = image
+    const refs = composerRefs
+
+    // / 指令先于普通发送 / 引导处理：运行中的 /stop、/new、/msg 也要能立即生效。
+    const commandLine = parseSlashCommand(text)
+    if (commandLine && (await composerCommandRef.current(commandLine, text))) return
+
     if (agentTaskRef.current && (autoRunning || autoPaused)) {
       if (img) {
         showToast('任务执行中暂不支持追加图片作为引导；请先停止或等任务结束', 'warn')
@@ -2939,31 +3174,64 @@ export function ChatApp() {
       sendWithImage()
       return
     }
-    if (!text) return
+    if (!text && refs.length === 0) return
 
-    // 自动模式或明确的动手 / 能力配置意图：交给主进程 Agent Runtime
-    if (await shouldUseAgent(text)) {
-      if (await runAuto(text)) setInput((current) => current === input ? '' : current)
+    const hasAgentRef = refs.some((ref) => ref.kind === 'agent')
+    const goal = composerTextWithoutAgentMentions(text, refs)
+    if (hasAgentRef && !goal) {
+      showToast('在 @ 智能体 后面写下要发送的内容或任务', 'warn')
+      return
+    }
+
+    // 自动模式、明确的动手 / 能力配置意图，或用 @ 点名了桌面智能体：交给主进程 Agent Runtime
+    if (hasAgentRef || (await shouldUseAgent(text || '请看看我添加的参考资料。'))) {
+      if (
+        await runAuto(goal || '请看看我添加的参考资料。', undefined, {
+          ...(refs.length ? { references: refs } : {}),
+          ...(hasAgentRef ? { displayText: text } : {})
+        })
+      ) {
+        setInput('')
+        setComposerRefs([])
+        setComposerTrigger(null)
+        setComposerLauncherOpen(false)
+        setComposerDismissed('')
+      }
       return
     }
 
     const id = crypto.randomUUID()
-    const question = text || '这块区域里有什么我需要弄明白的？'
+    const question = text || '请看看我添加的参考资料。'
     setTurns((prev) => [
       ...prev,
-      { id: `${id}-q`, role: 'user', text: question, image: img ?? undefined },
+      { id: `${id}-q`, role: 'user', text: question },
       { id, role: 'assistant', text: '', pending: true }
     ])
     startChat({
       id,
       text: question,
-      source: img ? 'image' : 'typed',
-      imageDataUrl: img ?? undefined,
-      history: historyOf(turnsRef.current)
+      source: 'typed',
+      history: historyOf(turnsRef.current),
+      ...(refs.length ? { references: refs } : {})
     })
     setInput('')
     setImage(null)
-  }, [autoPaused, autoRunning, followUpNext, image, input, runAuto, shouldUseAgent, startChat, showToast])
+    setComposerRefs([])
+    setComposerTrigger(null)
+    setComposerLauncherOpen(false)
+    setComposerDismissed('')
+  }, [
+    autoPaused,
+    autoRunning,
+    followUpNext,
+    composerRefs,
+    image,
+    input,
+    runAuto,
+    shouldUseAgent,
+    startChat,
+    showToast
+  ])
 
   const sendWithImage = useCallback(
     (preset?: string) => {
@@ -3002,13 +3270,18 @@ export function ChatApp() {
         source: 'image',
         intent: ctx ? 'screen' : undefined,
         imageDataUrl: img,
-        history: historyOf(turnsRef.current)
+        history: historyOf(turnsRef.current),
+        ...(composerRefs.length ? { references: composerRefs } : {})
       })
       setInput('')
       setImage(null)
+      setComposerRefs([])
+      setComposerTrigger(null)
+      setComposerLauncherOpen(false)
+      setComposerDismissed('')
       screenCtxRef.current = null
     },
-    [input, startChat]
+    [composerRefs, input, startChat]
   )
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
@@ -3035,6 +3308,10 @@ export function ChatApp() {
     setTurns([])
     setInput('')
     setImage(null)
+    setComposerRefs([])
+    setComposerTrigger(null)
+    setComposerLauncherOpen(false)
+    setComposerDismissed('')
     screenCtxRef.current = null
     setToast(null)
     window.setTimeout(() => inputRef.current?.focus(), 80)
@@ -3347,7 +3624,7 @@ export function ChatApp() {
         ? '图挂好了，说说你想做什么'
         : '回答好了'
   const isCall = callPhase !== 'off'
-  const canSend = Boolean(input.trim() || image)
+  const canSend = Boolean(input.trim() || image || composerRefs.length)
   const runningScripts = scripts.filter((s) => s.status === 'running')
 
   const toggleRecording = useCallback(async () => {
@@ -3659,6 +3936,352 @@ export function ChatApp() {
     void window.zhiliao.showPanel()
   }
 
+  /* ---------------- 输入框的 / 指令与 @ 引用 ---------------- */
+
+  const resetComposerMenu = (): void => {
+    setComposerTrigger(null)
+    setComposerLauncherOpen(false)
+    setComposerDismissed('')
+    setComposerIndex(0)
+  }
+
+  const addComposerReference = (ref: ComposerReference): boolean => {
+    const key = composerReferenceKey(ref)
+    const exists = composerRefs.some((item) => composerReferenceKey(item) === key)
+    if (!exists && composerRefs.length >= 8) {
+      showToast('一次最多添加 8 条参考', 'warn')
+      return false
+    }
+    setComposerRefs((prev) => dedupeComposerReferences([...prev, ref]))
+    return true
+  }
+
+  /** 把 @ 触发的 token 替换成选中的提及，并把焦点和光标放回输入框。 */
+  const insertComposerMention = (insertion: string): void => {
+    const trigger = composerTriggerRef.current
+    if (!trigger) return
+    const next = applyComposerTrigger(input, trigger, insertion)
+    setInput(next.text)
+    resetComposerMenu()
+    // 提及后面紧跟标点时没有自动补空格；光标落回去后不要被同一个 token 重新弹开菜单。
+    const stillAtTrigger = detectComposerTrigger(next.text, next.caret)
+    setComposerDismissed(stillAtTrigger ? composerTriggerKey(stillAtTrigger) : '')
+    window.setTimeout(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(next.caret, next.caret)
+    }, 0)
+  }
+
+  const runComposerCommand = async (commandId: string, rawInput = ''): Promise<boolean> => {
+    const def = findComposerCommand(commandId)
+    if (!def) return false
+    const arg = rawInput.trim()
+    const canonical = def.names[0]
+    const displayLine = input.trim() || `/${canonical}${arg ? ` ${arg}` : ''}`
+
+    const awaitArg = (): boolean => {
+      setInput(`/${canonical} `)
+      resetComposerMenu()
+      window.setTimeout(() => {
+        const el = inputRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+      }, 0)
+      if (def.argHint) showToast(`继续输入：${def.argHint}`, 'info', 3200)
+      return true
+    }
+
+    switch (commandId) {
+      case 'file':
+      case 'folder': {
+        const kind = commandId === 'folder' ? 'folder' : 'file'
+        if (arg) {
+          const path = arg.replace(/^@/, '').replace(/^"?|"$/g, '').trim()
+          if (!path) return awaitArg()
+          if (addComposerReference({ kind, path })) {
+            setInput('')
+            resetComposerMenu()
+            showToast(kind === 'folder' ? '文件夹已引用，可以继续提问' : '文件已添加，可以继续提问', 'info', 2400)
+          }
+          return true
+        }
+        try {
+          const picked = await window.zhiliao.composerPickFiles(kind)
+          if (picked.canceled) return true
+          const room = Math.max(0, 8 - composerRefs.length)
+          for (const candidate of picked.items.slice(0, room)) {
+            addComposerReference({ kind: candidate.kind === 'folder' ? 'folder' : 'file', path: candidate.path })
+          }
+          if (picked.items.length > room) showToast('一次最多添加 8 条参考，多余的没有加入', 'warn')
+          setInput('')
+          resetComposerMenu()
+          if (picked.items.length) {
+            showToast(`已添加 ${Math.min(picked.items.length, room)} 条参考`, 'info', 2400)
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : String(err), 'warn')
+        }
+        return true
+      }
+      case 'link': {
+        if (!arg) return awaitArg()
+        let normalized = ''
+        try {
+          normalized = new URL(arg.trim().replace(/^<|>$/g, '')).toString()
+        } catch {
+          showToast('链接格式不对，示例：/link https://example.com/page', 'warn')
+          return true
+        }
+        if (!/^https?:\/\//i.test(normalized)) {
+          showToast('只支持 http / https 链接', 'warn')
+          return true
+        }
+        if (addComposerReference({ kind: 'link', url: normalized })) {
+          setInput('')
+          resetComposerMenu()
+          showToast('链接已添加，可以继续提问', 'info', 2400)
+        }
+        return true
+      }
+      case 'screen':
+        resetComposerMenu()
+        setInput('')
+        void lookAtScreen()
+        return true
+      case 'voice':
+        resetComposerMenu()
+        setInput('')
+        await toggleRecording()
+        return true
+      case 'new':
+        newSessionRef.current()
+        return true
+      case 'compact': {
+        const taskId = agentTaskRef.current
+        resetComposerMenu()
+        setInput('')
+        if (!taskId) {
+          showToast('当前没有正在运行的 Agent 任务可以压缩', 'info', 2600)
+          return true
+        }
+        const r = await window.zhiliao.agentCompact(taskId)
+        if (r.ok) showToast('已压缩上下文，继续当前任务', 'info', 2600)
+        else showToast(r.error ?? '压缩失败', 'warn')
+        return true
+      }
+      case 'stop':
+        stopCurrent()
+        resetComposerMenu()
+        setInput('')
+        return true
+      case 'temp': {
+        const next = !tempChat
+        setTempChat(next)
+        showToast(next ? '临时对话已开：不写长期记忆' : '临时对话已关闭', 'info', 2400)
+        resetComposerMenu()
+        setInput('')
+        return true
+      }
+      case 'auto': {
+        const next = !autoMode
+        setAutoMode(next)
+        showToast(next ? '自动模式已开：说一句目标，知了会自己拆步骤' : '自动模式已关闭', 'info', 2400)
+        resetComposerMenu()
+        setInput('')
+        return true
+      }
+      case 'deep': {
+        const next = !agentDeep
+        setAgentDeep(next)
+        showToast(next ? '深度规划已开：首轮启用 thinking' : '深度规划已关闭', 'info', 2400)
+        resetComposerMenu()
+        setInput('')
+        return true
+      }
+      case 'history':
+        resetComposerMenu()
+        setInput('')
+        void openHistory()
+        return true
+      case 'settings':
+        resetComposerMenu()
+        setInput('')
+        void window.zhiliao.openSettings()
+        return true
+      case 'model':
+        resetComposerMenu()
+        setInput('')
+        void window.zhiliao.openSettings(settingsTarget('models/setup'))
+        return true
+      case 'agents':
+        resetComposerMenu()
+        setInput('')
+        void window.zhiliao.openSettings(settingsTarget('agents/usage'))
+        return true
+      case 'help':
+        setInput('')
+        setComposerTrigger(null)
+        setComposerDismissed('')
+        setComposerLauncherOpen(true)
+        setComposerIndex(0)
+        window.setTimeout(() => inputRef.current?.focus(), 20)
+        return true
+      case 'subagent': {
+        if (!arg) return awaitArg()
+        const started = await runAuto(arg, undefined, {
+          contextNote: COMPOSER_SUBAGENT_DIRECTIVE,
+          displayText: displayLine
+        })
+        if (started) {
+          setInput('')
+          resetComposerMenu()
+        }
+        return true
+      }
+      case 'call':
+      case 'msg': {
+        if (!arg) return awaitArg()
+        const { target: targetRaw, text: body } = splitAgentCommandInput(arg)
+        if (!targetRaw || !body) {
+          showToast(def.argHint ?? `用法：/${canonical} 智能体名字 内容`, 'warn', 3600)
+          return true
+        }
+        let targets = composerTargets
+        try {
+          targets = await window.zhiliao.composerTargets()
+          setComposerTargets(targets)
+        } catch {
+          /* 继续用已有名单 */
+        }
+        const key = targetRaw.toLowerCase()
+        const target = targets?.peers.find(
+          (peer) => peer.id === targetRaw || peer.name === targetRaw || peer.name.toLowerCase() === key
+        )
+        if (!target) {
+          showToast(`没有这个桌面智能体：${targetRaw}`, 'warn')
+          return true
+        }
+        if (!target.active) {
+          showToast(`「${target.name}」现在不在桌面上显示，先让它显示出来`, 'warn')
+          return true
+        }
+        if (!target.callable) {
+          showToast(`「${target.name}」已关闭「可被呼叫」`, 'warn')
+          return true
+        }
+        const started = await runAuto(body, undefined, {
+          references: [
+            {
+              kind: 'agent',
+              agentId: target.id,
+              name: target.name,
+              action: commandId === 'call' ? 'delegate' : 'message'
+            }
+          ],
+          displayText: displayLine
+        })
+        if (started) {
+          setInput('')
+          resetComposerMenu()
+        }
+        return true
+      }
+      default:
+        return false
+    }
+  }
+
+  const pickComposerMenuItem = (item: ComposerMenuItem): void => {
+    const action = item.action
+    if (action.type === 'command') {
+      void runComposerCommand(action.commandId)
+      return
+    }
+    if (action.type === 'file' || action.type === 'folder') {
+      const ref: ComposerReference = {
+        kind: action.type === 'folder' ? 'folder' : 'file',
+        path: action.candidate.path
+      }
+      if (!addComposerReference(ref)) return
+      insertComposerMention(composerMentionText(action.candidate.relative, action.candidate.kind))
+      return
+    }
+    if (action.type === 'link') {
+      if (!addComposerReference({ kind: 'link', url: action.url })) return
+      insertComposerMention(action.url)
+      return
+    }
+    if (action.type === 'agent') {
+      if (
+        !addComposerReference({
+          kind: 'agent',
+          agentId: action.agentId,
+          name: action.name,
+          action: action.mode
+        })
+      ) {
+        return
+      }
+      insertComposerMention(composerAgentMentionText(action.name))
+      return
+    }
+    if (action.type === 'session') {
+      if (
+        !addComposerReference({
+          kind: 'session',
+          sessionId: action.sessionId,
+          title: action.title
+        })
+      ) {
+        return
+      }
+      insertComposerMention(`@「${action.title}」`)
+    }
+  }
+
+  const handleComposerKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    if (!composerMenuOpen) return
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!composerMenuItems.length) return
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      setComposerIndex((index) => (index + step + composerMenuItems.length) % composerMenuItems.length)
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (!composerMenuItems.length) {
+        if (composerTrigger?.kind === 'slash') {
+          e.preventDefault()
+          showToast('没有这个指令。输入 / 查看全部指令。', 'warn', 2600)
+          return
+        }
+        if (composerTrigger?.kind === 'at') {
+          setComposerDismissed(composerTriggerKey(composerTrigger))
+        }
+        return
+      }
+      e.preventDefault()
+      const target =
+        composerMenuItems[Math.min(composerIndex, composerMenuItems.length - 1)] ??
+        composerMenuItems[0]
+      if (target) pickComposerMenuItem(target)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      setComposerLauncherOpen(false)
+      setComposerDismissed(composerTriggerKey(composerTriggerRef.current))
+      setComposerTrigger(null)
+    }
+  }
+
+  composerCommandRef.current = async (line) => runComposerCommand(line.command.id, line.rawInput)
+
   /* ---------------- 气泡 ---------------- */
 
   const renderBubble = () => (
@@ -3724,7 +4347,14 @@ export function ChatApp() {
       <div className="bubble-scroll">
         {question && (
           <div className="bubble-q">
-            {question.image && <img className="bubble-thumb" src={question.image} alt="" />}
+            {question.image && (
+              <ZoomImage
+                className="bubble-thumb"
+                src={question.image}
+                alt="提问截图"
+                onZoom={openImage}
+              />
+            )}
             <span>{question.text}</span>
           </div>
         )}
@@ -3793,7 +4423,12 @@ export function ChatApp() {
         )}
         {bot?.evidenceImage && (
           <div className="shot-figure">
-            <img className="msg-image" src={bot.evidenceImage} alt="任务最后画面" />
+            <ZoomImage
+              src={bot.evidenceImage}
+              alt="任务最后画面"
+              className="msg-image"
+              onZoom={openImage}
+            />
             <ShotActions src={bot.evidenceImage} notify={showToast} className="shot-actions--overlay" />
           </div>
         )}
@@ -3803,7 +4438,8 @@ export function ChatApp() {
       {image && (
         <div className="shot-compose">
           <div className="shot-preview">
-            <img src={image} alt="框选区域" />
+            <ZoomImage src={image} alt="框选区域" onZoom={openImage} />
+            <span className="shot-zoom-hint">点击放大</span>
             <button
               className="shot-x"
               onClick={() => {
@@ -4031,6 +4667,21 @@ export function ChatApp() {
             nudgeInputHeight(e.key === 'ArrowUp' ? 24 : -24)
           }}
         />
+        {composerMenuOpen && (
+          <ComposerMenu
+            items={composerMenuItems}
+            activeIndex={Math.min(composerIndex, Math.max(0, composerMenuItems.length - 1))}
+            loading={composerLoading && composerTrigger?.kind === 'at'}
+            emptyText={
+              composerTrigger?.kind === 'at'
+                ? '没有匹配的文件、对话或智能体（输入网址可添加链接）'
+                : '没有匹配的指令'
+            }
+            footer={composerTrigger?.kind === 'at' ? '网址可直接添加为链接' : '也可以点左侧 ＋ 打开'}
+            onHover={setComposerIndex}
+            onPick={(item) => pickComposerMenuItem(item)}
+          />
+        )}
         {recorder.recording && !isCall && (
           <div className="listen">
             <span className="rec-dot" />
@@ -4047,7 +4698,8 @@ export function ChatApp() {
 
         {image && (
           <div className="attach">
-            <img src={image} alt="附件" />
+            <ZoomImage src={image} alt="附件" onZoom={openImage} />
+            <span className="shot-zoom-hint">点击放大</span>
             <button
               className="attach-x"
               onClick={() => {
@@ -4062,6 +4714,56 @@ export function ChatApp() {
           </div>
         )}
 
+        {composerRefs.length > 0 && (
+          <div className="composer-refs" aria-label="已添加的参考资料">
+            {composerRefs.map((ref) => (
+              <span
+                key={composerReferenceKey(ref)}
+                className={`composer-ref composer-ref--${ref.kind}`}
+                title={
+                  ref.kind === 'file' || ref.kind === 'folder'
+                    ? ref.path
+                    : ref.kind === 'link'
+                      ? ref.url
+                      : ref.kind === 'agent'
+                        ? ref.action === 'delegate'
+                          ? '委托任务给这个智能体'
+                          : '给这个智能体发消息'
+                        : '引用历史对话'
+                }
+              >
+                <span className="composer-ref-kind">
+                  {ref.kind === 'file'
+                    ? '文件'
+                    : ref.kind === 'folder'
+                      ? '文件夹'
+                      : ref.kind === 'link'
+                        ? '链接'
+                        : ref.kind === 'agent'
+                          ? ref.action === 'delegate'
+                            ? '委托'
+                            : '消息'
+                          : '对话'}
+                </span>
+                <span className="composer-ref-name">{composerReferenceLabel(ref)}</span>
+                <button
+                  type="button"
+                  className="composer-ref-x"
+                  aria-label="移除这条参考"
+                  title="移除"
+                  onClick={() =>
+                    setComposerRefs((prev) =>
+                      prev.filter((item) => composerReferenceKey(item) !== composerReferenceKey(ref))
+                    )
+                  }
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={inputRef}
           className="input"
@@ -4071,19 +4773,52 @@ export function ChatApp() {
               : { minHeight: inputHeight, maxHeight: inputHeight }
           }
           rows={1}
-          placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
+          placeholder="问点什么…  / 指令 · @ 引用文件、链接或智能体"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value
+            setInput(value)
+            setComposerLauncherOpen(false)
+            setComposerDismissed('')
+            setComposerTrigger(detectComposerTrigger(value, e.target.selectionStart ?? value.length))
+          }}
+          onSelect={(e) => {
+            const el = e.currentTarget
+            setComposerTrigger(detectComposerTrigger(el.value, el.selectionStart ?? el.value.length))
+          }}
           onKeyDown={(e) => {
+            handleComposerKeyDown(e)
+            if (e.defaultPrevented) return
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               sendTyped()
             }
           }}
+          onBlur={() => {
+            // 焦点去了别的控件（Tab / 程序化焦点）就收起菜单；菜单与 ＋ 的 mousedown 已 preventDefault。
+            setComposerLauncherOpen(false)
+            setComposerDismissed(composerTriggerKey(composerTriggerRef.current))
+            setComposerTrigger(null)
+          }}
         />
 
         <div className="composer-row">
           <div className="left">
+            <button
+              className={`icon-btn composer-plus ${composerLauncherOpen ? 'icon-btn--on' : ''}`}
+              title="添加参考 / 指令（也可以输入 / 或 @）"
+              aria-label="添加参考或指令"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setComposerLauncherOpen((open) => !open)
+                setComposerTrigger(null)
+                setComposerDismissed('')
+                setComposerIndex(0)
+                window.setTimeout(() => inputRef.current?.focus(), 0)
+              }}
+            >
+              ＋
+            </button>
             <button
               className={`icon-btn ${recorder.recording ? 'icon-btn--rec' : ''}`}
               title="语音提问 ⌥V"
@@ -4396,6 +5131,7 @@ export function ChatApp() {
   const rowActions = useMemo<TurnRowActions>(
     () => ({
       showToast,
+      openImage,
       loadEvidenceImage,
       speakOrStop: onSpeakOrStop,
       retry: onRetry,
@@ -4405,6 +5141,7 @@ export function ChatApp() {
     }),
     [
       showToast,
+      openImage,
       loadEvidenceImage,
       onSpeakOrStop,
       onRetry,
@@ -4432,6 +5169,29 @@ export function ChatApp() {
           {toast.text}
         </div>
       )}
+      {previewImage
+        ? createPortal(
+            <div
+              className="img-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label="图片放大预览"
+              onClick={() => setPreviewImage(null)}
+            >
+              <img src={previewImage.src} alt={previewImage.alt} draggable={false} />
+              <div className="img-lightbox-hint">点击图片或按 Esc 收起</div>
+              <button
+                type="button"
+                className="img-lightbox-close"
+                aria-label="收起预览"
+                onClick={() => setPreviewImage(null)}
+              >
+                ×
+              </button>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   )
 }

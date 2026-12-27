@@ -1,6 +1,7 @@
 /** 主进程 Agent Runtime 与渲染层共享的类型。 */
 
 import type { ToolSource, ToolRisk } from '../../vendor/zhiliao-core/src/types'
+import type { ComposerReference } from './composer'
 export type { ToolSource, ToolRisk, ToolSpec, ToolResult, Skill, SkillMeta } from '../../vendor/zhiliao-core/src/types'
 
 export interface PlanStep {
@@ -253,6 +254,10 @@ export interface AgentStartOptions {
   deepPlan?: boolean
   /** 附加给模型的上下文说明（如上次运行摘要、基线） */
   contextNote?: string
+  /** 输入框里用 @ / 指令显式添加的参考资料（主进程负责读取与校验） */
+  references?: ComposerReference[]
+  /** 界面里显示的原文（如 /call 小美 …）；与发给模型的目标可以不同 */
+  displayText?: string
 }
 
 export interface ToolCall {
@@ -270,6 +275,8 @@ export type { MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts } from '..
 export interface ReviewCandidate {
   id: string
   taskId: string
+  /** 这条教训属于哪个身份；接受后只写进该身份自己的长期记忆。 */
+  agentId?: string
   goal: string
   lesson: string
   evidence?: string
@@ -620,9 +627,11 @@ export interface AppNotification {
   reason?: string
   priority?: 'low' | 'normal' | 'high'
   source?: string
+  /** 给人看的来源名，例如「每日新闻」「健身记录」；没有时界面按 source 归类 */
+  sourceName?: string
   url?: string
   dedupeKey?: string
-  kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system' | 'commitment'
+  kind?: 'watch' | 'task' | 'budget' | 'ask' | 'system' | 'commitment' | 'feed'
   read?: boolean
   /** 新模型使用 status；read 仅为旧数据兼容保留 */
   status?: NotificationStatus
@@ -674,6 +683,7 @@ export interface BriefingItem {
   question?: string
   priority?: 'low' | 'normal' | 'high'
   source?: string
+  sourceName?: string
   url?: string
   watchId?: string
   watchName?: string

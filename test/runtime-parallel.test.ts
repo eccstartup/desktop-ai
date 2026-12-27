@@ -24,6 +24,7 @@ describe('parallel subagents', () => {
     process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
     const originalFetch = globalThis.fetch
     const childStarts: Record<string, number> = {}
+    const childTexts: string[] = []
     let parentRound = 0
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
@@ -32,6 +33,7 @@ describe('parallel subagents', () => {
       const text = textOfMessages(body)
       const hasTool = (body.messages ?? []).some((m) => m.role === 'tool')
       if (!hasTool && (text.includes('子任务A') || text.includes('子任务B'))) {
+        childTexts.push(text)
         const label = text.includes('子任务A') ? 'A' : 'B'
         childStarts[label] = Date.now()
         await new Promise((r) => setTimeout(r, 80))
@@ -101,7 +103,9 @@ describe('parallel subagents', () => {
       const start = await agentRuntime.startTask('父任务', {
         source: 'chat',
         observe: false,
-        allowTools: ['spawn_subagent', 'finish']
+        allowTools: ['spawn_subagent', 'finish'],
+        history: [{ role: 'user', text: 'PARENT_PRIVATE_HISTORY_MARKER' }],
+        contextNote: 'PARENT_PRIVATE_CONTEXT_MARKER'
       })
       expect(start.taskId).toBeTruthy()
       const done = await new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -118,6 +122,10 @@ describe('parallel subagents', () => {
       expect(childStarts['A']).toBeTruthy()
       expect(childStarts['B']).toBeTruthy()
       expect(Math.abs(childStarts['A'] - childStarts['B'])).toBeLessThan(60)
+      // 子代理只收到自己的 instructions；父任务的对话历史、contextNote 不进子上下文
+      expect(childTexts.length).toBe(2)
+      expect(childTexts.join('\n')).not.toContain('PARENT_PRIVATE_HISTORY_MARKER')
+      expect(childTexts.join('\n')).not.toContain('PARENT_PRIVATE_CONTEXT_MARKER')
       expect(parentRound).toBe(1)
       const usage = done['usage'] as { rounds: number; toolCalls: number }
       // 父任务 2 轮 + 两个子代理各 1 轮

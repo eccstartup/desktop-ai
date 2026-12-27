@@ -4,6 +4,8 @@ import { askFromScreen, askFromSelection, toggleSkydive, toggleVoice, triggerLoo
 import { openAbout, openBriefing, openInbox, openScripts, openSettings, showChat, togglePanel } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
+import { commitmentManager } from './proactive/commitments'
+import { inboxPendingCount } from '../shared/inbox'
 import { currentTrayIcon, refreshTrayIcon, registerTrayIconTarget } from './tray-icon'
 import {
   AGENT_USAGE_MODE_LABELS,
@@ -41,8 +43,11 @@ function money(usd: number): string {
 
 function buildMenu(): Menu {
   const stats = getStats()
-  // 观察候选不算未读：它们只给用户翻看，不应该形成徽标压力
-  const unread = notificationManager.list(1000).filter((n) => !n.read && n.status !== 'candidate').length
+  // 面板徽标、设置页和托盘用同一份“待处理”口径：观察候选 / 稍后提醒 / 每日简报不催办
+  const pendingInbox = inboxPendingCount(
+    notificationManager.list(1000),
+    commitmentManager.list('pending')
+  )
   const unreadBrief = briefingManager.latestUnread(localDateKey())
   const briefLabel = unreadBrief
     ? `今日简报 · ${unreadBrief.windowLabel}（${unreadBrief.count} 项）`
@@ -230,7 +235,7 @@ function buildMenu(): Menu {
     { type: 'separator' },
     { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
-    { label: `任务收件箱 · ${unread} 条未读`, click: () => openInbox() },
+    { label: `收件箱 · ${pendingInbox} 条待处理`, click: () => openInbox() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
     { label: '关于知了', click: () => openAbout() },
     { type: 'separator' },

@@ -1,5 +1,6 @@
 import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
 import type { ExternalOperation } from './operations'
+import type { ComposerReference } from './composer'
 
 /** 应用主题：深色、浅色，或跟随系统外观 */
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -30,6 +31,8 @@ export interface AskPayload {
   history?: Turn[]
   /** 当前这轮回答会通过语音通话念给用户（普通语音链路） */
   voiceCall?: boolean
+  /** 输入框里用 @ / 指令显式添加的参考资料（主进程负责读取与校验） */
+  references?: ComposerReference[]
 }
 
 export interface Usage {

@@ -11,6 +11,7 @@ export function listReviewCandidates(): ReviewCandidate[] {
 
 export function addReviewCandidate(input: {
   taskId: string
+  agentId?: string
   goal: string
   lesson: string
   evidence?: string
@@ -19,6 +20,7 @@ export function addReviewCandidate(input: {
   const candidate: ReviewCandidate = {
     id: `rc_${crypto.randomBytes(4).toString('hex')}`,
     taskId: input.taskId,
+    ...(input.agentId ? { agentId: input.agentId } : {}),
     goal: input.goal.slice(0, 300),
     lesson: input.lesson.slice(0, 1200),
     evidence: input.evidence?.slice(0, 1000),
@@ -37,6 +39,7 @@ export function acceptReviewCandidate(id: string): { ok: boolean; recordId?: str
   if (!c) return { ok: false, error: '候选不存在' }
   const r = memoryManager.write({
     kind: 'episodic',
+    ...(c.agentId ? { agentId: c.agentId } : {}),
     content: `教训：${c.lesson}`,
     tags: ['lesson', 'review'],
     importance: 0.7,

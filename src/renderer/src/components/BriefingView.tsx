@@ -7,9 +7,15 @@ import type {
 } from '../../../shared/agent'
 import type { ProactiveSettings } from '../../../shared/types'
 import {
+  describeDigestRule,
   describeDigestRuleForEmpty,
   nextDigestRun
 } from '../../../shared/digest'
+import {
+  askTypeOf,
+  inboxSourceName,
+  notificationStatus
+} from '../../../shared/inbox'
 import { BriefingIcon, CloseIcon, RefreshIcon } from './Icons'
 
 interface BriefingViewProps {
@@ -19,13 +25,23 @@ interface BriefingViewProps {
   onClose: () => void
 }
 
+const GUIDE_KEY = 'zhiliao.briefing.guide.v1'
+
 const STATUS_LABEL: Record<string, string> = {
-  new: '新事项',
-  seen: '已查看',
+  new: '待处理',
+  seen: '待处理',
   done: '已完成',
   dismissed: '已忽略',
   snoozed: '稍后提醒',
   candidate: '观察候选'
+}
+
+function guideInitiallyOpen(): boolean {
+  try {
+    return localStorage.getItem(GUIDE_KEY) !== '0'
+  } catch {
+    return true
+  }
 }
 
 function parseDateKey(dateKey: string): Date {
@@ -49,6 +65,15 @@ function timeLabel(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+function groupHint(items: BriefingItem[]): string {
+  if (items.some((i) => i.kind === 'notification')) {
+    return ' · 点下面的按钮直接处理，结果会同步到收件箱'
+  }
+  if (items.some((i) => i.kind === 'commitment')) return ' · 承诺确认后也会出现在收件箱'
+  if (items.some((i) => i.kind === 'deadline')) return ' · 快到截止时间的目标'
+  return ''
+}
+
 interface BriefItemProps {
   item: BriefingItem
   notification?: AppNotification
@@ -61,17 +86,19 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const n = notification
-  const status = n?.status ?? item.status
+  const status = n ? notificationStatus(n) : item.status
   const closed = status === 'done' || status === 'dismissed'
-  const askKind =
-    n?.kind === 'ask'
-      ? n.askType === 'confirm' || n.callId
-        ? 'confirm'
-        : 'question'
-      : null
+  const askKind = n ? askTypeOf(n) : undefined
   const actions = (n?.actions ?? []).filter(
     (a) => a.kind !== 'complete' && a.kind !== 'dismiss' && a.kind !== 'snooze'
   )
+  const sourceName = n ? inboxSourceName(n) : item.sourceName ?? item.source
+  const meta = [
+    item.watchName ? `来自「${item.watchName}」` : sourceName ? `来自 ${sourceName}` : '',
+    item.ts ? timeLabel(item.ts) : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   const run = async (
     fn: () => Promise<unknown>,
@@ -105,30 +132,43 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
       <div className="brief-item-main">
         <div className="brief-item-title">
           <span>{item.title}</span>
-          {item.priority === 'high' && <span className="brief-pill brief-pill--warn">需要你</span>}
+          {item.priority === 'high' && !askKind && (
+            <span className="brief-pill brief-pill--warn">重要</span>
+          )}
           {item.kind === 'commitment' && <span className="brief-pill">承诺</span>}
           {item.kind === 'deadline' && <span className="brief-pill">截止</span>}
+          {askKind && (
+            <span className="brief-pill brief-pill--warn">
+              {askKind === 'confirm' ? '等你确认' : '等你回答'}
+            </span>
+          )}
           {status && (
             <span className="brief-status">{STATUS_LABEL[status] ?? status}</span>
           )}
+          {n?.feedback && (
+            <span className="brief-status">
+              {n.feedback === 'useful' ? '已标有用' : '已标没用'}
+            </span>
+          )}
         </div>
-        {(item.watchName || n?.watchId || n?.source) && (
-          <div className="brief-item-meta">
-            {item.watchName ? `来自「${item.watchName}」` : ''}
-            {n?.source && n.source !== 'digest' ? ` · ${n.source}` : ''}
-            {item.ts ? ` · ${timeLabel(item.ts)}` : ''}
-          </div>
-        )}
+        {meta ? <div className="brief-item-meta">{meta}</div> : null}
         {n?.question || item.question ? (
-          <div className="brief-question">需要你决定：{n?.question ?? item.question}</div>
+          <div className="brief-question">
+            {askKind === 'confirm'
+              ? '要你确认：'
+              : askKind === 'question'
+                ? '要你回答：'
+                : '要你决定：'}
+            {n?.question ?? item.question}
+          </div>
         ) : null}
         {item.summary ? <div className="brief-item-summary">{item.summary}</div> : null}
         {item.reason ? <div className="brief-item-reason">为什么：{item.reason}</div> : null}
         {item.kind === 'notification' && !n ? (
-          <div className="brief-item-meta">这条提醒已不在收件箱（可能已被清理或归档）</div>
+          <div className="brief-item-meta">这条提醒已不在收件箱（可能已被删除）</div>
         ) : null}
 
-        {n && askKind === 'question' && !closed && n.kind === 'ask' ? (
+        {n && askKind === 'question' && !closed ? (
           <div className="brief-answer">
             {(n.options ?? []).map((option) => (
               <button
@@ -144,7 +184,7 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
               <>
                 <input
                   className="input input--mini"
-                  placeholder="回答…"
+                  placeholder="自己写回答…"
                   value={answer}
                   disabled={busy}
                   onChange={(e) => setAnswer(e.target.value)}
@@ -166,8 +206,9 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
             ) : null}
           </div>
         ) : null}
-        {n && askKind === 'confirm' && !closed && n.kind === 'ask' ? (
+        {n && askKind === 'confirm' && !closed ? (
           <div className="brief-answer">
+            <span className="brief-answer-hint">允许后，知了会接着执行这一步；拒绝则不会执行。</span>
             <button
               className="btn btn--primary btn--sm"
               disabled={busy}
@@ -197,77 +238,112 @@ function BriefItem({ item, notification, onChanged }: BriefItemProps): ReactElem
           {actions.map((a) => (
             <button
               key={a.id}
-              className={`btn btn--sm ${a.kind === 'act' ? 'btn--primary' : 'btn--ghost'}`}
+              className={`btn btn--sm ${a.kind === 'act' || a.kind === 'confirm-commitment' ? 'btn--primary' : 'btn--ghost'}`}
               disabled={busy}
+              title={a.kind === 'act' ? '带着这条提醒的依据和来源，直接开始处理' : undefined}
               onClick={() =>
                 void run(
                   () => window.zhiliao.notificationAct(n.id, a.id),
-                  a.kind === 'act' ? '已交给知了处理' : undefined
+                  a.kind === 'act'
+                    ? '已交给知了处理'
+                    : a.kind === 'open'
+                      ? `已打开：${a.label}`
+                      : `已执行：${a.label}`
                 )
               }
             >
               {a.label}
             </button>
           ))}
-          {!(n.actions ?? []).some((a) => a.kind === 'complete') ? (
+          {askKind ? (
             <button
               className="btn btn--ghost btn--sm"
               disabled={busy}
-              onClick={() =>
-                void run(() => window.zhiliao.notificationStatus(n.id, 'done'), '已完成')
-              }
-            >
-              完成
-            </button>
-          ) : null}
-          {status !== 'snoozed' && !(n.actions ?? []).some((a) => a.kind === 'snooze') ? (
-            <button
-              className="btn btn--ghost btn--sm"
-              disabled={busy}
+              title="现在不回答，先把这条提问收起来；原任务超时后会自己继续"
               onClick={() =>
                 void run(
-                  () => window.zhiliao.notificationSnooze(n.id, 4 * 3600_000),
-                  '4 小时后再提醒'
+                  () => window.zhiliao.notificationStatus(n.id, 'dismissed'),
+                  '已忽略这条提问'
                 )
-              }
-            >
-              稍后
-            </button>
-          ) : null}
-          {!(n.actions ?? []).some((a) => a.kind === 'dismiss') ? (
-            <button
-              className="btn btn--ghost btn--sm"
-              disabled={busy}
-              onClick={() =>
-                void run(() => window.zhiliao.notificationStatus(n.id, 'dismissed'), '已忽略')
               }
             >
               忽略
             </button>
-          ) : null}
-          <button
-            className="brief-feedback"
-            title="这条提醒有用"
-            disabled={busy}
-            onClick={() =>
-              void run(() => window.zhiliao.notificationFeedback(n.id!, 'useful'), '已记为有用')
-            }
-          >
-            👍
-          </button>
-          <button
-            className="brief-feedback"
-            title="这条提醒没用"
-            disabled={busy}
-            onClick={() =>
-              void run(
-                () => window.zhiliao.notificationFeedback(n.id!, 'not-useful'),
-                '已记为没用'
-              )
-            }
-          >
-            👎
-          </button>
+          ) : (
+            <>
+              {!(n.actions ?? []).some((a) => a.kind === 'complete') ? (
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() => window.zhiliao.notificationStatus(n.id, 'done'), '已完成')
+                  }
+                >
+                  完成
+                </button>
+              ) : null}
+              {status !== 'snoozed' &&
+              !(n.actions ?? []).some((a) => a.kind === 'snooze') ? (
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () => window.zhiliao.notificationSnooze(n.id, 4 * 3600_000),
+                      '已稍后，4 小时后再提醒'
+                    )
+                  }
+                >
+                  稍后
+                </button>
+              ) : null}
+              {status === 'snoozed' ? (
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() => window.zhiliao.notificationStatus(n.id, 'new'), '已取消稍后')
+                  }
+                >
+                  取消稍后
+                </button>
+              ) : null}
+              {!(n.actions ?? []).some((a) => a.kind === 'dismiss') ? (
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() => window.zhiliao.notificationStatus(n.id, 'dismissed'), '已忽略')
+                  }
+                >
+                  忽略
+                </button>
+              ) : null}
+              <button
+                className="brief-feedback"
+                title="这条提醒有用"
+                disabled={busy}
+                onClick={() =>
+                  void run(() => window.zhiliao.notificationFeedback(n.id!, 'useful'), '已记为有用')
+                }
+              >
+                👍
+              </button>
+              <button
+                className="brief-feedback"
+                title="这条提醒没用"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => window.zhiliao.notificationFeedback(n.id!, 'not-useful'),
+                    '已记为没用'
+                  )
+                }
+              >
+                👎
+              </button>
+            </>
+          )}
         </div>
       ) : null}
       {item.kind === 'commitment' || item.kind === 'deadline' ? (
@@ -304,11 +380,21 @@ export function BriefingView({
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [proactive, setProactive] = useState<ProactiveSettings | null>(null)
+  const [guideOpen, setGuideOpen] = useState(guideInitiallyOpen)
   const selected = useMemo(() => {
     if (!briefings.length) return null
     return briefings.find((b) => b.id === selectedId) ?? briefings[0]
   }, [briefings, selectedId])
   const effectiveId = selected?.id ?? null
+
+  const toggleGuide = (open: boolean): void => {
+    setGuideOpen(open)
+    try {
+      localStorage.setItem(GUIDE_KEY, open ? '1' : '0')
+    } catch {
+      /* localStorage 不可用时只在本次生效 */
+    }
+  }
 
   const loadList = useCallback(async (): Promise<DailyBriefing[]> => {
     const list = await window.zhiliao.briefingsList(60)
@@ -407,6 +493,38 @@ export function BriefingView({
 
   const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items])
 
+  const stats = useMemo(() => {
+    if (!selected) return { total: 0, remaining: 0 }
+    const seen = new Set<string>()
+    let total = 0
+    let remaining = 0
+    for (const group of selected.groups) {
+      for (const item of group.items) {
+        if (item.kind !== 'notification') continue
+        const key = item.notificationId ?? item.id
+        if (seen.has(key)) continue
+        seen.add(key)
+        total += 1
+        const live = item.notificationId ? byId.get(item.notificationId) : undefined
+        const status = live ? notificationStatus(live) : item.status
+        if (status !== 'done' && status !== 'dismissed') remaining += 1
+      }
+    }
+    return { total, remaining }
+  }, [selected, byId])
+
+  const nextRun = proactive ? nextDigestRun(proactive) : undefined
+  const ruleText = proactive ? describeDigestRule(proactive) : ''
+  const proactiveOff = proactive ? !proactive.enabled : false
+
+  const openDigestSettings = (): void => {
+    void window.zhiliao.openSettings({
+      group: 'proactive',
+      section: proactiveOff ? 'proactive/reminders' : 'proactive/digest',
+      ...(proactiveOff ? {} : { highlight: 'digest-time' })
+    })
+  }
+
   return (
     <div className="briefing">
       <div className="briefing-top">
@@ -415,6 +533,14 @@ export function BriefingView({
           <span>每日简报</span>
         </div>
         <div className="briefing-top-actions">
+          <button
+            type="button"
+            className="briefing-help"
+            title="每日简报怎么用"
+            onClick={() => toggleGuide(!guideOpen)}
+          >
+            {guideOpen ? '收起说明' : '怎么用？'}
+          </button>
           <button
             className="icon-btn"
             title="刷新"
@@ -429,8 +555,23 @@ export function BriefingView({
         </div>
       </div>
 
-      {briefings.length > 0 && (
+      {proactive && briefings.length > 0 ? (
+        <div className="briefing-meta">
+          <span>{ruleText}</span>
+          {nextRun ? (
+            <span>
+              · 下次 {nextRun.atLabel}（{nextRun.label}）
+            </span>
+          ) : null}
+          <button className="link" onClick={openDigestSettings}>
+            调整
+          </button>
+        </div>
+      ) : null}
+
+      {briefings.length > 1 ? (
         <div className="briefing-history">
+          <span className="briefing-history-label">往期</span>
           {briefings.slice(0, 14).map((b) => (
             <button
               key={b.id}
@@ -446,9 +587,31 @@ export function BriefingView({
             </button>
           ))}
         </div>
-      )}
+      ) : null}
 
       <div className="briefing-body">
+        {guideOpen ? (
+          <section className="use-guide" aria-label="每日简报使用说明">
+            <div className="use-guide-head">
+              <span className="use-guide-title">每日简报怎么用</span>
+              <button className="link" onClick={() => toggleGuide(false)}>
+                知道了
+              </button>
+            </div>
+            <ol className="use-guide-steps">
+              <li>
+                <b>按设定时间自动汇总</b>：还没处理的提醒、即将到期的承诺和目标截止会按目标 / 任务分组出现在这里。
+              </li>
+              <li>
+                <b>直接处理</b>：回答、允许、完成、稍后、忽略或「让他去做」都会同步到收件箱；也可以去收件箱一起处理。
+              </li>
+              <li>
+                <b>看完不等于做完</b>：没处理完的事项会继续出现在下一份简报里；上面「往期」可回看历史。
+              </li>
+            </ol>
+          </section>
+        ) : null}
+
         {error ? <div className="brief-error">{error}</div> : null}
         {loading ? (
           <div className="briefing-empty">正在加载每日简报…</div>
@@ -458,28 +621,29 @@ export function BriefingView({
             {proactive ? (
               <>
                 <div>{describeDigestRuleForEmpty(proactive)}</div>
-                {nextDigestRun(proactive) ? (
+                {nextRun ? (
                   <div>
-                    下一次计划发送：{nextDigestRun(proactive)!.atLabel}（
-                    {nextDigestRun(proactive)!.label}）
+                    下一次计划发送：{nextRun.atLabel}（{nextRun.label}）
                   </div>
                 ) : null}
               </>
             ) : (
-              <div>设置里的晨报 / 晚报时间到了以后，简报会出现在这里。</div>
+              <div>正在读取简报设置…</div>
             )}
-            <button
-              className="btn btn--ghost btn--sm"
-              onClick={() =>
-                void window.zhiliao.openSettings({
-                  group: 'proactive',
-                  section: 'proactive/digest',
-                  highlight: 'digest-time'
-                })
-              }
-            >
-              去设置简报时间
-            </button>
+            <div className="briefing-empty-line">
+              每份简报汇总还没处理的提醒、即将到期的承诺和目标截止。
+            </div>
+            <div className="briefing-empty-actions">
+              <button className="btn btn--primary btn--sm" onClick={openDigestSettings}>
+                {proactiveOff ? '开启主动智能体' : '设置简报时间'}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => void window.zhiliao.openInbox()}
+              >
+                去收件箱看看
+              </button>
+            </div>
           </div>
         ) : (
           <div className={`brief-card ${selected.quiet ? 'brief-card--quiet' : ''}`}>
@@ -500,12 +664,37 @@ export function BriefingView({
               <div className="brief-count">{selected.count} 项</div>
             </div>
 
+            {!selected.quiet && stats.total > 0 ? (
+              <div className="brief-progress">
+                <span
+                  className={`brief-progress-text ${stats.remaining === 0 ? 'brief-progress-text--ok' : ''}`}
+                >
+                  {stats.remaining === 0
+                    ? '这份简报里的提醒都处理完了'
+                    : `还有 ${stats.remaining} 条提醒没处理`}
+                </span>
+                {stats.remaining > 0 ? (
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => void window.zhiliao.openInbox()}
+                  >
+                    去收件箱统一处理
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             {selected.quiet ? (
               <div className="brief-quiet">{selected.summary}</div>
             ) : selected.groups.length ? (
               selected.groups.map((group) => (
                 <section className="brief-group" key={group.heading}>
-                  <div className="brief-group-title">{group.heading}</div>
+                  <div className="brief-group-title">
+                    <span>{group.heading}</span>
+                    <span className="brief-group-hint">
+                      {group.items.length} 项{groupHint(group.items)}
+                    </span>
+                  </div>
                   {group.items.map((item) => (
                     <BriefItem
                       key={`${item.kind}:${item.id}`}
@@ -530,19 +719,21 @@ export function BriefingView({
             ) : null}
             {!selected.quiet && !itemLoading ? (
               <div className="brief-foot">
-                <span>未处理的事项会带到明天的简报里</span>
-                <button
-                  className="btn btn--ghost btn--sm"
-                  onClick={() =>
-                    void window.zhiliao.openSettings({
-                      group: 'proactive',
-                      section: 'proactive/digest',
-                      highlight: 'digest-time'
-                    })
-                  }
-                >
-                  调整简报
-                </button>
+                <span>
+                  没处理完的事项会继续出现在下一份简报里
+                  {nextRun ? `（下次 ${nextRun.atLabel}）` : ''}
+                </span>
+                <div className="brief-foot-actions">
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => void window.zhiliao.openInbox()}
+                  >
+                    打开收件箱
+                  </button>
+                  <button className="btn btn--ghost btn--sm" onClick={openDigestSettings}>
+                    调整简报
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>

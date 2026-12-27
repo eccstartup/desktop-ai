@@ -137,6 +137,9 @@ describe('daily briefings', () => {
     expect(read.read).toBe(true)
     expect(briefingManager.unreadCount()).toBe(0)
     expect(briefingManager.latestToday('2026-01-05')?.id).toBe(latest.id)
+    // 打开简报后，对应的「简报已生成」提醒也标为已处理，不再在收件箱里催办
+    expect(notificationManager.completeBriefingNotice(read.id)).toBe(1)
+    expect(notificationManager.get(digest.id)?.status).toBe('done')
   })
 
   it('catches up only the latest missed window after the host was asleep', () => {

@@ -1,7 +1,7 @@
 # 知了能力包开发规范（给智能体）
 
 > 读者：要为知了开发、修改或验收能力包的智能体。
-> 对应当前实现：知了 0.15.1，固定支持 Agent Plugins 1.1.0 与 Agent Skills。
+> 对应当前实现：知了 0.15.2，固定支持 Agent Plugins 1.1.0 与 Agent Skills。
 > 本规范以仓库里的本地校验器为准：`vendor/zhiliao-core/src/capability/agent-plugins.ts`、`agent-skills.ts`、`agent-plugin-hooks.ts`，安装层在 `src/main/capability/installations.ts`，hooks 执行在 `src/main/capability/hook-runtime.ts`。代码与本文不一致时，以代码为准，并更新本文。
 
 ## 0. 先判断要做什么
@@ -76,7 +76,7 @@ acme-invoice-export/             # 目录名必须等于 SKILL.md 里的 name
 - `author` 只能是对象，且只允许字符串字段 `name` / `email` / `url`。
 - `keywords` 必须是字符串数组；`extensions` 必须是对象。
 - 其它顶层字段会被警告并忽略。不要靠自定义顶层字段表达行为。
-- `extensions["com.eccstartup.zhiliao"]` 是知了的扩展命名空间；当前 0.15.1 的运行时不读取任何 manifest 扩展字段来改变行为。不要依赖它。
+- `extensions["com.eccstartup.zhiliao"]` 是知了的扩展命名空间；当前 0.15.2 的运行时不读取任何 manifest 扩展字段来改变行为。不要依赖它。
 
 ## 3. Skill：`SKILL.md`
 

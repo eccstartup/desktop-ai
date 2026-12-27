@@ -105,6 +105,7 @@ export function buildDailyBriefing(input: {
       question: row.question,
       priority: row.priority,
       source: row.source,
+      sourceName: row.sourceName,
       url: row.url,
       watchId: row.watchId,
       watchName: watch?.name,

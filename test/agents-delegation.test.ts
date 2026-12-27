@@ -612,7 +612,7 @@ describe('peer delegation lifecycle', () => {
     }
   })
 
-  it('auto-shares task summaries to active collaboration threads only when enabled', async () => {
+  it('auto-shares a task summary only to the collaboration thread that task actually participates in', async () => {
     const target = setupTarget()
     trustPeer(MAIN_AGENT_ID, target.id)
     process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
@@ -644,7 +644,6 @@ describe('peer delegation lifecycle', () => {
         return finish('线程已创建')
       }
       if (firstUser.includes('生成摘要')) return finish('主任务摘要')
-      if (firstUser.includes('关闭自动共享')) return finish('不该被自动共享的摘要')
       return finish('其他完成')
     }) as typeof fetch
     const { waitFor, off } = collect()
@@ -665,6 +664,20 @@ describe('peer delegation lifecycle', () => {
       )
       expect(['queued', 'running']).toContain(thread?.status)
 
+      // 这个任务正是线程的 callerTaskId：它自己的摘要会进入它参与的线程。
+      const deadline = Date.now() + 2000
+      while (
+        Date.now() < deadline &&
+        !getPeerThread(thread!.id)?.messages.some((m) => m.text.includes('线程已创建'))
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(
+        getPeerThread(thread!.id)?.messages.some(
+          (m) => m.text.includes('[摘要自动共享]') && m.text.includes('线程已创建')
+        )
+      ).toBe(true)
+
       const summaryTask = await agentRuntime.startTask('生成摘要', {
         source: 'chat',
         originDesktopKey: DESKTOP,
@@ -675,22 +688,10 @@ describe('peer delegation lifecycle', () => {
       })
       expect(summaryTask.error).toBeUndefined()
       await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === summaryTask.taskId)
-      const withSummary = getPeerThread(thread!.id)
-      expect(withSummary?.messages.some((m) => m.text.includes('[摘要自动共享]') && m.text.includes('主任务摘要'))).toBe(true)
-
-      setSettings({ collaboration: { ...previousCollaboration, autoShareSummary: false } })
-      const hiddenTask = await agentRuntime.startTask('关闭自动共享', {
-        source: 'chat',
-        originDesktopKey: DESKTOP,
-        observe: false,
-        silentDone: true,
-        noMemory: true,
-        allowTools: ['finish']
-      })
-      expect(hiddenTask.error).toBeUndefined()
-      await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === hiddenTask.taskId)
-      const withoutSummary = getPeerThread(thread!.id)
-      expect(withoutSummary?.messages.some((m) => m.text.includes('不该被自动共享的摘要'))).toBe(false)
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      const afterUnrelated = getPeerThread(thread!.id)
+      // 身份还有活动线程时，与这次任务无关的对话摘要也不能自动分享给它。
+      expect(afterUnrelated?.messages.some((m) => m.text.includes('主任务摘要'))).toBe(false)
     } finally {
       gate.resolve()
       setSettings({ collaboration: previousCollaboration })

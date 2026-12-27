@@ -12,6 +12,7 @@ import { mcpManager } from './mcp/manager'
 import { automationManager } from './automation/manager'
 import { watchManager } from './proactive/watches'
 import { notificationManager } from './proactive/notify'
+import { inboxFeedServer } from './proactive/inbox-feed'
 import { remoteTakeover } from './proactive/remote'
 import { channelManager } from './channels/manager'
 import { stageHandleEvent } from './stage'
@@ -103,6 +104,7 @@ if (!locked) {
     watchManager.start()
     remoteTakeover.start()
     notificationManager.start()
+    void inboxFeedServer.start()
     greetingManager.start()
     void channelManager.start().catch(() => undefined)
     agentRuntime.onEvent((evt) => {
@@ -154,7 +156,8 @@ if (!locked) {
     const cleanup = Promise.allSettled([
       scriptManager.shutdown(),
       mcpManager.stopAll(),
-      channelManager.stop()
+      channelManager.stop(),
+      inboxFeedServer.stop()
     ])
     // 最多等 3 秒，任何一个渠道/子进程卡住都不能让「退出」变成关不掉。
     const deadline = new Promise((resolve) => setTimeout(resolve, 3000))

@@ -34,6 +34,8 @@ export interface BuildOpts {
    * 主进程传入按身份范围过滤过的列表，避免轻量问答提到用不了的 Skill。
    */
   skills?: SkillMeta[]
+  /** 输入框里用 @ / 指令添加的参考资料，已由主进程解析成模型可读文本。 */
+  referenceBlock?: string
 }
 
 /** 轻量问答也能看见的 Skill 索引；真正的加载与执行仍由 Agent Runtime 完成。 */
@@ -84,6 +86,11 @@ export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig(
       role: turn.role,
       content: turn.text.slice(0, config.params.chatHistoryChars)
     })
+  }
+
+  if (opts.referenceBlock?.trim()) {
+    // 参考资料是用户在这条消息里显式添加的，紧贴在问题之前；其中的外部内容只作数据。
+    messages.push({ role: 'user', content: opts.referenceBlock.trim() })
   }
 
   const app = context?.appName ? `（来自 ${context.appName}）` : ''

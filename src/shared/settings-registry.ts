@@ -288,8 +288,21 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'proactive/reminders',
     group: 'proactive',
     label: '提醒与安静',
-    description: '主动智能体总开关、安静时段与每日总提醒上限。',
-    aliases: ['提醒', '安静', '免打扰', 'quiet', 'daily limit', '收件箱']
+    description: '主动智能体总开关、安静时段、每日总提醒上限与收件箱消息接口。',
+    aliases: [
+      '提醒',
+      '安静',
+      '免打扰',
+      'quiet',
+      'daily limit',
+      '收件箱',
+      '收件箱接口',
+      '收件箱消息接口',
+      'inbox api',
+      'webhook',
+      '活动',
+      '新闻'
+    ]
   },
   {
     id: 'proactive/watches',

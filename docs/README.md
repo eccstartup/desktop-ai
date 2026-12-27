@@ -5,6 +5,7 @@
 ## 使用与配置
 
 - [使用指南](usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [聊天输入框的 `/` 指令与 `@` 引用](chat-commands.md)：输入框里的指令、文件 / 链接 / 对话引用，以及子智能体与桌面多智能体点名
 - [桌面多智能体使用指南](desktop-agents-guide.zh-CN.md)：开启、对话、协作和排障
 - [模型与配置](configuration.md)：config.json 全字段与示例
 

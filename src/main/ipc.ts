@@ -88,6 +88,8 @@ import { getPet } from './windows'
 import { clamp } from './util'
 import { isAppUrl } from './util'
 import { agentRuntime } from './agent/runtime'
+import { agentCanAccessTask, agentStartIdentityError } from './agents/task-access'
+import { listComposerFiles, listComposerTargets, pickComposerPaths, resolveComposerReferences } from './composer'
 import { materialManager } from './materials/manager'
 import { exportCapabilityPack, importCapabilityPack, parseCapabilityPackFile } from './packages/manager'
 import {
@@ -138,6 +140,7 @@ import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
 import { notificationManager } from './proactive/notify'
 import { briefingManager } from './proactive/briefings'
+import { inboxFeedServer } from './proactive/inbox-feed'
 import { watchManager } from './proactive/watches'
 import { goalManager, type GoalInput } from './proactive/goals'
 import { commitmentManager } from './proactive/commitments'
@@ -225,6 +228,15 @@ export function registerIpc(): void {
   const senderAgentId = (event: IpcMainInvokeEvent): string =>
     agentIdForSender(event.sender) ?? MAIN_AGENT_ID
 
+  /** 设置 / 全局窗口没有身份上下文，仍可全局管理；身份窗口只能操作自己的任务。 */
+  const taskAccessError = (event: IpcMainInvokeEvent, taskId: string): string | null => {
+    const senderAgent = agentIdForSender(event.sender)
+    if (!senderAgent) return null
+    const task = agentRuntime.getTask(taskId)
+    if (!task) return null
+    return agentCanAccessTask(senderAgent, task) ? null : '当前窗口不能操作其他智能体的任务'
+  }
+
   handle('chat', async (event, payload: AskPayload) => {
     const id = payload?.id
     if (!id) return { ok: false, error: 'bad request' }
@@ -251,6 +263,9 @@ export function registerIpc(): void {
     inflight.set(id, ctrl)
     const timer = setTimeout(() => ctrl.abort(), getConfig().params.chatTimeoutMs)
 
+    const composer = payload.references?.length
+      ? await resolveComposerReferences(payload.references, chatAgentId)
+      : { block: '', problems: [] as string[] }
     const messages = buildMessages({
       text: payload.text ?? '',
       source: payload.source ?? (payload.imageDataUrl ? 'image' : 'typed'),
@@ -260,6 +275,7 @@ export function registerIpc(): void {
       intent: payload.intent,
       voiceCall: payload.voiceCall === true,
       skills: listAvailableSkillMetas(chatAgentId),
+      referenceBlock: composer.block || undefined,
       ...(getAgent(chatAgentId) ? { identity: getAgent(chatAgentId)!.identity } : {})
     })
 
@@ -623,13 +639,29 @@ export function registerIpc(): void {
   handle('agent:start', async (event, goal: string, opts: AgentStartOptions = {}) => {
     const ctx = contextForSender(event.sender)
     const nextOpts: AgentStartOptions = { ...opts }
-    if (!nextOpts.agentId && ctx?.agentId) nextOpts.agentId = ctx.agentId
+    // 身份窗口只能为窗口所属身份启动任务：不接受渲染层把 agentId 指向别的身份。
+    if (ctx?.agentId) {
+      const denied = agentStartIdentityError(ctx.agentId, nextOpts.agentId)
+      if (denied) return { taskId: '', error: denied }
+      nextOpts.agentId = ctx.agentId
+    }
     if (!nextOpts.originDesktopKey) {
       nextOpts.originDesktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     }
     if (nextOpts.originDesktopKey && nextOpts.originDesktopKey !== 'system') {
       presenceManager.markDesktopFocused(nextOpts.originDesktopKey)
     }
+    // 输入框里用 @ / 指令添加的参考资料：解析成提示词上下文后再交给运行时。
+    if (nextOpts.references?.length) {
+      const resolved = await resolveComposerReferences(
+        nextOpts.references,
+        nextOpts.agentId ?? MAIN_AGENT_ID
+      )
+      if (resolved.block) {
+        nextOpts.contextNote = [nextOpts.contextNote, resolved.block].filter(Boolean).join('\n\n')
+      }
+    }
+    delete nextOpts.references
     const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
@@ -638,37 +670,54 @@ export function registerIpc(): void {
     }
     return res
   })
-  handle('agent:stop', (_e, taskId: string) => agentRuntime.stopTask(taskId))
-  handle('agent:pause', (_e, taskId: string) => agentRuntime.pauseTask(taskId))
+  handle('agent:stop', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.stopTask(taskId)
+  })
+  handle('agent:pause', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.pauseTask(taskId)
+  })
   handle(
     'agent:steer',
-    (_e, taskId: string, text: string, mode?: 'steer' | 'followup') =>
-      agentRuntime.steerTask(taskId, text, mode ?? 'steer')
+    (event, taskId: string, text: string, mode?: 'steer' | 'followup') => {
+      const denied = taskAccessError(event, taskId)
+      return denied
+        ? { ok: false, error: denied }
+        : agentRuntime.steerTask(taskId, text, mode ?? 'steer')
+    }
   )
   handle('agent:takeover', (event) => {
     const desktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     return agentRuntime.takeOverDesktop(desktopKey)
   })
-  handle('agent:answer', (_e, questionId: string, text: string) =>
-    agentRuntime.answer(questionId, text)
+  handle('agent:answer', (event, questionId: string, text: string) =>
+    agentRuntime.answer(questionId, text, agentIdForSender(event.sender) ?? undefined)
   )
   handle(
     'agent:confirm',
-    (_e, callId: string, allow: boolean, _remember?: boolean, taskId?: string) =>
-      agentRuntime.confirm(callId, allow, taskId)
+    (event, callId: string, allow: boolean, _remember?: boolean, taskId?: string) =>
+      agentRuntime.confirm(callId, allow, taskId, agentIdForSender(event.sender) ?? undefined)
   )
   handle(
     'agent:budget-decision',
-    (_e, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) =>
-      agentRuntime.budgetDecision(taskId, decision, extension)
+    (event, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) => {
+      const denied = taskAccessError(event, taskId)
+      return denied
+        ? { ok: false }
+        : agentRuntime.budgetDecision(taskId, decision, extension)
+    }
   )
-  handle('agent:peer-delivery', (_e, requestId: string, delivery: 'insert' | 'queue') =>
-    agentRuntime.peerDelivery(requestId, delivery)
+  handle('agent:peer-delivery', (event, requestId: string, delivery: 'insert' | 'queue') =>
+    agentRuntime.peerDelivery(requestId, delivery, agentIdForSender(event.sender) ?? undefined)
   )
-  handle('agent:ui-desktop-choice', (_e, requestId: string, desktopKey: string) =>
-    agentRuntime.uiDesktopChoice(requestId, desktopKey)
+  handle('agent:ui-desktop-choice', (event, requestId: string, desktopKey: string) =>
+    agentRuntime.uiDesktopChoice(requestId, desktopKey, agentIdForSender(event.sender) ?? undefined)
   )
-  handle('agent:compact', (_e, taskId: string) => agentRuntime.compactTask(taskId))
+  handle('agent:compact', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.compactTask(taskId)
+  })
   handle('agent:tasks', (event) => {
     const agentId = agentIdForSender(event.sender)
     const tasks = agentRuntime.listTasks()
@@ -685,9 +734,18 @@ export function registerIpc(): void {
     if (task && agentId && (task.agentId ?? MAIN_AGENT_ID) !== agentId) return null
     return task
   })
-  handle('agent:rollback', (_e, taskId: string) => agentRuntime.rollback(taskId))
-  handle('agent:resume', (_e, taskId: string) => agentRuntime.resumeTask(taskId))
-  handle('agent:exportTask', (_e, taskId: string) => agentRuntime.exportTask(taskId))
+  handle('agent:rollback', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.rollback(taskId)
+  })
+  handle('agent:resume', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { taskId: '', error: denied } : agentRuntime.resumeTask(taskId)
+  })
+  handle('agent:exportTask', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.exportTask(taskId)
+  })
   handle('agent:evidence', (event, taskId: string, evidenceId: string) => {
     const task = agentRuntime.getTask(taskId)
     if (!task) return { ok: false, error: '任务不存在' }
@@ -772,6 +830,14 @@ export function registerIpc(): void {
       }
     )
   })
+  /* ---------------- 输入框的 @ 引用 / 指令 ---------------- */
+  handle('composer:files', (event, query: string) =>
+    listComposerFiles(senderAgentId(event), String(query ?? ''))
+  )
+  handle('composer:pickFiles', (event, kind: string) =>
+    pickComposerPaths(senderAgentId(event), kind === 'folder' ? 'folder' : 'file')
+  )
+  handle('composer:targets', (event) => listComposerTargets(senderAgentId(event)))
   handle('agents:list', () => listAgents())
   handle('agent:get', (_e, id: string) => getAgent(id))
   handle('agent:create', (_e, input: CreateAgentInput) => createAgentInMode(input))
@@ -1327,7 +1393,7 @@ export function registerIpc(): void {
   })
 
   /* ---------------- Proactive / Notifications / Automations ---------------- */
-  handle('notifications:list', () => notificationManager.list())
+  handle('notifications:list', (_e, limit?: number) => notificationManager.list(limit))
   handle('notifications:read', (_e, id: string) => {
     notificationManager.markRead(id)
     return { ok: true }
@@ -1430,6 +1496,7 @@ export function registerIpc(): void {
   handle('briefings:read', (_e, id: string) => {
     const record = briefingManager.markRead(id)
     if (record) {
+      if (record.notificationId) notificationManager.completeBriefingNotice(record.notificationId)
       emitAll({ type: 'briefing:updated', briefingId: id })
       try {
         refreshTray()
@@ -1446,6 +1513,12 @@ export function registerIpc(): void {
     return { ok: true }
   })
   handle('briefing:takeOpen', () => ({ briefingId: consumePendingBriefingOpen() ?? undefined }))
+  /* ---------------- 收件箱消息接口（活动完成 / 抓到新闻） ---------------- */
+  handle('inboxFeed:info', async () => {
+    await inboxFeedServer.start()
+    return inboxFeedServer.info()
+  })
+  handle('inboxFeed:test', () => inboxFeedServer.test())
   handle('watches:list', () => watchManager.list())
   handle('watches:save', (_e, watch: Partial<Watch> & { name: string; goal: string }) =>
     watchManager.upsert(watch)

@@ -56,6 +56,13 @@ function oneLine(value: string, max = 120): string {
   return value.replace(/\s+/g, ' ').trim().slice(0, max)
 }
 
+/** 只把与这个身份有关的线程放进它的实时状态；其他身份之间的协作不互相暴露。 */
+export function peerThreadsForAgent<
+  T extends Pick<PeerAwarenessThread, 'callerAgentId' | 'targetAgentId'>
+>(threads: readonly T[], selfId: string): T[] {
+  return threads.filter((t) => t.callerAgentId === selfId || t.targetAgentId === selfId)
+}
+
 /** 用于判断实时状态是否有变化；包含忙碌、当前任务与线程状态。 */
 export function peerAwarenessSignature(
   peers: readonly PeerAwarenessEntry[],
