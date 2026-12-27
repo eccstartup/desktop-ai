@@ -28,13 +28,14 @@ import { ABOUT_ICON_PNG_BASE64 } from './about-icon-data'
 import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
 import type { GreetingContent } from '../shared/nudge'
+import type { ChatResizeEdge } from '../shared/types'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
 export const PANEL_W = 460
 export const PANEL_H = 690
-/** 完整面板拖拽缩放的下限；再小标题栏和输入区会放不下 */
-export const PANEL_MIN_W = 420
+/** 完整面板拖拽缩放的下限；更窄时输入框和工具栏就放不下了 */
+export const PANEL_MIN_W = 300
 export const PANEL_MIN_H = 460
 
 const THEME_BACKGROUND = { dark: '#15161b', light: '#f6f4ef' }
@@ -79,8 +80,11 @@ const chatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
-/** 正在拖拽调整聊天面板大小时：webContents id → 起始 bounds */
-const chatResizeStates = new Map<number, { win: BrowserWindow; start: Electron.Rectangle }>()
+/** 正在拖拽调整聊天面板大小时：webContents id → 起始 bounds 与拖拽的边 / 角 */
+const chatResizeStates = new Map<
+  number,
+  { win: BrowserWindow; start: Electron.Rectangle; edge: ChatResizeEdge }
+>()
 /** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
 const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
@@ -873,29 +877,85 @@ function chatWindowForSender(sender: WebContents): BrowserWindow | null {
   return null
 }
 
-/** 渲染层右下角手柄按下：记下起始尺寸，后续按屏幕坐标增量缩放 */
-export function startChatResize(sender: WebContents): boolean {
+const CHAT_RESIZE_EDGES: readonly ChatResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+
+function normalizeChatResizeEdge(edge: unknown): ChatResizeEdge {
+  return typeof edge === 'string' && (CHAT_RESIZE_EDGES as readonly string[]).includes(edge)
+    ? (edge as ChatResizeEdge)
+    : 'se'
+}
+
+/** 渲染层边 / 角手柄按下：记下起始 bounds 与方向，后续按屏幕坐标增量缩放 */
+export function startChatResize(sender: WebContents, edge: ChatResizeEdge = 'se'): boolean {
   const win = chatWindowForSender(sender)
   if (!win) return false
   const ctx = contextForWindow(win)
   if (!ctx) return false
   const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
   if (chatModes.get(key) !== 'panel') return false
-  chatResizeStates.set(sender.id, { win, start: win.getBounds() })
+  chatResizeStates.set(sender.id, {
+    win,
+    start: win.getBounds(),
+    edge: normalizeChatResizeEdge(edge)
+  })
   return true
 }
 
-/** 拖拽缩放中：宽高跟随指针，左上角保持不动，并限制在当前屏幕工作区内 */
+/**
+ * 根据起始 bounds 与拖拽方向计算新 bounds：抓住的边跟着指针走，对边不动；
+ * 宽高限制在面板最小值与当前屏幕工作区之间。
+ */
+export function resizeChatBounds(
+  start: Electron.Rectangle,
+  edge: ChatResizeEdge,
+  dx: number,
+  dy: number,
+  wa: Electron.Rectangle
+): Electron.Rectangle {
+  const margin = 8
+  const widthLimit = Math.max(PANEL_MIN_W, wa.width - margin * 2)
+  const heightLimit = Math.max(PANEL_MIN_H, wa.height - margin * 2)
+  let { x, y, width, height } = start
+  if (edge.includes('e')) {
+    const maxWidth = Math.min(
+      widthLimit,
+      Math.max(PANEL_MIN_W, wa.x + wa.width - margin - start.x)
+    )
+    width = Math.round(clamp(start.width + dx, PANEL_MIN_W, maxWidth))
+  } else if (edge.includes('w')) {
+    const maxWidth = Math.min(
+      widthLimit,
+      Math.max(PANEL_MIN_W, start.x + start.width - (wa.x + margin))
+    )
+    width = Math.round(clamp(start.width - dx, PANEL_MIN_W, maxWidth))
+    x = start.x + start.width - width
+  }
+  if (edge.includes('s')) {
+    const maxHeight = Math.min(
+      heightLimit,
+      Math.max(PANEL_MIN_H, wa.y + wa.height - margin - start.y)
+    )
+    height = Math.round(clamp(start.height + dy, PANEL_MIN_H, maxHeight))
+  } else if (edge.includes('n')) {
+    const maxHeight = Math.min(
+      heightLimit,
+      Math.max(PANEL_MIN_H, start.y + start.height - (wa.y + margin))
+    )
+    height = Math.round(clamp(start.height - dy, PANEL_MIN_H, maxHeight))
+    y = start.y + start.height - height
+  }
+  // 起始 bounds 正常都在工作区内；兜底避免损坏的坐标把窗口拖出屏幕。
+  x = clamp(x, wa.x + margin, Math.max(wa.x + margin, wa.x + wa.width - margin - width))
+  y = clamp(y, wa.y + margin, Math.max(wa.y + margin, wa.y + wa.height - margin - height))
+  return { x, y, width, height }
+}
+
+/** 拖拽缩放中：按方向更新 bounds，并限制在当前屏幕工作区内 */
 export function dragChatResize(sender: WebContents, dx: number, dy: number): void {
   const state = chatResizeStates.get(sender.id)
   if (!state || state.win.isDestroyed()) return
   const wa = screen.getDisplayMatching(state.start).workArea
-  const size = clampChatSize(
-    { width: state.start.width + dx, height: state.start.height + dy },
-    'panel',
-    wa
-  )
-  state.win.setBounds({ x: state.start.x, y: state.start.y, width: size.width, height: size.height })
+  state.win.setBounds(resizeChatBounds(state.start, state.edge, dx, dy, wa))
 }
 
 /** 拖拽缩放结束：把最终尺寸写入 presence，下次打开仍保持 */

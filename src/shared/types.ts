@@ -1,10 +1,11 @@
 import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
 import type { ExternalOperation } from './operations'
 
-export type AnswerMode = 'quick' | 'explain' | 'expand'
-
 /** 应用主题：深色、浅色，或跟随系统外观 */
 export type ThemeMode = 'system' | 'light' | 'dark'
+
+/** 聊天面板可拖拽缩放的边 / 角 */
+export type ChatResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -21,7 +22,6 @@ export interface AskContext {
 export interface AskPayload {
   id: string
   text: string
-  mode: AnswerMode
   source?: 'selection' | 'typed' | 'image' | 'voice'
   /** 识图类请求的用途，决定提示词 */
   intent?: ShotIntent
@@ -217,7 +217,6 @@ export interface GreetingSettings {
 }
 
 export interface Settings {
-  mode: AnswerMode
   model: string
   baseUrl: string
   /** say 语音名称，如 Tingting */
@@ -302,7 +301,6 @@ export interface Stats {
 
 export interface HistoryItem {
   ts: number
-  mode: AnswerMode
   question: string
   answer: string
   appName?: string

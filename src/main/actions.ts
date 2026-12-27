@@ -2,7 +2,6 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { systemPreferences } from 'electron'
-import { getSettings } from './store'
 import { resolveModelRole } from './config/models'
 import { accessibilityTrusted, readSelection } from './selection'
 import { ScreenPermissionError, captureRegion } from './screenshot'
@@ -68,7 +67,6 @@ export async function askFromSelection(): Promise<void> {
     type: 'ask',
     payload: {
       text: selection.text,
-      mode: getSettings().mode,
       appName,
       source: 'selection',
       via: selection.via

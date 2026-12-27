@@ -724,6 +724,39 @@ export class PresenceManager {
     }
   }
 
+  /**
+   * 应用启动时调用：不恢复上次退出时开着的对话窗。
+   * 只把 open 清掉，保留位置与尺寸，下次手动打开仍在原地。
+   */
+  closeAllPanels(): void {
+    let changed = false
+    if (this.state.mode === 'single') {
+      for (const layout of Object.values(this.state.single.desktops)) {
+        if (layout.panel?.open) {
+          layout.panel.open = false
+          changed = true
+        }
+      }
+    } else if (this.state.mode === 'multi-sync') {
+      for (const panel of Object.values(this.state.synced.panels)) {
+        if (panel.open) {
+          panel.open = false
+          changed = true
+        }
+      }
+    } else {
+      for (const desktop of Object.values(this.state.desktops)) {
+        for (const panel of Object.values(desktop.panels)) {
+          if (panel.open) {
+            panel.open = false
+            changed = true
+          }
+        }
+      }
+    }
+    if (changed) this.save()
+  }
+
   movePanel(agentId: string, desktopKey: string, x: number, y: number, displayId?: string): void {
     if (this.state.mode === 'single') {
       if (agentId !== MAIN_AGENT_ID) return

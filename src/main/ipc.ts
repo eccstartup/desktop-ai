@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeIm
 import type { IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentStep, AskPayload, ChatSession, ScreenMap, ShotResult } from '../shared/types'
+import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
 import type { ConfigInfo, ConfigSaveResult, ProbeModelsInput, ProbeModelsResult } from '../shared/config'
 import {
@@ -229,7 +229,6 @@ export function registerIpc(): void {
     const id = payload?.id
     if (!id) return { ok: false, error: 'bad request' }
 
-    const settings = getSettings()
     const chatAgentId = senderAgentId(event)
     const chatEnv = resolveAgentEnvironment(chatAgentId)
     const chatModelOverride = chatEnv.model
@@ -254,7 +253,6 @@ export function registerIpc(): void {
 
     const messages = buildMessages({
       text: payload.text ?? '',
-      mode: payload.mode ?? settings.mode,
       source: payload.source ?? (payload.imageDataUrl ? 'image' : 'typed'),
       imageDataUrl: payload.imageDataUrl,
       context: payload.context,
@@ -290,7 +288,6 @@ export function registerIpc(): void {
       event.sender.send('app:event', { type: 'chat:done', id, usage })
       addHistory({
         ts: Date.now(),
-        mode: payload.mode ?? settings.mode,
         question: (payload.text ?? '').slice(0, 500),
         answer: text.slice(0, 8000),
         appName: payload.context?.appName,
@@ -431,8 +428,10 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     return getChatMode(ctx ? { ...ctx, role: 'chat' } : null)
   })
-  /** 聊天面板右下角拖拽缩放：渲染层传屏幕坐标增量，主进程负责限制尺寸 / 记住大小 */
-  handle('chat:resizeStart', (event) => ({ ok: startChatResize(event.sender) }))
+  /** 聊天面板边 / 角拖拽缩放：渲染层传方向和屏幕坐标增量，主进程负责限制尺寸 / 记住大小 */
+  handle('chat:resizeStart', (event, edge: unknown) => ({
+    ok: startChatResize(event.sender, edge as ChatResizeEdge)
+  }))
   handle('chat:resizeMove', (event, dx: number, dy: number) => {
     dragChatResize(event.sender, Number(dx) || 0, Number(dy) || 0)
     return { ok: true }

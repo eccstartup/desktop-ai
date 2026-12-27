@@ -14,7 +14,6 @@ import {
 } from '../../../shared/settings-registry'
 import appIcon from '../assets/app-icon.png'
 import {
-  AnswerSettings,
   DesktopSettings,
   GreetingCardSettings,
   ShortcutsSettings,
@@ -211,8 +210,6 @@ export function SettingsApp() {
         return <DesktopSettings settings={settings!} patch={patch} />
       case 'appearance/greeting':
         return <GreetingCardSettings settings={settings!} patch={patch} />
-      case 'appearance/answer':
-        return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
         return <VoiceSettings settings={settings!} patch={patch} />
       case 'appearance/shortcuts':

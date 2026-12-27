@@ -294,9 +294,6 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
     "extraInstructions": "回答尽量简短。",
     "agentPrompt": "你是「{{name}}」的主进程 Agent，运行在 {{platform}}，服务 {{userName}}。",
     "basePrompt": "你是「{{name}}」，用户习惯划词或截图后让你直接给结论。",
-    "modes": {
-      "quick": "这次用三句话以内说完。"
-    },
     "visionPrompt": "先一句话说清图里是什么，再解释术语。",
     "intents": {
       "translate": "只给译文，逐行对应。"
@@ -306,9 +303,9 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
 ```
 
 - 支持占位符 `{{name}}`、`{{userName}}`、`{{platform}}`
-- `agentPrompt` / `basePrompt` / `modes` / `visionPrompt` / `intents` 留空会回退内置默认
+- `agentPrompt` / `basePrompt` / `visionPrompt` / `intents` 留空会回退内置默认
 - `extraInstructions` 追加到 Agent 身份提示和普通问答基础提示后面
-- `modes` 对应 `quick` / `explain` / `expand`；`intents` 对应 `ask` / `ocr` / `translate` / `table` / `screen`
+- `intents` 对应 `ask` / `ocr` / `translate` / `table` / `screen`
 - `name` 用于提示词里的助手身份；界面标题和存储目录名不跟着变，避免历史数据路径变化
 
 ---

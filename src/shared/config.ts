@@ -1,4 +1,4 @@
-import type { AnswerMode, ShotIntent } from './types'
+import type { ShotIntent } from './types'
 import type { ToolRisk } from './agent'
 import type { VoiceRealtimeConfig } from './realtime'
 
@@ -160,8 +160,6 @@ export interface IdentityConfig {
   agentPrompt: string
   /** 覆盖普通问答的基础提示；支持 {{name}} {{userName}} {{platform}}。留空用默认 */
   basePrompt: string
-  /** 按回答口径覆盖；留空用默认 */
-  modes: Partial<Record<AnswerMode, string>>
   /** 覆盖识图提示；留空用默认 */
   visionPrompt: string
   /** 按截图意图覆盖；留空用默认 */

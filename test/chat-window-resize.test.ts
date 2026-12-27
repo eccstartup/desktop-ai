@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { MAIN_AGENT_ID, type WindowContext } from '../src/shared/agents'
+import type { ChatResizeEdge } from '../src/shared/types'
 import { PresenceManager, defaultPresenceSettings } from '../src/main/agents/presence'
 import {
   BUBBLE_H,
@@ -12,6 +13,9 @@ import {
   dragChatResize,
   endChatResize,
   getChat,
+  isChatVisible,
+  reconcileWindows,
+  resizeChatBounds,
   showChatFor,
   startChatResize
 } from '../src/main/windows'
@@ -98,6 +102,55 @@ describe('resizable chat panel', () => {
     expect(panel.getBounds().width).toBeLessThanOrEqual(1440 - 16)
     expect(panel.getBounds().height).toBeLessThanOrEqual(900 - 16)
   })
+
+  it('resizes from each edge and corner with the opposite edge anchored', () => {
+    const wa = { x: 0, y: 0, width: 1440, height: 900 }
+    const start = { x: 100, y: 100, width: 460, height: 690 }
+    const moved = (edge: ChatResizeEdge, dx: number, dy: number) =>
+      resizeChatBounds(start, edge, dx, dy, wa)
+
+    // 左 / 上边：抓住的边跟着指针走，右 / 下边不动。
+    expect(moved('w', -80, 0)).toEqual({ x: 20, y: 100, width: 540, height: 690 })
+    expect(moved('n', 0, -60)).toEqual({ x: 100, y: 40, width: 460, height: 750 })
+    // 右 / 下边：左上角不动。
+    expect(moved('e', 80, 0)).toEqual({ x: 100, y: 100, width: 540, height: 690 })
+    expect(moved('s', 0, 40)).toEqual({ x: 100, y: 100, width: 460, height: 730 })
+    // 四角同时改两个方向。
+    expect(moved('ne', 70, -50)).toEqual({ x: 100, y: 50, width: 530, height: 740 })
+    expect(moved('sw', -40, 30)).toEqual({ x: 60, y: 100, width: 500, height: 720 })
+
+    // 左侧拖到最小宽度时，右边缘保持不动。
+    expect(moved('w', 10_000, 0)).toEqual({ x: 260, y: 100, width: 300, height: 690 })
+    // 往工作区外拖：不会越过屏幕边缘（保留 8px 边距）。
+    expect(moved('e', 10_000, 0).width).toBe(1440 - 8 - start.x)
+    expect(moved('s', 0, 10_000).height).toBe(900 - 8 - start.y)
+    expect(moved('n', 0, -10_000)).toEqual({ x: 100, y: 8, width: 460, height: 782 })
+  })
+
+  it('passes the grabbed edge to the main-process resize state', () => {
+    const win = open('panel')
+    const sender = win.webContents
+    const start = win.getBounds()
+    expect(startChatResize(sender, 'w')).toBe(true)
+    dragChatResize(sender, -80, 0)
+    expect(win.getBounds()).toEqual({
+      x: start.x - 80,
+      y: start.y,
+      width: start.width + 80,
+      height: start.height
+    })
+    endChatResize(sender)
+  })
+
+  it('keeps windows hidden after clearing panels left open by the previous run', () => {
+    const win = open('panel')
+    expect(isChatVisible(CONTEXT)).toBe(true)
+    presenceManager.closeAllPanels()
+    reconcileWindows()
+    expect(isChatVisible(CONTEXT)).toBe(false)
+    expect(getChat(CONTEXT)?.isVisible()).toBe(false)
+    expect(win.isVisible()).toBe(false)
+  })
 })
 
 describe('presence panel size persistence', () => {
@@ -131,5 +184,34 @@ describe('presence panel size persistence', () => {
     )
     expect(fromSnapshot.panelState('a', 'd1')?.width).toBeUndefined()
     expect(fromSnapshot.panelState('a', 'd1')?.height).toBeUndefined()
+  })
+
+  it('does not restore panels left open by the previous run', () => {
+    const manager = new PresenceManager(defaultPresenceSettings(), { knownDesktops: ['d1'] })
+    manager.setMode('multi')
+    manager.showAgent('a', 'd1')
+    manager.openPanel('a', 'd1', { x: 30, y: 40, width: 640, height: 720 })
+    manager.closeAllPanels()
+    // 启动时不自动打开；位置和尺寸保留，下次手动打开仍可沿用。
+    expect(manager.panelState('a', 'd1')).toMatchObject({
+      open: false,
+      x: 30,
+      y: 40,
+      width: 640,
+      height: 720
+    })
+  })
+
+  it('clears open flags in the multi-sync shared panel state too', () => {
+    const manager = new PresenceManager(defaultPresenceSettings())
+    manager.setMode('multi-sync')
+    manager.openPanel(MAIN_AGENT_ID, 'd1', { x: 10, y: 20, width: 640, height: 720 })
+    expect(manager.panelState(MAIN_AGENT_ID, 'd1')?.open).toBe(true)
+    manager.closeAllPanels()
+    expect(manager.panelState(MAIN_AGENT_ID, 'd1')).toMatchObject({
+      open: false,
+      width: 640,
+      height: 720
+    })
   })
 })

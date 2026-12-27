@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactElement, UIEvent } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
-import type { AgentStep, AgentStepResult, AnswerMode, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
+import type { AgentStep, AgentStepResult, ChatResizeEdge, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
 import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
 import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
@@ -19,6 +19,7 @@ import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
 import { BriefingView } from '../components/BriefingView'
 import { InboxView } from '../components/InboxView'
+import { ThemeMenu } from '../components/ThemeMenu'
 import { ScriptsView } from '../components/ScriptsView'
 import {
   BriefingIcon,
@@ -45,17 +46,21 @@ import { PcmPlayer } from '../lib/pcmPlayer'
 import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask } from '../../../shared/skydive'
 import { LEGACY_VOICE_HANGUP_NOTE, extractVoiceHangup } from '../../../shared/voiceHangup'
 
-const MODES: Array<{ key: AnswerMode; label: string; hint: string }> = [
-  { key: 'quick', label: '秒懂', hint: '一句话讲明白，带个类比' },
-  { key: 'explain', label: '展开', hint: '按结构讲一遍' },
-  { key: 'expand', label: '往外挖', hint: '把周边的概念一起串起来' }
-]
-
 /** 稳定引用 + 永远调用最新闭包：给 memo 的消息行用，不因为每次渲染重建回调而失效。 */
 function useLatestCallback<T extends (...args: any[]) => any>(fn: T): T {
   const ref = useRef(fn)
   ref.current = fn
   return useCallback(((...args: any[]) => ref.current(...args)) as T, [])
+}
+
+const INPUT_HEIGHT_STORAGE_KEY = 'zhiliao.chat.inputHeight'
+const INPUT_HEIGHT_MIN = 38
+
+/** 输入框最多占用窗口的 55%（且不超过 420px），给对话和工具栏留出空间。 */
+function clampInputHeight(value: number): number {
+  const viewportMax = Math.floor(window.innerHeight * 0.55)
+  const max = Math.min(420, Math.max(INPUT_HEIGHT_MIN, viewportMax))
+  return Math.round(Math.min(max, Math.max(INPUT_HEIGHT_MIN, value)))
 }
 
 /** 截图 / 图片旁的「复制」「保存」按钮：对应主进程的剪贴板和保存对话框。 */
@@ -776,7 +781,6 @@ const INTENT_LABEL: Record<string, string> = {
 interface ChatArgs {
   id: string
   text: string
-  mode: AnswerMode
   source: 'selection' | 'typed' | 'image' | 'voice'
   intent?: ShotIntent
   imageDataUrl?: string
@@ -792,8 +796,16 @@ export function ChatApp() {
   const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const [mode, setMode] = useState<'bubble' | 'panel'>('bubble')
   const [turns, setTurns] = useState<Msg[]>([])
-  const [answerMode, setAnswerMode] = useState<AnswerMode>('explain')
   const [input, setInput] = useState('')
+  const [inputHeight, setInputHeight] = useState<number | null>(() => {
+    try {
+      const saved = Number(localStorage.getItem(INPUT_HEIGHT_STORAGE_KEY))
+      if (Number.isFinite(saved) && saved >= INPUT_HEIGHT_MIN) return clampInputHeight(saved)
+    } catch {
+      /* localStorage 不可用时用默认高度 */
+    }
+    return null
+  })
   const [image, setImage] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; kind: string; timeout?: number } | null>(null)
@@ -898,7 +910,10 @@ export function ChatApp() {
     drag.frame = null
     void window.zhiliao.chatResizeMove(drag.dx, drag.dy).catch(() => undefined)
   }
-  const onPanelResizeDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+  const onPanelResizeDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    edge: ChatResizeEdge = 'se'
+  ): void => {
     if (e.button !== 0) return
     e.preventDefault()
     resizeCleanupRef.current?.()
@@ -913,7 +928,7 @@ export function ChatApp() {
     } catch {
       /* 个别环境不支持 pointer capture，窗口级监听仍能完成拖拽 */
     }
-    void window.zhiliao.chatResizeStart().catch(() => undefined)
+    void window.zhiliao.chatResizeStart(edge).catch(() => undefined)
     const cleanup = (): void => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onEnd)
@@ -957,12 +972,99 @@ export function ChatApp() {
   }
   useEffect(() => () => resizeCleanupRef.current?.(), [])
 
+  /** 输入框上沿的分隔条：上下拖拽调整输入框高度，松手后写入 localStorage。 */
+  const composerResizeCleanupRef = useRef<(() => void) | null>(null)
+  const onComposerResizeDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    const inputEl = inputRef.current
+    if (!inputEl) return
+    e.preventDefault()
+    composerResizeCleanupRef.current?.()
+    const target = e.currentTarget
+    const pointerId = e.pointerId
+    const startY = e.screenY
+    const startHeight = inputEl.getBoundingClientRect().height
+    const previous = inputHeight
+    let next = startHeight
+    let frame: number | null = null
+    try {
+      target.setPointerCapture(pointerId)
+    } catch {
+      /* 窗口级监听仍能完成拖拽 */
+    }
+    document.body.classList.add('composer-resizing')
+    const cleanup = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('blur', onCancel)
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+      } catch {
+        /* 指针已释放 */
+      }
+      document.body.classList.remove('composer-resizing')
+      if (composerResizeCleanupRef.current === cleanup) composerResizeCleanupRef.current = null
+    }
+    const onMove = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return
+      next = startHeight + (startY - ev.screenY)
+      if (frame === null) {
+        frame = window.requestAnimationFrame(() => {
+          frame = null
+          setInputHeight(clampInputHeight(next))
+        })
+      }
+    }
+    const onEnd = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return
+      const height = clampInputHeight(startHeight + (startY - ev.screenY))
+      cleanup()
+      if (Math.abs(height - Math.round(startHeight)) < 1) return
+      setInputHeight(height)
+      try {
+        localStorage.setItem(INPUT_HEIGHT_STORAGE_KEY, String(height))
+      } catch {
+        /* 记不住高度也不影响本次拖拽 */
+      }
+    }
+    const onCancel = (): void => {
+      cleanup()
+      setInputHeight(previous)
+    }
+    composerResizeCleanupRef.current = cleanup
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('blur', onCancel)
+  }
+  useEffect(() => () => composerResizeCleanupRef.current?.(), [])
+
+  // 窗口变矮时把过高的输入框收回来，别让它把对话区挤没。
+  useEffect(() => {
+    const onResize = (): void => {
+      setInputHeight((h) => (h === null ? h : clampInputHeight(h)))
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const nudgeInputHeight = (delta: number): void => {
+    const current = inputHeight ?? inputRef.current?.getBoundingClientRect().height ?? INPUT_HEIGHT_MIN
+    const height = clampInputHeight(current + delta)
+    setInputHeight(height)
+    try {
+      localStorage.setItem(INPUT_HEIGHT_STORAGE_KEY, String(height))
+    } catch {
+      /* ignore */
+    }
+  }
+
   const turnsRef = useRef<Msg[]>([])
   turnsRef.current = turns
   const settingsRef = useRef<Settings | null>(null)
   settingsRef.current = settings
-  const modeRef = useRef<AnswerMode>('explain')
-  modeRef.current = answerMode
   const streamRef = useRef<Map<string, string>>(new Map())
   /** 还没合帧的流式文本：一段 rAF 内的所有 delta 只触发一次 setTurns */
   const pendingDeltasRef = useRef<Map<string, string>>(new Map())
@@ -995,6 +1097,19 @@ export function ChatApp() {
   const showToast = useCallback(
     (text: string, kind = 'info', timeout?: number) => setToast({ text, kind, timeout }),
     []
+  )
+
+  const changeTheme = useCallback(
+    (theme: Settings['theme']): void => {
+      setSettings((cur) => (cur ? { ...cur, theme } : cur))
+      void window.zhiliao
+        .setSettings({ theme })
+        .then(setSettings)
+        .catch((err) => {
+          showToast(`切换主题失败：${err instanceof Error ? err.message : String(err)}`, 'warn')
+        })
+    },
+    [showToast]
   )
 
   const flushPendingDeltas = useCallback(() => {
@@ -1068,7 +1183,6 @@ export function ChatApp() {
   useEffect(() => {
     void window.zhiliao.getSettings().then((s) => {
       setSettings(s)
-      setAnswerMode(s.mode)
     })
   }, [])
 
@@ -1240,7 +1354,6 @@ export function ChatApp() {
       .chat({
       id: args.id,
       text: args.text,
-      mode: args.mode,
       source: args.source,
       intent: args.intent,
       imageDataUrl: args.imageDataUrl,
@@ -1267,9 +1380,8 @@ export function ChatApp() {
   }, [])
 
   const askSelection = useCallback(
-    (payload: { text: string; mode: AnswerMode; appName?: string }) => {
+    (payload: { text: string; appName?: string }) => {
       const id = crypto.randomUUID()
-      setAnswerMode(payload.mode)
       setTurns((prev) => [
         ...prev,
         {
@@ -1283,7 +1395,6 @@ export function ChatApp() {
       startChat({
         id,
         text: payload.text,
-        mode: payload.mode,
         source: 'selection',
         appName: payload.appName,
         history: historyOf(turnsRef.current)
@@ -1304,7 +1415,6 @@ export function ChatApp() {
       startChat({
         id,
         text: display,
-        mode: answerMode,
         source: 'image',
         intent,
         imageDataUrl: img,
@@ -1313,7 +1423,7 @@ export function ChatApp() {
       setInput('')
       setImage(null)
     },
-    [answerMode, startChat]
+    [startChat]
   )
 
   /** 框选完成后：提取文字/翻译直接做，普通提问就挂到输入框等你写 */
@@ -1668,7 +1778,6 @@ export function ChatApp() {
         startChat({
           id,
           text: prompt,
-          mode: modeRef.current,
           source: img ? 'image' : 'voice',
           intent: img && ctx ? 'screen' : undefined,
           imageDataUrl: img ?? undefined,
@@ -2848,14 +2957,13 @@ export function ChatApp() {
     startChat({
       id,
       text: question,
-      mode: answerMode,
       source: img ? 'image' : 'typed',
       imageDataUrl: img ?? undefined,
       history: historyOf(turnsRef.current)
     })
     setInput('')
     setImage(null)
-  }, [answerMode, autoPaused, autoRunning, followUpNext, image, input, runAuto, shouldUseAgent, startChat, showToast])
+  }, [autoPaused, autoRunning, followUpNext, image, input, runAuto, shouldUseAgent, startChat, showToast])
 
   const sendWithImage = useCallback(
     (preset?: string) => {
@@ -2891,7 +2999,6 @@ export function ChatApp() {
       startChat({
         id,
         text: prompt,
-        mode: answerMode,
         source: 'image',
         intent: ctx ? 'screen' : undefined,
         imageDataUrl: img,
@@ -2901,7 +3008,7 @@ export function ChatApp() {
       setImage(null)
       screenCtxRef.current = null
     },
-    [answerMode, input, startChat]
+    [input, startChat]
   )
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
@@ -2984,14 +3091,13 @@ export function ChatApp() {
       startChat({
         id,
         text: prompt,
-        mode: answerMode,
         source: 'image',
         intent: 'screen',
         imageDataUrl: shot.dataUrl,
         history: historyOf(turnsRef.current)
       })
     },
-    [answerMode, showToast, startChat]
+    [showToast, startChat]
   )
 
   /** 截取屏幕按钮 / ⌥A / 👁：只抓图挂到输入框，等用户自己提要求 */
@@ -3060,7 +3166,6 @@ export function ChatApp() {
         startChat({
           id: newTurnsId,
           text,
-          mode: answerMode,
           source: 'image',
           intent: 'screen',
           imageDataUrl: shot.dataUrl,
@@ -3121,14 +3226,13 @@ export function ChatApp() {
       startChat({
         id,
         text: prompt,
-        mode: answerMode,
         source: 'image',
         intent: 'screen',
         imageDataUrl: shot.dataUrl,
         history: historyOf(turnsRef.current)
       })
     },
-    [answerMode, startChat]
+    [startChat]
   )
 
   const dropPlan = useCallback((id: string) => {
@@ -3202,13 +3306,12 @@ export function ChatApp() {
       startChat({
         id,
         text: userMsg.text,
-        mode: answerMode,
         source: userMsg.image ? 'image' : 'typed',
         imageDataUrl: userMsg.image,
         history: historyOf(turns.slice(0, idx - 1))
       })
     },
-    [answerMode, runAuto, shouldUseAgent, startChat, turns]
+    [runAuto, shouldUseAgent, startChat, turns]
   )
 
   const speakOrStop = useCallback(
@@ -3604,6 +3707,7 @@ export function ChatApp() {
           >
             {speaking ? <StopIcon /> : <SpeakerIcon />}
           </button>
+          <ThemeMenu theme={settings?.theme ?? 'dark'} onChange={changeTheme} />
           <button
             className="icon-btn"
             title="展开完整面板"
@@ -3790,22 +3894,6 @@ export function ChatApp() {
           <span className="brand-name">{agent?.name ?? '知了'}</span>
         </div>
 
-        <div className="modes">
-          {MODES.map((m) => (
-            <button
-              key={m.key}
-              className={`mode ${answerMode === m.key ? 'mode--on' : ''}`}
-              title={m.hint}
-              onClick={() => {
-                setAnswerMode(m.key)
-                void window.zhiliao.setSettings({ mode: m.key })
-              }}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-
         <div className="head-actions">
           <button
             className={`icon-btn ${todayOpen ? 'icon-btn--on' : ''}`}
@@ -3855,6 +3943,7 @@ export function ChatApp() {
           <button className="icon-btn" title="新对话（⌘N）" onClick={newSession}>
             <NewChatIcon />
           </button>
+          <ThemeMenu theme={settings?.theme ?? 'dark'} onChange={changeTheme} />
           <button className="icon-btn" title="设置" onClick={() => void window.zhiliao.openSettings()}>
             <GearIcon size={17} />
           </button>
@@ -3928,6 +4017,20 @@ export function ChatApp() {
       </main>
 
       <footer className="composer">
+        <div
+          className="composer-resize"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="拖拽调整输入框高度"
+          title="上下拖拽调整输入框高度"
+          tabIndex={0}
+          onPointerDown={onComposerResizeDown}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+            e.preventDefault()
+            nudgeInputHeight(e.key === 'ArrowUp' ? 24 : -24)
+          }}
+        />
         {recorder.recording && !isCall && (
           <div className="listen">
             <span className="rec-dot" />
@@ -3962,6 +4065,11 @@ export function ChatApp() {
         <textarea
           ref={inputRef}
           className="input"
+          style={
+            inputHeight === null
+              ? undefined
+              : { minHeight: inputHeight, maxHeight: inputHeight }
+          }
           rows={1}
           placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
           value={input}
@@ -4096,7 +4204,7 @@ export function ChatApp() {
                   : '自动执行中：Enter 引导当前任务，右侧可停止'
                 : autoMode
                   ? '自动模式：说一句目标，它自己拆步骤并连续执行'
-                  : MODES.find((m) => m.key === answerMode)?.hint}
+                  : 'Enter 发送 · Shift+Enter 换行'}
             </span>
           </div>
           {busyId ? (
@@ -4126,11 +4234,20 @@ export function ChatApp() {
       </footer>
         </>
       )}
+      {(['n', 's', 'e', 'w', 'ne', 'nw', 'sw'] as const).map((edge) => (
+        <div
+          key={edge}
+          className={`panel-resize-edge panel-resize-edge--${edge}`}
+          title="拖拽调整窗口大小"
+          aria-hidden="true"
+          onPointerDown={(e) => onPanelResizeDown(e, edge)}
+        />
+      ))}
       <div
         className="panel-resize"
         title="拖拽调整窗口大小"
         aria-label="拖拽调整窗口大小"
-        onPointerDown={onPanelResizeDown}
+        onPointerDown={(e) => onPanelResizeDown(e, 'se')}
       >
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path

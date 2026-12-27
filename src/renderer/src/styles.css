@@ -327,6 +327,75 @@ kbd {
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
 }
 
+/* 四边 / 四角的拖拽缩放热区：悬停显示对应方向的缩放光标 */
+.panel-resize-edge {
+  position: absolute;
+  z-index: 30;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.panel-resize-edge--n,
+.panel-resize-edge--s {
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.panel-resize-edge--n {
+  top: 0;
+}
+
+.panel-resize-edge--s {
+  bottom: 0;
+}
+
+.panel-resize-edge--e,
+.panel-resize-edge--w {
+  top: 12px;
+  bottom: 12px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.panel-resize-edge--e {
+  right: 0;
+}
+
+.panel-resize-edge--w {
+  left: 0;
+}
+
+.panel-resize-edge--ne,
+.panel-resize-edge--nw,
+.panel-resize-edge--sw {
+  width: 12px;
+  height: 12px;
+}
+
+.panel-resize-edge--ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.panel-resize-edge--nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.panel-resize-edge--sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.panel-resize-edge:hover {
+  background: rgba(255, 178, 87, 0.16);
+}
+
 /* 右下角的拖拽缩放手柄：拖动时由主进程按屏幕坐标调整窗口大小 */
 .panel-resize {
   position: absolute;
@@ -385,36 +454,6 @@ kbd {
   letter-spacing: 0.02em;
 }
 
-.modes {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  margin-left: 4px;
-  border-radius: 9px;
-  background: rgba(var(--fg-rgb), 0.05);
-  -webkit-app-region: no-drag;
-}
-
-.mode {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: 0.15s;
-}
-
-.mode:hover {
-  color: var(--text);
-}
-
-.mode--on {
-  background: rgba(255, 178, 87, 0.16);
-  color: var(--accent);
-}
-
 .head-actions {
   margin-left: auto;
   display: flex;
@@ -448,6 +487,60 @@ kbd {
 .icon-btn--rec {
   color: var(--danger-text);
   background: rgba(255, 107, 107, 0.14);
+}
+
+/* 聊天标题栏里的主题下拉 */
+.theme-menu {
+  position: relative;
+  -webkit-app-region: no-drag;
+}
+
+.theme-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 128px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--popover-solid);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.theme-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.theme-menu-item:hover {
+  background: rgba(var(--fg-rgb), 0.07);
+}
+
+.theme-menu-item--on {
+  color: var(--accent);
+  background: rgba(255, 178, 87, 0.12);
+}
+
+.theme-menu-check {
+  margin-left: auto;
+  min-width: 10px;
+  color: var(--accent);
+  font-size: 11px;
 }
 
 .thread {
@@ -836,10 +929,53 @@ kbd {
 /* ---------------- 输入区 ---------------- */
 
 .composer {
+  position: relative;
   flex: none;
   padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
   background: rgba(var(--fg-rgb), 0.015);
+}
+
+/* 输入框上沿：上下拖拽调整输入框高度（也支持方向键） */
+.composer-resize {
+  position: absolute;
+  z-index: 4;
+  top: -5px;
+  left: 10px;
+  right: 10px;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  outline: none;
+}
+
+.composer-resize::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 38px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--line);
+  opacity: 0.9;
+  transform: translateX(-50%);
+  transition: background 0.15s, width 0.15s, opacity 0.15s;
+}
+
+.composer-resize:hover::after,
+.composer-resize:focus-visible::after,
+.composer-resizing .composer-resize::after {
+  width: 54px;
+  background: var(--accent);
+  opacity: 1;
+}
+
+body.composer-resizing,
+body.composer-resizing * {
+  cursor: ns-resize !important;
+  user-select: none;
 }
 
 .listen {
@@ -1427,41 +1563,6 @@ kbd {
 .toggle:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.mode-cards {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.mode-card {
-  text-align: left;
-  padding: 10px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: rgba(var(--fg-rgb), 0.03);
-  color: var(--text);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  cursor: pointer;
-  transition: 0.15s;
-}
-
-.mode-card strong {
-  font-size: 13px;
-}
-
-.mode-card span {
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.mode-card--on {
-  border-color: rgba(255, 178, 87, 0.55);
-  background: rgba(255, 178, 87, 0.12);
 }
 
 .stat-grid {
@@ -4958,15 +5059,6 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   .panel-head .brand-name {
     display: none;
   }
-  .panel-head .modes {
-    margin-left: 0;
-    gap: 0;
-  }
-  .panel-head .mode {
-    padding: 4px 6px;
-    font-size: 11px;
-    white-space: nowrap;
-  }
   .panel-head .head-actions {
     gap: 0;
   }
@@ -4976,6 +5068,15 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   }
   .chat--panel .composer {
     padding-left: 8px;
+  }
+}
+
+@media (max-width: 340px) {
+  .composer-hint {
+    display: none;
+  }
+  .panel-head {
+    padding: 0 6px;
   }
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AnswerMode, Settings, ThemeMode, VoiceInfo } from '../../../../shared/types'
+import type { Settings, ThemeMode, VoiceInfo } from '../../../../shared/types'
 import { settingsTarget } from '../../../../shared/settings-registry'
 import { Toggle } from './controls'
 
@@ -8,12 +8,6 @@ interface BaseProps {
   patch: (p: Partial<Settings>) => Promise<void> | void
   onNote?: (text: string) => void
 }
-
-const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
-  { key: 'quick', label: '秒懂', desc: '120 字以内，带一个类比' },
-  { key: 'explain', label: '展开', desc: '结论 → 是什么 → 比方 → 例子' },
-  { key: 'expand', label: '往外挖', desc: '前置概念、相邻概念、延伸方向' }
-]
 
 const THEME_OPTIONS: Array<{ key: ThemeMode; label: string; hint: string }> = [
   { key: 'light', label: '浅色', hint: '明亮清爽的浅色界面' },
@@ -122,26 +116,6 @@ export function DesktopSettings({ settings, patch }: BaseProps) {
       </div>
     </section>
     </>
-  )
-}
-
-export function AnswerSettings({ settings, patch }: BaseProps) {
-  return (
-    <section className="sec">
-      <h2>默认回答方式</h2>
-      <div className="mode-cards">
-        {MODES.map((m) => (
-          <button
-            key={m.key}
-            className={`mode-card ${settings.mode === m.key ? 'mode-card--on' : ''}`}
-            onClick={() => void patch({ mode: m.key })}
-          >
-            <strong>{m.label}</strong>
-            <span>{m.desc}</span>
-          </button>
-        ))}
-      </div>
-    </section>
   )
 }
 

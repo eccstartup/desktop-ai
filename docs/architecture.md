@@ -18,7 +18,7 @@
 
 普通对话从 `ChatApp` 经 preload 进入 `chat` IPC，由主进程解析模型配置并将流式回复送回对应窗口。需要工具时，入口改走 `agent:start`。语音工具调用、自动化和 IM 也会启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。
 
-轻量问答（秒懂 / 展开 / 往外挖 / 语音）的系统提示也会注入当前身份可用的 Skill 索引（`listAvailableSkillMetas` 按全局开关、身份白名单与能力包安装范围过滤），让它知道「自己有什么」。`ChatApp` 的 `shouldUseAgent` 除动手指令、能力配置关键词和对等请求外，还会用 `src/shared/skill-intent.ts` 匹配 Skill 名称 / 触发词：例如「关闭录音服务」命中录音纪要的「录音」，就交给有 `load_skill` 与工具的 Agent Runtime，而不是留在轻量问答里凭通用知识作答。
+轻量问答（文字 / 语音）的系统提示也会注入当前身份可用的 Skill 索引（`listAvailableSkillMetas` 按全局开关、身份白名单与能力包安装范围过滤），让它知道「自己有什么」。`ChatApp` 的 `shouldUseAgent` 除动手指令、能力配置关键词和对等请求外，还会用 `src/shared/skill-intent.ts` 匹配 Skill 名称 / 触发词：例如「关闭录音服务」命中录音纪要的「录音」，就交给有 `load_skill` 与工具的 Agent Runtime，而不是留在轻量问答里凭通用知识作答。
 
 自动化确认策略在工具白名单与全局权限之上生效。`preapproved` 沿用现有授权和强制确认，`notify` 对写入、执行、界面操作和联网逐次发出确认请求，`block` 只允许标为 `safe` 的工具。策略随任务检查点和子任务传递，试运行使用 `block`。
 
@@ -86,8 +86,8 @@ macOS 26 上直接调用 `win.hide()` 会留约 0.2 秒的渐隐残影：`isVisi
 
 - 所有模型请求（聊天 / Agent / 判断 / 连通测试 / 模型列表）统一交给 routerplus：供应商、端点、认证头、协议与 URL 由它解析，应用只负责统一消息与流式事件。旧版 `baseUrl` / `paths` 会被适配成内联供应商预设，默认 `deepseek-flash` 仍走 OpenAI 兼容 `/chat/completions` 并保持 `thinking: disabled`（要快）
 - 模型、端点、提示词、工具与部分参数由 `src/main/config/` 统一解析：默认值等于旧版写死的行为，`config.json` 只做覆盖。调用方按角色（chat / agent / plan / summary / review / judge / asr / tts / search / fetch）取生效模型，不再直接读 `settings.baseUrl` / `settings.model`；`asr` / `tts` / `search` / `fetch` 仍是知了自己的工具服务
-- 提示词按「口径」和「意图」分层：
-  - 口径：秒懂 / 展开 / 往外挖（生成结构）
+- 提示词按「基础问答」和「意图」分层：
+  - 普通问答：统一的 `basePrompt`，回答长短跟着问题走，不再区分固定口径
   - 意图：selection / image / ocr / translate / table / screen（决定是否允许给 actions）
 - 截图请求会把无障碍树文本一起作为 user 消息发过去，模型优先用 `id` 定位控件
 - `pruneScreenObservationContext` 在每次 Agent 模型请求前，把较早的运行时屏幕观察（截图和 AX 文本）换成占位，只留下最近一次完整观察。原始截图仍在证据库，可用 `recall_observation` 取回；用户随问题上传的参考图不会被裁剪

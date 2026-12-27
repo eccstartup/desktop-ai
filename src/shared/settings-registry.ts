@@ -15,7 +15,6 @@ export type SettingsGroupId =
 export type SettingsSectionId =
   | 'appearance/desktop'
   | 'appearance/greeting'
-  | 'appearance/answer'
   | 'appearance/voice'
   | 'appearance/shortcuts'
   | 'models/setup'
@@ -71,7 +70,7 @@ export interface SettingsSectionDef {
 }
 
 export const SETTINGS_GROUPS: SettingsGroupDef[] = [
-  { id: 'appearance', label: '外观与交互', summary: '桌面、回答方式、语音与快捷键' },
+  { id: 'appearance', label: '外观与交互', summary: '桌面、主题、语音与快捷键' },
   { id: 'models', label: '模型与判断', summary: '主模型、自动判断、语音模型与密钥' },
   { id: 'agents', label: '智能体与协作', summary: '使用方式、身份、协作、运行与子代理' },
   { id: 'capabilities', label: '能力与连接', summary: '联网、Skills、MCP、IM 与能力包' },
@@ -126,13 +125,6 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
       'nudge',
       'tips'
     ]
-  },
-  {
-    id: 'appearance/answer',
-    group: 'appearance',
-    label: '回答方式',
-    description: '选择默认回答口径：秒懂、展开或往外挖。',
-    aliases: ['回答', '口径', '模式', '秒懂', '展开', '往外挖', 'mode']
   },
   {
     id: 'appearance/voice',

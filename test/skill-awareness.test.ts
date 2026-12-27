@@ -26,7 +26,6 @@ describe('lightweight chat skill awareness', () => {
   it('adds the relevant skill index and tells the model to check it proactively', () => {
     const messages = buildMessages({
       text: '关闭录音服务',
-      mode: 'quick',
       source: 'typed',
       skills: [browser, recording]
     })
@@ -44,7 +43,6 @@ describe('lightweight chat skill awareness', () => {
   it('adds no skill section when there are no usable skills', () => {
     const messages = buildMessages({
       text: '你好',
-      mode: 'quick',
       source: 'typed',
       skills: []
     })

@@ -1,5 +1,5 @@
 import type { IdentityConfig, ModelPricing, RuntimeParams, ToolsConfig } from '../../shared/config'
-import type { AnswerMode, Settings, ShotIntent } from '../../shared/types'
+import type { Settings, ShotIntent } from '../../shared/types'
 
 /* ------------------------------------------------------------------ *
  * 身份与提示词默认值
@@ -25,27 +25,11 @@ export const DEFAULT_BASE_PROMPT = `你是「{{name}}」，一只停在用户屏
 1. 默认简体中文；用户用别的语言提问，就跟着用那种语言。
 2. 第一句就是结论。不要铺垫，不要复述问题，不要「好的，我来帮你分析」。
 3. 用 Markdown。短句、短段，要点不超过 5 条。
-4. 专业名词第一次出现时用「」括起来，并顺手解释半句。
-5. 不确定就直说不确定，不编事实、不编数字、不编出处。
-6. 结尾不要「作为 AI」「希望对你有帮助」这类废话。
-7. 引用用户原话时用引用块，不要整段抄回来。`
-
-export const DEFAULT_MODE_PROMPTS: Record<AnswerMode, string> = {
-  quick: `这次要「秒懂」：总共不超过 120 字，必须给一个生活化类比，要点最多 3 条。`,
-  explain: `这次要「讲清楚」，用下面的结构，每节 1-3 句：
-**一句话**：……
-**是什么**：……
-**为什么重要 / 怎么运作**：……
-**打个比方**：……
-**一个具体例子**：……
-需要时再加 **容易搞错的地方**：……`,
-  expand: `这次要「往外挖一圈」，帮用户建立知识地图，用下面的结构：
-**核心**：1 句。
-**得先懂这些**：2-3 个前置概念，每个一句解释。
-**容易混的邻居**：2-3 个相邻概念，点明区别。
-**它在哪用得上**：1-2 个真实场景。
-**继续往前走**：3 个延伸方向，每个一句说明为什么值得看。`
-}
+4. 回答长短跟着问题走：一句话能说清就一句话，需要结构时再用小标题、比方和例子，不要硬套模板。
+5. 专业名词第一次出现时用「」括起来，并顺手解释半句。
+6. 不确定就直说不确定，不编事实、不编数字、不编出处。
+7. 结尾不要「作为 AI」「希望对你有帮助」这类废话。
+8. 引用用户原话时用引用块，不要整段抄回来。`
 
 export const DEFAULT_VISION_PROMPT = `用户框选了一块屏幕区域发给你。请按这个顺序读图：
 1. 用 1 句话说清这块区域是什么（网页、图表、报错、表格、代码……）。
@@ -115,7 +99,6 @@ export const DEFAULT_IDENTITY: IdentityConfig = {
   extraInstructions: '',
   agentPrompt: DEFAULT_AGENT_PROMPT,
   basePrompt: DEFAULT_BASE_PROMPT,
-  modes: { ...DEFAULT_MODE_PROMPTS },
   visionPrompt: DEFAULT_VISION_PROMPT,
   intents: { ...DEFAULT_INTENT_PROMPTS }
 }

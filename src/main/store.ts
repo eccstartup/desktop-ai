@@ -6,7 +6,6 @@ import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, 
 import { MAIN_AGENT_ID } from '../shared/agents'
 
 const DEFAULTS: Settings = {
-  mode: 'explain',
   model: 'deepseek-flash',
   baseUrl: 'https://api.deepseek.com',
   voice: 'Tingting',

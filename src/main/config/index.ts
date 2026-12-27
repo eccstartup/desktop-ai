@@ -82,7 +82,6 @@ export function defaultConfig(): GlobalConfig {
     version: 1,
     identity: {
       ...DEFAULT_IDENTITY,
-      modes: { ...DEFAULT_IDENTITY.modes },
       intents: { ...DEFAULT_IDENTITY.intents }
     },
     models,
@@ -955,19 +954,8 @@ function normalizeIdentity(
     extraInstructions: pick(v['extraInstructions'], fallback.extraInstructions, 'identity.extraInstructions', ctx, 20_000),
     agentPrompt: pick(v['agentPrompt'], fallback.agentPrompt, 'identity.agentPrompt', ctx, 50_000),
     basePrompt: pick(v['basePrompt'], fallback.basePrompt, 'identity.basePrompt', ctx, 50_000),
-    modes: { ...fallback.modes },
     visionPrompt: pick(v['visionPrompt'], fallback.visionPrompt, 'identity.visionPrompt', ctx, 20_000),
     intents: { ...fallback.intents }
-  }
-  if (isPlainObject(v['modes'])) {
-    for (const key of ['quick', 'explain', 'expand'] as const) {
-      const raw = v['modes'][key]
-      if (raw === undefined) continue
-      if (typeof raw === 'string' && raw.length <= 20_000) out.modes[key] = raw
-      else fail(ctx, `identity.modes.${key} 应为字符串`)
-    }
-  } else if (v['modes'] !== undefined) {
-    fail(ctx, 'identity.modes 应为对象')
   }
   if (isPlainObject(v['intents'])) {
     for (const key of ['ask', 'ocr', 'translate', 'table', 'screen'] as const) {

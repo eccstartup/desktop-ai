@@ -1,4 +1,4 @@
-import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
+import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
 import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
@@ -53,7 +53,7 @@ export type AppEvent =
   | { type: 'screen:look' }
   | { type: 'call:state'; active: boolean; phase: string }
   | { type: 'realtime:event'; event: RealtimeVoiceEvent }
-  | { type: 'ask'; payload: { text: string; mode: Settings['mode']; appName?: string; source: 'selection'; via: string } }
+  | { type: 'ask'; payload: { text: string; appName?: string; source: 'selection'; via: string } }
   | { type: 'shot'; payload: ShotResult }
   | { type: 'chat:delta'; id: string; text: string }
   | { type: 'chat:done'; id: string; usage?: unknown; error?: string }
@@ -154,8 +154,8 @@ export interface ZhiliaoApi {
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
   chatMode(): Promise<'bubble' | 'panel'>
-  /** 拖拽聊天面板右下角调整大小：dx / dy 是相对按下时的屏幕坐标增量 */
-  chatResizeStart(): Promise<{ ok: boolean }>
+  /** 拖拽聊天面板的边 / 角调整大小：dx / dy 是相对按下时的屏幕坐标增量 */
+  chatResizeStart(edge?: ChatResizeEdge): Promise<{ ok: boolean }>
   chatResizeMove(dx: number, dy: number): Promise<{ ok: boolean }>
   chatResizeEnd(): Promise<{ ok: boolean }>
   /** 非激活面板里系统不处理 Caps Lock 中英切换，由主进程用 TIS API 切换输入源 */

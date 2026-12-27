@@ -1,5 +1,5 @@
 import type { GlobalConfig, IdentityConfig } from '../shared/config'
-import type { AnswerMode, AskContext, ShotIntent, Turn } from '../shared/types'
+import type { AskContext, ShotIntent, Turn } from '../shared/types'
 import type { SkillMeta } from '../shared/agent'
 import { getConfig } from './config'
 import { getPromptSet, getPromptSetForIdentity } from './config/prompts'
@@ -20,7 +20,6 @@ export interface ChatMessage {
 
 export interface BuildOpts {
   text: string
-  mode: AnswerMode
   source: 'selection' | 'typed' | 'image' | 'voice'
   imageDataUrl?: string
   context?: AskContext
@@ -55,7 +54,7 @@ export function buildChatSkillPrompt(
 }
 
 export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig()): ChatMessage[] {
-  const { text, mode, source, imageDataUrl, context, history, intent, identity } = opts
+  const { text, source, imageDataUrl, context, history, intent, identity } = opts
   const prompts = identity ? getPromptSetForIdentity(identity) : getPromptSet(config)
   const intentPrompt = intent ? prompts.intents[intent] : undefined
   let system = intentPrompt
@@ -63,7 +62,7 @@ export function buildMessages(opts: BuildOpts, config: GlobalConfig = getConfig(
     : [
         prompts.basePrompt,
         // 语音回答不走标题/列表那套排版，换成口语化的要求
-        source === 'voice' ? DEFAULT_VOICE_PROMPT : prompts.modes[mode],
+        source === 'voice' ? DEFAULT_VOICE_PROMPT : '',
         imageDataUrl ? prompts.visionPrompt : ''
       ]
         .filter(Boolean)
