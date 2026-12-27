@@ -9,6 +9,7 @@ import {
   openSettings,
   showChat,
   showMessagesWindow,
+  showMissionsWindow,
   togglePanel
 } from './windows'
 import { notificationManager } from './proactive/notify'
@@ -43,6 +44,7 @@ import { showSpeechBubble } from './speech'
 import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
 import { partitionAgentMenu } from '../shared/agent-menu'
 import { messengerUnreadCount } from './agents/messenger'
+import { listMissions, missionTotals } from './missions/store'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
@@ -69,6 +71,13 @@ function buildMenu(): Menu {
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
   const runningScripts = scriptManager.listRunning()
   const messengerUnread = messengerUnreadCount()
+  const missionStats = missionTotals(listMissions())
+  const missionLabel =
+    missionStats.total === 0
+      ? '协作任务'
+      : `协作任务 · ${missionStats.active} 个未结束${
+          missionStats.waitingUser ? ` · ${missionStats.waitingUser} 个待处理` : ''
+        }`
   const showSpeechPreview = (): void => {
     const agentId = presenceManager.currentAgent(desktopKey) ?? MAIN_AGENT_ID
     showSpeechBubble(agentId, SPEECH_PREVIEW_TEXT, desktopKey)
@@ -238,6 +247,7 @@ function buildMenu(): Menu {
       label: messengerUnread ? `消息 · ${messengerUnread} 条未读` : '消息',
       click: () => showMessagesWindow()
     },
+    { label: missionLabel, click: () => showMissionsWindow() },
     { label: '打开对话气泡', click: () => showChat('bubble') },
     { label: '在桌角显示说话气泡', click: showSpeechPreview },
     { label: '让知了打个招呼', click: () => greetingManager.show('manual') },

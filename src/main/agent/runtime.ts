@@ -28,6 +28,13 @@ import {
   type PeerThreadStatus,
   type ResolvedAgentEnvironment
 } from '../../shared/agents'
+import type {
+  MissionBudget,
+  MissionCheck,
+  MissionCreateInput,
+  MissionSubtaskInput,
+  MissionView
+} from '../../shared/mission'
 import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeSecretMap } from '../store'
 import { emitAll, notifySkillsChanged } from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
@@ -66,6 +73,7 @@ import {
 } from '../agents/identity-registry'
 import { presenceManager } from '../agents/presence'
 import { displayForDesktopKey, targetDesktopKey } from '../agents/desktop'
+import { missionManager } from '../missions/manager'
 import {
   appendPeerMessage,
   checkPeerSend,
@@ -438,7 +446,9 @@ export class AgentRuntime {
     const originDesktopKey =
       opts.originDesktopKey ||
       resumeFrom?.originDesktopKey ||
-      (source === 'automation' || source === 'watch' || source === 'im' ? 'system' : targetDesktopKey())
+      (source === 'automation' || source === 'watch' || source === 'im' || source === 'mission'
+        ? 'system'
+        : targetDesktopKey())
     const modelOverride = env.model
       ? `${env.model.providerId ? `${env.model.providerId}/` : ''}${env.model.model}`
       : undefined
@@ -745,6 +755,35 @@ export class AgentRuntime {
         activeForegroundTask ||
         this.pausedForegroundByAgent.has(agentId) ||
         this.backgroundByAgent.has(agentId)
+      ) {
+        state.task.status = 'queued'
+        const queue = this.foregroundQueues.get(agentId) ?? []
+        queue.push(state)
+        this.foregroundQueues.set(agentId, queue)
+        this.persist(state.task)
+        this.emit({
+          type: 'agent:queued',
+          taskId,
+          goal: text,
+          source,
+          position: queue.length,
+          delivery: 'queue'
+        })
+        return { taskId }
+      }
+      this.launchForeground(state)
+      return { taskId }
+    }
+
+    // 协作任务由宿主确定性调度器派发：不抢占用户前台对话，也不插队；
+    // 同一身份当前有任务 / 后台任务 / 排队任务时先进入前台队列，等 agent 空闲再运行。
+    if (source === 'mission') {
+      if (
+        activeForegroundTask ||
+        this.pausedForegroundByAgent.has(agentId) ||
+        this.backgroundByAgent.has(agentId) ||
+        Boolean(this.foregroundQueues.get(agentId)?.length) ||
+        Boolean(this.insertQueues.get(agentId)?.length)
       ) {
         state.task.status = 'queued'
         const queue = this.foregroundQueues.get(agentId) ?? []
@@ -1851,6 +1890,7 @@ export class AgentRuntime {
           state.opts.source !== 'chat' &&
           state.opts.source !== 'im' &&
           state.opts.source !== 'peer' &&
+          state.opts.source !== 'mission' &&
           fgActive
         ) {
           // 后台任务不抢前台焦点：等前台任务结束
@@ -2247,7 +2287,7 @@ export class AgentRuntime {
     if (
       !state.cuaEnabled ||
       state.opts.observe === false ||
-      (source !== 'chat' && source !== 'im' && source !== 'peer')
+      (source !== 'chat' && source !== 'im' && source !== 'peer' && source !== 'mission')
     ) {
       return
     }
@@ -2718,7 +2758,8 @@ export class AgentRuntime {
       observePeerTask: async (args) => this.peerObserveTask(state, args),
       waitPeerTask: async (args) => this.peerWaitTask(state, args),
       cancelPeerTask: async (args) => this.peerCancelTask(state, args),
-      sharePeerContext: async (args) => this.peerShareContext(state, args)
+      sharePeerContext: async (args) => this.peerShareContext(state, args),
+      missionTool: async (name, args) => this.missionTool(state, name, args)
     }
   }
 
@@ -3018,7 +3059,8 @@ export class AgentRuntime {
   /** 操作唤醒的模型循环重新占用前台执行位；已有任务时排到当前任务之后。 */
   private activateResumedTask(state: LiveTask): void {
     const source = state.opts.source ?? 'chat'
-    const isForeground = source === 'chat' || source === 'im' || source === 'peer'
+    const isForeground =
+      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission'
     const agentId = state.task.agentId
     if (!isForeground || !this.foregroundByAgent.has(agentId)) {
       state.task.status = 'running'
@@ -3341,6 +3383,383 @@ export class AgentRuntime {
       typeof args['threadId'] === 'string' ? args['threadId'] : undefined,
       { sharedContext: true, newSession: args['newSession'] === true }
     )
+  }
+
+  /* ------------------------------ 协作任务工具 ------------------------------ */
+
+  private missionAgentId(raw: unknown, fallback?: string): string | null {
+    const key = typeof raw === 'string' ? raw.trim() : ''
+    if (!key) return fallback ?? null
+    const agents = listAgents()
+    const found =
+      agents.find((agent) => agent.id === key) ??
+      agents.find((agent) => agent.name === key) ??
+      agents.find((agent) => agent.name.toLowerCase() === key.toLowerCase())
+    return found?.id ?? null
+  }
+
+  private missionContextForTask(state: LiveTask): { missionId: string; subtaskId: string } | null {
+    if ((state.opts.source ?? 'chat') !== 'mission') return null
+    return missionManager.contextForTask(state.task.id)
+  }
+
+  private missionContextArg(
+    state: LiveTask,
+    missionId: unknown
+  ): { ok: true; missionId: string; subtaskId?: string } | { ok: false; error: string } {
+    const context = this.missionContextForTask(state)
+    const requested = typeof missionId === 'string' ? missionId.trim() : ''
+    if (context) {
+      if (requested && requested !== context.missionId) {
+        return { ok: false, error: '协作子任务只能访问自己所属的协作任务' }
+      }
+      return { ok: true, missionId: context.missionId, subtaskId: context.subtaskId }
+    }
+    if (!requested) return { ok: false, error: '需要 missionId' }
+    return { ok: true, missionId: requested }
+  }
+
+  private missionJson(view: MissionView, compact = true): string {
+    if (!compact) return JSON.stringify(view, null, 2)
+    return JSON.stringify(
+      {
+        ...view,
+        events: view.events.slice(-30),
+        notes: view.notes.slice(-20),
+        lateCompletions: view.lateCompletions.slice(-10)
+      },
+      null,
+      2
+    )
+  }
+
+  private missionResult(
+    result: { ok: boolean; mission?: MissionView; error?: string }
+  ): { ok: boolean; content: string; error?: string } {
+    if (!result.ok || !result.mission) {
+      return { ok: false, content: '', error: result.error ?? '协作任务操作失败' }
+    }
+    return { ok: true, content: this.missionJson(result.mission) }
+  }
+
+  private async missionTool(
+    state: LiveTask,
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }> {
+    const agentId = state.task.agentId
+    const source = state.opts.source ?? 'chat'
+    if (name === 'mission_list') {
+      return {
+        ok: true,
+        content: JSON.stringify(missionManager.listForAgent(agentId), null, 2)
+      }
+    }
+    if (name === 'mission_get') {
+      const missionId =
+        typeof args['missionId'] === 'string' ? args['missionId'].trim() : this.missionContextForTask(state)?.missionId ?? ''
+      const context = this.missionContextForTask(state)
+      if (context && missionId && missionId !== context.missionId) {
+        return { ok: false, content: '', error: '协作子任务只能查看自己所属的协作任务' }
+      }
+      const view = missionId ? missionManager.getForAgent(missionId, agentId) : null
+      if (!view) return { ok: false, content: '', error: '找不到这个协作任务，或你不是参与者' }
+      return { ok: true, content: this.missionJson(view) }
+    }
+    if (name === 'mission_create') {
+      if (source !== 'chat' && source !== 'peer') {
+        return { ok: false, content: '', error: '当前任务不能创建新的协作任务' }
+      }
+      const ownerId = this.missionAgentId(args['owner'], agentId)
+      if (!ownerId) return { ok: false, content: '', error: '找不到负责人智能体' }
+      const participants: string[] = []
+      if (Array.isArray(args['participants'])) {
+        for (const raw of args['participants'] as unknown[]) {
+          const id = this.missionAgentId(raw)
+          if (!id) return { ok: false, content: '', error: `找不到参与者：${String(raw)}` }
+          if (!participants.includes(id)) participants.push(id)
+        }
+      }
+      const subtasks: MissionSubtaskInput[] = []
+      if (Array.isArray(args['subtasks'])) {
+        for (const raw of args['subtasks'] as unknown[]) {
+          if (!raw || typeof raw !== 'object') continue
+          const item = raw as Record<string, unknown>
+          const title = typeof item['title'] === 'string' ? item['title'].trim() : ''
+          if (!title) return { ok: false, content: '', error: '每个子任务都需要 title' }
+          const assignee = this.missionAgentId(item['assignee'], ownerId)
+          if (!assignee) {
+            return { ok: false, content: '', error: `子任务「${title}」找不到 assignee 智能体` }
+          }
+          subtasks.push({
+            ...(typeof item['key'] === 'string' && item['key'].trim()
+              ? { key: item['key'].trim() }
+              : {}),
+            ...(Array.isArray(item['dependsOn'])
+              ? {
+                  dependsOn: (item['dependsOn'] as unknown[])
+                    .filter((x): x is string => typeof x === 'string')
+                    .map((x) => x.trim())
+                    .filter(Boolean)
+                }
+              : {}),
+            title,
+            instructions:
+              typeof item['instructions'] === 'string' && item['instructions'].trim()
+                ? item['instructions'].trim()
+                : title,
+            assigneeAgentId: assignee,
+            ...(typeof item['maxAttempts'] === 'number'
+              ? { maxAttempts: item['maxAttempts'] }
+              : {})
+          })
+        }
+      }
+      const checks = Array.isArray(args['checks'])
+        ? (args['checks'] as unknown[]).filter(
+            (x): x is MissionCheck => Boolean(x) && typeof x === 'object'
+          )
+        : undefined
+      const budget =
+        args['budget'] && typeof args['budget'] === 'object'
+          ? (args['budget'] as Partial<MissionBudget>)
+          : undefined
+      const input: MissionCreateInput = {
+        title: typeof args['title'] === 'string' ? args['title'] : '',
+        goal: typeof args['goal'] === 'string' ? args['goal'] : '',
+        ownerAgentId: ownerId,
+        participantAgentIds: participants,
+        subtasks,
+        ...(Array.isArray(args['acceptanceCriteria'])
+          ? {
+              acceptanceCriteria: (args['acceptanceCriteria'] as unknown[]).filter(
+                (x): x is string => typeof x === 'string'
+              )
+            }
+          : {}),
+        ...(checks ? { checks } : {}),
+        ...(typeof args['autoFinalize'] === 'boolean' ? { autoFinalize: args['autoFinalize'] } : {}),
+        ...(typeof args['requireUserApproval'] === 'boolean'
+          ? { requireUserApproval: args['requireUserApproval'] }
+          : {}),
+        ...(budget ? { budget } : {}),
+        startImmediately: args['startImmediately'] !== false
+      }
+      return this.missionResult(missionManager.createMission(input, agentId, 'system'))
+    }
+    if (name === 'mission_add_subtask') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const assignee = this.missionAgentId(args['assignee'], agentId)
+      if (!assignee) return { ok: false, content: '', error: '找不到子任务负责人' }
+      const title = typeof args['title'] === 'string' ? args['title'] : ''
+      const input: MissionSubtaskInput = {
+        title,
+        instructions:
+          typeof args['instructions'] === 'string' && args['instructions'].trim()
+            ? args['instructions']
+            : title,
+        assigneeAgentId: assignee,
+        ...(Array.isArray(args['dependencyIds'])
+          ? {
+              dependencyIds: (args['dependencyIds'] as unknown[]).filter(
+                (x): x is string => typeof x === 'string'
+              )
+            }
+          : {}),
+        ...(typeof args['maxAttempts'] === 'number' ? { maxAttempts: args['maxAttempts'] } : {})
+      }
+      return this.missionResult(missionManager.addSubtask(context.missionId, input, agentId))
+    }
+    if (name === 'mission_update_subtask') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const subtaskId = typeof args['subtaskId'] === 'string' ? args['subtaskId'] : ''
+      if (!subtaskId) return { ok: false, content: '', error: '需要 subtaskId' }
+      const assignee =
+        args['assignee'] !== undefined ? this.missionAgentId(args['assignee']) : undefined
+      if (args['assignee'] !== undefined && !assignee) {
+        return { ok: false, content: '', error: '找不到子任务负责人' }
+      }
+      return this.missionResult(
+        missionManager.updateSubtask(
+          context.missionId,
+          subtaskId,
+          {
+            ...(typeof args['title'] === 'string' ? { title: args['title'] } : {}),
+            ...(typeof args['instructions'] === 'string'
+              ? { instructions: args['instructions'] }
+              : {}),
+            ...(assignee ? { assigneeAgentId: assignee } : {}),
+            ...(Array.isArray(args['dependencyIds'])
+              ? {
+                  dependencyIds: (args['dependencyIds'] as unknown[]).filter(
+                    (x): x is string => typeof x === 'string'
+                  )
+                }
+              : {}),
+            ...(typeof args['maxAttempts'] === 'number' ? { maxAttempts: args['maxAttempts'] } : {})
+          },
+          agentId
+        )
+      )
+    }
+    if (name === 'mission_remove_subtask') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const subtaskId = typeof args['subtaskId'] === 'string' ? args['subtaskId'] : ''
+      if (!subtaskId) return { ok: false, content: '', error: '需要 subtaskId' }
+      return this.missionResult(
+        missionManager.removeSubtask(context.missionId, subtaskId, agentId)
+      )
+    }
+    if (name === 'mission_note') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const text = typeof args['text'] === 'string' ? args['text'] : ''
+      return this.missionResult(
+        missionManager.addNote(context.missionId, {
+          from: agentId,
+          text,
+          ...(context.subtaskId
+            ? { subtaskId: context.subtaskId }
+            : typeof args['subtaskId'] === 'string' && args['subtaskId']
+              ? { subtaskId: args['subtaskId'] }
+              : {})
+        })
+      )
+    }
+    if (name === 'mission_publish_artifact') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const sourcePath = typeof args['path'] === 'string' ? args['path'] : ''
+      if (!sourcePath.trim()) return { ok: false, content: '', error: '需要要发布的文件 path' }
+      const result = missionManager.publishAgentArtifact({
+        missionId: context.missionId,
+        publisher: agentId,
+        ...(context.subtaskId ? { subtaskId: context.subtaskId } : {}),
+        workspaceRoot: state.env.workspaceRoot,
+        allowOutsideWorkspace: state.env.allowOutsideWorkspace,
+        sourcePath,
+        ...(typeof args['name'] === 'string' ? { name: args['name'] } : {}),
+        ...(typeof args['note'] === 'string' ? { note: args['note'] } : {})
+      })
+      if (!result.ok || !result.artifact) {
+        return { ok: false, content: '', error: result.error ?? '发布共享产物失败' }
+      }
+      return {
+        ok: true,
+        content: JSON.stringify(
+          {
+            artifact: result.artifact,
+            missionId: context.missionId,
+            message: '已发布到任务共享产物；其他参与者可通过 mission_list_artifacts / mission_read_artifact 使用。'
+          },
+          null,
+          2
+        )
+      }
+    }
+    if (name === 'mission_list_artifacts' || name === 'mission_read_artifact' || name === 'mission_import_artifact') {
+      const context = this.missionContextArg(state, args['missionId'])
+      if (!context.ok) return { ok: false, content: '', error: context.error }
+      const view = missionManager.getForAgent(context.missionId, agentId)
+      if (!view) return { ok: false, content: '', error: '找不到协作任务或你不是参与者' }
+      if (name === 'mission_list_artifacts') {
+        return {
+          ok: true,
+          content: JSON.stringify(
+            view.artifacts.map((artifact) => ({
+              id: artifact.id,
+              name: artifact.name,
+              version: artifact.version,
+              bytes: artifact.bytes,
+              sha256: artifact.sha256,
+              publisher: artifact.publisher,
+              note: artifact.note,
+              createdAt: artifact.createdAt
+            })),
+            null,
+            2
+          )
+        }
+      }
+      if (name === 'mission_read_artifact') {
+        const artifactId = typeof args['artifactId'] === 'string' ? args['artifactId'] : undefined
+        const artifactName = typeof args['name'] === 'string' ? args['name'] : undefined
+        const version = typeof args['version'] === 'number' ? args['version'] : undefined
+        if (!artifactId && !artifactName) {
+          return { ok: false, content: '', error: '需要 artifactId 或 name' }
+        }
+        const result = missionManager.readArtifactForAgent(context.missionId, agentId, {
+          ...(artifactId ? { artifactId } : {}),
+          ...(artifactName ? { name: artifactName } : {}),
+          ...(version !== undefined ? { version } : {})
+        })
+        if (!result.ok) return { ok: false, content: '', error: result.error ?? '读取共享产物失败' }
+        if (result.binary) {
+          return {
+            ok: true,
+            content: JSON.stringify({
+              artifact: result.artifact,
+              binary: true,
+              path: result.path,
+              message: '这是二进制或较大的文件，请用 mission_import_artifact 放进自己的私有工作区后处理。'
+            })
+          }
+        }
+        return {
+          ok: true,
+          content: JSON.stringify(
+            { artifact: result.artifact, text: result.text ?? '', binary: false },
+            null,
+            2
+          )
+        }
+      }
+      const artifactId = typeof args['artifactId'] === 'string' ? args['artifactId'] : undefined
+      const artifactName = typeof args['name'] === 'string' ? args['name'] : undefined
+      const version = typeof args['version'] === 'number' ? args['version'] : undefined
+      if (!artifactId && !artifactName) {
+        return { ok: false, content: '', error: '需要 artifactId 或 name' }
+      }
+      const result = missionManager.importArtifactForAgent({
+        missionId: context.missionId,
+        agentId,
+        ...(artifactId ? { artifactId } : {}),
+        ...(artifactName ? { name: artifactName } : {}),
+        ...(version !== undefined ? { version } : {}),
+        workspaceRoot: state.env.workspaceRoot,
+        ...(typeof args['destination'] === 'string' ? { destination: args['destination'] } : {}),
+        overwrite: args['overwrite'] === true
+      })
+      if (!result.ok) return { ok: false, content: '', error: result.error ?? '导入共享产物失败' }
+      return {
+        ok: true,
+        content: JSON.stringify(
+          {
+            artifact: result.artifact,
+            path: result.path,
+            message: '已复制到你的私有工作区，可直接用文件工具处理。'
+          },
+          null,
+          2
+        )
+      }
+    }
+    if (name === 'mission_fail_subtask') {
+      if (source !== 'mission') {
+        return { ok: false, content: '', error: '只有协作任务子任务可以报告失败' }
+      }
+      const reason =
+        typeof args['reason'] === 'string' && args['reason'].trim()
+          ? args['reason'].trim()
+          : '子任务执行者报告无法完成'
+      const result = await missionManager.failSubtaskByTask(state.task.id, reason)
+      if (!result.ok) return { ok: false, content: '', error: result.error ?? '报告失败失败' }
+      return { ok: true, content: '已报告子任务失败；宿主会决定重试或终止并通知用户。' }
+    }
+    return { ok: false, content: '', error: `未知的协作任务工具：${name}` }
   }
 
   isAgentBusy(agentId: string): boolean {
@@ -5368,7 +5787,8 @@ ${text}`
     const questionId = `q_${crypto.randomBytes(4).toString('hex')}`
     const request: AskRequest = { questionId, taskId: state.task.id, question, options, allowFreeText }
     const source = state.opts.source ?? 'chat'
-    const background = source === 'watch' || source === 'automation' || source === 'notification'
+    const background =
+      source === 'watch' || source === 'automation' || source === 'notification' || source === 'mission'
     appendTaskEvent(state.task.id, 'awaiting_answer', {
       questionId,
       question,
@@ -5545,6 +5965,7 @@ ${text}`
       state.opts.source === 'watch' ||
       state.opts.source === 'automation' ||
       state.opts.source === 'notification' ||
+      state.opts.source === 'mission' ||
       state.opts.automationConfirmPolicy === 'notify'
     const confirmTimeoutMs = background ? 15 * 60_000 : 5 * 60_000
     // 后台任务停在确认上时，用户面前可能并没有打开的面板；把它变成一条注意力项。
@@ -5835,7 +6256,7 @@ ${text}`
     for (const state of this.live.values()) {
       if (state.task.status !== 'running') continue
       const source = state.opts.source ?? 'chat'
-      if (source !== 'chat' && source !== 'im' && source !== 'peer') continue
+      if (source !== 'chat' && source !== 'im' && source !== 'peer' && source !== 'mission') continue
       if (state.task.uiDesktopKey === desktopKey || state.task.originDesktopKey === desktopKey) {
         ids.add(state.task.id)
       }
@@ -6003,6 +6424,13 @@ ${text}`
   stopAll(): string[] {
     const ids = [...this.live.keys()]
     for (const id of ids) void this.stopTask(id)
+    return ids
+  }
+
+  /** 停止一个任务以及所有后代任务；协作任务停止 / 暂停时使用。 */
+  async stopTaskTree(taskId: string): Promise<string[]> {
+    const ids = this.taskTreeIds(taskId)
+    for (const id of ids) await this.stopTask(id)
     return ids
   }
 
@@ -6371,7 +6799,8 @@ ${text}`
     this.updatePeerThreadFromTask(state, status, summary)
     const wasBackground =
       source === 'automation' || source === 'watch' || source === 'notification'
-    const wasForeground = source === 'chat' || source === 'im' || source === 'peer'
+    const wasForeground =
+      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission'
     appendTaskEvent(state.task.id, 'finish', {
       status,
       verification: state.task.verification?.status,
@@ -6554,7 +6983,7 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意\n这是从一次成功�
 
   private emitTaskNotification(state: LiveTask, status: AgentTask['status'], summary: string): void {
     const source = state.opts.source ?? 'chat'
-    if (source === 'chat') return
+    if (source === 'chat' || source === 'mission') return
     const settings = getSettings()
     if (!settings.proactive.enabled) return
     const title =
@@ -6582,3 +7011,11 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意\n这是从一次成功�
 }
 
 export const agentRuntime = new AgentRuntime()
+
+missionManager.attachRuntime({
+  startTask: (goal, opts, resumeFrom, onTaskCreated) =>
+    agentRuntime.startTask(goal, opts, resumeFrom, onTaskCreated),
+  stopTask: (taskId) => agentRuntime.stopTask(taskId),
+  stopTaskTree: (taskId) => agentRuntime.stopTaskTree(taskId),
+  onEvent: (callback) => agentRuntime.onEvent(callback)
+})

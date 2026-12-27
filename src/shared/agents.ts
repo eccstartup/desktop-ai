@@ -461,7 +461,7 @@ export interface LinesState {
 /* ---------------------------- 窗口上下文 ---------------------------- */
 
 export interface WindowContext {
-  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages'
+  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages' | 'missions'
   mode: AgentUsageMode
   agentId?: string
   desktopKey?: string

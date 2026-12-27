@@ -101,4 +101,9 @@ export interface RuntimeHooks {
   waitPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   cancelPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   sharePeerContext?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  /** 协作任务工具统一走这里；具体工具名与参数由 mission-tools 转发。 */
+  missionTool?(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }>
 }

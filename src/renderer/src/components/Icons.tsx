@@ -202,3 +202,13 @@ export function CloseIcon({ size = 16, className }: IconProps) {
     </svg>
   )
 }
+
+export function MissionIcon({ size = 18, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="4" y="3.5" width="16" height="17" rx="2.6" />
+      <path d="M8 8.5h8M8 12.5h8M8 16.5h5" />
+      <path d="m3 8 1.5 1.5L7 7" />
+    </svg>
+  )
+}

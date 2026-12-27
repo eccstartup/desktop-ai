@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.15.4（协作任务：依赖调度、验收与共享产物）
+
+- 新增**协作任务（Mission）**：独立于消息会话的一等对象，包含目标、负责人、参与团队、可带依赖的子任务、文本验收条件、机器验收检查、预算 / 截止时间、共享产物、备注和事件时间线。入口：消息中心左侧「任务」、托盘「协作任务」或智能体工具 `mission_create`；独立窗口支持创建、启动、暂停、继续、停止、重试、退回修改、确认验收、删除和子任务增删改。
+- 新增确定性宿主调度器：按依赖自动派发子任务；同一身份同一时间只执行一个协作子任务，遇到用户对话 / 后台任务时排队而不抢占；失败自动重试并回传失败原因；全部普通子任务完成后自动创建「汇总与验收」，只有机器验收通过（以及可选的人工确认）才进入 `completed`。预算 / 最长执行时间 / 截止时间超限会停止当前子任务并停在 `needs_user`；应用重启不自动重放中断的子任务。
+- 完整停止语义：用户停止会终止整棵运行时任务树并保留已完成结果；暂停保留进度并在继续时重新派发；外部停止进入 `needs_user`；任务关闭后收到的迟到结果只写入 `lateCompletions` 审计，不重新打开任务；子任务可用 `mission_fail_subtask` 主动报告无法完成。
+- 新增任务级共享产物与文件交接：每个身份仍在自己的私有工作区执行；`mission_publish_artifact` 发布共享产物（同名递增版本、sha256、发布者、备注），`mission_list_artifacts` / `mission_read_artifact` / `mission_import_artifact` 读取或导回私有工作区；用户可在任务窗口添加文件、查看文本、在访达中显示。共享目录在 `userData/missions/<id>/shared`，最终报告为 `final-report.md`。
+- 新增协作任务工具（`mission_list` / `mission_get` / `mission_create` / `mission_add_subtask` / `mission_update_subtask` / `mission_remove_subtask` / `mission_note` / 共享产物工具 / `mission_fail_subtask`）。`mission_create` 默认创建即启动并需要用户确认；协作任务内部不能再创建嵌套任务，也不开放对等聊天工具，避免绕过调度产生不受控的后台任务。
+- Agent Runtime 新增任务来源 `mission`：与用户前台任务互斥但排队不抢占，确认 / 提问会进入通知体系，支持父子任务树停止；协作任务子任务使用 `noMemory`，不污染智能体长期记忆。
+- 新增 `test/missions.test.ts`（13 项：依赖、并发、每身份单任务、重试、预算、验收、人工确认、退回修改、暂停、停止、迟到结果、版本化产物、崩溃恢复）和 `test/missions-runtime.test.ts`（真实 Agent Runtime 集成：共享产物发布、机器验收、显式失败上报，以及普通对话通过 `mission_create` 创建任务并排队调度）。`npm test`（110 个文件 / 534 个测试）、`npm run typecheck`、`npm run build` 通过。设计说明见 [docs/collaboration-missions.zh-CN.md](docs/collaboration-missions.zh-CN.md)。
+
 ## 0.15.3（消息中心：私聊、智能体协作、群聊与多 session）
 
 - 新增统一的**消息中心**（聊天面板顶栏「消息」/ 托盘菜单 / `/call` 后打开）：一个窗口里用类似微信 / Telegram 的三栏布局展示对话列表、共享时间线和会话标签；不再为每个 session 单独弹窗，群聊和聊天记录不会再散落。左侧可按全部 / 私聊 / 协作 / 群聊筛选和搜索，未读角标同步到聊天顶栏与托盘。

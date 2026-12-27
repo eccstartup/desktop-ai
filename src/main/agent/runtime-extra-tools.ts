@@ -2,6 +2,7 @@ import type { ToolRegistry } from './tools/registry'
 import type { RuntimeHooks } from './hooks'
 import type { Source } from './runtime-types'
 import type { ProactivePolicyRule } from '../../shared/agent'
+import { registerMissionTools } from './mission-tools'
 
 /**
  * 按任务来源注册额外工具：对等协作、图片发送、后台通知、子代理与子代理消息。
@@ -1007,4 +1008,5 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
       return { ok: r.ok, content: r.content, error: r.error }
     }
   )
+  registerMissionTools(registry, source)
 }

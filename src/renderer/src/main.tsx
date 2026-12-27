@@ -15,6 +15,7 @@ const GreetingApp = lazy(() => import('./views/GreetingApp').then((m) => ({ defa
 const SpeechApp = lazy(() => import('./views/SpeechApp').then((m) => ({ default: m.SpeechApp })))
 const ScreenTextApp = lazy(() => import('./views/ScreenTextApp').then((m) => ({ default: m.ScreenTextApp })))
 const MessengerApp = lazy(() => import('./views/MessengerApp').then((m) => ({ default: m.MessengerApp })))
+const MissionsApp = lazy(() => import('./views/MissionsApp').then((m) => ({ default: m.MissionsApp })))
 
 const view = (location.hash.replace(/^#\/?/, '') || 'assistant').split('?')[0]
 document.body.dataset.view = view
@@ -72,6 +73,8 @@ function Root() {
                     ? ScreenTextApp
                     : view === 'messages'
                       ? MessengerApp
+                      : view === 'missions'
+                        ? MissionsApp
                     : ChatApp
   return (
     <Suspense fallback={null}>

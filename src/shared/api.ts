@@ -30,6 +30,18 @@ import type { SpeechBubbleContent } from './speech'
 import type { ScreenTextContent } from './screenText'
 import type { ComposerFileCandidate, ComposerTargets } from './composer'
 import type {
+  MissionActionResult,
+  MissionArtifact,
+  MissionCreateInput,
+  MissionOpenTarget,
+  MissionRetryInput,
+  MissionSnapshot,
+  MissionSubtaskInput,
+  MissionSubtaskUpdateInput,
+  MissionUpdateInput,
+  MissionView
+} from './mission'
+import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
   AgentUpdate,
@@ -115,6 +127,8 @@ export type AppEvent =
   | { type: 'agent:peer-delivery'; taskId: string; requestId: string; targetAgentId: string; targetName: string }
   | { type: 'peer:thread'; thread?: PeerThread }
   | { type: 'messenger:open'; target?: MessengerOpenTarget }
+  | { type: 'mission:changed'; missionId?: string }
+  | { type: 'mission:open'; target?: MissionOpenTarget }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
   | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
@@ -364,6 +378,36 @@ export interface ZhiliaoApi {
     input: MessengerGroupInput
   ): Promise<{ ok: boolean; conversationId?: string; threadId?: string; error?: string }>
   messengerUpdateGroup(input: MessengerGroupUpdate): Promise<{ ok: boolean; error?: string }>
+  /* ---------------- 协作任务（Mission） ---------------- */
+  missionSnapshot(): Promise<MissionSnapshot>
+  missionGet(id: string): Promise<MissionView | null>
+  missionCreate(input: MissionCreateInput): Promise<MissionActionResult>
+  missionUpdate(id: string, input: MissionUpdateInput): Promise<MissionActionResult>
+  missionStart(id: string): Promise<MissionActionResult>
+  missionPause(id: string): Promise<MissionActionResult>
+  missionResume(id: string): Promise<MissionActionResult>
+  missionStop(id: string): Promise<MissionActionResult>
+  missionRetry(id: string, input?: MissionRetryInput): Promise<MissionActionResult>
+  missionApprove(id: string): Promise<MissionActionResult>
+  missionRequestRevision(id: string, note: string): Promise<MissionActionResult>
+  missionDelete(id: string, removeFiles?: boolean): Promise<{ ok: boolean; error?: string }>
+  missionAddSubtask(id: string, input: MissionSubtaskInput): Promise<MissionActionResult>
+  missionUpdateSubtask(
+    id: string,
+    subtaskId: string,
+    input: MissionSubtaskUpdateInput
+  ): Promise<MissionActionResult>
+  missionRemoveSubtask(id: string, subtaskId: string): Promise<MissionActionResult>
+  missionAddNote(id: string, text: string): Promise<MissionActionResult>
+  missionAttachFiles(id: string): Promise<{ ok: boolean; artifacts?: MissionArtifact[]; error?: string }>
+  missionReadArtifact(
+    id: string,
+    artifactIdOrName: string,
+    version?: number
+  ): Promise<{ ok: boolean; artifact?: MissionArtifact; path?: string; text?: string; binary?: boolean; error?: string }>
+  missionReveal(id: string, artifactId?: string): Promise<{ ok: boolean; error?: string }>
+  openMissions(target?: MissionOpenTarget): Promise<{ ok: boolean }>
+  missionTakeOpen(): Promise<MissionOpenTarget | null>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>

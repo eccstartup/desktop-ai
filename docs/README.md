@@ -7,6 +7,7 @@
 - [使用指南](usage.zh-CN.md)：每个功能怎么点、参数怎么调
 - [聊天输入框的 `/` 指令与 `@` 引用](chat-commands.md)：输入框里的指令、文件 / 链接 / 对话引用，以及子智能体与桌面多智能体点名
 - [桌面多智能体使用指南](desktop-agents-guide.zh-CN.md)：开启、对话、协作和排障
+- [协作任务（Mission）](collaboration-missions.zh-CN.md)：任务、子任务依赖、验收、共享产物、预算、停止与迟到结果
 - [模型与配置](configuration.md)：config.json 全字段与示例
 
 ## 开发与扩展
@@ -22,6 +23,7 @@
 
 - [桌面多智能体架构实现记录](desktop-agents-implementation.md)
 - [智能体交流重新设计：会话、多 session 与群聊](agent-conversations-redesign.md)
+- [协作任务（Mission）](collaboration-missions.zh-CN.md)
 - [桌面智能体 · 原生 helper 与 macOS 升级回归记录](desktop-agents-macos-regression.md)
 - [长任务监控实现记录](long-task-monitoring-implementation.md)
 

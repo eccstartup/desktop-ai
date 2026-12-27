@@ -12,6 +12,7 @@ import {
   openSettings,
   showChat,
   showMessagesWindow,
+  showMissionsWindow,
   syncThemeBackgrounds,
   togglePanel
 } from './windows'
@@ -27,6 +28,8 @@ import { stageHandleEvent } from './stage'
 import { isAppUrl } from './util'
 import { ensureConfigFile } from './config'
 import { initializeAgentCoordination, onAgentStateChange, stopCurrentDesktop } from './agents/coordinator'
+import { missionManager } from './missions/manager'
+import { getMission, listMissions } from './missions/store'
 import { stopSpaceMonitor } from './agents/desktop-space'
 import { scheduleLinesUpdate, startLinesManager, stopLinesManager } from './lines'
 import { scriptManager } from './processes'
@@ -75,6 +78,16 @@ if (!locked) {
     }
 
     initializeAgentCoordination()
+    // 协作任务：重启后只恢复可确认的暂停态，不自动重放中断的子任务。
+    missionManager.initialize()
+    const knownMissionIds = new Set(listMissions().map((mission) => mission.id))
+    missionManager.onEvent((evt) => {
+      refreshTray()
+      if (evt.type === 'mission:changed' && !knownMissionIds.has(evt.missionId)) {
+        knownMissionIds.add(evt.missionId)
+        if (getMission(evt.missionId)) showMissionsWindow({ missionId: evt.missionId }, false)
+      }
+    })
     startLinesManager()
     onAgentStateChange(() => {
       refreshTray()
@@ -176,6 +189,7 @@ if (!locked) {
     stopLinesManager()
     stopSpeaking()
     stopRealtimeVoice()
+    missionManager.shutdown()
     if (quitCleanupStarted) return
     quitCleanupStarted = true
     // 脚本、MCP stdio 子进程、IM 长连接都不在 Electron 的进程树清理范围内，等它们结束再退出，

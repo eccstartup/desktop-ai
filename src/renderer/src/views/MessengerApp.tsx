@@ -16,6 +16,7 @@ import { Markdown } from '../components/Markdown'
 import {
   CloseIcon,
   GearIcon,
+  MissionIcon,
   MessagesIcon,
   NewChatIcon,
   RefreshIcon,
@@ -51,7 +52,7 @@ interface PendingTaskStream {
 const ACTION_HINT =
   /(帮我|替我|你来|执行|操作|填上|填写|改成|点击|点一下|双击|打开|切到|切换|运行|提交|跑一下|命令|粘贴|输入)/
 const CAPABILITY_HINT =
-  /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书)/i
+  /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书|协作任务|任务编排|任务依赖|子任务|验收)/i
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: '全部' },
@@ -1568,6 +1569,14 @@ export function MessengerApp() {
                 {counts[item.id] > 0 ? <span className="msgr-nav-count">{counts[item.id] > 99 ? '99+' : counts[item.id]}</span> : null}
               </button>
             ))}
+            <button
+              className="msgr-nav-btn msgr-nav-btn--missions"
+              onClick={() => void window.zhiliao.openMissions()}
+              title="协作任务"
+            >
+              <span className="msgr-nav-icon"><MissionIcon size={17} /></span>
+              <span>任务</span>
+            </button>
           </nav>
           <div className="msgr-rail-spacer" />
           <button className="msgr-rail-action" onClick={() => openStartDialog('direct')} title="发起私聊或创建群聊">

@@ -6,6 +6,13 @@ import path from 'node:path'
 import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
 import type { ConfigInfo, ConfigSaveResult, ProbeModelsInput, ProbeModelsResult } from '../shared/config'
+import type {
+  MissionCreateInput,
+  MissionRetryInput,
+  MissionSubtaskInput,
+  MissionSubtaskUpdateInput,
+  MissionUpdateInput
+} from '../shared/mission'
 import {
   addHistory,
   clearHistory,
@@ -68,6 +75,8 @@ import {
   showChat,
   showChatFor,
   showMessagesWindow,
+  showMissionsWindow,
+  consumePendingMissionsOpen,
   consumePendingMessagesOpen,
   startChatResize,
   dragChatResize,
@@ -91,6 +100,10 @@ import { getPet } from './windows'
 import { clamp } from './util'
 import { isAppUrl } from './util'
 import { agentRuntime } from './agent/runtime'
+import { missionManager } from './missions/manager'
+import { missionSharedDir } from './missions/store'
+import { artifactAbsolutePath, findArtifact, readArtifact } from './missions/artifacts'
+import { getMission } from './missions/store'
 import { agentCanAccessTask, agentStartIdentityError } from './agents/task-access'
 import { listComposerFiles, listComposerTargets, pickComposerPaths, resolveComposerReferences } from './composer'
 import { materialManager } from './materials/manager'
@@ -1059,6 +1072,165 @@ export function registerIpc(): void {
           }
         : {})
     })
+  })
+
+  /* ---------------- 协作任务（Mission） ---------------- */
+  const requireMissionsWindow = (event: IpcMainInvokeEvent): boolean =>
+    contextForSender(event.sender)?.role === 'missions'
+
+  handle('missionSnapshot', (event) => {
+    if (!requireMissionsWindow(event)) return { missions: [], generatedAt: Date.now() }
+    return missionManager.snapshot()
+  })
+  handle('mission:get', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return null
+    return typeof id === 'string' ? missionManager.get(id) : null
+  })
+  handle('mission:create', (event, input: MissionCreateInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能创建协作任务' }
+    if (!input || typeof input !== 'object') return { ok: false, error: '请求无效' }
+    return missionManager.createMission(input, 'user')
+  })
+  handle('mission:update', (event, id: string, input: MissionUpdateInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    if (typeof id !== 'string' || !input || typeof input !== 'object') {
+      return { ok: false, error: '请求无效' }
+    }
+    return missionManager.updateMission(id, input)
+  })
+  handle('mission:start', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能启动协作任务' }
+    return typeof id === 'string' ? missionManager.startMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:pause', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能暂停协作任务' }
+    return typeof id === 'string' ? missionManager.pauseMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:resume', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能继续协作任务' }
+    return typeof id === 'string' ? missionManager.resumeMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:stop', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能停止协作任务' }
+    return typeof id === 'string' ? missionManager.stopMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:retry', (event, id: string, input?: MissionRetryInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能重试协作任务' }
+    if (typeof id !== 'string') return { ok: false, error: '请求无效' }
+    return missionManager.retryMission(id, input && typeof input === 'object' ? input : {})
+  })
+  handle('mission:approve', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能确认协作任务' }
+    return typeof id === 'string' ? missionManager.approveMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:revision', (event, id: string, note: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能退回协作任务' }
+    return typeof id === 'string'
+      ? missionManager.requestRevision(id, typeof note === 'string' ? note : '')
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:delete', (event, id: string, removeFiles?: boolean) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能删除协作任务' }
+    return typeof id === 'string'
+      ? missionManager.deleteMission(id, removeFiles === true)
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:addSubtask', (event, id: string, input: MissionSubtaskInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    if (typeof id !== 'string' || !input || typeof input !== 'object') {
+      return { ok: false, error: '请求无效' }
+    }
+    return missionManager.addSubtask(id, input)
+  })
+  handle(
+    'mission:updateSubtask',
+    (event, id: string, subtaskId: string, input: MissionSubtaskUpdateInput) => {
+      if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+      if (typeof id !== 'string' || typeof subtaskId !== 'string' || !input || typeof input !== 'object') {
+        return { ok: false, error: '请求无效' }
+      }
+      return missionManager.updateSubtask(id, subtaskId, input)
+    }
+  )
+  handle('mission:removeSubtask', (event, id: string, subtaskId: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    return typeof id === 'string' && typeof subtaskId === 'string'
+      ? missionManager.removeSubtask(id, subtaskId)
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:addNote', (event, id: string, text: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能添加协作备注' }
+    return typeof id === 'string'
+      ? missionManager.addNote(id, { from: 'user', text: typeof text === 'string' ? text : '' })
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:attachFiles', async (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能添加协作文件' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    if (mission.status === 'completed' || mission.status === 'failed' || mission.status === 'stopped') {
+      return { ok: false, error: '已结束的协作任务不能添加文件' }
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: '选择要加入协作任务的共享文件',
+      properties: ['openFile', 'multiSelections']
+    }
+    const picked = parent
+      ? await dialog.showOpenDialog(parent, options)
+      : await dialog.showOpenDialog(options)
+    if (picked.canceled || !picked.filePaths.length) return { ok: true, artifacts: [] }
+    const artifacts = []
+    const errors: string[] = []
+    for (const filePath of picked.filePaths.slice(0, 30)) {
+      const result = missionManager.publishUserArtifact(id, filePath)
+      if (result.ok && result.artifact) artifacts.push(result.artifact)
+      else errors.push(result.error ?? '添加失败')
+    }
+    return {
+      ok: artifacts.length > 0 || errors.length === 0,
+      artifacts,
+      ...(errors.length ? { error: errors.join('；') } : {})
+    }
+  })
+  handle('mission:readArtifact', (event, id: string, artifactIdOrName: string, version?: number) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能读取协作产物' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    const key = typeof artifactIdOrName === 'string' ? artifactIdOrName : ''
+    const artifact = key.startsWith('ma_')
+      ? findArtifact(mission, { artifactId: key })
+      : findArtifact(mission, { name: key, version })
+    return readArtifact(id, {
+      ...(artifact?.id ? { artifactId: artifact.id } : { name: key, ...(version !== undefined ? { version } : {}) })
+    })
+  })
+  handle('mission:reveal', async (event, id: string, artifactId?: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能打开协作目录' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    try {
+      if (typeof artifactId === 'string' && artifactId) {
+        const artifact = findArtifact(mission, { artifactId })
+        if (!artifact) return { ok: false, error: '共享产物不存在' }
+        shell.showItemInFolder(artifactAbsolutePath(id, artifact))
+        return { ok: true }
+      }
+      const dir = missionSharedDir(id)
+      fs.mkdirSync(dir, { recursive: true })
+      const error = await shell.openPath(dir)
+      return error ? { ok: false, error } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  handle('app:openMissions', (_e, target) => {
+    showMissionsWindow(target, true)
+    return { ok: true }
+  })
+  handle('missionTakeOpen', (event) => {
+    if (!requireMissionsWindow(event)) return null
+    return consumePendingMissionsOpen()
   })
 
   /* ---------------- Memory ---------------- */

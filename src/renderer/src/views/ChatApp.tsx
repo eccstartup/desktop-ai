@@ -3109,7 +3109,7 @@ export function ChatApp() {
   )
   const CAPABILITY_HINT = useMemo(
     () =>
-      /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书)/i,
+      /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书|协作任务|任务编排|任务依赖|子任务|验收)/i,
     []
   )
 
