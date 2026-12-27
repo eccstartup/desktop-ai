@@ -28,7 +28,13 @@ import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
 import type { ScreenTextContent } from './screenText'
-import type { ComposerFileCandidate, ComposerTargets } from './composer'
+import type { ComposerFileCandidate, ComposerReference, ComposerTargets } from './composer'
+import type {
+  DocumentProviderInfo,
+  DocumentPdfPayload,
+  DocumentReadOptions,
+  DocumentReadResult
+} from './documents'
 import type {
   MissionActionResult,
   MissionArtifact,
@@ -89,7 +95,7 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages' }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
@@ -129,6 +135,7 @@ export type AppEvent =
   | { type: 'messenger:open'; target?: MessengerOpenTarget }
   | { type: 'mission:changed'; missionId?: string }
   | { type: 'mission:open'; target?: MissionOpenTarget }
+  | { type: 'documents:open'; path?: string }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
   | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
@@ -443,6 +450,18 @@ export interface ZhiliaoApi {
   materialsSearch(query: string): Promise<{ ok: boolean; hits?: MaterialSearchHit[]; error?: string }>
   materialsCitation(citation: MaterialCitation): Promise<MaterialCitationDetail>
   materialsReveal(id: string): Promise<{ ok: boolean; error?: string }>
+  /* ---------------- 文稿 ---------------- */
+  /** 打开文稿阅读器窗口；传 path 可直接定位到该文件，相对路径按 agentId 的工作区解析。 */
+  openDocumentReader(path?: string, agentId?: string): Promise<{ ok: boolean; error?: string }>
+  /** 原生文件选择器：返回选中文稿的路径，取消时 canceled=true。 */
+  documentsPick(): Promise<{ canceled: boolean; path?: string; error?: string }>
+  /** 阅读器启动 / 复用窗口时取一次待打开路径。 */
+  documentsTakeOpen(): Promise<{ path?: string } | null>
+  documentsRead(path: string, options?: DocumentReadOptions): Promise<DocumentReadResult>
+  /** PDF 交给阅读器用 PDF.js 渲染；其他格式走结构化块。 */
+  documentsPdf(path: string): Promise<DocumentPdfPayload>
+  /** 内置和已安装能力包声明的文稿格式（含停用原因）。 */
+  documentsProviders(): Promise<DocumentProviderInfo[]>
   materialsDelete(id: string): Promise<{ ok: boolean; error?: string }>
   materialsToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
   capabilityPackExport(): Promise<{ ok: boolean; path?: string; error?: string }>

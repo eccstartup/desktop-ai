@@ -13,7 +13,7 @@ export function registerCapabilityPluginTools(registry: ToolRegistry): void {
       name: 'preview_capability_plugin',
       title: '预览待安装插件',
       description:
-        '只读预览一个本机目录里的 Agent Plugin / Agent Skill：返回插件名、版本、Skills、MCP Server、声明需求、冲突和警告，不安装、不运行。用户说“帮我装插件”时先用它；sourcePath 必须是本机目录，不是网址。',
+        '只读预览一个本机目录里的 Agent Plugin / Agent Skill：返回插件名、版本、Skills、MCP Server、文稿提供方（新文件格式）、声明需求、冲突和警告，不安装、不运行。用户说“帮我装插件”时先用它；sourcePath 必须是本机目录，不是网址。',
       inputSchema: {
         type: 'object',
         properties: {

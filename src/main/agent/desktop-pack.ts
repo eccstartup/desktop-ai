@@ -4,6 +4,7 @@ import { registerSkillTools } from './tools/skill-tools'
 import { registerScriptTools } from './tools/script-tools'
 import { registerWebTools } from './tools/web-tools'
 import { registerFsTools } from './tools/fs-tools'
+import { registerDocumentTools } from './tools/document-tools'
 import { registerMcpConfigTool } from './tools/mcp-config'
 import { registerCapabilityPluginTools } from './tools/capability-tools'
 import { registerMaterialTools } from './tools/material-tools'
@@ -13,7 +14,12 @@ import type { Source } from './runtime-types'
 
 export function installDesktopTools(
   registry: ToolRegistry,
-  env: { workspaceRoot?: string; allowOutsideWorkspace?: boolean },
+  env: {
+    workspaceRoot?: string
+    allowOutsideWorkspace?: boolean
+    agentId?: string
+    tools?: { mcpServers?: string[] | null }
+  },
   source: Source
 ): void {
   registerBuiltinTools(registry)
@@ -24,6 +30,12 @@ export function installDesktopTools(
   registerFsTools(registry, {
     workspaceRoot: env.workspaceRoot,
     allowOutsideWorkspace: env.allowOutsideWorkspace
+  })
+  registerDocumentTools(registry, {
+    workspaceRoot: env.workspaceRoot,
+    allowOutsideWorkspace: env.allowOutsideWorkspace,
+    agentId: env.agentId,
+    mcpServers: env.tools?.mcpServers
   })
   registerMcpConfigTool(registry)
   // 装第三方代码只能在桌面对话里由用户明确要求并确认；不从 IM / 自动化 / 对等消息开放。

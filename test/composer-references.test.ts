@@ -2,12 +2,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { MAIN_AGENT_ID } from '../src/shared/agents'
+import { referencesUseDocumentTools } from '../src/shared/composer'
 import {
   listComposerTargets,
   resolveComposerReferences,
   searchComposerFiles
 } from '../src/main/composer'
+import { documentService } from '../src/main/documents'
 import { createAgent, deleteAgent, resetAgentRegistry } from '../src/main/agents/identity-registry'
 import { presenceManager } from '../src/main/agents/presence'
 import { getSettings, saveSession, setSettings } from '../src/main/store'
@@ -31,6 +34,16 @@ function write(root: string, rel: string, content: string | Buffer): string {
   fs.mkdirSync(path.dirname(abs), { recursive: true })
   fs.writeFileSync(abs, content)
   return abs
+}
+
+async function writePdf(abs: string, lines: string[]): Promise<void> {
+  const pdf = await PDFDocument.create()
+  const font = await pdf.embedFont(StandardFonts.Helvetica)
+  for (const line of lines) {
+    const page = pdf.addPage([420, 595])
+    page.drawText(line, { x: 36, y: 540, size: 14, font })
+  }
+  fs.writeFileSync(abs, await pdf.save())
 }
 
 function makeAgent(root: string, label = '文件搭档'): string {
@@ -142,6 +155,61 @@ describe('composer reference resolution', () => {
     expect(res.problems).toEqual([])
     expect(res.block).toContain('只读取了前 16000 个字符')
     expect(res.block).toContain('AAAA')
+  })
+
+  it('parses a PDF attachment into the reference block instead of rejecting it as binary', async () => {
+    const root = tmpRoot()
+    const pdf = path.join(root, 'paper.pdf')
+    await writePdf(pdf, ['ISOLATION-FOREST-TOKEN-42', 'Second page line'])
+
+    const res = await resolveComposerReferences([{ kind: 'file', path: pdf }], MAIN_AGENT_ID)
+    expect(res.problems).toEqual([])
+    expect(res.block).toContain('只作资料')
+    expect(res.block).toContain('ISOLATION-FOREST-TOKEN-42')
+    expect(res.block).toContain(pdf)
+    expect(res.block).toContain('PDF')
+    expect(res.block).toContain('document_view_pages')
+    expect(res.block).not.toContain('二进制文件')
+  })
+
+  it('attaches DOCX content and points truncated documents at document_read', async () => {
+    const root = tmpRoot()
+    const docx = path.join(root, 'long.docx')
+    const created = await documentService.create({
+      path: docx,
+      title: '长文档',
+      content: `DOCX-UNIQUE-TOKEN-77\n\n${'段落'.repeat(9000)}`
+    })
+    expect(created.ok).toBe(true)
+
+    const res = await resolveComposerReferences([{ kind: 'file', path: docx }], MAIN_AGENT_ID)
+    expect(res.problems).toEqual([])
+    expect(res.block).toContain('DOCX-UNIQUE-TOKEN-77')
+    expect(res.block).toContain('正文已截断')
+    expect(res.block).toContain('document_read')
+  })
+
+  it('keeps a PDF without a text layer as an attachment with an explicit warning', async () => {
+    const root = tmpRoot()
+    const scan = path.join(root, 'scan.pdf')
+    const pdf = await PDFDocument.create()
+    pdf.addPage()
+    fs.writeFileSync(scan, await pdf.save())
+
+    const res = await resolveComposerReferences([{ kind: 'file', path: scan }], MAIN_AGENT_ID)
+    expect(res.problems).toEqual([])
+    expect(res.block).toContain('没有文字层')
+    expect(res.block).toContain('本页没有可提取的文字')
+  })
+
+  it('sends PDF / Office references to the document-tool runtime, not plain text ones', () => {
+    expect(referencesUseDocumentTools([{ kind: 'file', path: '/tmp/paper.PDF' }])).toBe(true)
+    expect(referencesUseDocumentTools([{ kind: 'file', path: '~/report.docx' }])).toBe(true)
+    expect(referencesUseDocumentTools([{ kind: 'file', path: '/tmp/budget.xlsx' }])).toBe(true)
+    expect(referencesUseDocumentTools([{ kind: 'file', path: '/tmp/slides.pptx' }])).toBe(true)
+    expect(referencesUseDocumentTools([{ kind: 'file', path: '/tmp/notes.md' }])).toBe(false)
+    expect(referencesUseDocumentTools([{ kind: 'folder', path: '/tmp/bundle.pdf' }])).toBe(false)
+    expect(referencesUseDocumentTools([{ kind: 'link', url: 'https://example.com/a.pdf' }])).toBe(false)
   })
 
   it('fetches a link through the configured web provider and marks fetch failures', async () => {

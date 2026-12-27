@@ -74,6 +74,9 @@ describe('agent capability prompt', () => {
       expect(system).toContain('桌面术语对齐')
       expect(system).toContain('start_script')
       expect(system).toContain('lookup_desktop_term')
+      expect(system).toContain('document_read')
+      expect(system).toContain('document_edit')
+      expect(system).toContain('document_providers')
     } finally {
       globalThis.fetch = original
     }

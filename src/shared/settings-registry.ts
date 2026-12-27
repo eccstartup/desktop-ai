@@ -30,6 +30,7 @@ export type SettingsSectionId =
   | 'capabilities/mcp'
   | 'capabilities/im'
   | 'capabilities/pack'
+  | 'capabilities/documents'
   | 'proactive/digest'
   | 'proactive/reminders'
   | 'proactive/watches'
@@ -276,6 +277,28 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     label: '能力包',
     description: '导出 / 导入 Skills 与 MCP 配置；安装 Agent Plugins；导出 / 导入可携带上下文包。',
     aliases: ['能力包', 'pack', '导出', '导入', '上下文包', 'context bundle', 'AGENTS.md']
+  },
+  {
+    id: 'capabilities/documents',
+    group: 'capabilities',
+    label: '文稿阅读器',
+    description: '内置文稿格式、能力包接入的文稿提供方，以及独立阅读器入口。',
+    aliases: [
+      '文稿',
+      '文档',
+      '阅读器',
+      '解析器',
+      'Office',
+      'Word',
+      'DOCX',
+      'Excel',
+      'XLSX',
+      'PowerPoint',
+      'PPTX',
+      'PDF',
+      'Markdown',
+      'documents'
+    ]
   },
   {
     id: 'proactive/digest',

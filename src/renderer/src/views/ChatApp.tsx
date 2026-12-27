@@ -1,5 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent, ReactElement, UIEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type {
+  ClipboardEvent as ReactClipboardEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactElement,
+  UIEvent,
+  KeyboardEvent as ReactKeyboardEvent
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
@@ -31,6 +37,7 @@ import {
   detectComposerTrigger,
   findComposerCommand,
   parseSlashCommand,
+  referencesUseDocumentTools,
   splitAgentCommandInput
 } from '../../../shared/composer'
 import type { ManagedScript } from '../../../shared/scripts'
@@ -372,6 +379,8 @@ interface Msg {
   text: string
   ts?: number
   image?: string
+  /** 发送时输入框里显式添加的参考资料；文件会显示在用户气泡里并可点击预览 */
+  references?: ComposerReference[]
   note?: string
   fromVoice?: boolean
   /** 语音通话里被打断：只把 spoken（真正念出来的部分）带进下一轮上下文 */
@@ -519,6 +528,7 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     ts: t.ts,
     error: t.error,
     fromVoice: t.fromVoice,
+    references: t.references,
     usage: t.usage,
     sources: t.sources,
     verification: t.verification,
@@ -536,7 +546,7 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
     .filter(
       (m) =>
         (!m.pending || Boolean(m.waitingOperations?.length)) &&
-        (m.text.trim() || m.image || Boolean(m.waitingOperations?.length))
+        (m.text.trim() || m.image || Boolean(m.references?.length) || Boolean(m.waitingOperations?.length))
     )
     .map((m) => ({
       id: m.id,
@@ -546,6 +556,7 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       error: m.error,
       fromVoice: m.fromVoice,
       hasImage: Boolean(m.image),
+      references: m.references,
       usage: m.usage,
       sources: m.sources,
       verification: m.verification,
@@ -557,9 +568,12 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
 }
 
 
+type ComposerFileReference = Extract<ComposerReference, { kind: 'file' }>
+
 interface TurnRowActions {
   showToast: (text: string, kind?: string, timeout?: number) => void
   openImage: (image: PreviewImage) => void
+  openAttachment: (ref: ComposerFileReference) => void
   loadEvidenceImage: (messageId: string, taskId: string, evidenceId: string) => void
   speakOrStop: (text?: string) => void
   retry: (botId: string) => void
@@ -575,12 +589,44 @@ interface TurnRowProps {
   actions: TurnRowActions
 }
 
+/** 用户消息里随消息发出的文件：芯片可见，点击用文稿阅读器预览。 */
+function MessageFileRefs({
+  references,
+  onOpen,
+  className
+}: {
+  references?: ComposerReference[]
+  onOpen: (ref: ComposerFileReference) => void
+  className?: string
+}) {
+  const files = (references ?? []).filter(
+    (ref): ref is ComposerFileReference => ref.kind === 'file'
+  )
+  if (!files.length) return null
+  return (
+    <div className={className ? `msg-refs ${className}` : 'msg-refs'}>
+      {files.map((ref, index) => (
+        <button
+          key={`${ref.path}-${index}`}
+          type="button"
+          className="msg-ref"
+          title={`点击预览：${ref.path}`}
+          onClick={() => onOpen(ref)}
+        >
+          <span className="msg-ref-kind">文件</span>
+          <span className="msg-ref-name">{composerReferenceLabel(ref)}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /**
  * 一条消息。memo 之后，流式合帧/输入变化只会让内容真正变了的那一条重渲染；
  * 其它消息的文本对象没变，就直接复用上一次的渲染结果。
  */
 const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: TurnRowProps) {
-  const { showToast, openImage, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
+  const { showToast, openImage, openAttachment, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
     actions
 
   const planCard = (m: Msg) => (
@@ -663,6 +709,7 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
             <ShotActions src={m.image} notify={showToast} className="shot-actions--overlay" />
           </div>
         )}
+        <MessageFileRefs references={m.references} onOpen={openAttachment} />
         <div className="bubble-text">{m.text}</div>
         {(m.note || m.fromVoice) && (
           <div className="msg-note">{m.fromVoice ? '语音提问' : m.note}</div>
@@ -1219,6 +1266,49 @@ export function ChatApp() {
     []
   )
 
+  const openAttachment = useCallback(
+    async (ref: ComposerFileReference) => {
+      const result = await window.zhiliao.openDocumentReader(ref.path, agentIdRef.current)
+      if (!result.ok) showToast(result.error ?? '无法预览这份文件', 'warn')
+    },
+    [showToast]
+  )
+
+  /** 剪贴板图片挂到输入框；发送前不弹提示，缩略图本身就是反馈。 */
+  const attachClipboardImage = useCallback(
+    (file: File) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') return
+        // 剪贴板图片不是当前屏幕截图，不沿用旧的屏幕坐标 / AX 上下文。
+        screenCtxRef.current = null
+        setImage(reader.result)
+        window.setTimeout(() => inputRef.current?.focus(), 0)
+      }
+      reader.onerror = () => showToast('读取剪贴板图片失败', 'warn')
+      reader.readAsDataURL(file)
+    },
+    [showToast]
+  )
+
+  const handleComposerPaste = useCallback(
+    (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+      const clipboard = event.clipboardData
+      if (!clipboard) return
+      const itemFile = Array.from(clipboard.items ?? [])
+        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+        .map((item) => item.getAsFile())
+        .find((file): file is File => Boolean(file))
+      const file =
+        itemFile ??
+        Array.from(clipboard.files ?? []).find((entry) => entry.type.startsWith('image/'))
+      if (!file) return
+      event.preventDefault()
+      attachClipboardImage(file)
+    },
+    [attachClipboardImage]
+  )
+
   const changeTheme = useCallback(
     (theme: Settings['theme']): void => {
       setSettings((cur) => (cur ? { ...cur, theme } : cur))
@@ -1497,7 +1587,7 @@ export function ChatApp() {
       const usable = turnsRef.current.filter(
         (m) =>
           (!m.pending || Boolean(m.waitingOperations?.length)) &&
-          (m.text.trim() || m.image || Boolean(m.waitingOperations?.length))
+          (m.text.trim() || m.image || Boolean(m.references?.length) || Boolean(m.waitingOperations?.length))
       )
       if (!usable.length) return
       const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
@@ -2758,7 +2848,13 @@ export function ChatApp() {
               ? prev
               : [
                   ...prev,
-                  { id: `${taskId}-q`, role: 'user', text: evt.displayText ?? evt.goal },
+                  {
+                    id: `${taskId}-q`,
+                    role: 'user',
+                    text: evt.displayText ?? evt.goal,
+                    ...(evt.references?.length ? { references: evt.references } : {}),
+                    ...(evt.imageDataUrl ? { image: evt.imageDataUrl } : {})
+                  },
                   { id: taskId, role: 'assistant', text: '', pending: true, taskId }
                 ]
           )
@@ -3115,10 +3211,17 @@ export function ChatApp() {
 
   /** 这句话该不该交给 Agent Runtime：动手 / 能力配置 / 对等智能体协作 */
   const shouldUseAgent = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, refs: readonly ComposerReference[] = []): Promise<boolean> => {
       if (skydiveRef.current) return settingsRef.current?.agent.enabled !== false
       if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
-      if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
+      if (
+        autoMode ||
+        referencesUseDocumentTools(refs) ||
+        ACTION_HINT.test(text) ||
+        CAPABILITY_HINT.test(text)
+      ) {
+        return true
+      }
       // 「关闭录音服务」这类说法不含「技能 / 帮我」等关键词，但如果它命中了
       // 当前身份可用的 Skill，就必须交给有 Skill 全文和工具的 Agent Runtime。
       if (settingsRef.current?.skills.enabled !== false) {
@@ -3147,7 +3250,12 @@ export function ChatApp() {
     async (
       goal: string,
       priorHistory?: ChatArgs['history'],
-      extra?: { references?: ComposerReference[]; contextNote?: string; displayText?: string }
+      extra?: {
+        references?: ComposerReference[]
+        contextNote?: string
+        displayText?: string
+        imageDataUrl?: string
+      }
     ) => {
       autoStopRef.current = false
       setAutoRunning(true)
@@ -3160,7 +3268,8 @@ export function ChatApp() {
         history: priorHistory ?? historyOf(turnsRef.current),
         ...(extra?.references?.length ? { references: extra.references } : {}),
         ...(extra?.contextNote ? { contextNote: extra.contextNote } : {}),
-        ...(extra?.displayText ? { displayText: extra.displayText } : {})
+        ...(extra?.displayText ? { displayText: extra.displayText } : {}),
+        ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {})
       })
       if (res.error || !res.taskId) {
         setAutoRunning(false)
@@ -3250,6 +3359,10 @@ export function ChatApp() {
         showToast('任务执行中暂不支持追加图片作为引导；请先停止或等任务结束', 'warn')
         return
       }
+      if (refs.length) {
+        showToast('任务执行中暂不支持追加参考资料；请等任务结束或新开对话', 'warn', 3600)
+        return
+      }
       if (!text) return
       const mode = followUpNext ? 'followup' : 'steer'
       const r = await window.zhiliao.agentSteer(agentTaskRef.current, text, mode)
@@ -3267,7 +3380,7 @@ export function ChatApp() {
     if (!text && refs.length === 0) return
 
     // 自动模式、明确的动手 / 能力配置意图：交给主进程 Agent Runtime
-    if (await shouldUseAgent(text || '请看看我添加的参考资料。')) {
+    if (await shouldUseAgent(text || '请看看我添加的参考资料。', refs)) {
       if (
         await runAuto(goal || '请看看我添加的参考资料。', undefined, {
           ...(refs.length ? { references: refs } : {})
@@ -3286,7 +3399,12 @@ export function ChatApp() {
     const question = text || '请看看我添加的参考资料。'
     setTurns((prev) => [
       ...prev,
-      { id: `${id}-q`, role: 'user', text: question },
+      {
+        id: `${id}-q`,
+        role: 'user',
+        text: question,
+        ...(refs.length ? { references: refs } : {})
+      },
       { id, role: 'assistant', text: '', pending: true }
     ])
     startChat({
@@ -3317,13 +3435,31 @@ export function ChatApp() {
   ])
 
   const sendWithImage = useCallback(
-    (preset?: string) => {
+    async (preset?: string) => {
       const img = imageRef.current
       if (!img) return
       const ctx = screenCtxRef.current
+      const refs = composerRefs
       const question =
         (preset ?? input).trim() ||
-        (ctx ? '这个界面，我接下来该怎么做？' : '这块区域里有什么我需要弄明白的？')
+        (ctx ? '这个界面，我接下来该怎么做？' : '这张图片里有什么我需要弄明白的？')
+      // 剪贴板图片（没有屏幕快照上下文）在需要工具 / 动手时交给 Agent Runtime：
+      // 它有视觉输入和桌面工具，能真正识别图片并继续操作；普通识图问答仍走低延迟轻量链路。
+      if (!ctx && (autoMode || (await shouldUseAgent(question, refs)))) {
+        const started = await runAuto(question, historyOf(turnsRef.current), {
+          ...(refs.length ? { references: refs } : {}),
+          imageDataUrl: img
+        })
+        if (!started) return
+        setInput('')
+        setImage(null)
+        setComposerRefs([])
+        setComposerTrigger(null)
+        setComposerLauncherOpen(false)
+        setComposerDismissed('')
+        screenCtxRef.current = null
+        return
+      }
       const id = crypto.randomUUID()
       let prompt = question
       if (ctx) {
@@ -3344,7 +3480,13 @@ export function ChatApp() {
       }
       setTurns((prev) => [
         ...prev,
-        { id: `${id}-q`, role: 'user', text: question, image: img },
+        {
+          id: `${id}-q`,
+          role: 'user',
+          text: question,
+          image: img,
+          ...(refs.length ? { references: refs } : {})
+        },
         { id, role: 'assistant', text: '', pending: true }
       ])
       startChat({
@@ -3354,7 +3496,7 @@ export function ChatApp() {
         intent: ctx ? 'screen' : undefined,
         imageDataUrl: img,
         history: historyOf(turnsRef.current),
-        ...(composerRefs.length ? { references: composerRefs } : {})
+        ...(refs.length ? { references: refs } : {})
       })
       setInput('')
       setImage(null)
@@ -3364,7 +3506,7 @@ export function ChatApp() {
       setComposerDismissed('')
       screenCtxRef.current = null
     },
-    [composerRefs, input, startChat]
+    [autoMode, composerRefs, input, runAuto, shouldUseAgent, startChat]
   )
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
@@ -3652,11 +3794,15 @@ export function ChatApp() {
       if (idx < 0) return
       const userMsg = [...turns.slice(0, idx)].reverse().find((t) => t.role === 'user')
       if (!userMsg) return
-      if (await shouldUseAgent(userMsg.text)) {
+      const refs = userMsg.references ?? []
+      if (await shouldUseAgent(userMsg.text, refs)) {
         // 同一次请求交给 Agent Runtime；先移除旧的普通问答对，agent:start 会补回一条新消息
         const userIdx = turns.findIndex((t) => t.id === userMsg.id)
         setTurns((list) => list.filter((m) => m.id !== botId && m.id !== userMsg.id))
-        void runAuto(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))))
+        void runAuto(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))), {
+          ...(refs.length ? { references: refs } : {}),
+          ...(userMsg.image ? { imageDataUrl: userMsg.image } : {})
+        })
         return
       }
       const id = crypto.randomUUID()
@@ -3668,7 +3814,8 @@ export function ChatApp() {
         text: userMsg.text,
         source: userMsg.image ? 'image' : 'typed',
         imageDataUrl: userMsg.image,
-        history: historyOf(turns.slice(0, idx - 1))
+        history: historyOf(turns.slice(0, idx - 1)),
+        ...(refs.length ? { references: refs } : {})
       })
     },
     [runAuto, shouldUseAgent, startChat, turns]
@@ -4087,7 +4234,6 @@ export function ChatApp() {
           if (addComposerReference({ kind, path })) {
             setInput('')
             resetComposerMenu()
-            showToast(kind === 'folder' ? '文件夹已引用，可以继续提问' : '文件已添加，可以继续提问', 'info', 2400)
           }
           return true
         }
@@ -4101,9 +4247,6 @@ export function ChatApp() {
           if (picked.items.length > room) showToast('一次最多添加 8 条参考，多余的没有加入', 'warn')
           setInput('')
           resetComposerMenu()
-          if (picked.items.length) {
-            showToast(`已添加 ${Math.min(picked.items.length, room)} 条参考`, 'info', 2400)
-          }
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err), 'warn')
         }
@@ -4428,17 +4571,24 @@ export function ChatApp() {
 
       <div className="bubble-scroll">
         {question && (
-          <div className="bubble-q">
-            {question.image && (
-              <ZoomImage
-                className="bubble-thumb"
-                src={question.image}
-                alt="提问截图"
-                onZoom={openImage}
-              />
-            )}
-            <span>{question.text}</span>
-          </div>
+          <>
+            <MessageFileRefs
+              references={question.references}
+              onOpen={(ref) => void openAttachment(ref)}
+              className="msg-refs--bubble"
+            />
+            <div className="bubble-q">
+              {question.image && (
+                <ZoomImage
+                  className="bubble-thumb"
+                  src={question.image}
+                  alt="提问截图"
+                  onZoom={openImage}
+                />
+              )}
+              <span>{question.text}</span>
+            </div>
+          </>
         )}
         {bot ? (
           bot.text ? (
@@ -4542,6 +4692,7 @@ export function ChatApp() {
               placeholder="想问这张图的什么？（Enter 发送）"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={handleComposerPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
@@ -4868,6 +5019,7 @@ export function ChatApp() {
           rows={1}
           placeholder="问点什么…  / 指令 · @ 引用文件、链接或智能体"
           value={input}
+          onPaste={handleComposerPaste}
           onChange={(e) => {
             const value = e.target.value
             setInput(value)
@@ -5225,6 +5377,7 @@ export function ChatApp() {
     () => ({
       showToast,
       openImage,
+      openAttachment,
       loadEvidenceImage,
       speakOrStop: onSpeakOrStop,
       retry: onRetry,
@@ -5235,6 +5388,7 @@ export function ChatApp() {
     [
       showToast,
       openImage,
+      openAttachment,
       loadEvidenceImage,
       onSpeakOrStop,
       onRetry,

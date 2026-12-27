@@ -10,6 +10,7 @@ import {
   showChat,
   showMessagesWindow,
   showMissionsWindow,
+  showDocumentWindow,
   togglePanel
 } from './windows'
 import { notificationManager } from './proactive/notify'
@@ -248,6 +249,7 @@ function buildMenu(): Menu {
       click: () => showMessagesWindow()
     },
     { label: missionLabel, click: () => showMissionsWindow() },
+    { label: '文稿阅读器…', click: () => showDocumentWindow() },
     { label: '打开对话气泡', click: () => showChat('bubble') },
     { label: '在桌角显示说话气泡', click: showSpeechPreview },
     { label: '让知了打个招呼', click: () => greetingManager.show('manual') },

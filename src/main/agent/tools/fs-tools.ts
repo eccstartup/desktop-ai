@@ -126,7 +126,7 @@ interface FsToolOptions {
   allowOutsideWorkspace?: boolean
 }
 
-function resolveDir(p: string, root?: string): string {
+export function resolveDir(p: string, root?: string): string {
   const raw = p?.trim()
   const home = process.env.HOME ?? dataDir()
   const base = root?.trim() ? root : home
@@ -141,7 +141,7 @@ function insideRoot(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
-function outsideWorkspace(
+export function outsideWorkspace(
   root: string | undefined,
   allowOutside: boolean,
   target: string

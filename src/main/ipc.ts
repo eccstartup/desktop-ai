@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeIm
 import type { IpcMainInvokeEvent } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
@@ -76,6 +77,8 @@ import {
   showChatFor,
   showMessagesWindow,
   showMissionsWindow,
+  showDocumentWindow,
+  consumePendingDocumentOpen,
   consumePendingMissionsOpen,
   consumePendingMessagesOpen,
   startChatResize,
@@ -107,6 +110,8 @@ import { getMission } from './missions/store'
 import { agentCanAccessTask, agentStartIdentityError } from './agents/task-access'
 import { listComposerFiles, listComposerTargets, pickComposerPaths, resolveComposerReferences } from './composer'
 import { materialManager } from './materials/manager'
+import { documentService } from './documents'
+import type { DocumentReadOptions } from '../shared/documents'
 import { exportCapabilityPack, importCapabilityPack, parseCapabilityPackFile } from './packages/manager'
 import {
   installCapability,
@@ -697,7 +702,7 @@ export function registerIpc(): void {
         nextOpts.contextNote = [nextOpts.contextNote, resolved.block].filter(Boolean).join('\n\n')
       }
     }
-    delete nextOpts.references
+    // 原文留在选项中：agent:start 会带回给输入框所在窗口，用户气泡据此显示文件并可点击预览。
     const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
@@ -1395,6 +1400,76 @@ export function registerIpc(): void {
     }
     return { ok: false, error: '这份资料没有原文件或网址位置' }
   })
+  /* ---------------- 文稿 ---------------- */
+  handle('documents:openReader', async (_event, filePath?: unknown, agentId?: unknown) => {
+    if (filePath !== undefined && typeof filePath !== 'string') {
+      return { ok: false, error: '文稿路径无效' }
+    }
+    let clean = typeof filePath === 'string' ? filePath.trim() : ''
+    if (clean === '~' || clean.startsWith('~/')) {
+      clean = path.join(os.homedir(), clean.slice(2))
+    } else if (clean && !path.isAbsolute(clean)) {
+      const owner = typeof agentId === 'string' ? agentId.trim() : ''
+      if (!owner || !getAgent(owner)) {
+        return { ok: false, error: '相对路径需要当前智能体的工作区' }
+      }
+      clean = path.resolve(resolveAgentEnvironment(owner).workspaceRoot, clean)
+    }
+    if (clean && !fs.existsSync(clean)) return { ok: false, error: '文稿不存在' }
+    return { ok: showDocumentWindow(clean || undefined) }
+  })
+  handle('documents:pick', async (event) => {
+    const filters = [
+      {
+        name: '文稿',
+        extensions: [
+          ...new Set(
+            documentService
+              .listProviders()
+              .filter((provider) => provider.available)
+              .flatMap((provider) => provider.extensions)
+              .map((ext) => ext.replace(/^\./, ''))
+          )
+        ]
+      },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = { properties: ['openFile'], filters }
+    const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
+    if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
+    return { canceled: false, path: picked.filePaths[0] }
+  })
+  handle('documents:takeOpen', () => consumePendingDocumentOpen())
+  handle('documents:read', async (_event, filePath: unknown, rawOptions: unknown) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { ok: false, error: '文稿路径不能为空' }
+    }
+    const source = rawOptions && typeof rawOptions === 'object' ? (rawOptions as Record<string, unknown>) : {}
+    const pages = source['pages'] === undefined
+      ? undefined
+      : Array.isArray(source['pages'])
+        ? (source['pages'] as unknown[]).filter((item): item is number => typeof item === 'number')
+        : typeof source['pages'] === 'number'
+          ? source['pages']
+          : undefined
+    const options: DocumentReadOptions = {
+      ...(typeof source['provider'] === 'string' ? { provider: source['provider'] } : {}),
+      ...(typeof source['sheet'] === 'string' ? { sheet: source['sheet'] } : {}),
+      ...(typeof source['range'] === 'string' ? { range: source['range'] } : {}),
+      ...(pages !== undefined ? { pages } : {}),
+      ...(typeof source['includeImages'] === 'boolean' ? { includeImages: source['includeImages'] } : {}),
+      ...(typeof source['maxPages'] === 'number' ? { maxPages: Math.min(300, Math.max(1, source['maxPages'])) } : {}),
+      ...(typeof source['maxBlocks'] === 'number' ? { maxBlocks: Math.min(4000, Math.max(20, source['maxBlocks'])) } : {}),
+      ...(typeof source['maxChars'] === 'number' ? { maxChars: Math.min(2_000_000, Math.max(1000, source['maxChars'])) } : {})
+    }
+    return documentService.read(filePath, options)
+  })
+  handle('documents:pdf', async (_event, filePath: unknown) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) return { ok: false, error: '文稿路径不能为空' }
+    return documentService.pdfPayload(filePath)
+  })
+  handle('documents:providers', () => documentService.listProviders())
   handle('pack:export', async () => {
     const picked = await dialog.showSaveDialog({
       defaultPath: 'zhiliao-capability-pack.json',

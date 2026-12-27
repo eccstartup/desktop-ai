@@ -336,6 +336,8 @@ export interface StoredTurn {
   error?: string
   fromVoice?: boolean
   hasImage?: boolean
+  /** 发送时输入框里显式添加的参考资料；文件会显示在用户气泡里并可点击预览 */
+  references?: ComposerReference[]
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
   /** 联网回答的来源（可点击） */
   sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>

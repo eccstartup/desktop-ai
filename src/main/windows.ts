@@ -58,7 +58,7 @@ export function applyTheme(): void {
 /** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
 export function syncThemeBackgrounds(): void {
   const background = themeBackground()
-  for (const win of [settingsWin, aboutWin, messagesWin, missionsWin]) {
+  for (const win of [settingsWin, aboutWin, messagesWin, missionsWin, documentsWin]) {
     if (win && !win.isDestroyed()) {
       try {
         win.setBackgroundColor(background)
@@ -105,6 +105,10 @@ let pendingMessagesOpen: MessengerOpenTarget | null = null
 let missionsWin: BrowserWindow | null = null
 let missionsLoaded = false
 let pendingMissionsOpen: MissionOpenTarget | null = null
+/** 独立文稿阅读器：在当前窗口内切换文件，不随某个聊天气泡关闭。 */
+let documentsWin: BrowserWindow | null = null
+let documentsLoaded = false
+let pendingDocumentPath: string | null = null
 let quitting = false
 /** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
 let pendingSettingsTarget: SettingsTarget | null = null
@@ -995,6 +999,89 @@ export function consumePendingMissionsOpen(): MissionOpenTarget | null {
   const target = pendingMissionsOpen
   pendingMissionsOpen = null
   return target
+}
+
+export function consumePendingDocumentOpen(): { path?: string } | null {
+  if (pendingDocumentPath === null) return null
+  const path = pendingDocumentPath
+  pendingDocumentPath = null
+  return { path }
+}
+
+function presentDocumentsWindow(win: BrowserWindow, focus: boolean): void {
+  if (win.isDestroyed()) return
+  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  if (focus) {
+    setChatFloatingForMessages(false)
+    raiseWindowToFront(win)
+  } else if (!win.isVisible()) {
+    win.showInactive()
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  }
+}
+
+/**
+ * 打开独立文稿阅读器。path 可省略（用户随后在窗口内选文件）；
+ * 窗口已存在时切换当前文稿，不重新创建窗口。
+ */
+export function showDocumentWindow(filePath?: string, focus = true): boolean {
+  const cleanPath = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : undefined
+  if (documentsWin && !documentsWin.isDestroyed()) {
+    if (cleanPath) {
+      if (documentsLoaded) {
+        documentsWin.webContents.send('app:event', { type: 'documents:open', path: cleanPath })
+      } else {
+        pendingDocumentPath = cleanPath
+      }
+    }
+    presentDocumentsWindow(documentsWin, focus)
+    return true
+  }
+  if (cleanPath) pendingDocumentPath = cleanPath
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  const width = Math.min(1240, Math.max(880, wa.width - 24))
+  const height = Math.min(860, Math.max(600, wa.height - 24))
+  const win = new BrowserWindow({
+    width,
+    height,
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
+    minWidth: Math.min(920, width),
+    minHeight: Math.min(620, height),
+    show: false,
+    title: '知了 · 文稿',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: themeBackground(),
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  disableWindowAnimations(win)
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
+  documentsWin = win
+  documentsLoaded = false
+  void win.loadURL(rendererUrl('/documents'))
+  hardenWebContents(win.webContents)
+  win.webContents.once('did-finish-load', () => {
+    documentsLoaded = true
+  })
+  win.once('ready-to-show', () => {
+    presentDocumentsWindow(win, focus)
+    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'documents', 1800)
+  })
+  win.on('closed', () => {
+    forgetContext(win)
+    if (documentsWin === win) {
+      documentsWin = null
+      documentsLoaded = false
+      pendingDocumentPath = null
+    }
+  })
+  return true
 }
 
 function presentMissionsWindow(win: BrowserWindow, focus: boolean): void {

@@ -14,6 +14,11 @@ import { presenceManager } from './agents/presence'
 import { getSession, getSettings, listSessions } from './store'
 import { executeFetch, validateUrl } from './web/fetch'
 import { agentRuntime } from './agent/runtime'
+import { documentService } from './documents'
+import {
+  BUILTIN_DOCUMENT_EXTENSIONS,
+  type DocumentProviderInfo
+} from '../shared/documents'
 
 const MAX_FILE_CANDIDATES = 24
 const MAX_FILE_CHARS = 16_000
@@ -23,6 +28,10 @@ const MAX_BLOCK_CHARS = 48_000
 const MAX_REFERENCES = 8
 const MAX_SCAN_ENTRIES = 6_000
 const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn'])
+const PLAIN_TEXT_DOCUMENT_EXTENSIONS: readonly string[] = [
+  ...BUILTIN_DOCUMENT_EXTENSIONS.markdown,
+  ...BUILTIN_DOCUMENT_EXTENSIONS.text
+]
 
 /* ---------------------------- 文件候选 ---------------------------- */
 
@@ -289,6 +298,73 @@ function readTextPrefix(abs: string): { text: string; truncated: boolean } | { e
   return { text, truncated }
 }
 
+interface DocumentReferenceChoice {
+  available?: DocumentProviderInfo
+  declared: DocumentProviderInfo[]
+}
+
+/**
+ * 输入框里的二进制文稿（PDF / Office / 能力包格式）交给文稿服务解析；
+ * Markdown / TXT 仍走下面的纯文本前缀读取，保持原有行为和 16,000 字符上限。
+ */
+function documentReferenceChoice(abs: string): DocumentReferenceChoice {
+  const ext = path.extname(abs).toLowerCase()
+  if (!ext || PLAIN_TEXT_DOCUMENT_EXTENSIONS.includes(ext)) return { declared: [] }
+  const declared = documentService
+    .listProviders()
+    .filter((provider) => provider.capabilities.includes('read') && provider.extensions.includes(ext))
+  return { available: declared.find((provider) => provider.available), declared }
+}
+
+async function readDocumentReference(
+  abs: string,
+  size: number,
+  choice: DocumentReferenceChoice
+): Promise<{ section: string } | { error: string }> {
+  if (!choice.available) {
+    const reasons = choice.declared
+      .map((provider) => `${provider.name}：${provider.unavailableReason ?? '不可用'}`)
+      .join('；')
+    return { error: `支持 ${path.extname(abs)} 的能力包提供方当前不可用（${reasons}）` }
+  }
+  let result
+  try {
+    result = await withTimeout(
+      documentService.read(abs, { includeImages: false, maxChars: MAX_FILE_CHARS }),
+      20_000
+    )
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+  if (!result.ok || !result.document) {
+    return { error: result.error ?? '文稿解析失败' }
+  }
+  const info = result.document
+  const unitLabel =
+    info.unit === 'page'
+      ? '页'
+      : info.unit === 'slide'
+        ? '张幻灯片'
+        : info.unit === 'sheet'
+          ? '个工作表'
+          : '个文档'
+  const lines = [
+    `### 文件：${abs}`,
+    `类型：${info.providerName}（${info.providerId}）· ${info.count} ${unitLabel}`,
+    `大小：${size} 字节`
+  ]
+  if (result.warning) lines.push(`提示：${result.warning}`)
+  if (result.truncated) {
+    lines.push(`（正文已截断；需要更多内容可用 document_read 继续读取，路径：${abs}）`)
+  }
+  if (info.format === 'pdf') {
+    lines.push('（PDF 里的图表 / 图片 / 扫描页可用 document_view_pages 按页查看，每次最多 4 页）')
+  }
+  const text = result.text?.trim()
+  lines.push('', text ? fence(text) : '（没有可提取的正文）')
+  return { section: lines.join('\n') }
+}
+
 function listFolderForReference(abs: string): { body: string; truncated: boolean } | { error: string } {
   let entries: fs.Dirent[]
   try {
@@ -412,6 +488,18 @@ export async function resolveComposerReferences(
         }
         if (!st.isFile()) {
           problems.push(`不是普通文件：${abs}`)
+          continue
+        }
+        // PDF / Office 等二进制文稿先走文稿层：提取正文、页数 / 工作表信息与截断提示，
+        // 不再被下面的文本前缀读取当成「二进制文件」拒绝。
+        const documentChoice = documentReferenceChoice(abs)
+        if (documentChoice.declared.length > 0) {
+          const parsed = await readDocumentReference(abs, st.size, documentChoice)
+          if ('error' in parsed) {
+            problems.push(`无法读取文稿 ${abs}：${parsed.error}`)
+            continue
+          }
+          pushSection(parsed.section)
           continue
         }
         const read = readTextPrefix(abs)

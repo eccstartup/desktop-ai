@@ -28,6 +28,7 @@ import {
   PetNetSettings
 } from '../components/settings/ConnectionSections'
 import { ContextBundleSection } from '../components/settings/ContextBundleSection'
+import { DocumentsSettings } from '../components/settings/DocumentSections'
 import { AgentPluginExportSection } from '../components/settings/AgentPluginExportSection'
 import { MeetingSection } from '../components/settings/MeetingSection'
 import {
@@ -258,6 +259,8 @@ export function SettingsApp() {
             <MeetingSection onNote={flash} />
           </>
         )
+      case 'capabilities/documents':
+        return <DocumentsSettings onNote={flash} />
       case 'proactive/digest':
         return <DigestSettings {...common} />
       case 'proactive/reminders':

@@ -7,6 +7,7 @@
  */
 
 import type { AgentUsageMode } from './agents'
+import { BINARY_DOCUMENT_EXTENSIONS } from './documents'
 
 /* ---------------------------- 引用 ---------------------------- */
 
@@ -67,6 +68,18 @@ export function composerReferenceLabel(ref: ComposerReference): string {
     case 'session':
       return `对话 · ${ref.title}`
   }
+}
+
+/**
+ * 带 PDF / Word / Excel / PowerPoint 附件的消息要交给 Agent Runtime：
+ * 轻量问答只拿到输入框解析出的文本片段，Agent Runtime 才有 document_* 工具按页 / 区域继续读。
+ */
+export function referencesUseDocumentTools(refs: readonly ComposerReference[]): boolean {
+  return refs.some((ref) => {
+    if (ref.kind !== 'file') return false
+    const lower = ref.path.trim().toLowerCase()
+    return BINARY_DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  })
 }
 
 export interface ComposerFileCandidate {

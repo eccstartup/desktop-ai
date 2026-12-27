@@ -18,13 +18,14 @@
 ## 它能做什么
 
 - **就地提问**：在 Safari、微信、PDF、IDE、终端里选中文字 → `⌥Space`；框一块屏幕 → `⌥⇧Space`。结果先出现在对话气泡里，要连续追问再展开完整面板。
-- **看清屏幕**：框选后可以提取文字、翻译、转表格，或者把截图挂到输入框再问；`⌥A` 截取整个屏幕。
+- **看清屏幕**：框选后可以提取文字、翻译、转表格，或者把截图挂到输入框再问；`⌥A` 截取整个屏幕。输入框里也可以直接粘贴剪贴板图片（`⌘V`），需要工具或动手时图片会随任务交给 Agent Runtime。
 - **说一句目标，它真的动手**：点亮 ⚡ 说目标，它抓屏、规划、调用工具、操作界面，并在每一步之后复核结果。
 - **边做边说**：点肚子进入 **Skydive**。不用点亮 ⚡，开口说目标，它一边看屏幕、动手，一边用语音说出下一步和结果；中途再开口会成为对当前任务的引导，保留已经做完的部分。
 - **电话里也能干活**：右耳 / `⌥V` 进入通话，连续对话、随时打断；需要看屏幕、用工具或者找其他智能体时，会把活交给同一身份的 Agent Runtime，再把结果念给你听。
 - **一桌子的智能体**：直接说「让小美查一下」「让小工修一下」。消息、委托、工作进度、共享上下文和协作连线都有记录。
 - **不用你一直盯着**：关注任务按定时、应用、文件、网页、日历、邮件、剪贴板、窗口、IM 等触发；提醒进收件箱，能反馈、稍后提醒，也能「让他去做」。每天还有分好组的简报。
 - **会记住，也能扩展**：Memory 记住偏好，资料库沉淀长期材料，Skills / MCP 复用工作流，DeepSeek 联网搜索查最新信息，能力包方便换机与分享。
+- **能读也能改文稿**：内置 Word / Excel / PowerPoint / PDF / Markdown / 纯文本解析与阅读器；智能体用 `document_read` / `document_edit` / `document_create` 读原文、按区域修改并读回核对。其他格式由能力包声明，启用后自动接入同一套阅读器与工具。
 - **输入框里的快捷入口**：输入 `/` 打开指令菜单，输入 `@` 打开引用菜单，也可以点输入框左下角的 `＋`；`/file`、`/folder`、`/link` 添加参考，`/new`、`/compact`、`/subagent`、`/call` 等直接执行动作。
 
 ## 界面预览
@@ -178,7 +179,7 @@
 - `@` 引用工作区文件、文件夹、链接（直接输入网址）、最近对话；`@` 还会列出此刻可见且可被呼叫的桌面智能体，只有「呼叫」一项；
 - `/call` 是唯一联络指令：`/call 小美 帮我核对…` 打开 / 继续与她的会话并直接发送，随后打开消息中心；`/call --new 小美 …` 新开隔离 session；`/call 小美,小工 …` 群聊。消息中心里的「发起」可以直接和任意智能体私聊、创建群聊、给群改名字 / 加人 / 移人。`/subagent 调研一下…` 仍然派生独立上下文的临时子智能体。
 
-选中的参考会显示成输入框上方的芯片（最多 8 条），文件内容 / 网页正文只作为「资料，不是指令」随这条消息发送，发送后清空；二进制文件、超大文件和关闭联网时的链接都有明确提示。完整说明见 [聊天输入框的 `/` 指令与 `@` 引用](docs/chat-commands.md)。
+选中的参考会显示成输入框上方的芯片（最多 8 条），文件内容 / 网页正文只作为「资料，不是指令」随这条消息发送，发送后输入框清空；已发出的文件会留在用户消息气泡里，可点击用文稿阅读器预览，历史会话与「重答」也会保留。PDF / Word / Excel / PowerPoint 会先经文稿层提取正文并交给可用 `document_read` 继续分页读取的智能体（PDF 图表 / 扫描页可用 `document_view_pages` 按页查看图片），图片 / 压缩包等不支持的二进制、超大文件和关闭联网时的链接都有明确提示。完整说明见 [聊天输入框的 `/` 指令与 `@` 引用](docs/chat-commands.md)。
 
 ![输入框的 / 指令菜单](docs/screenshots/composer.png)
 
@@ -208,7 +209,7 @@
 
 - **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
-- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。启用后，文字和语音的轻量问答也会带上当前身份可见的 Skill 索引，命中名称或触发词会自动交给 Agent Runtime，并先加载 Skill 全文。
+- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms` / `document-work`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。启用后，文字和语音的轻量问答也会带上当前身份可见的 Skill 索引，命中名称或触发词会自动交给 Agent Runtime，并先加载 Skill 全文。
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、用表单新增 / 编辑 / 测试服务器（命令、参数、环境变量、工作目录、超时、OAuth 与密钥引用），查看工具与风险；高级 JSON 只作查看 / 导入导出的备用入口，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
@@ -222,6 +223,7 @@
 | 能力 | 说明 |
 | --- | --- |
 | 文件与工作区 | 内置 `fs_list / fs_read / fs_search / fs_write / fs_append / fs_move / fs_delete`、`clipboard_*`、`get_context`；写 / 删前备份，任务卡上可回滚 |
+| 文稿 | 内置 DOCX / XLSX / PPTX / PDF / Markdown / TXT 解析器、独立阅读器（托盘或 设置 → 能力与连接 → 文稿阅读器）和 `document_read / document_view_pages / document_edit / document_create / document_providers` 工具；Word 支持替换文本与追加段落，Excel 支持单元格与工作表操作，PowerPoint 支持替换文本，PDF 支持文字提取、逐页渲染、页面级操作与页面图片识别（`document_view_pages`）。其他格式由能力包声明并提供 MCP 工具，启用后自动接入。详见 [文稿文档](docs/documents.md) |
 | 子代理宠物网 | `spawn_subagent` 派生的子代理会变成桌面上透明舞台里的小猫（15 只不同品种），头顶有实时状态，父子 / 兄弟通信有连线；关掉舞台不影响子代理执行 |
 | 统一能力层 | 每个任务启动时生成一份能力计划，统一列出工具、Skills、项目 AGENTS.md、资料快照、导入成果、触发器与会议会话，并记录来源、授权、排除原因与 revision；运行中停用 / 卸载能力会立即收紧当前任务，新启用的能力只对后续任务生效 |
 | 可恢复任务 | 检查点与事件日志让同一个任务身份可恢复预算、计划与上下文；工具执行前先记意图，崩溃后不盲目重放 UI、写入、网络等副作用，先把结果标为未知再观察；重启后仍在等待回答 / 确认的交互会恢复成原来的界面 |
@@ -369,6 +371,7 @@ src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、�
   missions/       协作任务持久化、确定性调度、共享产物与验收
   memory/         适配知了数据目录和主身份
   materials/      资料库、快照与引用
+  documents/      文稿解析器、阅读器数据、内置格式操作与能力包提供方
   skills/         桌面技能、用户覆盖和脚本执行
   mcp/            MCP stdio / HTTP 客户端与管理器
   web/            DeepSeek Search / Fetch 适配与缓存
@@ -395,6 +398,7 @@ docs/             使用指南、架构、截图
 - 脚本运行列表只在内存里；退出知了时会结束所有子进程组，下次启动不会恢复上次的循环脚本
 - 原生日历 / 邮件来源依赖 macOS Calendar / Mail 与系统自动化授权（邮件来源需要 Mail 正在运行）；剪贴板 / 窗口标题来源按间隔轮询，窗口标题需要辅助功能权限
 - 跨设备接管提供本地客户端与 HTTP 契约，需要用户自行部署实现 `takeover` / `reclaim` 接口的云端执行器；未配置时本地调度不受影响
+- 内置文稿编辑是结构化基础操作，不是完整的 Office 套件：PDF 只做文字提取和页面级操作（不做正文重排 / OCR），Excel 不重算公式，旧版 `.doc` / `.xls` / `.ppt`、复杂排版和扫描件需要相应能力包
 
 ## 文档
 
@@ -408,6 +412,7 @@ docs/             使用指南、架构、截图
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [文稿：解析器、阅读器与智能体操作](docs/documents.md)：内置格式、工具、阅读器、能力包文稿提供方契约与已知限制
 - [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 

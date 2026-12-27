@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.15.5（文稿解析、阅读器与智能体操作）
+
+- 新增统一**文稿层**：内置 Markdown / TXT / DOCX / XLSX / PPTX / PDF 解析器，输出统一块结构、目录、正文与元数据。Word 支持标题、列表、表格、图片与段落内加粗 / 斜体；Excel 按工作表暴露行列坐标、值与公式；PowerPoint 读取标题 / 文本 / 表格 / 备注 / 图片；PDF 提取文字、书签与元数据。限制明确：PDF 不做正文重排 / OCR，Excel 不重算公式，旧版 `.doc` / `.xls` / `.ppt` 和复杂版式编辑不在内置范围。
+- 新增五个智能体工具：`document_read`（正文 / 目录 / 元数据，PDF / PPTX 分页、XLSX 指定 sheet / range）、`document_view_pages`（PDF 图表 / 图片 / 扫描页按页查看）、`document_edit`（文本替换、章节、段落、单元格 / 工作表、PDF 页面操作、另存）、`document_create`（Word / Excel / PowerPoint / Markdown / TXT）与 `document_providers`。沿用身份工作区边界、MCP 范围和写前备份；内置 Skill `document-work` 与系统提示要求先读后改、改后回读核对。
+- 新增独立**文稿阅读器**窗口（托盘「文稿阅读器…」或 设置 → 能力与连接 → 文稿阅读器）：PDF 用 PDF.js 逐页渲染并可切到文字，Markdown 安全渲染，Office 用结构化块展示，左侧有目录与最近打开；「让知了处理…」把当前文件预填到对话，由智能体的 `document_edit` 完成修改。
+- 新增能力包**文稿提供方**契约：`plugin.json` 的 `extensions["com.eccstartup.zhiliao"].documents` 声明扩展名、能力和同包 MCP 工具；安装预览展示声明与校验警告，启用后 `document_read` / `document_edit` / `document_create` 和阅读器按扩展名自动路由，并遵守能力包按身份启用范围与身份的 MCP Server 选择。内置格式优先；多个插件冲突时用 `provider` 明确选择。规范见 `docs/documents.md` 与 `docs/capability-authoring.md`。
+- 新增 `test/documents.test.ts`（9 项：各内置格式的真实读写、工具与工作区越界、PDF 页面图片进入视觉上下文、`.demo` 能力包路由与身份 / MCP 范围、安装预览声明）及系统提示 / 能力建议测试；修复 `document_edit.operation` 不得限制为内置枚举，否则插件自定义操作会被提前拒绝。`npm test`（111 个文件 / 547 个测试）、`npm run typecheck`、`npm run build` 通过；另用本机 LibreOffice 独立验证修改后的 DOCX / XLSX / PPTX 可正常打开转换为 PDF，并在隔离实例中实机验证文稿窗口、四种内置格式和中文 PDF 页面渲染。
+- 修复输入框附件无法读文档：`/file` / `@` 选中的 PDF / DOCX / XLSX / PPTX 不再被当成二进制拒绝，改由文稿层提取正文、页数 / 工作表信息与截断提示随消息附上；带这类附件的消息交给 Agent Runtime，可用 `document_read` 按页 / 区域继续读。同时去掉添加文件 / 文件夹后的「已添加」提示，芯片本身即反馈，不打断后续输入。补充 `test/composer-references.test.ts` 回归测试（PDF / DOCX 附件、截断、无文字层、运行时路由）。
+- 发出的文件不再消失：用户消息气泡里显示文件芯片，点击用文稿阅读器预览；附件随会话历史保存，刷新会话或点「重答」仍会保留（相对路径按当前身份工作区解析）。
+- 输入框支持直接粘贴剪贴板图片（`⌘V`）：挂成图片缩略图，发送后显示在用户气泡；普通识图回答走轻量视觉链路，自动模式或需要工具 / 动手执行时连同图片交给 Agent Runtime。
+- 新增 `document_view_pages` 工具：把 PDF 指定页渲染成 JPEG 放进模型视觉上下文（一次最多 4 页），用来识别图表、图片版式和没有文字层的扫描页；`document_read` 结果、系统提示与 `document-work` 会提示按需调用。新增 `src/main/documents/pdf-pages.ts`，并把 PDF.js 已依赖的 `@napi-rs/canvas` 声明为直接依赖。
+
 ## 0.15.4（协作任务：依赖调度、验收与共享产物）
 
 - 新增**协作任务（Mission）**：独立于消息会话的一等对象，包含目标、负责人、参与团队、可带依赖的子任务、文本验收条件、机器验收检查、预算 / 截止时间、共享产物、备注和事件时间线。入口：消息中心左侧「任务」、托盘「协作任务」或智能体工具 `mission_create`；独立窗口支持创建、启动、暂停、继续、停止、重试、退回修改、确认验收、删除和子任务增删改。

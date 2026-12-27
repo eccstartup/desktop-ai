@@ -547,6 +547,13 @@ export function CapabilityInstallSection({ onNote }: CapProps) {
         }？`,
         `Skills：${skillNames.join('、') || '无'}`,
         `MCP Server：${serverNames.join('、') || '无'}`,
+        ...(preview.documentProviders?.length
+          ? [
+              `文稿格式：${preview.documentProviders
+                .map((provider) => `${provider.name}（${provider.extensions.join(' ')}）`)
+                .join('、')}；启用能力包后由 document_read / document_edit 自动路由`
+            ]
+          : []),
         ...(preview.conflicts.length ? [`将跳过：${preview.conflicts.join('；')}`] : []),
         ...(preview.hooksPresent
           ? ['hooks.json：默认不执行；安装后可逐项授权受控子集（SessionStart / PostToolUse 只读上下文）。']

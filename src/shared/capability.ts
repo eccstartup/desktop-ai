@@ -105,6 +105,14 @@ export interface CapabilityInstallPreview {
     target?: string
   }>
   hooksPresent: boolean
+  /** plugin.json 的 com.eccstartup.zhiliao.documents 声明；只展示，不执行。 */
+  documentProviders?: Array<{
+    id: string
+    name: string
+    extensions: string[]
+    capabilities: string[]
+    server: string
+  }>
   unsupported: string[]
   requirements: string[]
   /** 与已有 Skill / MCP / 安装冲突、安装时会被跳过的项。 */

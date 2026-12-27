@@ -92,6 +92,13 @@ function previewText(preview: CapabilityInstallPreview, sourcePath: string): str
     ...(preview.description ? [`说明：${preview.description}`] : []),
     `Skills：${describeSkills(preview)}`,
     `MCP Server：${describeServers(preview)}`,
+    ...(preview.documentProviders?.length
+      ? [
+          `文稿格式（${preview.documentProviders
+            .map((provider) => `${provider.name}：${provider.extensions.join(' ')}`)
+            .join('；')}）—— 启用能力包和对应 MCP Server 后，document_read / document_edit / document_create 与文稿阅读器会自动接入`
+        ]
+      : []),
     `声明需求（仅提示与审计，不是沙箱）：${preview.requirements.join('、') || '无'}`
   ]
   if (preview.conflicts.length) lines.push(`会发生冲突、将跳过的项：${preview.conflicts.join('；')}`)
@@ -199,6 +206,13 @@ export function installCapabilityPluginForAgent(
     `已安装插件「${record.name}」${record.version ? ` v${record.version}` : ''}。`,
     '当前状态：已安装，仍为停用（enabled=false）；它的 MCP Server、Skill 脚本和 hooks 都还没有启动。',
     `包含：Skills ${record.skills.map((skill) => skill.name).join('、') || '无'}；MCP Server ${record.mcpServers.join('、') || '无'}。`,
+    ...(fresh.documentProviders?.length
+      ? [
+          `文稿格式：${fresh.documentProviders
+            .map((provider) => `${provider.name}（${provider.extensions.join(' ')}，${provider.capabilities.join(' / ')}）`)
+            .join('、')}。启用后，智能体的 document_read / document_edit 会自动路由到它们的 MCP 工具。`
+        ]
+      : []),
     ...(installed.skipped?.length ? [`因冲突或不支持而跳过：${installed.skipped.join('；')}`] : []),
     `请到「${SETTINGS_HINT}」里自己选择启用或停用。启用后对之后的新任务生效，启用前不会自动开始工作。`
   ]

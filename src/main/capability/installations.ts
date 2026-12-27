@@ -25,6 +25,8 @@ import type {
   CapabilityInstallResult
 } from '../../shared/capability'
 import { mcpManager } from '../mcp/manager'
+import { validateDocumentProviders } from '../documents/plugin-providers'
+import type { DocumentPluginProviderDeclaration } from '../../shared/documents'
 import type { McpServerConfig } from '../mcp/client'
 import { skillManager } from '../skills/manager'
 import {
@@ -76,6 +78,7 @@ interface InstallAnalysis {
   skills: AnalyzedSkill[]
   servers: AnalyzedServer[]
   hooksPresent: boolean
+  documentProviders?: DocumentPluginProviderDeclaration[]
   unsupported: string[]
   warnings: string[]
   requirements: string[]
@@ -262,6 +265,12 @@ function analyzePlugin(
 
   const warnings: string[] = []
   const unsupported: string[] = []
+  const documentExtension = manifest.extensions?.['com.eccstartup.zhiliao']
+  const documentProviders = validateDocumentProviders(
+    documentExtension,
+    new Set(plugin.mcpServers.map((server) => server.name))
+  )
+  warnings.push(...documentProviders.warnings)
   for (const issue of [...plugin.issues, ...plugin.warnings]) {
     warnings.push(`${issue.path}: ${issue.message}`)
   }
@@ -306,6 +315,7 @@ function analyzePlugin(
     skills,
     servers,
     hooksPresent: plugin.hooks.present,
+    ...(documentProviders.declarations.length ? { documentProviders: documentProviders.declarations } : {}),
     unsupported,
     warnings,
     requirements: requirementsFor(
@@ -395,6 +405,17 @@ function toPreview(analysis: InstallAnalysis, sourcePath: string): CapabilityIns
       ...(server.target ? { target: server.target } : {})
     })),
     hooksPresent: analysis.hooksPresent,
+    ...(analysis.documentProviders?.length
+      ? {
+          documentProviders: analysis.documentProviders.map((provider) => ({
+            id: provider.id,
+            name: provider.name ?? provider.id,
+            extensions: provider.extensions,
+            capabilities: [...provider.capabilities],
+            server: provider.server
+          }))
+        }
+      : {}),
     unsupported: analysis.unsupported,
     requirements: analysis.requirements,
     conflicts: analysis.conflicts,

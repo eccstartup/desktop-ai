@@ -78,6 +78,8 @@ export interface LiveTask {
   artifacts: string[]
   /** 本次任务要随回复发给用户的图片（data URL） */
   images: string[]
+  /** 工具通过 meta.contextImages 交回的图片（如 PDF 页面）；下一轮模型请求前并入视觉上下文 */
+  pendingContextImages: string[]
   lastObservationLines: string[]
   pauseRequested: boolean
   manualPaused: boolean
