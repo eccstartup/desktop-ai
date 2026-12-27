@@ -10,6 +10,7 @@ import type { AgentIdentity } from '../../../shared/agents'
 import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
 import { looksLikePeerRequest } from '../../../shared/peer-intent'
+import { looksLikeSkillRequest } from '../../../shared/skill-intent'
 import { settingsTarget } from '../../../shared/settings-registry'
 import { isChatModelReady } from '../../../shared/config'
 import { Mascot } from '../components/Mascot'
@@ -2685,6 +2686,16 @@ export function ChatApp() {
       if (skydiveRef.current) return settingsRef.current?.agent.enabled !== false
       if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
       if (autoMode || ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
+      // 「关闭录音服务」这类说法不含「技能 / 帮我」等关键词，但如果它命中了
+      // 当前身份可用的 Skill，就必须交给有 Skill 全文和工具的 Agent Runtime。
+      if (settingsRef.current?.skills.enabled !== false) {
+        try {
+          const skills = await window.zhiliao.skillsAvailable()
+          if (looksLikeSkillRequest(text, skills)) return true
+        } catch {
+          /* Skill 列表不可用时保留其它分流规则 */
+        }
+      }
       if (!knownAgentsRef.current.length) {
         knownAgentsRef.current = await window.zhiliao.agentsList()
       }

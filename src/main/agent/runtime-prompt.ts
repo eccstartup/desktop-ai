@@ -11,6 +11,7 @@ import { materialPromptSection } from './runtime-materials'
 import type { LiveTask } from './runtime-types'
 import { PEER_TOOLS, toolCatalog } from './runtime-utils'
 import { desktopGlossaryPrompt } from '../../shared/desktop-glossary'
+import { sortSkillsForText } from '../../shared/skill-intent'
 
 export const CUA_DISABLED_PROMPT =
   '# CUA 桌面操作已关闭\n用户已在设置中关闭「使用 CUA」。当前任务没有 observe、click、press、type、key、scroll、drag 等桌面工具，不能看当前屏幕，也不要返回旧式 actions。仍可使用文件、终端、联网、资料、记忆和对等协作工具；如果任务必须操作界面，直接说明需要用户在「设置 → 智能体与协作 → 运行与工具」重新打开「使用 CUA」。'
@@ -193,7 +194,7 @@ export function buildSystemPrompt(
   }
   if (names.has('load_skill') || names.has('read_skill_file')) {
     capabilities.push(
-      'Skills 先看索引、需要时 load_skill；随附的 references/assets 只在需要时用 read_skill_file，不要一次全读。'
+      '回答或动手前先对照 Skill 索引：用户目标与某个 Skill 的名称、触发词或描述相关时，主动 load_skill 读全文再照做，不要等用户提醒，也不要凭通用知识猜；随附的 references/assets 只在需要时用 read_skill_file，不要一次全读。'
     )
   }
   if (names.has('tool_search')) {
@@ -289,18 +290,7 @@ export function buildSystemPrompt(
     // Skill 不会进入计划，也就不会出现在系统提示里。
     const planned = new Set(state.capabilityPlan.skills)
     const allowedSkills = skillManager.list().filter((s) => planned.has(s.name))
-    const index = allowedSkills
-      .slice()
-      .sort((a, b) => {
-        const score = (s: (typeof allowedSkills)[number]): number => {
-          const lower = goal.toLowerCase()
-          let n = 0
-          if (s.triggers.some((t) => lower.includes(t.toLowerCase()))) n += 2
-          if (lower.includes(s.name)) n += 2
-          return n
-        }
-        return score(b) - score(a)
-      })
+    const index = sortSkillsForText(allowedSkills, goal)
       .slice(0, settings.skills.maxIndex)
       .map((s) => {
         const provenance = state.capabilityPlan.provenance[s.name]
@@ -315,7 +305,9 @@ export function buildSystemPrompt(
       })
       .join('\n')
     if (index) {
-      parts.push(`可用 Skills（需要全文时调用 load_skill）：\n${index}`)
+      parts.push(
+        `可用 Skills（按和本次目标的相关度排序；需要全文时调用 load_skill，命中就先读全文再执行，不要等用户提醒）：\n${index}`
+      )
     }
   }
   const mem = buildMemoryPrompt(goal, state.task.agentId, state.env.workspaceRoot)

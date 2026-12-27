@@ -65,6 +65,8 @@ describe('agent capability prompt', () => {
       expect(system).toContain('recall_observation')
       expect(system).toContain('read_artifact')
       expect(system).toContain('read_skill_file')
+      expect(system).toContain('先对照 Skill 索引')
+      expect(system).toContain('不要等用户提醒')
       expect(system).toContain('search_materials')
       expect(system).toContain('oauth_login')
       expect(system).toContain('finish 的 checks')

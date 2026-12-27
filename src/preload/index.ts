@@ -153,6 +153,7 @@ const api: ZhiliaoApi = {
   memoryClear: () => ipcRenderer.invoke('memory:clear'),
   memoryPin: (id, pinned) => ipcRenderer.invoke('memory:pin', id, pinned),
   skillsList: () => ipcRenderer.invoke('skills:list'),
+  skillsAvailable: () => ipcRenderer.invoke('skills:available'),
   skillRead: (name) => ipcRenderer.invoke('skills:read', name),
   skillSave: (name, content) => ipcRenderer.invoke('skills:save', name, content),
   skillImport: () => ipcRenderer.invoke('skills:import'),

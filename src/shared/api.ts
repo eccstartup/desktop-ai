@@ -319,6 +319,8 @@ export interface ZhiliaoApi {
   memoryPin(id: string, pinned: boolean): Promise<{ ok: boolean }>
   /* ---------------- Skills ---------------- */
   skillsList(): Promise<SkillMeta[]>
+  /** 当前对话身份真正可用的 Skill（按身份 / 能力包范围过滤过），用于入口分流。 */
+  skillsAvailable(): Promise<SkillMeta[]>
   skillRead(name: string): Promise<{ name: string; body: string; builtin: boolean; dir?: string } | null>
   skillSave(name: string, content: string): Promise<{ ok: boolean; error?: string }>
   skillImport(): Promise<{ ok: boolean; name?: string; error?: string }>

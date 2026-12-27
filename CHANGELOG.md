@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 修复「知了」对已启用 Skill 感知不足：轻量问答（秒懂 / 展开 / 往外挖 / 语音）的系统提示也会带当前身份可用的 Skill 索引；输入命中 Skill 名称或触发词（例如「关闭录音服务」命中录音纪要的「录音」）时，文字、语音和「重答」都会自动交给 Agent Runtime，不再需要先说「看一下技能」。运行时提示同时要求先 `load_skill` 读全文再照做。
 - 第三方插件不随知了安装包分发：`plugins/` 只保留插件源码，打包由 `electron-builder.yml` 显式排除，并在打包后检查 `app.asar`。
 - 更新 [能力包开发规范](docs/capability-authoring.md)（本机回环面板、长驻进程、MCP `${secret:…}` 与运行时约束）。
 - 新增桌面对话安装插件的智能体工具：`preview_capability_plugin`（只读）、`install_capability_plugin`（必须带预览返回的内容哈希、固定二次确认、复制目录后仍停用）与 `list_capability_plugins`。安装成功后设置页立即刷新，但智能体没有启用/停用/卸载入口；只对 `chat` 来源注册，不从 IM / 自动化 / 对等消息开放。只接受本机目录，不接受网址直装。

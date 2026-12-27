@@ -113,6 +113,7 @@ import {
   previewAgentPluginSelectionExport
 } from './capability/plugin-export'
 import { listCapabilityHookViews, setCapabilityHookApproval } from './capability/hook-runtime'
+import { listAvailableSkillMetas } from './capability/skill-scope'
 import { meetingSessionService } from './host/meeting'
 import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
@@ -255,6 +256,7 @@ export function registerIpc(): void {
       history: payload.history,
       intent: payload.intent,
       voiceCall: payload.voiceCall === true,
+      skills: listAvailableSkillMetas(chatAgentId),
       ...(getAgent(chatAgentId) ? { identity: getAgent(chatAgentId)!.identity } : {})
     })
 
@@ -837,6 +839,7 @@ export function registerIpc(): void {
 
   /* ---------------- Skills ---------------- */
   handle('skills:list', () => skillManager.metas())
+  handle('skills:available', (event) => listAvailableSkillMetas(senderAgentId(event)))
   handle('skills:read', (_e, name: string) => {
     const raw = skillManager.readRaw(name)
     if (!raw) return null
