@@ -109,7 +109,7 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
           <div className="row-main">
             <div className="row-label">确认模式</div>
             <div className="row-desc">
-              默认关闭（放宽策略）；开启后写入 / 执行 / 联网类工具先询问
+              默认只在安全边界确认；开启后写入 / 执行 / 联网类工具也逐次询问
             </div>
           </div>
           <Toggle

@@ -9,6 +9,15 @@ dmg="dist/zhiliao-${version}-arm64.dmg"
 app="dist/mac-arm64/知了.app"
 commit="$(git rev-parse HEAD)"
 repo="eccstartup/desktop-ai"
+replace=0
+case "${1:-}" in
+  "") ;;
+  --replace) replace=1 ;;
+  *)
+    echo "用法：scripts/release-mac.sh [--replace]" >&2
+    exit 2
+    ;;
+esac
 
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
   echo "macOS 发布需在 Apple Silicon Mac 上构建" >&2
@@ -27,9 +36,13 @@ if [ "$remote_commit" != "$commit" ]; then
   echo "请先将当前提交推送到 origin/main" >&2
   exit 1
 fi
+release_exists=0
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-  echo "$tag 已存在，请检查对应的 Release" >&2
-  exit 1
+  if [ "$replace" != 1 ]; then
+    echo "$tag 已存在，请检查对应的 Release；需要同版本替换安装包时加 --replace" >&2
+    exit 1
+  fi
+  release_exists=1
 fi
 
 npm run dist
@@ -43,6 +56,15 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 hdiutil verify "$dmg"
 
-git push origin "${commit}:refs/tags/${tag}"
-gh release create "$tag" "$dmg" --repo "$repo" --verify-tag --latest \
-  --title "知了 ${version} · macOS" --notes-file "$notes"
+if [ "$release_exists" = 1 ]; then
+  # 同版本补发：把标签移到新提交，并覆盖发布说明与同名安装包。
+  git tag -f "$tag" "$commit"
+  git push --force origin "${commit}:refs/tags/${tag}"
+  gh release upload "$tag" "$dmg" --repo "$repo" --clobber
+  gh release edit "$tag" --repo "$repo" --latest \
+    --title "知了 ${version} · macOS" --notes-file "$notes"
+else
+  git push origin "${commit}:refs/tags/${tag}"
+  gh release create "$tag" "$dmg" --repo "$repo" --verify-tag --latest \
+    --title "知了 ${version} · macOS" --notes-file "$notes"
+fi

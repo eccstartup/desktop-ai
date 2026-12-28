@@ -79,7 +79,7 @@ export interface AgentSettings {
   maxCostUsd: number
   /** 任意已设预算达到上限时暂停询问是否继续 */
   pauseOnBudget: boolean
-  /** 用户确认模式；默认关闭（放宽策略） */
+  /** 用户确认模式；默认关闭，只在安全边界确认；开启后写入 / 执行 / 联网逐次确认 */
   confirmMode: boolean
   /** 预算继续时的步长 */
   stepRounds: number

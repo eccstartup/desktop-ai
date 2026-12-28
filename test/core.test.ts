@@ -253,6 +253,20 @@ describe('mcp naming and policy', () => {
     expect(riskNeedsConfirm(spec, s, { action: 'test', name: 'composio' })).toBe(true)
     s.agent.confirmMode = false
   })
+
+  it('keeps explicit security confirmations in the default relaxed mode', () => {
+    const s = getSettings()
+    s.agent.confirmMode = false
+    expect(
+      riskNeedsConfirm({ name: 'save_skill', risk: 'write', confirm: 'always' }, s)
+    ).toBe(true)
+    expect(
+      riskNeedsConfirm({ name: 'memory_share', risk: 'write', confirm: 'always' }, s)
+    ).toBe(true)
+    expect(
+      riskNeedsConfirm({ name: 'install_capability_plugin', risk: 'write', confirm: 'always' }, s)
+    ).toBe(true)
+  })
 })
 
 describe('notifications and redaction', () => {

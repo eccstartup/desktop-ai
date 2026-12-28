@@ -446,7 +446,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       source: 'builtin',
       risk: 'safe',
       guidance:
-        '复杂工作先调用 update_task_brief 写出可检查的交付物与验收；简单问答可以不建。用户改要求时更新同一契约，不新开任务。模型不能通过它申请权限；需要自动写入目录或运行命令时单独调用 request_task_grant 请用户确认。'
+        '复杂工作先调用 update_task_brief 写出可检查的交付物与验收；简单问答可以不建。用户改要求时更新同一契约，不新开任务。模型不能通过它申请权限，也不需要为普通步骤预先申请权限；只有用户明确要求限定本次任务范围时，才用 request_task_grant 请用户确认。'
     },
     async (args, ctx) => {
       const r = hooks(ctx).updateTaskBrief?.(args)
@@ -460,7 +460,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       name: 'request_task_grant',
       title: '申请任务范围授权',
       description:
-        '请求用户确认本次任务可自动修改的目录，以及（可选）允许运行的确切测试/构建命令。批准只覆盖列出的范围和命令，任务结束即失效；删除、外部发送和网络仍需单独授权。',
+        '当用户明确希望把本次任务限定在指定目录或命令范围时，请求用户确认这个范围。批准只覆盖列出的目录和确切命令，任务结束即失效；普通任务无需预先申请。删除、对外共享等动作仍受运行时权限与确认规则约束。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -475,7 +475,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       risk: 'safe',
       timeoutMs: LONG_WAIT_TIMEOUT_MS,
       guidance:
-        '长任务需要连续修改文件或运行预检得到的测试命令时，先说明范围并调用 request_task_grant；等待用户批准不算失败。用户关窗后批准卡会保留。范围外或命令变了会重新提问；不要反复申请同一范围。'
+        '只有用户明确提出范围限制（例如只允许改某个目录）时才说明范围并调用 request_task_grant；普通任务不要预先申请授权。批准后列明范围内不再逐次确认；范围外或命令变了会重新提问，不要反复申请同一范围。等待用户批准不算失败，关窗后批准卡会保留。'
     },
     async (args, ctx) => {
       const r = await hooks(ctx).requestTaskGrant?.(args)

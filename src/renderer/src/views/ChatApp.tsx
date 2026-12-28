@@ -442,8 +442,8 @@ interface Msg {
 }
 
 /**
- * 思考 / 执行过程：进行中保持展开，任务结束后自动收成一行；
- * 用户仍可点标题手动展开回看。
+ * 思考 / 执行过程：默认折叠成一行，运行中也只显示进度；
+ * 用户点标题后才展开，展开状态不再被运行状态自动改掉。
  */
 function AgentToolTimeline({
   tools,
@@ -452,14 +452,7 @@ function AgentToolTimeline({
   tools: NonNullable<Msg['tools']>
   pending?: boolean
 }): ReactElement {
-  const [open, setOpen] = useState(pending !== false)
-  const wasPending = useRef(pending !== false)
-  useEffect(() => {
-    const nowPending = pending !== false
-    if (wasPending.current && !nowPending) setOpen(false)
-    else if (!wasPending.current && nowPending) setOpen(true)
-    wasPending.current = nowPending
-  }, [pending])
+  const [open, setOpen] = useState(false)
   const running = pending === true || tools.some((t) => t.pending)
   return (
     <div className={`plan-card tool-timeline ${open ? '' : 'plan-card--collapsed'}`}>
@@ -1293,9 +1286,12 @@ export function ChatApp() {
   const realtimeKeyToastRef = useRef(false)
 
   const threadRef = useRef<HTMLDivElement>(null)
+  const bubbleScrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /** 离底部多少 px 以内仍算「本来就在底部」，新流光进来时继续跟随 */
   const atBottomRef = useRef(true)
+  /** 最近一次已经滚动到可见位置的待处理交互，避免用户操作输入框时反复拉回底部 */
+  const lastInteractionScrollKeyRef = useRef('')
 
   const showToast = useCallback(
     (text: string, kind = 'info', timeout?: number) => setToast({ text, kind, timeout }),
@@ -1662,6 +1658,32 @@ export function ChatApp() {
     })
     return () => window.cancelAnimationFrame(frame)
   }, [turns])
+
+  // 待处理交互属于对话流：出现时主动滚到它那里，而不是浮在内容上挡住阅读。
+  const pendingInteractionKey = [
+    agentAsk ? `ask:${agentAsk.request.questionId}` : '',
+    agentBudget ? `budget:${agentBudget.taskId}:${agentBudget.kind}:${agentBudget.used}` : '',
+    agentConfirm ? `confirm:${agentConfirm.request.callId}` : '',
+    peerDelivery ? `peer:${peerDelivery.requestId}` : '',
+    uiDesktop ? `desktop:${uiDesktop.requestId}` : ''
+  ]
+    .filter(Boolean)
+    .join('|')
+  useEffect(() => {
+    if (!pendingInteractionKey) {
+      lastInteractionScrollKeyRef.current = ''
+      return
+    }
+    const key = `${mode}:${pendingInteractionKey}`
+    if (lastInteractionScrollKeyRef.current === key) return
+    const scroller = mode === 'panel' ? threadRef.current : bubbleScrollRef.current
+    if (!scroller) return
+    const frame = window.requestAnimationFrame(() => {
+      scroller.scrollTop = scroller.scrollHeight
+      lastInteractionScrollKeyRef.current = key
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [inboxOpen, mode, pendingInteractionKey, scriptsOpen, todayOpen])
 
   // 每轮对话结束后自动存一份
   useEffect(() => {
@@ -4033,22 +4055,31 @@ export function ChatApp() {
   const skillDraft = agentConfirm?.request.tool === SAVE_SKILL_TOOL
     ? agentConfirm.request.args as SkillDraft
     : null
-  const agentCards = () => (
-    <div className="agent-card-stack">
+  const submitAgentAnswer = (answer: string): void => {
+    const current = agentAsk
+    if (!current || !answer.trim()) return
+    const questionId = current.request.questionId
+    void window.zhiliao.agentAnswer(questionId, answer)
+    setAgentAsk((cur) => (cur?.request.questionId === questionId ? null : cur))
+    setAgentAnswerText('')
+  }
+
+  const agentCards = () => {
+    if (!pendingInteractionKey) return null
+    return (
+    <div className="chat-interactions">
       {agentAsk && (
-        <div className="agent-card">
-          <div className="agent-card-title">{agent?.name ?? '知了'}在等你回答</div>
-          <div className="agent-card-body">{agentAsk.request.question}</div>
+        <section className="interaction-card interaction-card--ask" aria-label={`${agent?.name ?? '知了'}在等你回答`}>
+          <div className="interaction-title">{agent?.name ?? '知了'}在等你回答</div>
+          <div className="interaction-question">{agentAsk.request.question}</div>
           {agentAsk.request.options?.length ? (
-            <div className="agent-card-actions">
+            <div className="interaction-options" aria-label="可选回答">
               {agentAsk.request.options.map((opt) => (
                 <button
                   key={opt}
-                  className="btn btn--primary btn--sm"
-                  onClick={() => {
-                    void window.zhiliao.agentAnswer(agentAsk.request.questionId, opt)
-                    setAgentAsk(null)
-                  }}
+                  type="button"
+                  className="interaction-option"
+                  onClick={() => submitAgentAnswer(opt)}
                 >
                   {opt}
                 </button>
@@ -4056,42 +4087,38 @@ export function ChatApp() {
             </div>
           ) : null}
           {agentAsk.request.allowFreeText !== false && (
-            <div className="agent-card-actions">
+            <div className="interaction-reply">
               <input
-                className="input"
+                className="input interaction-input"
+                aria-label="输入回答"
                 placeholder="输入回答…"
                 value={agentAnswerText}
                 onChange={(e) => setAgentAnswerText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault()
-                    void window.zhiliao.agentAnswer(agentAsk.request.questionId, agentAnswerText)
-                    setAgentAsk(null)
-                    setAgentAnswerText('')
+                    submitAgentAnswer(agentAnswerText)
                   }
                 }}
               />
               <button
                 className="btn btn--primary btn--sm"
-                onClick={() => {
-                  void window.zhiliao.agentAnswer(agentAsk.request.questionId, agentAnswerText)
-                  setAgentAsk(null)
-                  setAgentAnswerText('')
-                }}
+                disabled={!agentAnswerText.trim()}
+                onClick={() => submitAgentAnswer(agentAnswerText)}
               >
                 回答
               </button>
             </div>
           )}
-        </div>
+        </section>
       )}
       {agentBudget && (
-        <div className="agent-card">
-          <div className="agent-card-title">预算达到上限</div>
-          <div className="agent-card-body">
+        <section className="interaction-card" aria-label="预算达到上限">
+          <div className="interaction-title">预算达到上限</div>
+          <div className="interaction-body">
             {agentBudget.message ?? `${agentBudget.kind}：已用 ${agentBudget.used} / 上限 ${agentBudget.limit}`}
           </div>
-          <div className="agent-card-actions">
+          <div className="interaction-actions">
             <button
               className="btn btn--primary btn--sm"
               onClick={() => {
@@ -4128,20 +4155,20 @@ export function ChatApp() {
               停止
             </button>
           </div>
-        </div>
+        </section>
       )}
       {agentConfirm && (
-        <div className="agent-card">
-          <div className="agent-card-title">
+        <section className="interaction-card" aria-label="需要你确认">
+          <div className="interaction-title">
             {skillDraft ? `技能草稿 · ${skillDraft.name}` : `需要你确认：${agentConfirm.request.title}`}
           </div>
           {skillDraft ? (
-            <div className="agent-card-body">
+            <div className="interaction-body">
               {skillDraft.description}
               <pre className="plan-output" tabIndex={0} aria-label="技能草稿正文">{skillDraft.body}</pre>
             </div>
           ) : (
-            <div className="agent-card-body">
+            <div className="interaction-body">
               {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
               {agentConfirm.request.effect?.preview ? (
                 <pre className="plan-output" aria-label="这次审批绑定的具体效果">
@@ -4159,7 +4186,7 @@ export function ChatApp() {
               ) : null}
             </div>
           )}
-          <div className="agent-card-actions">
+          <div className="interaction-actions">
             <button
               className="btn btn--primary btn--sm"
               onClick={() => {
@@ -4189,15 +4216,15 @@ export function ChatApp() {
               {skillDraft ? '取消' : '拒绝'}
             </button>
           </div>
-        </div>
+        </section>
       )}
       {peerDelivery && (
-        <div className="agent-card">
-          <div className="agent-card-title">「{peerDelivery.targetName}」正在工作</div>
-          <div className="agent-card-body">
+        <section className="interaction-card" aria-label={`「${peerDelivery.targetName}」正在工作`}>
+          <div className="interaction-title">「{peerDelivery.targetName}」正在工作</div>
+          <div className="interaction-body">
             这条对等消息 / 委托要插进来，还是排到它当前工作之后？不选择会在 20 秒后按「插进来」处理。
           </div>
-          <div className="agent-card-actions">
+          <div className="interaction-actions">
             <button
               className="btn btn--primary btn--sm"
               onClick={() => {
@@ -4217,15 +4244,15 @@ export function ChatApp() {
               排队
             </button>
           </div>
-        </div>
+        </section>
       )}
       {uiDesktop && (
-        <div className="agent-card">
-          <div className="agent-card-title">「{uiDesktop.agentName}」同时在多个桌面</div>
-          <div className="agent-card-body">
+        <section className="interaction-card" aria-label={`「${uiDesktop.agentName}」同时在多个桌面`}>
+          <div className="interaction-title">「{uiDesktop.agentName}」同时在多个桌面</div>
+          <div className="interaction-body">
             它第一次需要执行界面操作，请选择使用哪个桌面；20 秒不选会使用最近聚焦的桌面。
           </div>
-          <div className="agent-card-actions">
+          <div className="interaction-actions">
             {uiDesktop.options.map((option) => (
               <button
                 key={option.desktopKey}
@@ -4239,10 +4266,11 @@ export function ChatApp() {
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
-  )
+    )
+  }
 
   /** 从气泡/面板进入今日简报；气泡里顺便展开完整面板 */
   const openToday = (id?: string): void => {
@@ -4662,7 +4690,7 @@ export function ChatApp() {
         </div>
       </div>
 
-      <div className="bubble-scroll">
+      <div className="bubble-scroll" ref={bubbleScrollRef}>
         {question && (
           <>
             <MessageFileRefs
@@ -4759,6 +4787,7 @@ export function ChatApp() {
           </div>
         )}
         {bot?.citations?.length ? <CitationCards citations={bot.citations} /> : null}
+        {agentCards()}
       </div>
 
       {image && (
@@ -4992,6 +5021,7 @@ export function ChatApp() {
             actions={rowActions}
           />
         ))}
+        {agentCards()}
       </main>
 
       <footer className="composer">
@@ -5482,7 +5512,6 @@ export function ChatApp() {
   return (
     <div className={`chat chat--${mode}`}>
       {mode === 'panel' ? renderPanel() : renderBubble()}
-      {agentCards()}
       {isCall && renderCall()}
       {historyOpen && renderHistory()}
       {historyTask && (

@@ -567,6 +567,124 @@ describe('等待与审批的长任务语义', () => {
       globalThis.fetch = original
     }
   })
+
+  it('普通写入不会因为建立了任务契约而逐次请求确认', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const original = globalThis.fetch
+    let call = 0
+    globalThis.fetch = (async () => {
+      call++
+      if (call === 1) {
+        return toolCall('write1', 'fs_write', { path: 'out.md', content: '# 普通步骤\n' })
+      }
+      return finish({ summary: '交付完成' })
+    }) as typeof fetch
+    let off = (): void => undefined
+    let taskId = ''
+    let confirmations = 0
+    try {
+      await withWorkspace(async (root) => {
+        const done = new Promise<Record<string, unknown>>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('ordinary step test timeout')), 8000)
+          off = agentRuntime.onEvent((evt) => {
+            if (taskId && evt['taskId'] !== taskId) return
+            if (evt['type'] === 'agent:done') {
+              clearTimeout(timer)
+              resolve(evt)
+            } else if (evt['type'] === 'agent:confirm-request') {
+              confirmations += 1
+              const request = evt['request'] as { callId: string; taskId: string }
+              void agentRuntime.confirm(request.callId, true, request.taskId, MAIN_AGENT_ID)
+            }
+          })
+        })
+        const start = await agentRuntime.startTask(
+          '写一份普通交付文件',
+          {
+            source: 'chat',
+            allowTools: ['fs_write', 'finish'],
+            observe: false,
+            silentDone: true,
+            noMemory: true,
+            taskBrief: { title: '普通交付', kind: 'document' }
+          },
+          undefined,
+          (id) => {
+            taskId = id
+          }
+        )
+        expect(start.error).toBeUndefined()
+        const result = await done
+        expect(result['status']).toBe('done')
+        expect(confirmations).toBe(0)
+        expect(fs.readFileSync(path.join(root, 'out.md'), 'utf8')).toContain('普通步骤')
+        expect(call).toBe(2)
+      })
+    } finally {
+      off()
+      globalThis.fetch = original
+    }
+  })
+
+  it('用户明确限定的范围仍是边界，范围外写入继续请求确认', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const original = globalThis.fetch
+    let call = 0
+    globalThis.fetch = (async () => {
+      call++
+      if (call === 1) {
+        return toolCall('write1', 'fs_write', { path: 'outside.md', content: '需要单独确认' })
+      }
+      return finish({ summary: '已获确认并完成' })
+    }) as typeof fetch
+    let off = (): void => undefined
+    let taskId = ''
+    let confirmations = 0
+    try {
+      await withWorkspace(async (root) => {
+        const allowed = path.join(root, 'allowed')
+        fs.mkdirSync(allowed)
+        const done = new Promise<Record<string, unknown>>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('grant boundary test timeout')), 8000)
+          off = agentRuntime.onEvent((evt) => {
+            if (taskId && evt['taskId'] !== taskId) return
+            if (evt['type'] === 'agent:done') {
+              clearTimeout(timer)
+              resolve(evt)
+            } else if (evt['type'] === 'agent:confirm-request') {
+              confirmations += 1
+              const request = evt['request'] as { callId: string; taskId: string }
+              void agentRuntime.confirm(request.callId, true, request.taskId, MAIN_AGENT_ID)
+            }
+          })
+        })
+        const start = await agentRuntime.startTask(
+          '只允许修改 allowed 目录',
+          {
+            source: 'chat',
+            allowTools: ['fs_write', 'finish'],
+            observe: false,
+            silentDone: true,
+            noMemory: true,
+            taskGrant: { writeRoots: [allowed] }
+          },
+          undefined,
+          (id) => {
+            taskId = id
+          }
+        )
+        expect(start.error).toBeUndefined()
+        const result = await done
+        expect(result['status']).toBe('done')
+        expect(confirmations).toBe(1)
+        expect(fs.readFileSync(path.join(root, 'outside.md'), 'utf8')).toBe('需要单独确认')
+        expect(call).toBe(2)
+      })
+    } finally {
+      off()
+      globalThis.fetch = original
+    }
+  })
 })
 
 describe('独立只读复核与重启恢复', () => {
