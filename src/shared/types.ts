@@ -1,4 +1,11 @@
-import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
+import type {
+  MaterialCitation,
+  PlanStep,
+  ProactiveTimeWindow,
+  TaskBrief,
+  TaskCompletionReport,
+  TaskVerification
+} from './agent'
 import type { ExternalOperation } from './operations'
 import type { ComposerReference } from './composer'
 
@@ -350,6 +357,14 @@ export interface StoredTurn {
   citations?: MaterialCitation[]
   /** 任务在等待外部长操作时保存的等待卡片状态；重载后据此恢复“等待中”并接回任务 */
   waitingOperations?: ExternalOperation[]
+  /** 任务契约与完成报告：窗口重建后可从会话直接显示任务卡 */
+  brief?: TaskBrief
+  completionReport?: TaskCompletionReport
+  agentPlan?: PlanStep[]
+  taskStatus?: string
+  waitingReason?: string
+  waitingMessage?: string
+  artifacts?: string[]
 }
 
 export interface ChatSession {

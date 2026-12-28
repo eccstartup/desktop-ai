@@ -5,7 +5,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { ToolRegistry } from './registry'
-import { dataDir, readDataJson, writeDataJson } from '../../store'
+import {
+  dataDir,
+  readDataJson,
+  writeDataJsonDurable,
+  writeFileAtomicDurable
+} from '../../store'
+import { physicalPath, protectedPathReason } from '../task-policy'
 
 const execFileAsync = promisify(execFile)
 
@@ -26,16 +32,39 @@ function loadManifest(taskId: string): Manifest {
 }
 
 function saveManifest(taskId: string, m: Manifest): void {
-  writeDataJson(path.join('backups', taskId, 'manifest.json'), m)
+  writeDataJsonDurable(path.join('backups', taskId, 'manifest.json'), m)
+}
+
+const pathLocks = new Map<string, Promise<void>>()
+
+/** 同一真实路径的读改写串行化（包括备份、写入和清单落盘）。 */
+async function withPathLock<T>(target: string, fn: () => Promise<T> | T): Promise<T> {
+  const key = physicalPath(target)
+  const previous = pathLocks.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = previous.then(() => gate)
+  pathLocks.set(key, tail)
+  await previous
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (pathLocks.get(key) === tail) pathLocks.delete(key)
+  }
 }
 
 const PROTECTED = ['/System', '/usr', '/bin', '/sbin', '/private/etc', '/Library/System', '/dev', '/proc']
 
 export function assertWritablePath(p: string): string | null {
-  const abs = path.resolve(p)
+  const abs = physicalPath(p)
   if (abs === '/' || abs === path.resolve(process.env.HOME ?? '/nonexistent')) {
     return '不能直接修改根目录或 home 目录'
   }
+  const protectedReason = protectedPathReason(abs)
+  if (protectedReason) return protectedReason
   for (const prefix of PROTECTED) {
     if (abs === prefix || abs.startsWith(prefix + '/')) return `受系统保护的路径不允许写入：${abs}`
   }
@@ -147,8 +176,10 @@ export function outsideWorkspace(
   target: string
 ): string | null {
   if (!root || allowOutside) return null
-  if (insideRoot(root, target)) return null
-  return `路径在工作区外，当前身份权限不允许访问：${target}（工作区：${root}）`
+  const realRoot = physicalPath(root)
+  const realTarget = physicalPath(target)
+  if (insideRoot(realRoot, realTarget)) return null
+  return `路径在工作区外，当前身份权限不允许访问：${realTarget}（工作区：${realRoot}）`
 }
 
 function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.Stats) => boolean | void): void {
@@ -353,27 +384,18 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       risk: 'write'
     },
     async (args, ctx) => {
-      const file = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const file = physicalPath(resolveDir(String(args['path'] ?? ''), workspaceRoot))
       const outside = outsideWorkspace(workspaceRoot, allowOutside, file)
       if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(file)
       if (bad) return { ok: false, content: '', error: bad }
       try {
-        backupPath(ctx.taskId, file, 'write')
-        fs.mkdirSync(path.dirname(file), { recursive: true })
-        const tmp = `${file}.zhiliao-${crypto.randomBytes(4).toString('hex')}.tmp`
-        fs.writeFileSync(tmp, String(args['content'] ?? ''), 'utf8')
-        try {
-          fs.renameSync(tmp, file)
-        } catch (err) {
-          try {
-            fs.rmSync(tmp, { force: true })
-          } catch {
-            /* ignore */
-          }
-          throw err
-        }
-        return { ok: true, content: `已写入 ${file}（写前已备份，可在任务卡撤销）`, meta: { path: file } }
+        return await withPathLock(file, () => {
+          backupPath(ctx.taskId, file, 'write')
+          fs.mkdirSync(path.dirname(file), { recursive: true })
+          writeFileAtomicDurable(file, String(args['content'] ?? ''), { mode: 0o600 })
+          return { ok: true, content: `已写入 ${file}（写前已备份，可在任务卡撤销）`, meta: { path: file } }
+        })
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
       }
@@ -394,16 +416,24 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       risk: 'write'
     },
     async (args, ctx) => {
-      const file = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const file = physicalPath(resolveDir(String(args['path'] ?? ''), workspaceRoot))
       const outside = outsideWorkspace(workspaceRoot, allowOutside, file)
       if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(file)
       if (bad) return { ok: false, content: '', error: bad }
       try {
-        backupPath(ctx.taskId, file, 'append')
-        fs.mkdirSync(path.dirname(file), { recursive: true })
-        fs.appendFileSync(file, String(args['content'] ?? ''), 'utf8')
-        return { ok: true, content: `已追加到 ${file}` }
+        return await withPathLock(file, () => {
+          backupPath(ctx.taskId, file, 'append')
+          fs.mkdirSync(path.dirname(file), { recursive: true })
+          const fd = fs.openSync(file, 'a')
+          try {
+            fs.writeFileSync(fd, String(args['content'] ?? ''), 'utf8')
+            fs.fsyncSync(fd)
+          } finally {
+            fs.closeSync(fd)
+          }
+          return { ok: true, content: `已追加到 ${file}` }
+        })
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
       }
@@ -424,8 +454,8 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       risk: 'write'
     },
     async (args, ctx) => {
-      const from = resolveDir(String(args['from'] ?? ''), workspaceRoot)
-      const to = resolveDir(String(args['to'] ?? ''), workspaceRoot)
+      const from = physicalPath(resolveDir(String(args['from'] ?? ''), workspaceRoot))
+      const to = physicalPath(resolveDir(String(args['to'] ?? ''), workspaceRoot))
       const outside =
         outsideWorkspace(workspaceRoot, allowOutside, from) ??
         outsideWorkspace(workspaceRoot, allowOutside, to)
@@ -434,11 +464,13 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       if (bad) return { ok: false, content: '', error: bad }
       if (!fs.existsSync(from)) return { ok: false, content: '', error: `源路径不存在：${from}` }
       try {
-        backupPath(ctx.taskId, from, 'move-from')
-        backupPath(ctx.taskId, to, 'move-to')
-        fs.mkdirSync(path.dirname(to), { recursive: true })
-        fs.renameSync(from, to)
-        return { ok: true, content: `已移动 ${from} → ${to}` }
+        return await withPathLock(to, async () => {
+          backupPath(ctx.taskId, from, 'move-from')
+          backupPath(ctx.taskId, to, 'move-to')
+          fs.mkdirSync(path.dirname(to), { recursive: true })
+          fs.renameSync(from, to)
+          return { ok: true, content: `已移动 ${from} → ${to}` }
+        })
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
       }
@@ -459,16 +491,18 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
       risk: 'write'
     },
     async (args, ctx) => {
-      const target = resolveDir(String(args['path'] ?? ''), workspaceRoot)
+      const target = physicalPath(resolveDir(String(args['path'] ?? ''), workspaceRoot))
       const outside = outsideWorkspace(workspaceRoot, allowOutside, target)
       if (outside) return { ok: false, content: '', error: outside }
       const bad = assertWritablePath(target)
       if (bad) return { ok: false, content: '', error: bad }
       if (!fs.existsSync(target)) return { ok: false, content: '', error: `路径不存在：${target}` }
       try {
-        backupPath(ctx.taskId, target, 'delete')
-        fs.rmSync(target, { recursive: true, force: true })
-        return { ok: true, content: `已删除 ${target}（已备份，可在任务卡撤销）` }
+        return await withPathLock(target, () => {
+          backupPath(ctx.taskId, target, 'delete')
+          fs.rmSync(target, { recursive: true, force: true })
+          return { ok: true, content: `已删除 ${target}（已备份，可在任务卡撤销）` }
+        })
       } catch (err) {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
       }

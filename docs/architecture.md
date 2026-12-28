@@ -12,6 +12,7 @@
 | 界面与 IPC | [renderer/src/main.tsx](../src/renderer/src/main.tsx)、[preload/index.ts](../src/preload/index.ts)、[main/ipc.ts](../src/main/ipc.ts) | React 按 URL hash 选视图，界面经 `window.zhiliao` 调用主进程，主进程校验请求来源并推送事件 |
 | 智能体身份与桌面 | [agents/coordinator.ts](../src/main/agents/coordinator.ts)、[agents/presence.ts](../src/main/agents/presence.ts)、[native/](../native/) | 管理身份、桌面可见性、窗口归属与桌面切换 |
 | 智能体执行 | [agent/runtime.ts](../src/main/agent/runtime.ts)、[agent/tools/](../src/main/agent/tools/)、[agent/environment.ts](../src/main/agent/environment.ts) | 任务排队、工具策略与确认、桌面操作资格、执行验证与恢复 |
+| 长任务工作 | [agent/work-brief.ts](../src/main/agent/work-brief.ts)、[agent/task-policy.ts](../src/main/agent/task-policy.ts)、[agent/task-preflight.ts](../src/main/agent/task-preflight.ts)、[agent/task-review.ts](../src/main/agent/task-review.ts)、[agent/task-recovery.ts](../src/main/agent/task-recovery.ts)、[TaskCard.tsx](../src/renderer/src/components/TaskCard.tsx) | 任务契约、真实路径与范围授权、审批效果绑定、只读预检与第二读者、完成报告、重启恢复和任务卡 |
 | 模型与语音 | [config/](../src/main/config/)、[routerplusClient.ts](../src/main/routerplusClient.ts)、[voiceRealtime.ts](../src/main/voiceRealtime.ts) | 解析角色配置，用 RouterPlus 接入供应商，桥接流式模型和实时语音 |
 | 后台能力 | [automation/](../src/main/automation/)、[proactive/](../src/main/proactive/)、[channels/](../src/main/channels/)、[mcp/](../src/main/mcp/) | 定时触发、关注与通知、Telegram 和飞书、MCP 工具接入 |
 | 协作任务 | [missions/](../src/main/missions/)、[mission-tools.ts](../src/main/agent/mission-tools.ts)、[MissionsApp.tsx](../src/renderer/src/views/MissionsApp.tsx) | 消息中心「任务」标签里的 Mission / 负责人自主组队 / 子任务依赖 / 验收 / 共享产物 / 确定性调度与停止 |
@@ -320,9 +321,9 @@ interface MemoryPrincipal {
 | `secret.bin` | DeepSeek Key，AES-256-GCM，key 在 `device.key`（0600）；`jev.bin` 同上 |
 | `stats.json` | 每日 token 与花费 |
 | `screen-diag.log` | 抓屏失败时追加一行，排查用 |
-| `tasks/<id>.json` | 任务检查点：目标、计划、预算、用量、最近观察、验证结果 |
+| `tasks/<id>.json` | 任务检查点：目标、计划、预算、用量、最近观察、验证结果，以及长任务契约、范围授权、审批效果绑定、恢复分类和完成报告 |
 | `contexts/<id>.json` | 最近一次模型上下文检查点（图片已剥离，恢复后重新观察） |
-| `events/<id>.jsonl` | 任务事件：用户引导、计划、模型轮次、工具意图/结果、暂停/恢复、验证 |
+| `events/<id>.jsonl` | 任务事件：用户引导、契约版本、计划、关键决定与尝试、模型轮次、工具意图/结果、审批效果、暂停/恢复、恢复核对与验收 |
 | `evidence/<id>/` | 本地视觉证据：截图、AX 文本/节点、窗口信息；默认保留 7 天 |
 | `artifacts/<id>/` | 被截断的超长工具输出全文，供 `read_artifact` 分段读取 |
 | `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
@@ -333,18 +334,26 @@ interface MemoryPrincipal {
 | `briefings.json` | 每日简报历史、补发与已读状态 |
 | `proactive*.json` | 关注任务配置、调度状态、目标、承诺、规则、接管租约和通知去重状态；逐项说明沿用原表 |
 | `review-candidates.json` | 失败/复盘教训候选，接受后按所属身份写入长期记忆 |
+| `preference-rules.json` | 用户确认的长期偏好规则：版本、来源任务与撤销历史 |
+| `task-experiences.json` | 低信任任务经历（一次成功不会自动升级为规则或 Skill） |
 | `agents.json` | 智能体身份、环境、身份/权限配置 |
 
 不用系统钥匙串：ad-hoc / 自签名应用每次重打包都会触发「想要访问钥匙串」的系统弹窗，很烦。
 
-### 任务控制与恢复
+### 长任务工作：任务控制、契约与恢复
+
+长任务工作不是新的运行实体：还是同一个前台 `AgentTask`，只是状态与等待不再依赖窗口存在。详细契约见 [长任务工作能力](long-task-work.md)。
 
 - 输入框在任务运行中仍有意义：Enter 发送引导，工具栏可暂停/继续/接管/后续；停止后队列中的消息退回输入框。
-- 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。
-- 工具执行前先写 `tool_intent`，执行后写 `tool_result`。恢复时只重试只读/可重复动作；UI、写入、网络和发送类结果未知时不自动重放。
-- 重启后 `recoverInterruptedTasks` 把遗留的 running/queued 任务标为 paused + interrupted；用户点恢复才继续。
+- 任务状态、检查点、问题、审批和交付先原子写入磁盘（临时文件、`fsync`、rename、目录 `fsync`），再通知窗口；窗口只是订阅者，重建后从持久任务补回任务卡。问题与确认不再自动超时：任务保持 `waiting` 并进入收件箱，用户回来对同一个任务回答或审批。
+- 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。同一身份同一时间仍只有一个前台执行位。
+- 有交付的复杂任务先形成 `TaskBrief`：目标、交付物、约束、非目标、输入、验收、假设、写入范围和预算快照；简单问答不强制契约。模型只能追加约束 / 交付物 / 验收，不能删除用户确认的必需项、改预算或扩权；每次修改版本递增，旧版本保留在事件中。计划步骤带 `outputs` / `doneWhen` / `evidenceIds`，决定与尝试进入任务事件并在每轮注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项和下一步）。
+- 一次任务范围授权由用户确认并绑定任务 ID，任务结束即失效；路径按真实落点解析（父目录符号链接、目标符号链接、`..`、同前缀兄弟目录），并禁止根目录、整个 home、系统目录和知了配置 / 状态目录。范围内可备份撤销的写入可自动执行；删除、对外发送、网络、UI 和未列明命令仍逐次审批，模型不能修改审批策略。审批绑定工具、任务、目标、前像 / 后像或参数摘要，文件在等待期间变化、目标被替换或命令参数变化都会使旧同意失效。文件写入按真实物理目标串行化。
+- 工具执行前先写 `tool_intent`（含效果绑定），执行后写 `tool_result`。启动时 `recoverInterruptedTasks` 核对未决工具意图的本地写入前后像，按分类恢复：安全中断任务由 `autoResumeInterruptedTasks` 自动续跑（同一身份仍前台串行，忙时稍后重试）；待回答 / 审批恢复原卡片；用户手动暂停、预算 / 上下文等待保持手动；外部发送 / UI / 网络等无法确认的副作用转为 `unknown_effect` 等用户处理，不自动重放。恢复沿用原契约、原范围授权、原权限和原预算，不因重启扩权或重置预算。
+- 宿主验收检查文件 / 哈希 / JSON / 表格与文稿结构、测试命令及退出码；必需验收失败或缺失不能让任务标为已验证完成，纯文本回复也不能绕过必需契约。需要复核时另起无工具、只读的第二读者，只给契约、交付物和宿主记录的读取 / 执行清单；blocking 问题回到执行者修复，执行者可答辩一次，仍有分歧交给用户并原样写进完成报告；复核失败或无可靠模型时明确标为未验证。
+- 四个内置工作 Skill（调研决策、代码修改、数据分析、文档 / 演示交付）写明何时用 / 不用、步骤、质量门槛和失败换法；代码 / 数据类任务先由宿主只读预检项目类型、可用命令、数据结构和上次失败证据，查不到就写未知。任务里用户连续补充生成的偏好候选、按模式成功生成的 Skill 候选和失败教训都先进入候选；只有用户确认后才成为可撤销的长期规则（保留来源、版本和旧文本），一次成功只记为低信任经历。
 - 重启时仍未回答/确认的交互会把原来的提问/确认卡片重新显示出来；用户给出真实回答或决定后任务才继续，不伪造回答。
-- 上下文压缩后追加由运行时生成的「任务状态卡」，不依赖摘要模型保留当前窗口、产物、未决事项和观察证据；旧截图通过 `recall_observation` 按需取回。
+- 上下文压缩后追加由运行时生成的「任务状态卡」，不依赖摘要模型保留当前窗口、产物、未决事项和观察证据；旧截图通过 `recall_observation` 按需取回。每轮还会记录实际上下文清单（消息数、token 估算、契约版本、任务帧哈希、可用工具和实际读取路径）。
 - `finish` 可带 `checks`（文件、窗口、应用、界面文本等）；检查失败会回到模型修正，通过/未验证/失败写入任务和完成事件。
 - 任务检查点保存 source、allowTools/denyTools、readOnly、noMemory 等执行策略；恢复不会放宽原任务权限。
 - 界面类 `checks` 会先重新 observe，再验证；不会用旧截图声称当前界面已通过。
@@ -352,6 +361,7 @@ interface MemoryPrincipal {
 - 用户资料库只读接入 `list_materials` / `search_materials` / `read_material`；文件导入拒绝符号链接，网页通过现有 fetch 文档接口保存正文。检索结果绑定快照并用任务内 `M1` 引用登记，回答引用以可点击卡片展示，旧引用仍指向旧快照并提示过期。
 - MCP 支持 OAuth 发现（protected resource + authorization server metadata）、动态客户端注册、PKCE、回调、token 加密保存和 refresh；也支持 `oauth_login` / `oauth_logout` 工具。
 - Skills 的 `references/`、`assets/` 通过 `read_skill_file` 按需读取；MCP server 可配置 `exposure: auto|direct|deferred`，工具发现受 allowTools / readOnly 过滤。
+- 固定基准在 `benchmarks/long-tasks/cases.json`（12 例、默认每例 3 次）和 `benchmarks/work-skills/triggers.json`；`npm run benchmark:long-tasks` 需要真实模型与 API Key，默认 CI 只跑结构与行为回归。
 
 ---
 

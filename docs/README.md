@@ -28,6 +28,7 @@
 - [协作任务（Mission）](collaboration-missions.zh-CN.md)
 - [桌面智能体 · 原生 helper 与 macOS 升级回归记录](desktop-agents-macos-regression.md)
 - [长任务监控实现记录](long-task-monitoring-implementation.md)
+- [长任务工作能力：任务契约、范围授权、验收、独立复核、重启恢复与基准](long-task-work.md)
 
 ## 其它
 

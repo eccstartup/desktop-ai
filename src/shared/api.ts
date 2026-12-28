@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
@@ -99,6 +99,8 @@ export type AppEvent =
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
+  | { type: 'agent:brief'; taskId: string; brief?: TaskBrief }
+  | { type: 'agent:task'; taskId: string; task: AgentTask }
   | { type: 'agent:message-delta'; taskId: string; text: string }
   | { type: 'agent:tool-start'; taskId: string; callId: string; name: string; title?: string; args?: unknown; risk?: string; source?: string }
   | { type: 'agent:tool-end'; taskId: string; callId: string; name?: string; ok: boolean; output?: string; error?: string; verified?: boolean }
@@ -109,7 +111,7 @@ export type AppEvent =
   | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
   | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
   | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
-  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[] }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[]; completionReport?: TaskCompletionReport }
   | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
@@ -560,6 +562,8 @@ export interface ZhiliaoApi {
   reviewCandidates(): Promise<ReviewCandidate[]>
   reviewAcceptCandidate(id: string): Promise<{ ok: boolean; recordId?: string; error?: string }>
   reviewDismissCandidate(id: string): Promise<{ ok: boolean }>
+  preferenceRules(): Promise<PreferenceRule[]>
+  preferenceRevoke(id: string): Promise<{ ok: boolean; error?: string }>
   /* ---------------- MCP ---------------- */
   mcpList(): Promise<unknown[]>
   mcpRaw(): Promise<Record<string, unknown>>

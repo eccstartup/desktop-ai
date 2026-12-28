@@ -145,6 +145,8 @@ if (!locked) {
         showMessagesWindow({ threadId: evt['threadId'] }, false)
       }
     })
+    // 重启恢复：安全任务自动续跑、待回答/审批恢复原卡片；未知副作用保持待处理。
+    void agentRuntime.autoResumeInterruptedTasks()
 
     app.on('activate', () => showChat('panel'))
 

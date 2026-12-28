@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.16.1（长任务工作能力：关掉窗口也把同一个任务做完）
+
+- **任务契约与完成报告**：有交付的复杂任务先形成 `TaskBrief`（目标、交付物、必需项、约束、非目标、输入、验收、假设、写入范围和预算快照），简单问答不强制；模型只能追加约束 / 交付物 / 验收，不能删必需项、改预算或扩权，每次修改版本递增并保留旧版本。计划步骤新增 `outputs` / `doneWhen` / `evidenceIds`；新增 `update_task_brief`、`record_decision`、`record_attempt` 工具，关键决定、被否方案和失败路线在压缩或恢复后仍注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项、下一步）。任务卡展示契约、验收证据、计划、决定、授权和交付报告。`finish` 新增一次 `rebuttal` 答辩参数，宿主检查新增 `file_sha256` / `file_regex` / `json_valid` / `json_path` / `json_equals` / `document_shape` / `document_contains` / `xlsx_table` / `command`。
+- **关窗继续、等待不超时**：任务状态、检查点、问题、审批和交付先原子写盘再通知窗口（临时文件、`fsync`、rename、目录 `fsync`，事件追加也 `fsync`）；窗口重建后从持久任务补回任务卡、问题、计划、契约、产物、验证与报告。问题和确认取消自动超时，任务进入 `waiting` 并记录 `waitingReason`，同时进入收件箱；任务被自动恢复或只能从检查点处理时，回答 / 确认会先找回原任务。预算到达上限时保留已完成部分，等用户决定继续、调整或停止，模型不能自行延长。
+- **一次范围授权与审批绑定**：新增 `request_task_grant`。用户可批准有限目录范围、是否允许执行命令和确切命令清单；授权绑定任务 ID，任务结束即失效并保留历史。路径按真实落点校验（父目录 / 目标符号链接、`..`、同前缀兄弟目录），额外禁止根目录、整个 home、系统目录和知了自己配置 / 状态目录。范围内可备份撤销的写入与验收可自动执行；删除、对外发送、网络、UI、范围外写入和未列明命令仍逐次审批。审批绑定工具、任务、目标、前像 / 后像或参数摘要，保存实际 diff / 命令预览；等待期间文件或参数变化会让旧同意失效并重新询问。文件工具按真实物理目标串行化，保留写前备份与写后 `fsync`。
+- **工作 Skills、预检与第二读者**：新增 `research-decision-memo` / `code-change` / `data-analysis` / `document-delivery` 四个内置工作 Skill 与正反触发样例；代码 / 数据任务开始时由宿主只读预检项目类型、可用测试 / 构建命令、数据文件表头和上次失败证据，查不到写未知。需要复核时另起无工具、只读的第二读者，只给契约、交付物和宿主记录的读取 / 执行清单；blocking 问题先回执行者修复，执行者可答辩一次，仍有分歧交用户并原样写进报告；复核失败或无可靠模型时标为未验证。必需验收失败或交付缺失不能标记为已验证完成，纯文本回复也不能绕过必需契约。
+- **重启恢复与故障注入**：启动时扫描未完成任务，核对未决工具意图的本地写入前后像；安全中断任务自动续跑（同一身份仍前台串行，忙时稍后重试），待回答 / 审批恢复原卡片，用户手动暂停、预算 / 上下文等待保持手动，外部发送 / UI / 网络等未知副作用转为 `unknown_effect` 等待用户、不自动重放。恢复沿用原契约、原范围授权、原权限和原预算。新增子进程真实 `SIGKILL` 故障注入测试，核对保存意图、写入和结果边界不会重复副作用。
+- **偏好与经验**：任务中连续两次用户补充生成偏好候选，用户采纳后才写入可撤销的长期规则并保留来源、版本和旧文本；一次成功只记低信任经历，同一模式成功三次才生成人工审阅的 Skill / 方法候选；失败按任务 / 环境、上下文、计划、工具、验收、权限分层归因。设置页「任务记录与回滚」新增已确认长期规则列表和撤销。
+- **固定基准**：新增 `benchmarks/long-tasks/cases.json`（12 例，覆盖调研备忘录、代码修改、数据分析、文档 / 演示交付和简单问答，默认每例重复 3 次）与 `benchmarks/work-skills/triggers.json`；`npm run benchmark:long-tasks` 需要真实模型和 API Key，默认 CI 只跑结构与行为回归。真实模型分数尚未预置。
+- **文档整理**：新增 [长任务工作能力](docs/long-task-work.md) 作为当前说明，原长任务计划移入归档；更新 README、[使用指南](docs/usage.zh-CN.md) 和 [架构说明](docs/architecture.md) 的任务契约、授权、验收与恢复章节，补齐问题台账和恢复语义。
+- 测试：新增 `test/long-task-runtime.test.ts`、`test/long-task-foundation.test.ts`、`test/task-policy.test.ts`、`test/work-skills.test.ts`、`test/task-fault-injection.test.ts`、`test/task-fault-worker.test.ts`、`test/long-task-benchmark.test.ts`；`npm test`（120 个文件 / 590 个测试，588 项通过、2 项按环境默认跳过）、`npm run typecheck`、`npm run build` 通过；本机 macOS arm64 打包、签名校验与本地安装验证完成。
+
 ## 0.16.0（智能体存储升级为环境状态库）
 
 - **单 SQLite 环境状态库**：新增 `src/main/state/db.ts` 与 `src/main/state/sessions.ts`，用 `userData/state.sqlite`（WAL、事务、FTS5）保存长期记忆、会话、共享活链接、候选、记忆版本和状态事件；旧 `memory/*.jsonl` 与 `sessions*.json` 首次启动自动迁移，并保留 `memory/legacy/`、`legacy/sessions/` 备份。schema 与迁移标记见 `state_meta`。

@@ -1,5 +1,6 @@
 import type { ToolRegistry } from './registry'
 import { backupPath, outsideWorkspace, resolveDir } from './fs-tools'
+import { physicalPath } from '../task-policy'
 import { documentService } from '../../documents'
 import { renderPdfPageImages } from '../../documents/pdf-pages'
 import type {
@@ -75,7 +76,7 @@ export function registerDocumentTools(registry: ToolRegistry, options: DocumentT
     ...(options.mcpServers !== undefined ? { mcpServers: options.mcpServers } : {})
   }
   const checkPath = (raw: string, label = '文件'): { path?: string; error?: string } => {
-    const target = resolveDir(raw, workspaceRoot)
+    const target = physicalPath(resolveDir(raw, workspaceRoot))
     const outside = outsideWorkspace(workspaceRoot, allowOutside, target)
     if (outside) return { error: `${label}：${outside}` }
     return { path: target }

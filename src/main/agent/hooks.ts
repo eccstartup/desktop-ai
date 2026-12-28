@@ -33,8 +33,19 @@ export interface RuntimeHooks {
   finish(
     summary: string,
     evidence?: string,
-    checks?: VerificationCheckInput[]
+    checks?: VerificationCheckInput[],
+    rebuttal?: string
   ): Promise<{ ok: boolean; content: string; verification?: TaskVerification; error?: string }>
+  /** 形成或更新当前任务的交付契约；模型不能借此扩大权限或预算。 */
+  updateTaskBrief?(
+    input: Record<string, unknown>
+  ): { ok: boolean; content: string; error?: string }
+  /** 请求用户确认有限的任务范围授权；批准后也只覆盖该范围。 */
+  requestTaskGrant?(
+    input: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }>
+  recordDecision?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
+  recordAttempt?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
   /** 在桌面角落弹出一条这个身份的说话气泡；用户点击后展开完整对话 */
   showSpeechBubble?(input: { text: string }): Promise<{ ok: boolean; content: string; error?: string }>

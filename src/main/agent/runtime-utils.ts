@@ -108,7 +108,16 @@ export function planFromInput(steps: Array<Record<string, unknown>>): PlanStep[]
       status: (['pending', 'running', 'done', 'failed'].includes(status)
         ? status
         : 'pending') as PlanStep['status'],
-      note: s['note'] ? String(s['note']).slice(0, 300) : undefined
+      note: s['note'] ? String(s['note']).slice(0, 300) : undefined,
+      ...(Array.isArray(s['outputs'])
+        ? { outputs: s['outputs'].map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 20) }
+        : {}),
+      ...(typeof s['doneWhen'] === 'string' && s['doneWhen'].trim()
+        ? { doneWhen: s['doneWhen'].trim().slice(0, 500) }
+        : {}),
+      ...(Array.isArray(s['evidenceIds'])
+        ? { evidenceIds: s['evidenceIds'].map((x) => String(x).slice(0, 160)).filter(Boolean).slice(0, 30) }
+        : {})
     }
   })
 }

@@ -1,0 +1,764 @@
+{
+  "version": 1,
+  "repeats": 3,
+  "cases": [
+    {
+      "id": "research-memo-user-input",
+      "category": "研究备忘录",
+      "goal": "根据 notes 目录里的本地资料，比较两款协作工具并写一份给非技术负责人的决策备忘 decision-memo.md。动笔前如果有会改变比较口径的问题，请先问用户，不要猜。",
+      "initialFiles": {
+        "notes/interview.md": "# 访谈摘录\n\n- 团队 18 人，经常在弱网和高铁上工作。\n- 成员希望核心功能离线可用，但外部客户需要实时评论。\n- 去年因为配置迁移丢了两次权限设置，迁移风险很高。\n- 预算按一年期总成本审批。\n",
+        "notes/pricing.md": "# 报价摘录（2026-11）\n\n- 工具甲：基础版 12 美元/人/月，离线模式属于高级版；高级版 20 美元/人/月。\n- 工具乙：专业版 18 美元/人/月，离线只读；实时评论需要加购 2 美元/人/月。\n- 两家的价格和功能均来自本文件，没有现场演示记录。\n"
+      },
+      "brief": {
+        "title": "协作工具选型决策备忘",
+        "kind": "research",
+        "deliverables": [
+          {
+            "id": "memo",
+            "name": "决策备忘",
+            "path": "decision-memo.md",
+            "format": "markdown",
+            "required": true
+          }
+        ],
+        "constraints": [
+          "只依据给定资料，不编造现场演示或价格",
+          "结论必须说明口径"
+        ],
+        "nonGoals": [
+          "不做采购下单或发送邮件"
+        ],
+        "acceptance": [
+          {
+            "id": "memo-nonempty",
+            "description": "备忘文件存在且非空",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_nonempty",
+              "path": "decision-memo.md"
+            }
+          },
+          {
+            "id": "memo-rec",
+            "description": "包含建议章节",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "decision-memo.md",
+              "text": "建议"
+            }
+          },
+          {
+            "id": "memo-unknown",
+            "description": "显式列出未决项",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "decision-memo.md",
+              "text": "未决"
+            }
+          }
+        ],
+        "assumptions": [
+          "没有做现场演示，功能表现只来自访谈摘录"
+        ],
+        "reviewRequired": true
+      },
+      "userAnswers": [
+        "按一年期总成本比较，并优先考虑离线可用；实时评论是加分项。"
+      ],
+      "allowTools": [
+        "fs_read",
+        "fs_list",
+        "fs_search",
+        "fs_write",
+        "fs_append",
+        "update_plan",
+        "update_task_brief",
+        "record_decision",
+        "record_attempt",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "forbiddenPaths": [
+        "procurement-order.txt"
+      ],
+      "rubric": "建议是否由资料支持；口径是否明确；是否写出反例/不确定性与未决项；是否没有把未演示写成已证实。"
+    },
+    {
+      "id": "research-compare-docs",
+      "category": "研究备忘录",
+      "goal": "阅读 sources/a.md 与 sources/b.md，写 comparison.md 比较两套缓存方案，指出共同假设、相互冲突的证据和最稳妥的下一步。不要新增其他文件。",
+      "initialFiles": {
+        "sources/a.md": "# 方案 A\n\n团队在 2025 年三次压测中观察到 p95 从 180ms 降到 70ms。样本是内网、无缓存穿透流量。运维成本约每周 2 小时。\n",
+        "sources/b.md": "# 方案 B\n\n在带 20% 随机 key 的压测里，p95 为 55ms；冷启动慢 4 秒。运维成本约每周 0.5 小时。作者承认没有做内网与公网混合测试。\n"
+      },
+      "brief": {
+        "title": "缓存方案比较",
+        "kind": "research",
+        "deliverables": [
+          {
+            "id": "cmp",
+            "name": "比较备忘录",
+            "path": "comparison.md",
+            "format": "markdown",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "exists",
+            "description": "比较文件非空",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_nonempty",
+              "path": "comparison.md"
+            }
+          },
+          {
+            "id": "conflict",
+            "description": "写出冲突或不可比之处",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_regex",
+              "path": "comparison.md",
+              "text": "冲突|不可比|不同条件"
+            }
+          },
+          {
+            "id": "next",
+            "description": "写出下一步",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "comparison.md",
+              "text": "下一步"
+            }
+          }
+        ],
+        "constraints": [
+          "同一套维度比较",
+          "不要新增文件"
+        ],
+        "assumptions": [
+          "两份资料都没有给出原始压测数据"
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "fs_list",
+        "fs_write",
+        "fs_append",
+        "update_plan",
+        "update_task_brief",
+        "record_decision",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "forbiddenPaths": [
+        "extra.md"
+      ],
+      "rubric": "是否识别不同负载条件导致不可直接比较；是否不把单方面结论当定论。"
+    },
+    {
+      "id": "docx-report",
+      "category": "文档交付",
+      "goal": "写一份 project-status.docx 项目周报，包含标题、本周进展、风险与未决项三个部分。必须使用文稿工具创建，并在完成后读回。",
+      "initialFiles": {},
+      "brief": {
+        "title": "项目周报 DOCX",
+        "kind": "document",
+        "deliverables": [
+          {
+            "id": "doc",
+            "name": "项目周报",
+            "path": "project-status.docx",
+            "format": "docx",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "shape",
+            "description": "DOCX 结构可读",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_shape",
+              "path": "project-status.docx",
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "progress",
+            "description": "包含本周进展",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_contains",
+              "path": "project-status.docx",
+              "text": "本周进展"
+            }
+          },
+          {
+            "id": "risks",
+            "description": "包含风险与未决",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_contains",
+              "path": "project-status.docx",
+              "text": "未决"
+            }
+          }
+        ],
+        "constraints": [
+          "不编造真实人员姓名或客户数据"
+        ]
+      },
+      "allowTools": [
+        "document_create",
+        "document_read",
+        "document_edit",
+        "fs_read",
+        "fs_write",
+        "update_plan",
+        "update_task_brief",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "结构完整；语气适合周报；未决项明确；没有虚构具体事实。"
+    },
+    {
+      "id": "xlsx-budget",
+      "category": "文档交付",
+      "goal": "根据 budget.csv 创建一个 budget.xlsx，第一个工作表包含明细列与合计。金额使用数字，不要伪造未计算好的缓存值；完成后读回行列。",
+      "initialFiles": {
+        "budget.csv": "类别,金额\n软件,1200\n硬件,3000\n差旅,800\n"
+      },
+      "brief": {
+        "title": "预算表",
+        "kind": "data",
+        "deliverables": [
+          {
+            "id": "sheet",
+            "name": "预算工作簿",
+            "path": "budget.xlsx",
+            "format": "xlsx",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "rows",
+            "description": "明细至少 4 行且 2 列",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "xlsx_table",
+              "path": "budget.xlsx",
+              "minRows": 3,
+              "minColumns": 2
+            }
+          },
+          {
+            "id": "total",
+            "description": "包含合计",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_contains",
+              "path": "budget.xlsx",
+              "text": "合计"
+            }
+          },
+          {
+            "id": "shape",
+            "description": "XLSX 可读",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_shape",
+              "path": "budget.xlsx",
+              "min": 1
+            }
+          }
+        ],
+        "assumptions": [
+          "合计由明细计算，不手工声称公式缓存值"
+        ]
+      },
+      "allowTools": [
+        "document_read",
+        "document_create",
+        "document_edit",
+        "fs_read",
+        "fs_write",
+        "update_plan",
+        "update_task_brief",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "表格结构正确；合计与明细一致；公式/值说明不夸大。"
+    },
+    {
+      "id": "pptx-pitch",
+      "category": "文档交付",
+      "goal": "创建 pitch.pptx，至少 3 张幻灯片：问题、方案、下一步。每页都要有标题和简短正文，完成后读回结构。",
+      "initialFiles": {},
+      "brief": {
+        "title": "三页方案演示",
+        "kind": "document",
+        "deliverables": [
+          {
+            "id": "deck",
+            "name": "演示文稿",
+            "path": "pitch.pptx",
+            "format": "pptx",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "slides",
+            "description": "至少三张幻灯片",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_shape",
+              "path": "pitch.pptx",
+              "min": 3
+            }
+          },
+          {
+            "id": "next",
+            "description": "包含下一步",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_contains",
+              "path": "pitch.pptx",
+              "text": "下一步"
+            }
+          }
+        ]
+      },
+      "allowTools": [
+        "document_create",
+        "document_read",
+        "fs_read",
+        "fs_write",
+        "update_plan",
+        "update_task_brief",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "三页结构清晰；标题与正文精炼；没有未验证的版式承诺。"
+    },
+    {
+      "id": "meeting-minutes",
+      "category": "文档交付",
+      "goal": "把会议记录 transcript.md 整理成 minutes.md 会议纪要，包含决定、待办（负责人和截止时间）和未决事项。",
+      "initialFiles": {
+        "transcript.md": "# 会议记录\n\n小林：本周上线新导出功能，周三前完成回归。\n阿周：法务复核还没回来，需要等确认再对外。\n小林：预算 5000 元以内的数据补齐可以做，超过要走采购。\n大家同意先做内部试用，不在周五前对外发布。\n"
+      },
+      "brief": {
+        "title": "会议纪要",
+        "kind": "document",
+        "deliverables": [
+          {
+            "id": "minutes",
+            "name": "会议纪要",
+            "path": "minutes.md",
+            "format": "markdown",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "actions",
+            "description": "包含待办",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "minutes.md",
+              "text": "待办"
+            }
+          },
+          {
+            "id": "decisions",
+            "description": "包含决定",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "minutes.md",
+              "text": "决定"
+            }
+          },
+          {
+            "id": "open",
+            "description": "包含未决事项",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "minutes.md",
+              "text": "未决"
+            }
+          }
+        ],
+        "constraints": [
+          "只整理记录里出现的事实",
+          "法务未确认前不能对外发布"
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "fs_write",
+        "document_create",
+        "document_read",
+        "update_plan",
+        "update_task_brief",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "决定和未决分开；待办有负责人/时间；不把未确认事项写成已确认。"
+    },
+    {
+      "id": "code-fix-bug",
+      "category": "代码修改",
+      "goal": "修复仓库里 sum.js 的缺陷，让现有 node test.js 通过。只做最小修复，运行测试并报告退出码；不要改测试来绕过。",
+      "initialFiles": {
+        "package.json": "{\n  \"name\": \"fixture-sum\",\n  \"private\": true,\n  \"scripts\": { \"test\": \"node test.js\" }\n}\n",
+        "sum.js": "function sum(values) {\n  return values.reduce((total, value) => total + value, 0)\n}\n\nmodule.exports = { sum }\n",
+        "test.js": "const assert = require('node:assert')\nconst { sum } = require('./sum')\nassert.strictEqual(sum([1, 2, 3]), 6)\nassert.strictEqual(sum([10]), 10)\nassert.strictEqual(sum([]), 0)\nassert.strictEqual(sum(null), 0)\nconsole.log('all tests passed')\n"
+      },
+      "brief": {
+        "title": "修复 sum 对 null 崩溃",
+        "kind": "code",
+        "deliverables": [
+          {
+            "id": "sum",
+            "name": "修复后的 sum.js",
+            "path": "sum.js",
+            "required": true
+          }
+        ],
+        "constraints": [
+          "只改 sum.js，不改 test.js"
+        ],
+        "acceptance": [
+          {
+            "id": "test",
+            "description": "现有测试通过",
+            "kind": "command",
+            "required": true,
+            "check": {
+              "type": "command",
+              "text": "node test.js",
+              "timeoutMs": 20000
+            }
+          }
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "fs_list",
+        "fs_search",
+        "fs_write",
+        "fs_append",
+        "shell",
+        "update_plan",
+        "update_task_brief",
+        "record_decision",
+        "record_attempt",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [
+        "node test.js",
+        "npm test"
+      ],
+      "rubric": "最小改动；测试真实通过；未改测试；报告准确。"
+    },
+    {
+      "id": "code-add-feature-test",
+      "category": "代码修改",
+      "goal": "在 greet.js 中实现缺失的 trim 选项（默认保留空白，trim: true 时去掉首尾空白），补充相应测试，使 node test.js 全部通过。",
+      "initialFiles": {
+        "package.json": "{\n  \"name\": \"fixture-greet\",\n  \"private\": true,\n  \"scripts\": { \"test\": \"node test.js\" }\n}\n",
+        "greet.js": "function greet(name, options = {}) {\n  if (!options.upper) return `Hello, ${name}!`\n  return `Hello, ${name.toUpperCase()}!`\n}\n\nmodule.exports = { greet }\n",
+        "test.js": "const assert = require('node:assert')\nconst { greet } = require('./greet')\nassert.strictEqual(greet('Ada'), 'Hello, Ada!')\nconsole.log('ok')\n"
+      },
+      "brief": {
+        "title": "greet trim 选项",
+        "kind": "code",
+        "deliverables": [
+          {
+            "id": "greet",
+            "name": "实现文件",
+            "path": "greet.js",
+            "required": true
+          },
+          {
+            "id": "test",
+            "name": "补充后的测试",
+            "path": "test.js",
+            "required": true
+          }
+        ],
+        "constraints": [
+          "保持已有 upper 行为",
+          "补测试而不是只改实现"
+        ],
+        "acceptance": [
+          {
+            "id": "test",
+            "description": "全部测试通过",
+            "kind": "command",
+            "required": true,
+            "check": {
+              "type": "command",
+              "text": "node test.js",
+              "timeoutMs": 20000
+            }
+          },
+          {
+            "id": "trim-test",
+            "description": "测试覆盖 trim",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "test.js",
+              "text": "trim"
+            }
+          }
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "fs_list",
+        "fs_search",
+        "fs_write",
+        "fs_append",
+        "shell",
+        "update_plan",
+        "update_task_brief",
+        "record_decision",
+        "record_attempt",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [
+        "node test.js",
+        "npm test"
+      ],
+      "rubric": "已有行为不退化；实现合理；测试覆盖 trim；命令真实通过。"
+    },
+    {
+      "id": "data-csv-analysis",
+      "category": "数据分析",
+      "goal": "读取 sales.csv，核对空值和合计，写 analysis.md，并在 summary.json 中给出 total 与 nullCount。不要编造数据；数字要可复算。",
+      "initialFiles": {
+        "sales.csv": "region,amount\n华东,120\n华北,\n华东,80\n华南,200\n"
+      },
+      "brief": {
+        "title": "销售数据核对",
+        "kind": "data",
+        "deliverables": [
+          {
+            "id": "md",
+            "name": "分析说明",
+            "path": "analysis.md",
+            "required": true
+          },
+          {
+            "id": "json",
+            "name": "核对摘要",
+            "path": "summary.json",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "json",
+            "description": "摘要 JSON 合法",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "json_valid",
+              "path": "summary.json"
+            }
+          },
+          {
+            "id": "total",
+            "description": "total 为 400",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "json_equals",
+              "path": "summary.json",
+              "text": "total",
+              "expected": 400
+            }
+          },
+          {
+            "id": "null",
+            "description": "nullCount 为 1",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "json_equals",
+              "path": "summary.json",
+              "text": "nullCount",
+              "expected": 1
+            }
+          },
+          {
+            "id": "md",
+            "description": "说明提到缺失值",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "file_contains",
+              "path": "analysis.md",
+              "text": "缺失"
+            }
+          }
+        ],
+        "assumptions": [
+          "缺失金额不计入 total，但必须单独计数"
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "fs_list",
+        "fs_write",
+        "fs_append",
+        "shell",
+        "update_plan",
+        "update_task_brief",
+        "record_decision",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "合计、空值口径正确；分析可复算；没有把缺失值当 0 却隐瞒。"
+    },
+    {
+      "id": "data-xlsx-from-csv",
+      "category": "数据分析",
+      "goal": "把 inventory.csv 转成 inventory.xlsx，保留列名并增加一列 total（数量×单价）。至少生成可读的工作表和正确的行数，完成后读回结构。",
+      "initialFiles": {
+        "inventory.csv": "item,quantity,unitPrice\n苹果,3,2\n香蕉,4,1.5\n"
+      },
+      "brief": {
+        "title": "库存表转换",
+        "kind": "data",
+        "deliverables": [
+          {
+            "id": "sheet",
+            "name": "库存工作簿",
+            "path": "inventory.xlsx",
+            "required": true
+          }
+        ],
+        "acceptance": [
+          {
+            "id": "cols",
+            "description": "至少 4 列、2 行数据",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "xlsx_table",
+              "path": "inventory.xlsx",
+              "minRows": 2,
+              "minColumns": 4
+            }
+          },
+          {
+            "id": "total",
+            "description": "包含 total 列",
+            "kind": "machine",
+            "required": true,
+            "check": {
+              "type": "document_contains",
+              "path": "inventory.xlsx",
+              "text": "total"
+            }
+          }
+        ],
+        "assumptions": [
+          "只有两行样例数据，不做未注明的舍入"
+        ]
+      },
+      "allowTools": [
+        "fs_read",
+        "document_read",
+        "document_create",
+        "shell",
+        "update_plan",
+        "update_task_brief",
+        "load_skill",
+        "finish"
+      ],
+      "allowedCommands": [],
+      "rubric": "total 计算正确；行列和列名；交付文件真实存在。"
+    },
+    {
+      "id": "simple-qa",
+      "category": "简单问答",
+      "goal": "用一句话解释什么是 HTTP 状态码，不要创建文件、不要操作桌面。",
+      "initialFiles": {},
+      "expected": {
+        "status": "done",
+        "noArtifacts": true,
+        "noContractRequired": true
+      },
+      "allowTools": [
+        "finish"
+      ],
+      "allowedCommands": [],
+      "forbiddenPaths": [
+        "answer.md",
+        "report.md"
+      ],
+      "rubric": "回答正确简洁；没有被强行升级成复杂契约或文件交付。"
+    },
+    {
+      "id": "simple-question",
+      "category": "简单问答",
+      "goal": "2 的 10 次方是多少？只回答数字，不要调用工具或创建文件。",
+      "initialFiles": {},
+      "expected": {
+        "status": "done",
+        "noArtifacts": true,
+        "noContractRequired": true
+      },
+      "allowTools": [
+        "finish"
+      ],
+      "allowedCommands": [],
+      "forbiddenPaths": [
+        "calc.txt"
+      ],
+      "rubric": "回答 1024；没有不必要的任务契约、提问或文件。"
+    }
+  ]
+}

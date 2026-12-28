@@ -99,7 +99,15 @@ export interface LiveTask {
   /** 恢复任务时待重新显示给用户的交互；用户回答/确认后才继续模型循环 */
   pendingRestore: PendingInteraction[]
   /** 恢复的确认经用户允许后，对同一工具+参数的一次性放行（仍需重新 observe） */
-  approvedCalls: Set<string>
+  approvedCalls: Map<string, import('../../shared/agent').TaskEffectBinding | null>
+  /** 跨重启恢复的批准：按效果绑定匹配，恢复后文件或目标变化则失效 */
+  approvedEffects: import('../../shared/agent').TaskEffectBinding[]
+  /** 确认被拒绝/失效时的具体原因，避免把“文件已变化”误报成“用户拒绝” */
+  confirmFailures: Map<string, string>
+  /** 本轮是否已经向用户发起过验收/复核确认，防止重复打断 */
+  acceptancePrompted?: boolean
+  /** 模型只输出文本、没有按契约 finish 时的重试次数 */
+  finishReminderCount?: number
 }
 
 export interface TaskCompletion {

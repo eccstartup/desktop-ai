@@ -193,13 +193,81 @@ export function readDataJson<T>(name: string, fallback: T): T {
 
 export function writeDataJson(name: string, data: unknown, mode = 0o600): void {
   try {
-    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
-    const target = dataPath(name)
-    const tmp = `${target}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode })
-    fs.renameSync(tmp, target)
+    writeDataJsonDurable(name, data, mode)
   } catch {
     /* ignore */
+  }
+}
+
+function fsyncDirectory(dir: string): void {
+  if (process.platform === 'win32') return
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(dir, 'r')
+    fs.fsyncSync(fd)
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
+/**
+ * 把文本原子写到真实目标：临时文件 → fsync → rename → fsync 目录。
+ * 失败直接抛出；调用方必须决定是停止任务还是明确报错，不能假装保存成功。
+ */
+export function writeFileAtomicDurable(
+  target: string,
+  data: string | Buffer,
+  options: { mode?: number } = {}
+): void {
+  const absolute = path.resolve(target)
+  fs.mkdirSync(path.dirname(absolute), { recursive: true })
+  const tmp = `${absolute}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(tmp, 'wx', options.mode ?? 0o600)
+    fs.writeFileSync(fd, data, typeof data === 'string' ? 'utf8' : undefined)
+    fs.fsyncSync(fd)
+    fs.closeSync(fd)
+    fd = undefined
+    fs.renameSync(tmp, absolute)
+    fsyncDirectory(path.dirname(absolute))
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        /* ignore cleanup failure */
+      }
+    }
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {
+      /* ignore cleanup failure */
+    }
+    throw err
+  }
+}
+
+/** 和 writeDataJson 相同的文件布局，但真正落盘并把错误交给调用方。 */
+export function writeDataJsonDurable(name: string, data: unknown, mode = 0o600): void {
+  writeFileAtomicDurable(dataPath(name), JSON.stringify(data, null, 2), { mode })
+}
+
+/** 仅给可丢弃的子代理辅助任务使用的快速原子替换：不 fsync，主任务/交付状态仍走 Durable。 */
+export function writeDataJsonFast(name: string, data: unknown, mode = 0o600): void {
+  fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true })
+  const target = dataPath(name)
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode })
+    fs.renameSync(tmp, target)
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {
+      /* ignore cleanup failure */
+    }
+    throw err
   }
 }
 
@@ -215,6 +283,23 @@ export function appendJsonl(name: string, rows: unknown[]): void {
   } catch {
     /* ignore */
   }
+}
+
+/** 追加任务事件；写盘完成（fsync）后才返回，失败直接抛出。 */
+export function appendJsonlDurable(name: string, rows: unknown[]): void {
+  if (!rows.length) return
+  const target = dataPath(name)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  const existed = fs.existsSync(target)
+  const fd = fs.openSync(target, 'a', 0o600)
+  try {
+    fs.writeFileSync(fd, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+  // 新建文件时目录项也要落盘；已有文件的追加只需 fsync 文件本身，避免无谓的目录同步争用。
+  if (!existed) fsyncDirectory(path.dirname(target))
 }
 
 export function readJsonl<T>(name: string): T[] {

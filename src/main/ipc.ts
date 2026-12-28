@@ -146,6 +146,7 @@ import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
 import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
 import { acceptReviewCandidate, dismissReviewCandidate, listReviewCandidates } from './agent/review'
+import { listPreferenceRules, revokePreferenceRule } from './agent/preferences'
 import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
@@ -1824,6 +1825,8 @@ export function registerIpc(): void {
     return r
   })
   handle('review:dismissCandidate', (_e, id: string) => dismissReviewCandidate(id))
+  handle('preferences:list', () => listPreferenceRules())
+  handle('preferences:revoke', (_e, id: string) => revokePreferenceRule(id, 'user-revoked'))
 
   handle('mcp:list', () => mcpManager.list())
   handle('mcp:test', (_e, name: string) => mcpManager.test(name))

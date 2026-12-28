@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "cases": [
+    { "input": "帮我调研三款笔记软件并写决策备忘", "expect": "research-decision-memo", "not": ["code-change", "data-analysis"] },
+    { "input": "比较几个部署方案，做个选型建议", "expect": "research-decision-memo", "not": ["document-delivery"] },
+    { "input": "帮我修复bug，运行回归测试", "expect": "code-change", "not": ["research-decision-memo", "data-analysis"] },
+    { "input": "给这个模块加功能并补测试", "expect": "code-change", "not": ["document-delivery"] },
+    { "input": "做一份 CSV分析，核对数据口径", "expect": "data-analysis", "not": ["code-change", "research-decision-memo"] },
+    { "input": "整理 Excel分析结果并画图表", "expect": "data-analysis", "not": ["document-delivery"] },
+    { "input": "根据记录写报告并发我一份 Word文档", "expect": "document-delivery", "not": ["code-change"] },
+    { "input": "整理会议纪要，列出待办", "expect": "document-delivery", "not": ["research-decision-memo"] },
+    { "input": "解释一下这段代码在做什么", "expect": null, "not": ["code-change", "research-decision-memo"] },
+    { "input": "Word 文件打不开怎么办？", "expect": null, "not": ["document-delivery", "research-decision-memo"] },
+    { "input": "什么是标准差？", "expect": null, "not": ["data-analysis", "research-decision-memo"] },
+    { "input": "今天心情不错", "expect": null, "not": ["code-change", "data-analysis", "document-delivery", "research-decision-memo"] }
+  ]
+}

@@ -1,12 +1,21 @@
 import os from 'node:os'
 import path from 'node:path'
 
-const dir = path.join(os.tmpdir(), `zhiliao-vitest-${process.pid}`)
+function userDataDir(): string {
+  // 故障注入测试需要父进程与被杀的子进程共用持久文件；默认仍按进程隔离。
+  return (
+    process.env['ZHILIAO_TEST_USER_DATA'] ||
+    path.join(os.tmpdir(), `zhiliao-vitest-${process.pid}`)
+  )
+}
 
 export const app = {
   getVersion: () => '0.11.3',
   getAppPath: () => process.cwd(),
-  getPath: (name?: string) => (name ? path.join(dir, name) : dir),
+  getPath: (name?: string) => {
+    const dir = userDataDir()
+    return name ? path.join(dir, name) : dir
+  },
   on: () => undefined,
   once: () => undefined,
   setName: () => undefined,

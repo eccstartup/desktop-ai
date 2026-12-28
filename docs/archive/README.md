@@ -14,4 +14,5 @@
 | [资料体系设计计划](materials-plan.md) | v1 已实施；PDF、MCP resource 等仍在后续 |
 | [主动智能体方案](proactive-agent-plan.md) | 主动智能体 v1 → v2 与 P1–P3 已实现 |
 | [省资源的长任务监督内核方案](resource-saving-long-task-monitoring-plan.md) | 阶段 1 与阶段 2 的关键部分已实现，阶段 3–4 未做 |
+| [知了长任务工作能力提升计划](long-task-work-capability-plan.md) | W0–W5 已随 0.16.1 落地（W6 为可选后续）；当前能力见 [long-task-work.md](../long-task-work.md) |
 | [Zhiliao Windows 版方案](windows-plan.md) | 尚未实现的 Windows 平台设计草案 |

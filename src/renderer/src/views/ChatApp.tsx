@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import type { AppEvent } from '../../../shared/api'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, ChatResizeEdge, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
-import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskVerification } from '../../../shared/agent'
+import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskBrief, TaskCompletionReport, TaskVerification } from '../../../shared/agent'
 import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
@@ -56,6 +56,7 @@ import { InboxView } from '../components/InboxView'
 import { ThemeMenu } from '../components/ThemeMenu'
 import { ComposerMenu } from '../components/ComposerMenu'
 import { ScriptsView } from '../components/ScriptsView'
+import { TaskCard } from '../components/TaskCard'
 import {
   BriefingIcon,
   CloseIcon,
@@ -430,6 +431,11 @@ interface Msg {
   images?: string[]
   /** 完成条件验证结果 */
   verification?: TaskVerification
+  /** 当前任务的契约与完成报告（任务卡只读持久状态） */
+  brief?: TaskBrief
+  completionReport?: TaskCompletionReport
+  waitingReason?: string
+  waitingMessage?: string
   /** 最后一条观察证据，可点开查看当时画面 */
   evidenceId?: string
   evidenceImage?: string
@@ -532,6 +538,13 @@ function msgsFromStored(turns: StoredTurn[]): Msg[] {
     usage: t.usage,
     sources: t.sources,
     verification: t.verification,
+    brief: t.brief,
+    completionReport: t.completionReport,
+    agentPlan: t.agentPlan,
+    taskStatus: t.taskStatus,
+    waitingReason: t.waitingReason,
+    waitingMessage: t.waitingMessage,
+    artifacts: t.artifacts,
     evidenceId: t.evidenceId,
     taskId: t.taskId,
     citations: t.citations,
@@ -560,11 +573,41 @@ function savedTurnsOf(turns: Msg[]): StoredTurn[] {
       usage: m.usage,
       sources: m.sources,
       verification: m.verification,
+      brief: m.brief,
+      completionReport: m.completionReport,
+      agentPlan: m.agentPlan,
+      taskStatus: m.taskStatus,
+      waitingReason: m.waitingReason,
+      waitingMessage: m.waitingMessage,
+      artifacts: m.artifacts,
       evidenceId: m.evidenceId,
       taskId: m.taskId ?? (m.role === 'assistant' && m.id.startsWith('task_') ? m.id : undefined),
       citations: m.citations,
       ...(m.waitingOperations?.length ? { waitingOperations: m.waitingOperations } : {})
     }))
+}
+
+/** 从持久任务重建会话里的任务回合；窗口关闭期间没有收到的流式事件也能补回来。 */
+function taskToMsg(task: AgentTask): Msg {
+  return {
+    id: task.id,
+    role: 'assistant',
+    text: task.summary ?? '',
+    ts: task.updatedAt,
+    error: task.status === 'failed' ? task.summary : undefined,
+    pending: task.status === 'running' || task.status === 'queued',
+    taskStatus: task.status,
+    taskId: task.id,
+    brief: task.brief,
+    completionReport: task.completionReport,
+    agentPlan: task.plan,
+    verification: task.verification,
+    artifacts: task.artifacts,
+    waitingReason: task.waitingReason,
+    waitingMessage: task.waitingMessage,
+    ...(task.lastEvidenceId ? { evidenceId: task.lastEvidenceId } : {}),
+    ...(task.citations?.length ? { citations: task.citations } : {})
+  }
 }
 
 
@@ -751,6 +794,7 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
         {m.waitingOperations?.length ? <OperationWaitingCard operations={m.waitingOperations} /> : null}
         {m.plan && planCard(m)}
         {agentPlanCard(m)}
+        {m.taskId ? <TaskCard taskId={m.taskId} /> : null}
         {m.tools?.length ? (
           <AgentToolTimeline tools={m.tools} pending={m.pending && !m.waitingOperations?.length} />
         ) : null}
@@ -1543,6 +1587,62 @@ export function ChatApp() {
       alive = false
     }
   }, [agent?.id])
+
+  // 窗口重建后，从主进程持久任务补回结果/等待/交付物；不依赖当时的流式连接。
+  useEffect(() => {
+    if (!sessionId) return
+    let alive = true
+    void window.zhiliao
+      .agentStoredTasks()
+      .then((tasks) => {
+        if (!alive) return
+        const relevant = tasks
+          .filter(
+            (task) =>
+              task.sessionId === sessionId &&
+              (!task.source || task.source === 'chat') &&
+              task.agentId === (agent?.id ?? task.agentId)
+          )
+          .sort((a, b) => a.createdAt - b.createdAt)
+        if (!relevant.length) return
+        setTurns((prev) => {
+          let next = prev
+          for (const task of relevant) {
+            const existing = next.findIndex((m) => m.id === task.id)
+            if (existing >= 0) {
+              next = next.map((m) =>
+                m.id === task.id
+                  ? {
+                      ...m,
+                      ...taskToMsg(task),
+                      text: task.summary || m.text,
+                      ts: m.ts ?? task.updatedAt
+                    }
+                  : m
+              )
+              continue
+            }
+            if (!next.some((m) => m.id === `${task.id}-q`)) {
+              next = [
+                ...next,
+                {
+                  id: `${task.id}-q`,
+                  role: 'user',
+                  text: task.goal,
+                  ts: task.createdAt
+                },
+                taskToMsg(task)
+              ]
+            }
+          }
+          return next
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [sessionId, agent?.id])
 
   // 同一身份的各桌面宠物共享当前会话：新开浮层时恢复上次使用的会话
   useEffect(() => {
@@ -2965,6 +3065,38 @@ export function ChatApp() {
             )
           )
           break
+        case 'agent:brief':
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId ? { ...m, brief: evt.brief as TaskBrief | undefined } : m
+            )
+          )
+          break
+        case 'agent:task': {
+          const task = evt.task as AgentTask | undefined
+          if (!task) break
+          setTurns((list) =>
+            list.map((m) =>
+              m.id === evt.taskId
+                ? {
+                    ...m,
+                    text: task.summary ?? m.text,
+                    pending: task.status === 'running' || task.status === 'queued',
+                    taskStatus: task.status,
+                    brief: task.brief,
+                    completionReport: task.completionReport,
+                    agentPlan: task.plan,
+                    verification: task.verification,
+                    artifacts: task.artifacts,
+                    waitingReason: task.waitingReason,
+                    waitingMessage: task.waitingMessage,
+                    taskId: task.id
+                  }
+                : m
+            )
+          )
+          break
+        }
         case 'agent:tool-start':
           setTurns((list) =>
             list.map((m) =>
@@ -3099,6 +3231,7 @@ export function ChatApp() {
                     artifacts: evt.artifacts,
                     images: evt.images,
                     verification: evt.verification,
+                    completionReport: evt.completionReport,
                     evidenceId: evt.evidenceId,
                     taskId: evt.taskId,
                     citations: evt.citations
@@ -4055,7 +4188,20 @@ export function ChatApp() {
           ) : (
             <div className="agent-card-body">
               {agentConfirm.request.tool}（{agentConfirm.request.source} / {agentConfirm.request.risk}）
-              <pre className="plan-output">{JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 800)}</pre>
+              {agentConfirm.request.effect?.preview ? (
+                <pre className="plan-output" aria-label="这次审批绑定的具体效果">
+                  {agentConfirm.request.effect.preview}
+                </pre>
+              ) : (
+                <pre className="plan-output">
+                  {JSON.stringify(agentConfirm.request.args, null, 2).slice(0, 2000)}
+                </pre>
+              )}
+              {agentConfirm.request.effect ? (
+                <div className="msg-note">
+                  批准只绑定这次的目标与内容；执行前目标变化会重新询问。界面动作仍需重新观察。
+                </div>
+              ) : null}
             </div>
           )}
           <div className="agent-card-actions">
@@ -4616,6 +4762,7 @@ export function ChatApp() {
           </div>
         )}
         {bot && agentPlanCard(bot)}
+        {bot?.taskId ? <TaskCard taskId={bot.taskId} /> : null}
         {bot?.tools?.length ? (
           <AgentToolTimeline tools={bot.tools} pending={bot.pending} />
         ) : null}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Permissions, Settings, Stats } from '../../../../shared/types'
-import type { AgentTask, ReviewCandidate } from '../../../../shared/agent'
+import type { AgentTask, PreferenceRule, ReviewCandidate } from '../../../../shared/agent'
 import type {
   UpdateCheckResult,
   UpdateDownloadResult,
@@ -208,6 +208,7 @@ const REVIEW_PAGE_SIZE = 12
 export function TasksSettings({ onNote }: SystemProps) {
   const [tasks, setTasks] = useState<AgentTask[]>([])
   const [reviews, setReviews] = useState<ReviewCandidate[]>([])
+  const [preferences, setPreferences] = useState<PreferenceRule[]>([])
   const [loaded, setLoaded] = useState(false)
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'tasks' | 'reviews'>('tasks')
@@ -218,10 +219,15 @@ export function TasksSettings({ onNote }: SystemProps) {
   )
 
   const refresh = useCallback(() => {
-    void Promise.all([window.zhiliao.agentStoredTasks(), window.zhiliao.reviewCandidates()])
-      .then(([list, candidates]) => {
+    void Promise.all([
+      window.zhiliao.agentStoredTasks(),
+      window.zhiliao.reviewCandidates(),
+      window.zhiliao.preferenceRules()
+    ])
+      .then(([list, candidates, rules]) => {
         setTasks(list)
         setReviews(candidates)
+        setPreferences(rules)
         setLoaded(true)
       })
       .catch(() => setLoaded(true))
@@ -467,7 +473,7 @@ export function TasksSettings({ onNote }: SystemProps) {
                       <div className="row-main">
                         <div className="row-label">
                           复盘候选：{r.goal.slice(0, 60)}{' '}
-                          <span className="pill pill--warn">待确认</span>
+                          <span className="pill pill--warn">{r.kind === 'preference' ? '偏好候选' : '待确认'}</span>
                         </div>
                         <div className="row-desc">{r.lesson.slice(0, 240)}</div>
                       </div>
@@ -475,7 +481,13 @@ export function TasksSettings({ onNote }: SystemProps) {
                         className="btn btn--primary btn--sm"
                         onClick={() =>
                           void window.zhiliao.reviewAcceptCandidate(r.id).then((res) => {
-                            onNote(res.ok ? '已写入教训记忆' : res.error ?? '保存失败')
+                            onNote(
+                              res.ok
+                                ? r.kind === 'preference'
+                                  ? '已确认并写入可撤销的长期规则'
+                                  : '已写入教训记忆'
+                                : res.error ?? '保存失败'
+                            )
                             refresh()
                           })
                         }
@@ -494,6 +506,36 @@ export function TasksSettings({ onNote }: SystemProps) {
                   ))}
           </>
         )}
+        {tab === 'reviews' && preferences.length > 0 ? (
+          <div className="records-section">
+            <div className="row-label">已确认的长期规则 · {preferences.length}</div>
+            <div className="row-desc">
+              只来自用户确认的偏好候选；当前生效，可撤销，旧版本与来源保留在规则历史中。
+            </div>
+            {preferences.map((rule) => (
+              <div className="row" key={rule.id}>
+                <div className="row-main">
+                  <div className="row-label">{rule.text.slice(0, 160)}</div>
+                  <div className="row-desc">
+                    v{rule.version} · {rule.scope === 'global' ? '全局' : '仅该身份'} · 来源任务：
+                    {rule.sourceTaskIds.join('、') || '未记录'} · 历史 {rule.history.length} 版
+                  </div>
+                </div>
+                <button
+                  className="btn btn--danger btn--sm"
+                  onClick={() =>
+                    void window.zhiliao.preferenceRevoke(rule.id).then((res) => {
+                      onNote(res.ok ? '已撤销该规则，旧版本保留' : res.error ?? '撤销失败')
+                      refresh()
+                    })
+                  }
+                >
+                  撤销
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div className="row-actions records-footer-actions">
           <button
             className="btn btn--danger btn--sm"

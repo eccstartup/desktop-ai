@@ -12,6 +12,7 @@ import type { LiveTask } from './runtime-types'
 import { PEER_TOOLS, toolCatalog } from './runtime-utils'
 import { desktopGlossaryPrompt } from '../../shared/desktop-glossary'
 import { sortSkillsForText } from '../../shared/skill-intent'
+import { buildPreferencePrompt } from './preferences'
 
 export const CUA_DISABLED_PROMPT =
   '# CUA 桌面操作已关闭\n用户已在设置中关闭「使用 CUA」。当前任务没有 observe、click、press、type、key、scroll、drag 等桌面工具，不能看当前屏幕，也不要返回旧式 actions。仍可使用文件、终端、联网、资料、记忆和对等协作工具；如果任务必须操作界面，直接说明需要用户在「设置 → 智能体与协作 → 运行与工具」重新打开「使用 CUA」。'
@@ -203,6 +204,16 @@ export function buildSystemPrompt(
   const parts: string[] = [agentIdentity(state.task.agentId)]
   parts.push(`当前时间：${new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'short' })}`)
   parts.push(desktopGlossaryPrompt(goal))
+  parts.push(
+    '# 长期工作基线\n' +
+      '- 先证据再结论，区分事实、推断和未见；不知道就说明怎样能证实。\n' +
+      '- 能读文件、文档结构、CLI、API、MCP、资料库或检索就先做；桌面操作是一等能力，但只在任务真正依赖 GUI 时使用。\n' +
+      '- 多步交付先形成可检查的任务契约；必需文件/结构/测试未通过时不能宣称完成。\n' +
+      '- 任务和结果由主进程持久保存；关窗不是拒绝、不是失败。等待用户时保持原卡片，权限不因没人点而扩大。\n' +
+      '- 删除、发送、发布、付款等不可逆/外部副作用始终需要明确授权；复核不能替代授权。'
+  )
+  const preferencePrompt = buildPreferencePrompt(state.task.agentId)
+  if (preferencePrompt) parts.push(preferencePrompt)
   if (!state.cuaEnabled) parts.push(CUA_DISABLED_PROMPT)
   const names = new Set(specs.map((s) => s.name))
   const capabilities: string[] = []

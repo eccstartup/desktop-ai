@@ -9,6 +9,12 @@ export interface PlanStep {
   title: string
   status: 'pending' | 'running' | 'done' | 'failed'
   note?: string
+  /** 这一步应交付什么；不是“做了哪些操作” */
+  outputs?: string[]
+  /** 怎样算这一步完成 */
+  doneWhen?: string
+  /** 支撑这一步的读取、命令或文件证据（任务日志里的 callId / evidenceId） */
+  evidenceIds?: string[]
 }
 
 export interface AgentBudget {
@@ -56,6 +62,17 @@ export interface VerificationCheckInput {
     | 'file_not_exists'
     | 'file_contains'
     | 'file_not_contains'
+    | 'file_nonempty'
+    | 'file_size'
+    | 'file_sha256'
+    | 'file_regex'
+    | 'json_valid'
+    | 'json_path'
+    | 'json_equals'
+    | 'document_shape'
+    | 'document_contains'
+    | 'xlsx_table'
+    | 'command'
     | 'screen_text'
     | 'screen_not_text'
     | 'screen_regex'
@@ -63,12 +80,32 @@ export interface VerificationCheckInput {
     | 'window_title'
   path?: string
   text?: string
+  cwd?: string
+  /** 命令验证期望的退出码，默认 0 */
+  expectedExitCode?: number
+  /** 命令验证超时，受任务与工具上限约束 */
+  timeoutMs?: number
+  min?: number
+  max?: number
+  minRows?: number
+  maxRows?: number
+  minColumns?: number
+  maxColumns?: number
+  sheet?: string
+  /** json_equals 的期望值；字符串也可用 text 传 JSON 文本 */
+  expected?: unknown
 }
 
 export interface VerificationCheckResult {
   type: VerificationCheckInput['type']
   ok: boolean
+  /** 必需检查失败会阻止完成；可选检查失败只进入报告 */
+  required?: boolean
   detail?: string
+  exitCode?: number | null
+  durationMs?: number
+  output?: string
+  evidenceId?: string
 }
 
 export interface TaskVerification {
@@ -77,6 +114,246 @@ export interface TaskVerification {
   checks: VerificationCheckResult[]
   summary?: string
 }
+
+export type TaskWorkKind = 'research' | 'code' | 'data' | 'document' | 'general'
+
+export interface TaskDeliverable {
+  id: string
+  name: string
+  /** 相对工作区路径或绝对路径；必需项必须有可检查的落点（或由验收项覆盖） */
+  path?: string
+  format?: string
+  required: boolean
+}
+
+export type TaskAcceptanceKind = 'machine' | 'command' | 'review' | 'user_confirm'
+
+export interface TaskAcceptance {
+  id: string
+  description: string
+  kind: TaskAcceptanceKind
+  required: boolean
+  /** machine / command 验收的宿主检查；model 不能通过 finish 替换它 */
+  check?: VerificationCheckInput
+}
+
+export interface TaskBriefInput {
+  id: string
+  label: string
+  value: string
+}
+
+/**
+ * 一次任务的交付契约。它是任务的一部分，不是新的 Job 对象。
+ * 用户补充要求会生成新版本；旧版本留在 briefHistory 和任务事件里。
+ */
+export interface TaskBrief {
+  version: number
+  createdAt: number
+  updatedAt: number
+  source: 'user' | 'model' | 'host' | 'host-draft'
+  updatedBy?: 'user' | 'model' | 'host'
+  goal: string
+  title: string
+  kind: TaskWorkKind
+  deliverables: TaskDeliverable[]
+  constraints: string[]
+  nonGoals: string[]
+  inputs: TaskBriefInput[]
+  acceptance: TaskAcceptance[]
+  assumptions: string[]
+  /** 声明希望自动写入的范围；真正生效前必须由用户确认 taskGrant */
+  writeScope: string[]
+  /** 初始预算快照；模型不能通过修改契约延长预算 */
+  budget?: Partial<AgentBudget>
+  reviewRequired: boolean
+}
+
+export interface TaskBriefVersion {
+  version: number
+  at: number
+  source: TaskBrief['source']
+  reason?: string
+  brief: TaskBrief
+}
+
+export type TaskAcceptanceStatus =
+  | 'pending'
+  | 'passed'
+  | 'failed'
+  | 'unverified'
+  | 'disputed'
+  | 'accepted_by_user'
+
+export interface TaskAcceptanceResult {
+  id: string
+  description: string
+  kind: TaskAcceptanceKind
+  required: boolean
+  status: TaskAcceptanceStatus
+  detail?: string
+  checkedAt?: number
+  check?: VerificationCheckResult
+}
+
+export interface TaskDecision {
+  id: string
+  at: number
+  choice: string
+  reason: string
+  alternatives: string[]
+  /** 这条决定何时需要重新评估；没有则沿用至任务结束 */
+  expiresAt?: number
+  evidenceIds: string[]
+}
+
+export interface TaskAttempt {
+  id: string
+  at: number
+  what: string
+  outcome: 'success' | 'failed' | 'unknown'
+  detail?: string
+  evidenceIds: string[]
+}
+
+/**
+ * 用户确认的一次任务范围授权：任务结束即失效。
+ * 它不是模型可自行扩大的权限，只覆盖真实路径在 writeRoots 内、可备份撤销的写入。
+ */
+export interface TaskGrant {
+  id: string
+  grantedAt: number
+  writeRoots: string[]
+  allowExec: boolean
+  /** allowExec 只放行这些确切命令（来自用户确认或宿主预检） */
+  allowedCommands: string[]
+  reason?: string
+  expiresAt?: number
+  revokedAt?: number
+  revokeReason?: string
+}
+
+/** 一次审批绑定的具体效果；文件变了、目标变了就不能拿旧同意执行。 */
+export interface TaskEffectBinding {
+  id: string
+  taskId: string
+  tool: string
+  kind: 'write' | 'delete' | 'move' | 'exec' | 'external'
+  target?: string
+  targets?: string[]
+  beforeHash?: string | null
+  /** 移动/重命名的源文件前像 */
+  sourceHash?: string | null
+  afterHash?: string
+  preview?: string
+  expiresAt?: number
+  oneTime: true
+}
+
+export interface TaskDeliverableReport {
+  id: string
+  name: string
+  path?: string
+  format?: string
+  required: boolean
+  exists: boolean
+  size?: number
+  sha256?: string
+  detail?: string
+}
+
+export interface TaskCompletionReport {
+  generatedAt: number
+  status: 'complete' | 'partial' | 'failed' | 'stopped'
+  summary: string
+  delivered: TaskDeliverableReport[]
+  missing: string[]
+  verified: string[]
+  unverified: string[]
+  assumptions: string[]
+  unresolved: string[]
+  nextSteps: string[]
+}
+
+export interface TaskReviewFinding {
+  severity: 'blocking' | 'advisory'
+  claim: string
+  evidence?: string
+}
+
+export interface TaskReviewResult {
+  id: string
+  at: number
+  passed: boolean
+  findings: TaskReviewFinding[]
+  /** 复核只看到契约、交付物和宿主记录的读取/执行清单，看不到执行者全部思路 */
+  evidenceManifest: Array<{ tool: string; target?: string; ok?: boolean; detail?: string }>
+  digest: string
+  error?: string
+  rebuttal?: string
+  acceptedByUser?: boolean
+}
+
+export interface TaskContextManifest {
+  round: number
+  at: number
+  messageCount: number
+  approxTokens: number
+  briefVersion?: number
+  includesTaskFrame: boolean
+  frameHash?: string
+  toolNames: string[]
+  readPaths: string[]
+  digest: string
+}
+
+export interface TaskPreflight {
+  collectedAt: number
+  projectRoot: string
+  projectTypes: string[]
+  testCommands: Array<{ command: string; kind: string; source: string }>
+  dataSources: Array<{
+    path: string
+    format: string
+    headers?: string[]
+    rows?: number
+    sheets?: Array<{ name: string; rows: number; columns: number }>
+    error?: string
+  }>
+  lastFailure?: { taskId?: string; summary: string }
+  sources: string[]
+  warnings: string[]
+}
+
+export interface TaskRecovery {
+  scannedAt: number
+  previousStatus: AgentTaskStatus
+  action: 'auto_resume' | 'resume_pending' | 'unknown_effect' | 'manual' | 'skip'
+  reason?: string
+  unresolvedToolCalls?: Array<{
+    callId: string
+    tool: string
+    risk: string
+    outcome: 'applied' | 'not_applied' | 'unknown'
+    detail?: string
+  }>
+  autoResume?: boolean
+  resumedAt?: number
+}
+
+export type TaskWaitingReason =
+  | 'answer'
+  | 'approval'
+  | 'budget'
+  | 'context'
+  | 'ui'
+  | 'peer'
+  | 'operation'
+  | 'user'
+  | 'unknown_effect'
+  | 'contract'
+  | 'review'
+  | 'user_confirm'
 
 export interface AgentTask {
   /** 任务/检查点格式版本，供后续迁移 */
@@ -149,6 +426,29 @@ export interface AgentTask {
   subagentId?: string
   maxMessages?: number
   delivery?: 'insert' | 'queue'
+  /** 交付契约；简单问答可以没有 */
+  brief?: TaskBrief
+  briefVersion?: number
+  /** 旧版本契约，用于回看“为什么改了要求”，不用于覆盖当前契约 */
+  briefHistory?: TaskBriefVersion[]
+  decisions?: TaskDecision[]
+  attempts?: TaskAttempt[]
+  /** 当前有效的任务级范围授权；任务结束后转入 grantHistory */
+  grant?: TaskGrant
+  grantHistory?: TaskGrant[]
+  /** 任务当前在等什么（持久状态，不依赖窗口是否在线） */
+  waitingReason?: TaskWaitingReason
+  waitingMessage?: string
+  completionReport?: TaskCompletionReport
+  reviews?: TaskReviewResult[]
+  /** 最近几轮模型实际看到的上下文清单 */
+  contextManifests?: TaskContextManifest[]
+  preflight?: TaskPreflight
+  recovery?: TaskRecovery
+  /** 宿主对当前契约必需验收项的最近结果 */
+  acceptanceResults?: TaskAcceptanceResult[]
+  /** 用户在工作过程中对同一任务的补充/纠正 */
+  userCorrections?: string[]
 }
 
 export interface AgentUsage {
@@ -169,6 +469,10 @@ export interface ConfirmRequest {
   source: ToolSource
   risk: ToolRisk
   args: unknown
+  /** 这次同意绑定的具体效果；执行前必须重新核对 */
+  effect?: TaskEffectBinding
+  /** 普通工具审批 / 任务范围授权 */
+  purpose?: 'tool' | 'task_grant'
 }
 
 export const SAVE_SKILL_TOOL = 'save_skill'
@@ -262,6 +566,17 @@ export interface AgentStartOptions {
   references?: ComposerReference[]
   /** 界面里显示的原文（如 /call 小美 …）；与发给模型的目标可以不同 */
   displayText?: string
+  /** 调用方已经确定的契约（测试、基准或宿主 UI 可直接传入） */
+  taskBrief?: Partial<TaskBrief>
+  /** 用户在任务开始前确认的有限范围授权 */
+  taskGrant?: {
+    writeRoots: string[]
+    allowExec?: boolean
+    allowedCommands?: string[]
+    reason?: string
+  }
+  /** 强制要求独立只读复核 */
+  requireReview?: boolean
 }
 
 export interface ToolCall {
@@ -341,8 +656,34 @@ export interface ReviewCandidate {
   goal: string
   lesson: string
   evidence?: string
-  kind: 'failure' | 'critic'
+  kind: 'failure' | 'critic' | 'preference'
+  /** 只有能归因到具体层的失败才生成教训；偏好候选不带失败层 */
+  failureLayer?: 'task_environment' | 'context' | 'plan' | 'tool' | 'acceptance' | 'permission'
+  /** 偏好候选建议的作用范围 */
+  scope?: 'global' | 'agent'
   createdAt: number
+}
+
+export interface PreferenceRuleVersion {
+  version: number
+  text: string
+  updatedAt: number
+  reason?: string
+  sourceTaskIds: string[]
+}
+
+export interface PreferenceRule {
+  id: string
+  agentId?: string
+  scope: 'global' | 'agent'
+  text: string
+  active: boolean
+  version: number
+  createdAt: number
+  updatedAt: number
+  reason?: string
+  sourceTaskIds: string[]
+  history: PreferenceRuleVersion[]
 }
 
 export interface MaterialSource {
@@ -465,6 +806,8 @@ export interface PendingInteraction {
   source?: ToolSource
   risk?: ToolRisk
   args?: unknown
+  effect?: TaskEffectBinding
+  purpose?: 'tool' | 'task_grant'
 }
 
 export interface EvidenceSummary {

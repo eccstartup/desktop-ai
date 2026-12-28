@@ -7,6 +7,10 @@ function hooks(ctx: ToolContext): RuntimeHooks {
   return ctx.hooks as unknown as RuntimeHooks
 }
 
+// 等待用户不是工具失败：给等待类工具一个足够长且不超过 Node 32 位定时器上限的时间。
+// 用户关窗/离开时任务保持等待；实际停止仍由任务 abort / 停止按钮控制。
+const LONG_WAIT_TIMEOUT_MS = 20 * 24 * 60 * 60_000
+
 const ACTIONS: Array<{
   name: string
   title: string
@@ -271,9 +275,13 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
             items: {
               type: 'object',
               properties: {
+                id: { type: 'string' },
                 title: { type: 'string' },
                 status: { type: 'string', enum: ['pending', 'running', 'done', 'failed'] },
-                note: { type: 'string' }
+                note: { type: 'string' },
+                outputs: { type: 'array', items: { type: 'string' }, description: '这一步应产出什么' },
+                doneWhen: { type: 'string', description: '这一步怎样算完成' },
+                evidenceIds: { type: 'array', items: { type: 'string' }, description: '对应读取/命令/文件证据的 callId' }
               }
             }
           },
@@ -305,7 +313,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
           checks: {
             type: 'array',
             description:
-              '可验证的完成条件。支持 file_exists、file_not_exists、file_contains、file_not_contains、screen_text、screen_not_text、screen_regex、app、window_title。',
+              '可验证的完成条件。支持 file_exists、file_not_exists、file_contains、file_not_contains、file_nonempty、file_size、file_sha256、file_regex、json_valid、json_path、json_equals、document_shape、document_contains、xlsx_table、command、screen_text、screen_not_text、screen_regex、app、window_title。',
             items: {
               type: 'object',
               properties: {
@@ -316,6 +324,17 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
                     'file_not_exists',
                     'file_contains',
                     'file_not_contains',
+                    'file_nonempty',
+                    'file_size',
+                    'file_sha256',
+                    'file_regex',
+                    'json_valid',
+                    'json_path',
+                    'json_equals',
+                    'document_shape',
+                    'document_contains',
+                    'xlsx_table',
+                    'command',
                     'screen_text',
                     'screen_not_text',
                     'screen_regex',
@@ -324,37 +343,198 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
                   ]
                 },
                 path: { type: 'string' },
-                text: { type: 'string' }
+                text: { type: 'string' },
+                cwd: { type: 'string' },
+                expectedExitCode: { type: 'number' },
+                timeoutMs: { type: 'number' },
+                min: { type: 'number' },
+                max: { type: 'number' },
+                minRows: { type: 'number' },
+                maxRows: { type: 'number' },
+                minColumns: { type: 'number' },
+                maxColumns: { type: 'number' },
+                sheet: { type: 'string' },
+                expected: {}
               },
               required: ['type']
             }
+          },
+          rebuttal: {
+            type: 'string',
+            description: '独立复核提出 blocking 问题后，执行者的一次答辩；由宿主重新核对证据'
           }
         },
         required: ['summary']
       },
       source: 'builtin',
       risk: 'safe',
+      timeoutMs: LONG_WAIT_TIMEOUT_MS,
       guidance:
         '收尾时尽量给出可验证的 checks（文件是否存在/包含文本、前台应用、窗口标题、界面文字），让运行时用当前观察核对；简单闲聊或无法机检的结果可以省略，系统会标记为未验证。'
     },
     async (args, ctx) => {
       const checks = Array.isArray(args['checks'])
-        ? (args['checks'] as Array<Record<string, unknown>>).map((c): VerificationCheckInput => ({
-            type: String(c['type'] ?? '') as VerificationCheckInput['type'],
-            path: typeof c['path'] === 'string' ? c['path'] : undefined,
-            text: typeof c['text'] === 'string' ? c['text'] : undefined
-          }))
+        ? (args['checks'] as Array<Record<string, unknown>>).map(
+            (c): VerificationCheckInput =>
+              ({
+                ...c,
+                type: String(c['type'] ?? '') as VerificationCheckInput['type']
+              }) as VerificationCheckInput
+          )
         : undefined
       const r = await hooks(ctx).finish(
         String(args['summary'] ?? ''),
         args['evidence'] ? String(args['evidence']) : undefined,
-        checks
+        checks,
+        typeof args['rebuttal'] === 'string' ? args['rebuttal'] : undefined
       )
       if (!r.ok) return { ok: false, content: '', error: r.error }
       return {
         ok: true,
         content: `${r.content}${r.verification?.summary ? `（${r.verification.summary}）` : ''}`
       }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'update_task_brief',
+      title: '记录任务契约',
+      description:
+        '形成或更新当前任务的交付契约：交付物路径、必需验收、约束、非目标、输入和假设。多步工作中先记录它；它不能让模型扩大权限、预算或审批策略。用户补充要求会生成新版本。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          kind: { type: 'string', enum: ['research', 'code', 'data', 'document', 'general'] },
+          deliverables: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                name: { type: 'string' },
+                path: { type: 'string' },
+                format: { type: 'string' },
+                required: { type: 'boolean' }
+              }
+            }
+          },
+          acceptance: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                description: { type: 'string' },
+                kind: { type: 'string', enum: ['machine', 'command', 'review', 'user_confirm'] },
+                required: { type: 'boolean' },
+                check: { type: 'object' }
+              },
+              required: ['description', 'kind']
+            }
+          },
+          constraints: { type: 'array', items: { type: 'string' } },
+          nonGoals: { type: 'array', items: { type: 'string' } },
+          assumptions: { type: 'array', items: { type: 'string' } },
+          inputs: { type: 'array', items: { type: 'object' } },
+          writeScope: { type: 'array', items: { type: 'string' } },
+          reviewRequired: { type: 'boolean' },
+          reason: { type: 'string' }
+        }
+      },
+      source: 'builtin',
+      risk: 'safe',
+      guidance:
+        '复杂工作先调用 update_task_brief 写出可检查的交付物与验收；简单问答可以不建。用户改要求时更新同一契约，不新开任务。模型不能通过它申请权限；需要自动写入目录或运行命令时单独调用 request_task_grant 请用户确认。'
+    },
+    async (args, ctx) => {
+      const r = hooks(ctx).updateTaskBrief?.(args)
+      if (!r) return { ok: false, content: '', error: '当前任务不支持任务契约' }
+      return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'request_task_grant',
+      title: '申请任务范围授权',
+      description:
+        '请求用户确认本次任务可自动修改的目录，以及（可选）允许运行的确切测试/构建命令。批准只覆盖列出的范围和命令，任务结束即失效；删除、外部发送和网络仍需单独授权。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          writeRoots: { type: 'array', items: { type: 'string' } },
+          allowExec: { type: 'boolean' },
+          allowedCommands: { type: 'array', items: { type: 'string' } },
+          reason: { type: 'string' }
+        },
+        required: ['writeRoots']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      timeoutMs: LONG_WAIT_TIMEOUT_MS,
+      guidance:
+        '长任务需要连续修改文件或运行预检得到的测试命令时，先说明范围并调用 request_task_grant；等待用户批准不算失败。用户关窗后批准卡会保留。范围外或命令变了会重新提问；不要反复申请同一范围。'
+    },
+    async (args, ctx) => {
+      const r = await hooks(ctx).requestTaskGrant?.(args)
+      if (!r) return { ok: false, content: '', error: '当前任务不支持范围授权' }
+      return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'record_decision',
+      title: '记录决定',
+      description: '记录关键选择、理由、被否方案、有效期和证据，压缩或恢复后仍保留，避免重走已否决路线。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          choice: { type: 'string' },
+          reason: { type: 'string' },
+          alternatives: { type: 'array', items: { type: 'string' } },
+          evidenceIds: { type: 'array', items: { type: 'string' } },
+          expiresAt: { type: 'number' }
+        },
+        required: ['choice', 'reason']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      guidance:
+        '出现路线选择、取舍或否决某方案时用 record_decision，把理由和证据留下；不要只写在聊天里然后等摘要忘掉。'
+    },
+    async (args, ctx) => {
+      const r = hooks(ctx).recordDecision?.(args)
+      if (!r) return { ok: false, content: '', error: '当前任务不支持决定记录' }
+      return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
+
+  registry.register(
+    {
+      name: 'record_attempt',
+      title: '记录尝试',
+      description: '记录试过的路线、结果和失败证据；失败路线不要在没有新信息时重复。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          what: { type: 'string' },
+          outcome: { type: 'string', enum: ['success', 'failed', 'unknown'] },
+          detail: { type: 'string' },
+          evidenceIds: { type: 'array', items: { type: 'string' } }
+        },
+        required: ['what', 'outcome']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      guidance: '一次尝试失败或结果不明时调用 record_attempt，说明试了什么和实际结果，再换路线。'
+    },
+    async (args, ctx) => {
+      const r = hooks(ctx).recordAttempt?.(args)
+      if (!r) return { ok: false, content: '', error: '当前任务不支持尝试记录' }
+      return { ok: r.ok, content: r.content, error: r.error }
     }
   )
 
@@ -374,7 +554,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
       },
       source: 'builtin',
       risk: 'safe',
-      timeoutMs: 35 * 60_000
+      timeoutMs: LONG_WAIT_TIMEOUT_MS
     },
     async (args, ctx) => {
       const options = Array.isArray(args['options']) ? (args['options'] as unknown[]).map(String) : undefined
