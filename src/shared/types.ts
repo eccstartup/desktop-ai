@@ -134,7 +134,7 @@ export interface WebSettings {
 }
 
 export interface EvidenceSettings {
-  /** 本地观察证据/工具输出 artifact 的保留天数；默认 7 天，范围 1–365 */
+  /** 本地观察证据/工具输出 artifact 的保留天数；默认 7 天，范围 1–365，0 表示永久保存 */
   retentionDays: number
 }
 

@@ -240,9 +240,11 @@ export class EvidenceStore {
 
   /**
    * 保留期清理：默认只清理超过 7 天的任务证据，避免截图无限累积。
+   * 非正数的保留期表示永久保存，不执行清理。
    * 任务本身、运行轨迹和用户文件不受影响。
    */
   prune(maxAgeMs = 7 * 24 * 60 * 60 * 1000): void {
+    if (!Number.isFinite(maxAgeMs) || maxAgeMs <= 0) return
     const cutoff = Date.now() - maxAgeMs
     for (const dir of [this.root(), this.artifactRoot()]) {
       try {

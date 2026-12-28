@@ -1,6 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DesktopMode, Settings } from '../../../../shared/types'
 import { resolveDesktopMode } from '../../../../shared/desktop-mode'
+import {
+  DEFAULT_EVIDENCE_RETENTION_DAYS,
+  MAX_EVIDENCE_RETENTION_DAYS,
+  normalizeEvidenceRetentionDays,
+  parseEvidenceRetentionDays,
+  PERMANENT_EVIDENCE_RETENTION_DAYS
+} from '../../../../shared/evidence'
 import { Num, Toggle } from './controls'
 
 interface RuntimeProps {
@@ -342,6 +349,42 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
 }
 
 export function EvidenceSettingsSection({ settings, patch, onNote }: RuntimeProps) {
+  const savedDays = normalizeEvidenceRetentionDays(settings.evidence.retentionDays)
+  const permanent = savedDays === PERMANENT_EVIDENCE_RETENTION_DAYS
+  const lastDays = useRef(savedDays > 0 ? savedDays : DEFAULT_EVIDENCE_RETENTION_DAYS)
+  const [draft, setDraft] = useState(String(lastDays.current))
+
+  useEffect(() => {
+    if (savedDays > 0) lastDays.current = savedDays
+    setDraft(String(savedDays > 0 ? savedDays : lastDays.current))
+  }, [savedDays])
+
+  const commitDays = (): void => {
+    if (permanent) return
+    const days = parseEvidenceRetentionDays(draft)
+    if (days === null) {
+      setDraft(String(lastDays.current))
+      onNote(`证据保留天数请输入 1–${MAX_EVIDENCE_RETENTION_DAYS} 之间的整数`)
+      return
+    }
+    lastDays.current = days
+    setDraft(String(days))
+    if (days !== savedDays) {
+      void patch({ evidence: { retentionDays: days } })
+    }
+  }
+
+  const togglePermanent = (checked: boolean): void => {
+    if (checked) {
+      const typedDays = parseEvidenceRetentionDays(draft)
+      if (typedDays !== null) lastDays.current = typedDays
+      setDraft(String(lastDays.current))
+      void patch({ evidence: { retentionDays: PERMANENT_EVIDENCE_RETENTION_DAYS } })
+    } else {
+      void patch({ evidence: { retentionDays: lastDays.current } })
+    }
+  }
+
   return (
     <section className="sec">
       <h2>任务证据</h2>
@@ -349,19 +392,37 @@ export function EvidenceSettingsSection({ settings, patch, onNote }: RuntimeProp
         <div className="row-main">
           <div className="row-label">本地证据保留天数</div>
           <div className="row-desc">
-            保存观察截图 / AX 和超长工具输出，供回看、恢复和验证；默认 7 天。减少天数会立即清理旧证据。
+            保存观察截图 / AX 和超长工具输出，供回看、恢复和验证；默认 7 天，可填写
+            1–{MAX_EVIDENCE_RETENTION_DAYS} 天。勾选「永久保存」后不自动清理；减少天数会立即清理旧证据。
           </div>
         </div>
-        <Num
-          value={settings.evidence.retentionDays}
-          min={1}
-          max={365}
-          onChange={(v) =>
-            void patch({
-              evidence: { retentionDays: Math.max(1, Math.min(365, v || 7)) }
-            })
-          }
-        />
+        <div className="evidence-retention-controls">
+          <label className="num-field">
+            <input
+              className="input input--mini evidence-retention-days"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              aria-label="本地证据保留天数"
+              value={draft}
+              disabled={permanent}
+              onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
+              onBlur={commitDays}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+            <span>天</span>
+          </label>
+          <label className="evidence-retention-permanent">
+            <input
+              type="checkbox"
+              checked={permanent}
+              onChange={(e) => togglePermanent(e.target.checked)}
+            />
+            永久保存
+          </label>
+        </div>
       </div>
       <div className="row">
         <div className="row-main">

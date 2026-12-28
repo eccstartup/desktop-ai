@@ -4728,6 +4728,40 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   color: var(--muted);
 }
 
+.evidence-retention-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.evidence-retention-days {
+  width: 64px;
+  text-align: right;
+}
+
+.evidence-retention-days:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.evidence-retention-permanent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.evidence-retention-permanent input {
+  margin: 0;
+  accent-color: var(--teal);
+}
+
 /* 记录抽屉 */
 .records-overlay {
   position: fixed;
