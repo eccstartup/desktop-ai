@@ -18,9 +18,9 @@
 | 协作任务 | [missions/](../src/main/missions/)、[mission-tools.ts](../src/main/agent/mission-tools.ts)、[MissionsApp.tsx](../src/renderer/src/views/MissionsApp.tsx) | 消息中心「任务」标签里的 Mission / 负责人自主组队 / 子任务依赖 / 验收 / 共享产物 / 确定性调度与停止 |
 | 状态与契约 | [store.ts](../src/main/store.ts)、[agent/tasklog.ts](../src/main/agent/tasklog.ts)、[shared/](../src/shared/) | 本地设置和会话、任务检查点与事件日志、跨进程接口和数据类型 |
 
-普通对话从 `ChatApp` 经 preload 进入 `chat` IPC，由主进程解析模型配置并将流式回复送回对应窗口。需要工具时，入口改走 `agent:start`。语音工具调用、自动化和 IM 也会启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。
+普通对话默认从 `ChatApp` 经 preload 调用 `agent:start` 进入主进程 Agent Runtime；设置里关闭「启用主进程 Agent 循环」后，才回退到 `chat` IPC 的轻量问答，由主进程解析模型配置并把流式回复送回对应窗口。语音通话、自动化和 IM 也启动 Agent Runtime 任务。运行时统一处理工具权限、任务状态和完成事件，再由窗口、通知或渠道模块交付结果。
 
-轻量问答（文字 / 语音）的系统提示也会注入当前身份可用的 Skill 索引（`listAvailableSkillMetas` 按全局开关、身份白名单与能力包安装范围过滤），让它知道「自己有什么」。`ChatApp` 的 `shouldUseAgent` 除动手指令、能力配置关键词和对等请求外，还会用 `src/shared/skill-intent.ts` 匹配 Skill 名称 / 触发词：例如「关闭录音服务」命中录音纪要的「录音」，就交给有 `load_skill` 与工具的 Agent Runtime，而不是留在轻量问答里凭通用知识作答。
+轻量问答（Agent 运行时关闭时的文字 / 语音）的系统提示也会注入当前身份可用的 Skill 索引（`listAvailableSkillMetas` 按全局开关、身份白名单与能力包安装范围过滤），让它知道「自己有什么」。默认对话直接进入 Agent Runtime，由模型自己决定是否加载 Skill、调用工具或操作电脑，不再靠关键词分流。
 
 自动化确认策略在工具白名单与全局权限之上生效。`preapproved` 沿用现有授权和强制确认，`notify` 对写入、执行、界面操作和联网逐次发出确认请求，`block` 只允许标为 `safe` 的工具。策略随任务检查点和子任务传递，试运行使用 `block`。
 
@@ -132,7 +132,7 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 
 早期用 `System Events click at`，但它不是鼠标事件而是「对坐标上的 AX 元素按一下」，网页/Canvas 上直接无效，且需要自动化权限。已弃用。
 
-**危险动作拦截**：`sudo`、`rm -rf /`、`mkfs`、`dd if=`、`git push --force`、fork bomb 等在自动模式直接拒绝。
+**危险动作拦截**：`sudo`、`rm -rf /`、`mkfs`、`dd if=`、`git push --force`、fork bomb 等在 Agent 工具执行时直接拒绝。
 
 ---
 
@@ -152,9 +152,8 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
      → 误报（漏音/噪声）→ 接着读下一句
 上下文：被打断的回答只把真正念出来的部分带进下一轮（对应 Realtime 的 item.truncate），
        生成中被打断的直接作废
-接通 Agent Runtime：语音里需要操作界面 / 使用工具 / 联系其他智能体的请求，和文字输入一样经
-     shouldUseAgent 交给当前身份的 Agent Runtime；agent:message-delta 同样流式分句朗读，
-     打断或挂断时停止对应任务（不是 cancelChat）
+    接通 Agent Runtime：通话里每一句都直接交给当前身份的 Agent Runtime（关闭 Agent 运行时后回退轻量语音）；
+     agent:message-delta 同样流式分句朗读，打断或挂断时停止对应任务（不是 cancelChat）
 ```
 
 普通语音链路没有实时语音的函数调用通道，由系统提示要求模型在告别后单独输出一个语言标记为 `end_call` 的代码块。`SentenceStream` 会跳过代码块、不把控制标记念给用户；`ChatApp` 在回答收尾时用 `extractVoiceHangup` 剥离标记并置 `VoiceTurn.hangup`。等朗读队列里最后一句念完，`listenAgain` 会调用 `endCall`。交给 Agent Runtime 的语音任务同样在 `finish` 的 summary 末尾带这个标记。
@@ -165,7 +164,7 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 
 - **入口**：宠物肚子（`.pet-drag` 的点击；拖拽仍然是移动位置）和托盘菜单「Skydive · 边做边说（语音自动化）」→ `skydive:toggle` IPC → ChatApp `skydive:toggle`。不在通话中时用 `startCall({ skydive: true })` 进入；正在通话时再点会结束。右耳 `voice:toggle` 保持原样，左耳仍是 `capture()` 框选截图；框选遮罩新增「截取整个屏幕」按钮，用整屏矩形走同一个 `confirm`，原来的全屏功能也仍在对话气泡 / 面板标题栏眼睛按钮、面板输入框旁新增的眼睛按钮、`⌥A` 与托盘菜单「截取整个屏幕（挂到输入框）」。
 - **跟随用户的语音设置**：`startCall` 不再跳过千问实时分支，而是 `realtimeStart(skydive)` 把模式传给 `startRealtimeVoice(context, { skydive })`；`buildRealtimeSessionUpdate(agentId, config, true)` 的提示词改为一律通过 `run_agent_task` 交给同一身份 Agent Runtime，`runRealtimeToolCall` 的 `contextNote` 用 `SKYDIVE_TASK_NOTE`。实时链路里 `runVoiceTask` 通过 `onTaskId` 把 taskId 交给 session：用户中途开口时 `input_audio_buffer.speech_started` 不再 `cancelSessionTools`，下一轮 `run_agent_task` 会调用 `agentRuntime.steerTask(当前 taskId, 新要求, 'steer')`，保留正在做的任务。千问未配置 / 未就绪时自动回退普通连续链路（`startCall` 里 `skydiveRef` + `skydiveActive` 记住模式，`agent:message-delta` 分句 TTS，原 `handleAudio` 的 steer 逻辑保留）。
-- **每句语音都进自动模式**：`shouldUseAgent` 在 Skydive 下直接放行（只要 agent.enabled），不再靠「帮我 / 点击 / 打开」等关键词或先点 ⚡；`agentStart` 的 `contextNote` 改用 `SKYDIVE_TASK_NOTE`，明确要求每轮调用工具前先口语说明准备做什么、工具结果回来再说结果，并优先遵循用户的新语音引导。Agent Runtime 仍逐步 `observe` 看屏幕、操作并复核。
+- **每句语音都进 Agent Runtime**：只要 `agent.enabled` 开启，通话里不再靠「帮我 / 点击 / 打开」等关键词判断；`agentStart` 的 `contextNote` 改用 `SKYDIVE_TASK_NOTE`，明确要求每轮调用工具前先口语说明准备做什么、工具结果回来再说结果，并优先遵循用户的新语音引导。Agent Runtime 仍逐步 `observe` 看屏幕、操作并复核。
 - **有声音时不再贴屏幕文字**：Skydive 的语音链路会朗读（普通链路逐句 `speak`；实时语音模型自己发出音频），所以不再对 agent 文本或实时字幕调用 `screenTextShow`。`ChatApp` 的 `chat:done` 用 `hasVoiceOutput = isVoiceTurn || (fromVoice && autoRead && ttsEnabled)` 判断，有语音就不显示屏幕文字；`runtime.finalize` 用 `suppressScreenText` 阻止语音任务结束时自动显示。`runVoiceTask` 固定传 `suppressScreenText: true`，普通语音里的 `agentStart` 也传它。Agent 的流式文本仍在对话气泡 / 面板里显示并朗读。提示词还明确告诉 agent 有声音时不要调用 `screen_text`。没有语音输出（例如文字聊天、关掉自动朗读）时才显示屏幕文字。
 - **边做边听（引导不重来）**：Skydive 执行 agent 任务时用户再开口，ASR 确认后在 `handleAudio` 里发现 `v.barge + skydiveRef + agentTaskRef` 就直接 `agentSteer(taskId, text, 'steer')`，清掉 barge / paused / 队列 / 分句缓冲区后继续听、继续做，保留已完成部分；不再走 `abortVoiceTurn` 停任务。steer 失败才回退到原来的打断并重新开会话。任务提示词还要求把新语音当成最优先的当前任务引导。
 - **结束**：再点肚子、`Esc`、挂断、右耳通话切换、UI 隐藏、全局打断键都会进入 `endCall` / `abortVoiceTurn` 并清掉 Skydive 状态；停止任务仍通过 `voiceAgentTaskIdsRef` 调 `agentStop`。Skydive 不写入设置，下一次点击重新进入。

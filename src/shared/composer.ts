@@ -356,13 +356,6 @@ export const COMPOSER_COMMANDS: readonly ComposerCommandDef[] = [
     group: 'mode'
   },
   {
-    id: 'auto',
-    names: ['auto', '自动', '自动模式'],
-    title: '自动模式',
-    description: '切换：让知了自己拆步骤、连续执行',
-    group: 'mode'
-  },
-  {
     id: 'deep',
     names: ['deep', '深度', '深度规划'],
     title: '深度规划',

@@ -387,6 +387,7 @@ MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` �
 - `exposure`：`auto` 按工具总数决定是否按需发现；`direct` 始终直接声明给模型；`deferred` 只通过 `tool_search` 发现。
 - `oauth`：客户端支持 protected resource metadata、authorization server metadata、动态客户端注册和 PKCE。`clientId` 留空时尝试动态注册；`callbackPort` 留空时用临时本地端口；`authServerMetadataUrl` 可用于跳过自动发现。
 - 授权：设置 → MCP 服务器里点「OAuth 登录」，或在聊天里让知了用 `mcp_config` 的 `oauth_login`；`oauth_logout` 会清除该服务器的 token。
+- 聊天里 `mcp_config` 的 `list` / `test` 免确认；`add` / `update` / `remove` / `enable` / `disable` 和 OAuth 变更仍需确认。开启「确认模式」后，测试连接也会确认。
 - token 加密保存在 `mcp-oauth.bin`，不会写进 `mcp.json`；`${secret:名字}` 引用的密钥仍保存在 `mcp-secrets.bin`。
 - MCP 工具很多时会自动通过 `tool_search` 按需暴露；桌面动作、文件、观察等内置工具始终直接可用。
 

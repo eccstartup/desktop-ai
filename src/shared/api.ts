@@ -95,7 +95,7 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }

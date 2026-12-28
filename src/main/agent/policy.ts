@@ -16,7 +16,11 @@ export function riskNeedsConfirm(
 ): boolean {
   if (spec.confirm === 'never') return false
   if (spec.confirm === 'always') return true
-  if (spec.confirm === 'ask') return true
+  // 查看 / 测试 MCP 不改配置，不弹确认；新增、修改、删除、启停与 OAuth 变更仍然要确认。
+  const mcpConfigReadOnly =
+    spec.name === 'mcp_config' &&
+    (args?.['action'] === 'list' || args?.['action'] === 'test' || args?.['action'] === undefined)
+  if (spec.confirm === 'ask' && !mcpConfigReadOnly) return true
   if (!settings.agent.confirmMode) {
     // 联网单独有「每次搜索确认」开关
     if (
@@ -26,7 +30,6 @@ export function riskNeedsConfirm(
       return true
     }
     if (spec.name === 'run_skill_script' && settings.skills.confirmScripts) return true
-    if ((spec.risk === 'write' || spec.risk === 'exec') && spec.confirm === 'ask') return false
     return false
   }
   if (settings.agent.confirmMode) {
@@ -34,7 +37,7 @@ export function riskNeedsConfirm(
     if (spec.name === 'run_skill_script' || spec.name === 'memory_forget') return true
     if (spec.name === 'shell' && args && typeof args['command'] === 'string') return true
   }
-  return spec.confirm === 'ask'
+  return spec.confirm === 'ask' && !mcpConfigReadOnly
 }
 
 export function riskLabel(risk: ToolRisk): string {

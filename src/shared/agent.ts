@@ -532,6 +532,8 @@ export interface AgentStartOptions {
   history?: Array<{ role: 'user' | 'assistant'; text: string }>
   /** 随首条用户消息一起交给模型的图片（data URL） */
   imageDataUrl?: string
+  /** 用户用语音提问（非通话）：气泡标记语音来源，并按设置朗读回答 */
+  fromVoice?: boolean
   /** 关注任务 / 自动化附加的安静时段 */
   quietHours?: ProactiveTimeWindow
   /** 规则或反馈学习得到的时间窗：窗口外进入摘要队列 */

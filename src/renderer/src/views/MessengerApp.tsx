@@ -11,7 +11,6 @@ import type {
 import type { AskRequest, ConfirmRequest } from '../../../shared/agent'
 import type { ChatSession, StoredTurn } from '../../../shared/types'
 import { isMissionTerminal } from '../../../shared/mission'
-import { looksLikePeerRequest } from '../../../shared/peer-intent'
 import { PetAvatar } from '../components/Avatar'
 import { Markdown } from '../components/Markdown'
 import {
@@ -55,12 +54,6 @@ interface PendingTaskStream {
   title: string
   createdAt: number
 }
-
-/** 与 ChatApp 的自动分流保持一致：只有明确的动手 / 能力配置 / 叫他人才进 Agent Runtime。 */
-const ACTION_HINT =
-  /(帮我|替我|你来|执行|操作|填上|填写|改成|点击|点一下|双击|打开|切到|切换|运行|提交|跑一下|命令|粘贴|输入)/
-const CAPABILITY_HINT =
-  /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书|协作任务|任务编排|任务依赖|子任务|验收)/i
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: '全部' },
@@ -244,21 +237,14 @@ function conversationSearchText(
     .toLowerCase()
 }
 
-/** 直接私聊也复用 ChatApp 的分流规则：普通问答走轻量问答，明确的动作交给 Agent Runtime。 */
-async function shouldUseRuntimeForAgent(
-  text: string,
-  agentId: string,
-  agents: AgentIdentity[]
-): Promise<boolean> {
+/** 与 ChatApp 一致：默认交给 Agent Runtime；关闭「启用主进程 Agent 循环」后才走轻量问答。 */
+async function shouldUseRuntime(): Promise<boolean> {
   try {
     const settings = await window.zhiliao.getSettings()
-    if (settings.agent.enabled === false) return false
+    return settings.agent.enabled !== false
   } catch {
     return false
   }
-  if (ACTION_HINT.test(text) || CAPABILITY_HINT.test(text)) return true
-  const otherNames = agents.filter((agent) => agent.id !== agentId).map((agent) => agent.name)
-  return looksLikePeerRequest(text, otherNames)
 }
 
 function AvatarStack({
@@ -660,8 +646,6 @@ export function MessengerApp() {
 
   const snapshotRef = useRef<MessengerSnapshot | null>(snapshot)
   snapshotRef.current = snapshot
-  const agentsRef = useRef<AgentIdentity[]>(agents)
-  agentsRef.current = agents
   const streamsRef = useRef<Record<string, ChatStream>>(streams)
   streamsRef.current = streams
   /** 已发起、但还没收到 agent:start（或已经收到了）的任务；按 chat session id 索引。 */
@@ -1452,7 +1436,7 @@ export function MessengerApp() {
         .slice(-8)
         .map((turn) => ({ role: turn.role, text: turn.text.slice(0, 2000) }))
 
-      if (await shouldUseRuntimeForAgent(text, agentId, agentsRef.current)) {
+      if (await shouldUseRuntime()) {
         pendingTasksRef.current.set(session.id, {
           sessionKey: session.key,
           sessionId: session.id,

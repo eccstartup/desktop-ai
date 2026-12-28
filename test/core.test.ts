@@ -237,6 +237,22 @@ describe('mcp naming and policy', () => {
     expect(riskNeedsConfirm({ name: 'web_search', risk: 'network' }, s)).toBe(true)
     s.web.confirmMode = 'auto'
   })
+
+  it('skips confirmation for MCP list/test but still asks for MCP config changes', () => {
+    const s = getSettings()
+    s.agent.confirmMode = false
+    const spec = { name: 'mcp_config', risk: 'write' as const, confirm: 'ask' as const }
+    expect(riskNeedsConfirm(spec, s, { action: 'list' })).toBe(false)
+    expect(riskNeedsConfirm(spec, s, { action: 'test', name: 'composio' })).toBe(false)
+    expect(riskNeedsConfirm(spec, s)).toBe(false)
+    expect(riskNeedsConfirm(spec, s, { action: 'add', name: 'composio' })).toBe(true)
+    expect(riskNeedsConfirm(spec, s, { action: 'update', name: 'composio' })).toBe(true)
+    expect(riskNeedsConfirm(spec, s, { action: 'enable', name: 'composio' })).toBe(true)
+    expect(riskNeedsConfirm(spec, s, { action: 'oauth_login', name: 'composio' })).toBe(true)
+    s.agent.confirmMode = true
+    expect(riskNeedsConfirm(spec, s, { action: 'test', name: 'composio' })).toBe(true)
+    s.agent.confirmMode = false
+  })
 })
 
 describe('notifications and redaction', () => {

@@ -137,7 +137,7 @@
   - 输入框的 `@` 可选此刻可见且可被呼叫的桌面智能体，每个身份只有「呼叫」；`/call` 是唯一联络指令。
   - 单智能体模式、无可见对等身份或当前身份没有对等工具时不注入，避免诱导模型尝试不存在的协作。
 - `src/shared/peer-intent.ts` 负责识别用户是否在说对等智能体：优先匹配动态读取的身份名字（支持用户自定义名字），也识别「其他智能体」「桌面上还有哪一个智能」等问法。
-- ChatApp 在普通输入和「重答」前调用该判断；命中的请求交给 Agent Runtime，因此能看到屏幕、看到对等名单并调用协作工具。普通知识问答仍走原来的轻量问答路径。
+- ChatApp 的普通输入和「重答」默认交给 Agent Runtime，因此能看到屏幕、看到对等名单并调用协作工具；关闭「启用主进程 Agent 循环」后才回退到轻量问答。消息中心私聊采用同一规则。
 - 任务发起桌面优先：`ensureUiAccess` 在目标于多个桌面都是当前宠物时，优先使用 `task.originDesktopKey`（只要目标在该桌面仍是当前宠物）；只有发起桌面不适用时才弹出桌面选择。详见第 3 节。
 - 设置页版本号改为通过 IPC 读取 `app.getVersion()`，不再写死版本。
 
@@ -169,7 +169,7 @@
   - `test/stage.test.ts`：子智能体出现 / 离开时舞台显示 / 隐藏；父宠物隐藏后舞台隐藏、重新显示后恢复。
   - `test/space-window.test.ts`：Space 键绑定、display / single 键不绑定、绑定成功时不固定所有 Space、addon 缺失或抛错时回退固定所有 Space。
   - `test/runtime-prompt.test.ts`：系统提示只在对等工具可见时注入联网 / 并行委派指导；多智能体且有可见对等身份时注入名单，无对等工具或身份隐藏时不注入。
-  - `test/peer-intent.test.ts`：动态身份名、泛指其他智能体 / 桌面宠物的问法能分流；普通问答不被分流。
+  - `test/peer-intent.test.ts`：动态身份名、泛指其他智能体 / 桌面宠物的问法能识别；普通问答不被误判。
 - `npm run build` 通过（包含 helper 构建）。
 - `npm run pack` 通过：本地稳定身份签名（`codesign --verify --deep --strict` 通过），打包后的 app 在隔离 user-data-dir 下做过启动 smoke：宠物窗口和设置窗口出现，智能体设置页加载新的协作搜索 / 清理 UI，`peerPruneFinished` IPC 可用，退出时主进程无未捕获异常。
 - 逐 Space 绑定 smoke（单显示器、5 个 Space）：多智能体模式下给 `space:3` 显示知了，宠物窗口的 Space 成员关系是 `[3]`；把当前 Space 切到 2970 后出现绑定到 `[2970]` 的宠物窗口，旧窗口仍是 `[3]` 且不再位于当前 Space；切回 3 后恢复。App 没有自动切换 Space。

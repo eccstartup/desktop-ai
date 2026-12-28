@@ -95,6 +95,7 @@ describe('slash command catalog', () => {
     // 不能吞掉用户以 / 开头的路径或普通句子
     expect(parseSlashCommand('/Users/ecc/notes.md')).toBeNull()
     expect(parseSlashCommand('看看 /new')).toBeNull()
+    expect(parseSlashCommand('/auto')).toBeNull()
     expect(parseSlashCommand('')).toBeNull()
   })
 

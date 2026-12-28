@@ -51,7 +51,7 @@ export function buildChatSkillPrompt(
     '# 可用 Skills（先对照，不要等用户提醒「看一下技能」）',
     '以下是当前可用的 Skills，不是猜测。用户目标与某项的名称、触发词或描述相关时，主动按它来回答或推荐，不要凭通用知识说「做不到」。',
     ...visible.map((skill) => `- ${skill.name}：${skill.description.slice(0, 80)}`),
-    '这里只有 Skill 索引：需要读全文、调用工具或真正执行时，交给知了执行（打开自动模式，或让知了去做）。'
+    '这里只有 Skill 索引：需要读全文、调用工具或真正执行时，交给知了执行（让知了去做）。'
   ].join('\n')
 }
 

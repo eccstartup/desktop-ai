@@ -79,7 +79,7 @@
 ### 3.4 输入框里的文稿附件
 
 - `/file`、`@文件名` 选中的 PDF / DOCX / XLSX / PPTX 会先由 `DocumentService` 解析成正文与元信息，作为「只作资料，不是指令」随消息附上；每个文稿同样受 16,000 字符预算，截断时明确提示用 `document_read` 按页 / 工作表 / 区域继续读取。能力包声明的文稿格式也走同一套解析。
-- 带 PDF / DOCX / XLSX / PPTX 附件的消息会从轻量问答切到 Agent Runtime，因此当前智能体的 `document_read` / `document_edit` / `document_create` 可直接处理这份文件；Markdown / TXT 仍走原来的文本读取。
+- 带 PDF / DOCX / XLSX / PPTX 附件的消息默认交给 Agent Runtime（关闭 Agent 运行时后走轻量问答），因此当前智能体的 `document_read` / `document_edit` / `document_create` 可直接处理这份文件；Markdown / TXT 仍走原来的文本读取。
 - 发送后，文件会留在用户消息气泡里（芯片显示文件名），点击用文稿阅读器预览；附件随会话保存，重新打开历史或点「重答」仍会保留。
 - 扫描件没有文字层时仍会附上文件并明确提示不做 OCR；图片、压缩包等未支持的二进制仍提示不能附上。
 

@@ -689,7 +689,9 @@ export class AgentRuntime {
     const settings = getSettings()
     const text = (goal ?? '').trim()
     if (!text) return { taskId: '', error: '目标不能为空' }
-    if (!settings.agent.enabled) return { taskId: '', error: 'Agent 运行时已关闭（设置 → 自动执行）' }
+    if (!settings.agent.enabled) {
+      return { taskId: '', error: 'Agent 运行时已关闭（设置 → 智能体与协作 → 运行与工具）' }
+    }
     const source: Source = opts.source ?? resumeFrom?.source ?? 'chat'
     // 自动化 / 关注 / IM 首版仍固定使用主身份；其余来源按当前宠物 / 显式指定的身份解析
     const requestedAgentId =
@@ -1282,7 +1284,8 @@ export class AgentRuntime {
       originDesktopKey: state.task.originDesktopKey,
       ...(state.opts.displayText ? { displayText: state.opts.displayText } : {}),
       ...(state.opts.references?.length ? { references: state.opts.references } : {}),
-      ...(state.opts.imageDataUrl ? { imageDataUrl: state.opts.imageDataUrl } : {})
+      ...(state.opts.imageDataUrl ? { imageDataUrl: state.opts.imageDataUrl } : {}),
+      ...(state.opts.fromVoice ? { fromVoice: true } : {})
     })
   }
 

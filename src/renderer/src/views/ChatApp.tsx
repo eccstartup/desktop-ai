@@ -37,13 +37,10 @@ import {
   detectComposerTrigger,
   findComposerCommand,
   parseSlashCommand,
-  referencesUseDocumentTools,
   splitAgentCommandInput
 } from '../../../shared/composer'
 import type { ManagedScript } from '../../../shared/scripts'
 import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shared/capabilities'
-import { looksLikePeerRequest } from '../../../shared/peer-intent'
-import { looksLikeSkillRequest } from '../../../shared/skill-intent'
 import { settingsTarget } from '../../../shared/settings-registry'
 import { inboxPendingCount } from '../../../shared/inbox'
 import { isChatModelReady } from '../../../shared/config'
@@ -64,7 +61,6 @@ import {
   CopyIcon,
   FrameIcon,
   GearIcon,
-  BoltIcon,
   EyeIcon,
   HistoryIcon,
   InboxIcon,
@@ -1008,8 +1004,6 @@ export function ChatApp() {
   const agentIdRef = useRef<string | undefined>(agent?.id)
   agentIdRef.current = agent?.id
 
-  /** 全部身份（含隐藏的）；发送时用来识别用户是否点名了某个对等智能体 */
-  const knownAgentsRef = useRef<AgentIdentity[]>([])
   const restoredSessionRef = useRef(false)
   const pendingMapRef = useRef<Map<string, ScreenMap>>(new Map())
   const screenCtxRef = useRef<{
@@ -1024,7 +1018,6 @@ export function ChatApp() {
   const [planRunning, setPlanRunning] = useState<string | null>(null)
   const planRunningRef = useRef(false)
   const [capturing, setCapturing] = useState(false)
-  const [autoMode, setAutoMode] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
   const [autoPaused, setAutoPaused] = useState(false)
   const [followUpNext, setFollowUpNext] = useState(false)
@@ -1294,7 +1287,6 @@ export function ChatApp() {
   const voiceAwaitingAgentRef = useRef(false)
   /** 正在用语音驱动的 Agent 任务 id；打断时要停止它，而不是 cancelChat */
   const voiceAgentTaskIdsRef = useRef<Set<string>>(new Set())
-  const shouldUseAgentRef = useRef<(text: string) => Promise<boolean>>(async () => false)
   const realtimeRef = useRef(false)
   const realtimePlayerRef = useRef<PcmPlayer | null>(null)
   const realtimeMsgRef = useRef<Map<string, { userId: string; assistantId: string }>>(new Map())
@@ -1470,17 +1462,10 @@ export function ChatApp() {
         if (ctx.agentId) setAgent(await window.zhiliao.agentGet(ctx.agentId))
       })
     }
-    const loadAgents = (): void => {
-      void window.zhiliao.agentsList().then((list) => {
-        knownAgentsRef.current = list
-      })
-    }
     loadAgent()
-    loadAgents()
     const off = window.zhiliao.onEvent((evt) => {
       if (evt.type !== 'agents:changed') return
       loadAgent()
-      loadAgents()
     })
     return off
   }, [])
@@ -2101,44 +2086,58 @@ export function ChatApp() {
                 : m
             )
           : turnsRef.current
-        // 打电话时和文字聊天一样：要动手、要用工具或要联系其他智能体的请求，
-        // 交给同一身份的 Agent Runtime；简单问答仍走原来的低延迟语音链路。
-        if (inCall && (await shouldUseAgentRef.current(text))) {
-          if (!callRef.current) return
-          voiceAwaitingAgentRef.current = true
+        // 语音提问（含打电话）默认交给同一身份的 Agent Runtime，不再靠关键词判断能否动手。
+        // 只有显式关闭「启用主进程 Agent 循环」时才回退到原来的低延迟语音链路。
+        if (settingsRef.current?.agent.enabled !== false) {
+          if (inCall) voiceAwaitingAgentRef.current = true
           let res: { taskId: string; error?: string }
           try {
             res = await window.zhiliao.agentStart(text, {
               source: 'chat',
-              suppressScreenText: true,
+              ...(inCall ? { suppressScreenText: true } : { fromVoice: true }),
               sessionId,
               noMemory: tempChat,
               deepPlan: agentDeep,
               history: historyOf(historySource),
-              contextNote: `${skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE}\n\n${LEGACY_VOICE_HANGUP_NOTE}`
+              ...(img ? { imageDataUrl: img } : {}),
+              ...(inCall
+                ? {
+                    contextNote: `${skydiveRef.current ? SKYDIVE_TASK_NOTE : VOICE_CALL_TASK_NOTE}\n\n${LEGACY_VOICE_HANGUP_NOTE}`
+                  }
+                : {})
             })
           } catch (err) {
-            voiceAwaitingAgentRef.current = false
-            if (!callRef.current) return
+            if (inCall) voiceAwaitingAgentRef.current = false
             showToast(err instanceof Error ? err.message : String(err), 'warn')
-            await listenAgain()
+            if (inCall) {
+              if (!callRef.current) return
+              await listenAgain()
+            }
             return
           }
           if (!res.taskId) {
-            voiceAwaitingAgentRef.current = false
-            if (!callRef.current) return
+            if (inCall) voiceAwaitingAgentRef.current = false
             showToast(res.error ?? '任务没有启动', 'warn')
-            await listenAgain()
+            if (inCall) {
+              if (!callRef.current) return
+              await listenAgain()
+            }
             return
           }
-          if (!callRef.current) {
-            // 等 agentStart 返回的间隙用户已经挂断：别让任务在后台继续操作电脑
-            voiceAwaitingAgentRef.current = false
-            void window.zhiliao.agentStop(res.taskId)
+          if (inCall) {
+            if (!callRef.current) {
+              // 等 agentStart 返回的间隙用户已经挂断：别让任务在后台继续操作电脑
+              voiceAwaitingAgentRef.current = false
+              void window.zhiliao.agentStop(res.taskId)
+              return
+            }
+            // 任务正在跑：把麦克风开成监听，用户随时开口都能打断；taskId 会在 agent:start 里接上
+            void ensureMonitor(false)
             return
           }
-          // 任务正在跑：把麦克风开成监听，用户随时开口都能打断；taskId 会在 agent:start 里接上
-          void ensureMonitor(false)
+          // 普通语音提问：和文字发送一样清掉挂着的图和屏幕快照上下文
+          setImage(null)
+          screenCtxRef.current = null
           return
         }
         const userMsg: Msg = {
@@ -2952,6 +2951,7 @@ export function ChatApp() {
                     id: `${taskId}-q`,
                     role: 'user',
                     text: evt.displayText ?? evt.goal,
+                    ...(evt.fromVoice ? { fromVoice: true } : {}),
                     ...(evt.references?.length ? { references: evt.references } : {}),
                     ...(evt.imageDataUrl ? { image: evt.imageDataUrl } : {})
                   },
@@ -3331,55 +3331,11 @@ export function ChatApp() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const ACTION_HINT = useMemo(
-    () =>
-      /(帮我|替我|你来|执行|操作|填上|填写|改成|点击|点一下|双击|打开|切到|切换|运行|提交|跑一下|命令|粘贴|输入)/,
-    []
-  )
-  const CAPABILITY_HINT = useMemo(
-    () =>
-      /(MCP|mcp|接入|配置|设置|技能|skill|记住|记忆|关注|定时|自动化|联网|搜索|查一下|文件|文件夹|安装|配对|Telegram|飞书|协作任务|任务编排|任务依赖|子任务|验收)/i,
-    []
-  )
-
-  /** 这句话该不该交给 Agent Runtime：动手 / 能力配置 / 对等智能体协作 */
-  const shouldUseAgent = useCallback(
-    async (text: string, refs: readonly ComposerReference[] = []): Promise<boolean> => {
-      if (skydiveRef.current) return settingsRef.current?.agent.enabled !== false
-      if (!(autoMode || settingsRef.current?.agent.enabled !== false)) return false
-      if (
-        autoMode ||
-        referencesUseDocumentTools(refs) ||
-        ACTION_HINT.test(text) ||
-        CAPABILITY_HINT.test(text)
-      ) {
-        return true
-      }
-      // 「关闭录音服务」这类说法不含「技能 / 帮我」等关键词，但如果它命中了
-      // 当前身份可用的 Skill，就必须交给有 Skill 全文和工具的 Agent Runtime。
-      if (settingsRef.current?.skills.enabled !== false) {
-        try {
-          const skills = await window.zhiliao.skillsAvailable()
-          if (looksLikeSkillRequest(text, skills)) return true
-        } catch {
-          /* Skill 列表不可用时保留其它分流规则 */
-        }
-      }
-      if (!knownAgentsRef.current.length) {
-        knownAgentsRef.current = await window.zhiliao.agentsList()
-      }
-      const peerNames = knownAgentsRef.current
-        .filter((a) => a.id !== agentIdRef.current)
-        .map((a) => a.name)
-      return looksLikePeerRequest(text, peerNames)
-    },
-    [autoMode, ACTION_HINT, CAPABILITY_HINT]
-  )
-  shouldUseAgentRef.current = shouldUseAgent
-
-  /** 自动模式：自己抓屏 → 要计划 → 自己执行 → 再抓屏复核，预算可配置 */
-  /** 自动模式：交给主进程 Agent Runtime，UI 只订阅事件 */
-  const runAuto = useCallback(
+  /**
+   * 普通对话默认交给主进程 Agent Runtime：抓屏、规划、调用工具、复核都由它完成。
+   * 设置里关闭「启用主进程 Agent 循环」后才回退到轻量问答。
+   */
+  const runAgent = useCallback(
     async (
       goal: string,
       priorHistory?: ChatArgs['history'],
@@ -3512,10 +3468,10 @@ export function ChatApp() {
     }
     if (!text && refs.length === 0) return
 
-    // 自动模式、明确的动手 / 能力配置意图：交给主进程 Agent Runtime
-    if (await shouldUseAgent(text || '请看看我添加的参考资料。', refs)) {
+    // 默认交给主进程 Agent Runtime；关闭「启用主进程 Agent 循环」后才回退轻量问答。
+    if (settingsRef.current?.agent.enabled !== false) {
       if (
-        await runAuto(goal || '请看看我添加的参考资料。', undefined, {
+        await runAgent(goal || '请看看我添加的参考资料。', undefined, {
           ...(refs.length ? { references: refs } : {})
         })
       ) {
@@ -3561,8 +3517,7 @@ export function ChatApp() {
     composerRefs,
     image,
     input,
-    runAuto,
-    shouldUseAgent,
+    runAgent,
     startChat,
     showToast
   ])
@@ -3576,10 +3531,10 @@ export function ChatApp() {
       const question =
         (preset ?? input).trim() ||
         (ctx ? '这个界面，我接下来该怎么做？' : '这张图片里有什么我需要弄明白的？')
-      // 剪贴板图片（没有屏幕快照上下文）在需要工具 / 动手时交给 Agent Runtime：
-      // 它有视觉输入和桌面工具，能真正识别图片并继续操作；普通识图问答仍走低延迟轻量链路。
-      if (!ctx && (autoMode || (await shouldUseAgent(question, refs)))) {
-        const started = await runAuto(question, historyOf(turnsRef.current), {
+      // 默认连同图片交给 Agent Runtime：它有视觉输入和桌面工具，能识别图片并继续操作。
+      // 关闭「启用主进程 Agent 循环」后，才回退到下面的轻量识图链路。
+      if (settingsRef.current?.agent.enabled !== false) {
+        const started = await runAgent(question, historyOf(turnsRef.current), {
           ...(refs.length ? { references: refs } : {}),
           imageDataUrl: img
         })
@@ -3639,7 +3594,7 @@ export function ChatApp() {
       setComposerDismissed('')
       screenCtxRef.current = null
     },
-    [autoMode, composerRefs, input, runAuto, shouldUseAgent, startChat]
+    [composerRefs, input, runAgent, startChat]
   )
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
@@ -3928,11 +3883,11 @@ export function ChatApp() {
       const userMsg = [...turns.slice(0, idx)].reverse().find((t) => t.role === 'user')
       if (!userMsg) return
       const refs = userMsg.references ?? []
-      if (await shouldUseAgent(userMsg.text, refs)) {
-        // 同一次请求交给 Agent Runtime；先移除旧的普通问答对，agent:start 会补回一条新消息
+      if (settingsRef.current?.agent.enabled !== false) {
+        // 默认重试也交给 Agent Runtime；先移除旧的普通问答对，agent:start 会补回一条新消息
         const userIdx = turns.findIndex((t) => t.id === userMsg.id)
         setTurns((list) => list.filter((m) => m.id !== botId && m.id !== userMsg.id))
-        void runAuto(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))), {
+        void runAgent(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))), {
           ...(refs.length ? { references: refs } : {}),
           ...(userMsg.image ? { imageDataUrl: userMsg.image } : {})
         })
@@ -3951,7 +3906,7 @@ export function ChatApp() {
         ...(refs.length ? { references: refs } : {})
       })
     },
-    [runAuto, shouldUseAgent, startChat, turns]
+    [runAgent, startChat, turns]
   )
 
   const speakOrStop = useCallback(
@@ -4457,14 +4412,6 @@ export function ChatApp() {
         setInput('')
         return true
       }
-      case 'auto': {
-        const next = !autoMode
-        setAutoMode(next)
-        showToast(next ? '自动模式已开：说一句目标，知了会自己拆步骤' : '自动模式已关闭', 'info', 2400)
-        resetComposerMenu()
-        setInput('')
-        return true
-      }
       case 'deep': {
         const next = !agentDeep
         setAgentDeep(next)
@@ -4508,7 +4455,7 @@ export function ChatApp() {
         return true
       case 'subagent': {
         if (!arg) return awaitArg()
-        const started = await runAuto(arg, undefined, {
+        const started = await runAgent(arg, undefined, {
           contextNote: COMPOSER_SUBAGENT_DIRECTIVE,
           displayText: displayLine
         })
@@ -5230,17 +5177,6 @@ export function ChatApp() {
               <EyeIcon />
             </button>
             <button
-              className={`icon-btn ${autoMode ? 'icon-btn--on' : ''}`}
-              title={
-                autoMode
-                  ? '自动模式已开：你说目标，它自己拆步骤、连续执行（预算可配置）'
-                  : '开自动模式：说一句目标，它自己拆解步骤并连续执行'
-              }
-              onClick={() => setAutoMode((v) => !v)}
-            >
-              <BoltIcon />
-            </button>
-            <button
               className={`icon-btn ${tempChat ? 'icon-btn--on' : ''}`}
               title={tempChat ? '临时对话：不写记忆（点击关闭）' : '临时对话：不写记忆'}
               onClick={() => setTempChat((v) => !v)}
@@ -5327,11 +5263,9 @@ export function ChatApp() {
                 ? '已暂停：输入后按 Enter 作为引导，点继续恢复执行'
                 : autoRunning
                 ? followUpNext
-                  ? '自动执行中：下一条输入会排到任务后…'
-                  : '自动执行中：Enter 引导当前任务，右侧可停止'
-                : autoMode
-                  ? '自动模式：说一句目标，它自己拆步骤并连续执行'
-                  : 'Enter 发送 · Shift+Enter 换行'}
+                  ? '执行中：下一条输入会排到任务后…'
+                  : '执行中：Enter 引导当前任务，右侧可停止'
+                : 'Enter 发送 · Shift+Enter 换行'}
             </span>
           </div>
           {busyId ? (

@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.16.2（默认由 Agent Runtime 处理对话）
+
+- **默认进入 Agent Runtime**：`ChatApp` 取消按关键词 / Skill 触发词 / 对等智能体名字 / 自动模式按钮分流的 `shouldUseAgent`，普通文字、图片、文稿附件、重答和「让知了处理」都直接 `agent:start`；消息中心私聊同样默认交给该身份的 Agent Runtime。关闭设置「启用主进程 Agent 循环」后才回退轻量 `chat` / 识图 / 语音链路。移除输入框 ⚡ 自动模式按钮、`/auto` 指令与文档里的自动模式入口，危险命令报错改为「命令风险太高，不执行」。
+- **语音默认进入 Agent Runtime**：麦克风语音提问不再只走轻量链路，默认 `agent:start` 并带 `fromVoice`，气泡保留语音来源标记、回答按朗读设置播放；通话与 Skydive 中每一句都交给同一身份的 Agent Runtime，挂断 / 打断仍停止对应任务；普通语音提问后清掉挂起的图片与屏幕快照上下文。
+- **MCP 只读免确认**：`mcp_config` 的 `list` / `test`（含未指定 action）不弹确认，`add` / `update` / `remove` / `enable` / `disable` 与 OAuth 变更仍需确认；开启确认模式后仍逐项确认。
+- **文档与测试**：同步更新 README、使用指南、架构说明、聊天指令、配置、文稿与能力包文档；新增 `/auto` 不再是指令的用例与 MCP 确认策略用例。`npm test`（120 个文件 / 591 个测试，589 项通过、2 项按环境默认跳过）、`npm run typecheck`、`npm run build` 通过；本机 macOS arm64 打包、签名校验与本地安装验证完成。
+
 ## 0.16.1（长任务工作能力：关掉窗口也把同一个任务做完）
 
 - **任务契约与完成报告**：有交付的复杂任务先形成 `TaskBrief`（目标、交付物、必需项、约束、非目标、输入、验收、假设、写入范围和预算快照），简单问答不强制；模型只能追加约束 / 交付物 / 验收，不能删必需项、改预算或扩权，每次修改版本递增并保留旧版本。计划步骤新增 `outputs` / `doneWhen` / `evidenceIds`；新增 `update_task_brief`、`record_decision`、`record_attempt` 工具，关键决定、被否方案和失败路线在压缩或恢复后仍注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项、下一步）。任务卡展示契约、验收证据、计划、决定、授权和交付报告。`finish` 新增一次 `rebuttal` 答辩参数，宿主检查新增 `file_sha256` / `file_regex` / `json_valid` / `json_path` / `json_equals` / `document_shape` / `document_contains` / `xlsx_table` / `command`。
