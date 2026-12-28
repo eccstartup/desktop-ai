@@ -3,6 +3,13 @@ import type {
   CommitmentCandidate,
   NotificationStatus
 } from './agent'
+/**
+ * 旧版按智能体分收件箱留下的记录（recipient 以 agent: 开头）。
+ * 新版本只保留用户收件箱，读取时一律隐藏这些遗留记录。
+ */
+export function isLegacyAgentInbox(row: { recipient?: string }): boolean {
+  return typeof row.recipient === 'string' && row.recipient.startsWith('agent:')
+}
 
 /** 新模型用 status，旧数据只有 read；统一成界面和计数都能用的状态。 */
 export function notificationStatus(n: AppNotification): NotificationStatus {
@@ -91,6 +98,7 @@ export function inboxBuckets(
   const archived: AppNotification[] = []
 
   for (const n of notifications) {
+    if (isLegacyAgentInbox(n)) continue
     const status = notificationStatus(n)
     if (n.source === 'digest') continue
     if (status === 'candidate') {
@@ -138,6 +146,7 @@ export function inboxPendingCount(
   )
   let count = pendingCommitmentIds.size
   for (const n of notifications) {
+    if (isLegacyAgentInbox(n)) continue
     if (n.source === 'digest') continue
     const status = notificationStatus(n)
     if (status !== 'new' && status !== 'seen') continue

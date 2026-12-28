@@ -18,6 +18,7 @@ import type {
 import { agentRuntime } from '../agent/runtime'
 import { onForegroundChange } from '../agent'
 import { MAIN_AGENT_ID } from '../../shared/agents'
+import { isLegacyAgentInbox } from '../../shared/inbox'
 import { uiFingerprint } from '../ax'
 import { nextCronTime, validateCron } from '../automation/cron'
 import { notificationManager } from './notify'
@@ -1476,7 +1477,7 @@ export class WatchManager {
     const taskId = res.taskId
     const done = await this.waitForTask(taskId)
     const notifications = readJsonl<AppNotification>('notifications.jsonl').filter(
-      (n) => n.taskId === taskId
+      (n) => n.taskId === taskId && !isLegacyAgentInbox(n)
     )
     const candidates = notifications.filter((n) => n.observed || n.status === 'candidate').length
     const realNotifications = notifications.length - candidates

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { dataPath } from '../src/main/store'
 import { inboxFeedServer } from '../src/main/proactive/inbox-feed'
+import { inboxPluginEnv } from '../src/main/proactive/inbox-access'
 import { notificationManager } from '../src/main/proactive/notify'
 import { inboxPendingCount } from '../src/shared/inbox'
 
@@ -114,6 +115,43 @@ describe('inbox feed api', () => {
     })
     expect(notJson.status).toBe(400)
     expect(notificationManager.list()).toHaveLength(0)
+  })
+
+
+  it('accepts only the single user inbox and rejects per-agent targets', async () => {
+    const shared = await post({ title: '给用户的', to: 'shared' })
+    expect(shared.status).toBe(201)
+    const agent = await post({ title: '目标不对', to: 'agent:zhiliao' })
+    expect(agent.status).toBe(400)
+    const arbitrary = await post({ title: '目标不对', to: 'some-agent' })
+    expect(arbitrary.status).toBe(400)
+    expect(notificationManager.list().map((n) => n.title)).toEqual(['给用户的'])
+  })
+
+  it('keeps dedupe for the user inbox and hides legacy agent-inbox rows', async () => {
+    await post({ title: '同一件事', dedupeKey: 'same-key' })
+    const dup = await post({ title: '同一件事', dedupeKey: 'same-key' })
+    expect(dup.status).toBe(200)
+    expect(notificationManager.list()).toHaveLength(1)
+    // 模拟旧版本按智能体分收件箱留下的记录：读取时应隐藏。
+    fs.appendFileSync(
+      dataPath('notifications.jsonl'),
+      `${JSON.stringify({
+        id: 'n_legacy_agent',
+        ts: Date.now(),
+        title: '旧版智能体收件箱记录',
+        recipient: 'agent:zhiliao',
+        status: 'new'
+      })}\n`
+    )
+    expect(notificationManager.list().map((n) => n.title)).toEqual(['同一件事'])
+  })
+
+  it('publishes the endpoint and token for plugin processes', () => {
+    expect(inboxPluginEnv()).toEqual({
+      ZHILIAO_INBOX_URL: `${base}/v1/inbox`,
+      ZHILIAO_INBOX_TOKEN: token
+    })
   })
 
   it('health endpoint answers without needing the token', async () => {

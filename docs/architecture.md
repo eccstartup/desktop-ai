@@ -334,7 +334,7 @@ interface MemoryPrincipal {
 | `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
 | `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
-| `notifications.jsonl` | 注意力收件箱；`kind: feed` 是外部活动 / 新闻投递 |
+| `notifications.jsonl` | 用户收件箱的持久化记录；`kind: feed` 是外部活动 / 新闻 / 邮件 / 订阅 / 插件 / 智能体补充投递。旧版本按智能体分收件箱留下的 `agent:` 记录在读取时隐藏 |
 | `inbox-feed.json` | 收件箱消息接口的本机令牌与端口（0600，仅 127.0.0.1 监听） |
 | `briefings.json` | 每日简报历史、补发与已读状态 |
 | `proactive*.json` | 关注任务配置、调度状态、目标、承诺、规则、接管租约和通知去重状态；逐项说明沿用原表 |
@@ -415,7 +415,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **为什么用 tick 而不是每任务 `setTimeout`**：长定时器在睡眠、重启后会丢失或提前触发。现在只持久化 `nextRunAt`，启动/每 15 秒检查一次；错过的计划只补跑一次，并在上下文里告诉模型不要重复提醒过期事项。
 - **为什么先观察**：模型推断出来的主动工作默认 `observe`，`notify_user` 只写候选、不打扰；用户明确要求时才用 `notify`。`act` 可以在允许工具范围内动手，但 write / exec / network / ui 每次都要走运行时确认；确认实现是 `AgentStartOptions.requireConfirm`，在 `ensureConfirm` 中与全局确认策略取并集。
 - **为什么要有反馈**：用户对提醒的「有用 / 没用」会写回任务的 `stats` 与 `learned`。连续 3 次没用自动暂停任务并产生系统提示；重新启用时下一次运行的 `contextNote` 会提醒模型提高门槛。反馈还会学习置信度门槛、提醒小时窗、星期约束与每日上限，并在运行时叠加到规则和任务配置上。反馈不是评分系统，是降低注意力的手段。
-- **收件箱口径与来源**：`src/shared/inbox.ts` 的 `inboxBuckets` / `inboxPendingCount` 是唯一分组与计数入口（等你回答 / 提醒 / 待确认承诺 / 稍后 / 观察候选 / 已处理）。每日简报指针提醒不计入收件箱；待确认承诺只在承诺区显示一次（对应的 `kind: commitment` 提醒不重复出现）；稍后提醒不算待处理。`InboxView`、面板徽标、设置页、托盘共用同一个计数。`sourceName` 是给人看的来源名，`kind: feed` 表示外部投递（活动完成 / 新闻），不弹系统通知、不占每日提醒额度、不受安静时段影响。`inbox-feed.ts` 启动仅 127.0.0.1 的 HTTP 接口（`POST /v1/inbox`、`GET /v1/health`），Bearer 令牌持久化在 `inbox-feed.json`；合法消息经 `notificationManager.notify` 写进收件箱并从 `notification:new` 事件即时刷新界面。
+- **收件箱口径与来源**：知了只有一个用户收件箱，不再按智能体拆分；旧版 `recipient: agent:<id>` 记录在读取时由 `isLegacyAgentInbox` 隐藏。`src/shared/inbox.ts` 的 `inboxBuckets` / `inboxPendingCount` 是唯一分组与计数入口（等你回答 / 提醒 / 待确认承诺 / 稍后 / 观察候选 / 已处理）。每日简报指针提醒不计入收件箱；待确认承诺只在承诺区显示一次（对应的 `kind: commitment` 提醒不重复出现）；稍后提醒不算待处理。`InboxView`、面板徽标、设置页、托盘共用同一个计数。`sourceName` 是给人看的来源名，`kind: feed` 表示外部投递（活动完成 / 新闻 / 邮件 / 订阅 / 插件 / 智能体补充消息），不弹系统通知、不占每日提醒额度、不受安静时段影响。`inbox-feed.ts` 启动仅 127.0.0.1 的 HTTP 接口（`POST /v1/inbox`、`GET /v1/health`），`to` 只能省略或写 `shared`，Bearer 令牌持久化在 `inbox-feed.json`；合法消息经 `notificationManager.notify` 写进收件箱。`inbox-access.ts` 把当前接口地址 / 令牌提供给 stdio MCP、Skill 脚本和插件 hooks 的环境变量。智能体只有内置 `inbox_send` 写入接口，没有读取用户收件箱的工具。对话任务结束（完成 / 失败）时，宿主自动把结果写入收件箱（同一 taskId 去重，不依赖模型调用工具）；被停止的对话任务不写，后台任务沿用各自原有的通知规则。智能体之间的消息中心交互（`call_agent` / `handoff_task` / 会话消息）只留在消息中心，不经过收件箱。完整说明见 [收件箱文档](inbox.md)。
 - **`notify_user` 的新字段**：`question`（需要决定时一次问一件）、`evidence`（依据）、`confidence`（0~1）、`actions`（最多 4 个，`open` 只接受 http(s) 链接，`act` 表示「让他去做」）。它们都保存在通知记录里，界面按需展示；普通提醒会自动补一个 `act` 动作。
 - **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 只统计该任务当天真正立即送达、未进入摘要队列的提醒；全局 `proactive.dailyLimit`（默认 20）同样只统计立即送达。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示、承诺候选和每日简报本身不占额度。
 - **对话内创建**：`manage_watch` 工具只在 chat / IM / notification 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`；主动规则的 `autoAccept` 可以把匹配来源的推断关注 / 承诺自动接受。

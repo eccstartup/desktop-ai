@@ -4,6 +4,7 @@ import type { Skill, SkillDraft, SkillMeta } from '../../shared/agent'
 import { dataDir, readDataJson, writeDataJson } from '../store'
 import { BUILTIN_SKILLS } from './builtin'
 import { scriptManager } from '../processes'
+import { inboxPluginEnv } from '../proactive/inbox-access'
 import { listScripts, listResources, hasSymlink } from './fs-scan'
 import { findInstalledSkillRecord, listInstalledSkills } from '../capability/installed-skills'
 
@@ -318,7 +319,13 @@ export class SkillManager {
       return { ok: false, output: '', error: '脚本不存在' }
     }
     // 环境变量白名单：不传 API Key 等凭据
-    const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: process.env['HOME'], LANG: process.env['LANG'], TMPDIR: process.env['TMPDIR'] }
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env['PATH'],
+      HOME: process.env['HOME'],
+      LANG: process.env['LANG'],
+      TMPDIR: process.env['TMPDIR'],
+      ...inboxPluginEnv()
+    }
     const stat = fs.statSync(realScript)
     const executable = Boolean(stat.mode & 0o111)
     const res = await scriptManager.run({

@@ -113,13 +113,17 @@ if (!locked) {
 
     app.setLoginItemSettings({ openAtLogin: settings.openAtLogin })
 
-    // 后台能力：MCP 懒连接、自动化 / 关注任务调度、IM 渠道
-    void mcpManager.startAll().catch(() => undefined)
+    // 后台能力：收件箱接口先就绪，插件 MCP 进程才能拿到 ZHILIAO_INBOX_URL / TOKEN。
     automationManager.start()
     watchManager.start()
     remoteTakeover.start()
     notificationManager.start()
-    void inboxFeedServer.start()
+    void inboxFeedServer
+      .start()
+      .catch(() => undefined)
+      .finally(() => {
+        void mcpManager.startAll().catch(() => undefined)
+      })
     greetingManager.start()
     void channelManager.start().catch(() => undefined)
     // 启动时已经在的 session 不自动弹窗；之后新建的 session（包括智能体拉的新群聊）

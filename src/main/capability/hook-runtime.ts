@@ -24,6 +24,7 @@ import {
   type SupportedHookEvent
 } from '../../../vendor/zhiliao-core/src/capability/agent-plugin-hooks'
 import { readInstallRecords, writeInstallRecords } from './records'
+import { inboxPluginEnv } from '../proactive/inbox-access'
 
 export const HOOK_TIMEOUT_MS = 3000
 export const HOOK_MAX_OUTPUT_BYTES = 64 * 1024
@@ -211,7 +212,8 @@ function runHookProcess(
         env: {
           PATH: process.env['PATH'] ?? '',
           PLUGIN_ROOT: record.root,
-          PLUGIN_DATA: record.dataDir
+          PLUGIN_DATA: record.dataDir,
+          ...inboxPluginEnv()
         },
         shell: false,
         stdio: ['pipe', 'pipe', 'pipe']

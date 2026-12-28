@@ -160,7 +160,7 @@ export function evaluateToolAvailability(
     if (risk === 'write' || risk === 'exec' || risk === 'ui') {
       return deny('read_only', '只读任务不能使用写入、执行或界面操作类工具')
     }
-    if (['observe', 'memory_write', 'memory_forget', 'spawn_subagent'].includes(name)) {
+    if (['observe', 'memory_write', 'memory_forget', 'spawn_subagent', 'inbox_send'].includes(name)) {
       return deny('read_only', '只读任务不能使用这个工具')
     }
   }

@@ -1059,5 +1059,53 @@ export function registerExtraTools(
       return { ok: r.ok, content: r.content, error: r.error }
     }
   )
+  // 收件箱接口：知了只有用户自己的一个收件箱，智能体只能往里写消息。
+  registry.register(
+    {
+      name: 'inbox_send',
+      title: '写入收件箱',
+      description:
+        '把一个任务结果、发现或补充消息写入用户自己的收件箱。收件箱只有一个，不区分智能体。',
+      guidance:
+        '何时用：对话任务正常结束（完成 / 失败）时宿主会自动把结果写入收件箱，不要再用 inbox_send 重复发送。inbox_send 用于任务之外的主动消息或补充结果；写清标题、摘要、来源和依据。智能体之间聊天请用 call_agent / 消息中心，不要用收件箱。后台任务、关注任务仍可用 notify_user 走提醒预算与安静时段。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '一句话标题（必填）' },
+          summary: { type: 'string', description: '结果 / 消息摘要' },
+          reason: { type: 'string', description: '为什么值得写进收件箱' },
+          evidence: { type: 'string', description: '具体依据（链接、原文片段、数据）' },
+          source: { type: 'string', description: '来源标识，缺省用当前任务来源' },
+          sourceName: { type: 'string', description: '界面显示的「来自 …」，缺省用你的名字' },
+          url: { type: 'string', description: 'http(s) 链接' },
+          priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+          dedupeKey: { type: 'string', description: '收件箱内的去重键' },
+          actions: {
+            type: 'array',
+            description: '最多 4 个用户可点击的动作',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                kind: { type: 'string', enum: ['open', 'complete', 'dismiss', 'snooze', 'act'] },
+                url: { type: 'string', description: 'kind=open 时的 http(s) 链接' }
+              },
+              required: ['label', 'kind']
+            }
+          }
+        },
+        required: ['title']
+      },
+      source: 'builtin',
+      risk: 'safe',
+      confirm: 'never'
+    },
+    async (args, ctx) => {
+      const h = ctx.hooks as unknown as RuntimeHooks
+      if (!h.inboxSend) return { ok: false, content: '', error: '当前任务不支持收件箱接口' }
+      const r = await h.inboxSend(args)
+      return { ok: r.ok, content: r.content, error: r.error }
+    }
+  )
   registerMissionTools(registry, source)
 }

@@ -72,6 +72,7 @@ import type { McpServerConfig } from '../mcp/client'
 import { auditTool, redactArgs, redactText } from './audit'
 import { riskNeedsConfirm, isDangerousCommand } from './policy'
 import { notificationManager } from '../proactive/notify'
+import { pushInboxMessage } from '../proactive/inbox-feed'
 import { cropImage, markImage, prepareModelImage, type MarkLabel } from './visual'
 import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks } from './hooks'
@@ -166,6 +167,7 @@ import {
   recordTaskExperience
 } from './task-experience'
 import { macDesktopEnvironment, type DesktopEnvironment } from './environment'
+import { normalizeEvidenceRetentionDays } from '../../shared/evidence'
 import {
   ACTIONS_UI,
   IMAGE_MIME_BY_EXT,
@@ -287,8 +289,8 @@ export class AgentRuntime {
       })
     })
     try {
-      const days = Math.max(1, Math.min(365, getSettings().evidence?.retentionDays ?? 7))
-      evidenceStore.prune(days * 24 * 60 * 60 * 1000)
+      const days = normalizeEvidenceRetentionDays(getSettings().evidence?.retentionDays)
+      if (days > 0) evidenceStore.prune(days * 24 * 60 * 60 * 1000)
     } catch {
       /* best effort */
     }
@@ -3712,6 +3714,7 @@ export class AgentRuntime {
       },
       askUser: (question, options, allowFreeText) => this.askUser(state, question, options, allowFreeText),
       notify: (input) => this.notify(state, input),
+      inboxSend: (input) => this.inboxSend(state, input),
       getLatestScreen: () => state.screen,
       sendImage: async (input) => {
         if (state.images.length >= 4) {
@@ -8173,6 +8176,51 @@ ${text}`
     }
   }
 
+  /** 把消息 / 结果写入用户自己的收件箱；只支持单收件箱。 */
+  private async inboxSend(
+    state: LiveTask,
+    input: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }> {
+    const agentId = state.task.agentId
+    const rawTo = typeof input['to'] === 'string' ? input['to'].trim() : ''
+    if (rawTo && rawTo !== 'shared') {
+      return { ok: false, content: '', error: '收件箱只有一个（用户自己的），不能指定其它目标' }
+    }
+    const source = state.opts.source ?? 'chat'
+    if (source === 'subagent') {
+      return {
+        ok: false,
+        content: '',
+        error: '子代理不能直接写用户的收件箱；把结果交给父代理，由它决定是否写入'
+      }
+    }
+    if (state.opts.proactiveObserve || state.opts.suppressNotify) {
+      return { ok: false, content: '', error: '当前是观察 / 试运行模式，不能写入收件箱' }
+    }
+    const agent = getAgentOrMain(agentId)
+    const r = pushInboxMessage({
+      title: String(input['title'] ?? ''),
+      summary: input['summary'] ? String(input['summary']) : undefined,
+      reason: input['reason'] ? String(input['reason']) : undefined,
+      evidence: input['evidence'] ? String(input['evidence']) : undefined,
+      source: input['source'] ? String(input['source']) : source,
+      sourceName: input['sourceName'] ? String(input['sourceName']) : agent.name,
+      url: typeof input['url'] === 'string' ? input['url'] : undefined,
+      priority:
+        input['priority'] === 'high' || input['priority'] === 'low' ? input['priority'] : 'normal',
+      dedupeKey: typeof input['dedupeKey'] === 'string' ? input['dedupeKey'] : undefined,
+      actions: input['actions'],
+      agentId,
+      taskId: state.task.id
+    })
+    if (!r.ok) return { ok: false, content: '', error: r.error ?? '写入收件箱失败' }
+    if (r.duplicate) return { ok: true, content: '收件箱里已有相同消息，已去重，没有重复写入' }
+    return {
+      ok: true,
+      content: `已写入你的收件箱（${String(input['title'] ?? '').slice(0, 80)}）`
+    }
+  }
+
   private async notify(
     state: LiveTask,
     input: Record<string, unknown>
@@ -8725,8 +8773,8 @@ ${text}`
   }
 
   pruneEvidence(retentionDays: number): { ok: boolean } {
-    const days = Math.max(1, Math.min(365, Number.isFinite(retentionDays) ? retentionDays : 7))
-    evidenceStore.prune(days * 24 * 60 * 60 * 1000)
+    const days = normalizeEvidenceRetentionDays(retentionDays)
+    if (days > 0) evidenceStore.prune(days * 24 * 60 * 60 * 1000)
     return { ok: true }
   }
 
@@ -9281,6 +9329,7 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意
       /* 经历记录失败不影响已完成任务的交付 */
     }
     if (!state.opts.silentDone) {
+      this.publishTaskCompletionToSharedInbox(state, status, summary)
       this.emitTaskNotification(state, status, summary)
     }
     if (wasBackground || wasForeground) this.advanceAgent(agentId)
@@ -9358,6 +9407,33 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意
       return
     }
     if (queue.length === 0) this.backgroundQueues.delete(agentId)
+  }
+
+  /**
+   * 对话任务收尾时自动把结果写入用户自己的收件箱，触发时机固定为任务终止（完成 / 失败），
+   * 不依赖智能体是否记得调用 inbox_send。后台任务仍沿用各自已有的通知规则。
+   */
+  private publishTaskCompletionToSharedInbox(
+    state: LiveTask,
+    status: AgentTask['status'],
+    summary: string
+  ): void {
+    if ((state.opts.source ?? 'chat') !== 'chat') return
+    if (status !== 'done' && status !== 'failed') return
+    if (state.opts.proactiveObserve || state.opts.suppressNotify) return
+    const agent = getAgentOrMain(state.task.agentId)
+    const goal = state.task.goal.replace(/\s+/g, ' ').trim().slice(0, 60) || '未命名任务'
+    const statusLabel = status === 'done' ? '完成' : '失败'
+    pushInboxMessage({
+      title: `任务${statusLabel}：${goal}`,
+      summary: summary.slice(0, 2000),
+      reason: `智能体「${agent.name}」结束了这个任务，结果已自动写入你的收件箱。`,
+      source: state.opts.source ?? 'chat',
+      sourceName: agent.name,
+      dedupeKey: `task-completion-shared:${state.task.id}`,
+      agentId: state.task.agentId,
+      taskId: state.task.id
+    })
   }
 
   private emitTaskNotification(state: LiveTask, status: AgentTask['status'], summary: string): void {

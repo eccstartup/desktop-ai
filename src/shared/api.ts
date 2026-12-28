@@ -169,7 +169,7 @@ export interface OverlaySource {
   pixelHeight: number
 }
 
-/** 收件箱消息接口：活动完成 / 抓到新闻时，本机脚本可以 POST 消息进来。 */
+/** 收件箱消息接口：活动完成 / 新闻邮件 / 插件与智能体投递时，本机脚本可以 POST 消息进来；只有一个用户收件箱。 */
 export interface InboxFeedInfo {
   running: boolean
   /** 形如 http://127.0.0.1:45913 */

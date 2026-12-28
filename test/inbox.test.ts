@@ -71,6 +71,16 @@ describe('inboxBuckets', () => {
     expect(inboxBuckets(rows, []).reminders.map((n) => n.id)).toEqual(['n-commit'])
   })
 
+  it('leaves messages addressed to an agent out of the shared inbox and count', () => {
+    const rows = [
+      note({ id: 'shared', ts: 3000 }),
+      note({ id: 'agent', ts: 2000, recipient: 'agent:zhiliao' })
+    ]
+    const buckets = inboxBuckets(rows, [])
+    expect(buckets.reminders.map((n) => n.id)).toEqual(['shared'])
+    expect(inboxPendingCount(rows, [])).toBe(1)
+  })
+
   it('leaves the daily briefing pointer out of the inbox and its count', () => {
     const rows = [
       note({ id: 'digest', source: 'digest', briefingId: 'b1', status: 'new' }),

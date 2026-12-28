@@ -4,16 +4,19 @@ import type { AddressInfo } from 'node:net'
 import type { InboxFeedInfo } from '../../shared/api'
 import { readDataJson, writeDataJson } from '../store'
 import { notificationManager } from './notify'
+import { setInboxAccess, clearInboxAccess } from './inbox-access'
 import type { NotifyInput } from './notify'
 
 /**
- * 收件箱消息接口：任何本机的「活动完成」「抓到的新闻」都可以 POST 进来。
+ * 收件箱消息接口：任何本机的「活动完成」「抓到的新闻」「邮件 / 订阅」「插件产出的消息」
+ * 都可以 POST 进来。知了只保留用户自己的一个收件箱。
  *
  *   POST http://127.0.0.1:<port>/v1/inbox
  *   Authorization: Bearer <token>
  *   Content-Type: application/json
  *   { "title": "晨跑完成", "summary": "5.2 公里 · 31 分钟", "source": "activity", "sourceName": "健身记录" }
  *
+ * `to` 可以省略或写 `shared`；其它值会被拒绝。
  * 只监听 127.0.0.1，令牌在首次启动时随机生成并保存到数据目录（inbox-feed.json，0600）。
  * 消息写进 notificationManager（kind: 'feed'），因此收件箱、每日简报和统计都会自动带上它；
  * 默认不响系统通知，也不占用每日提醒额度。
@@ -38,7 +41,7 @@ interface FeedItemResult {
   error?: string
 }
 
-/** 程序内投递一条收件箱消息（活动完成 / 抓到新闻）时可直接用的形状；HTTP 接口也一样。 */
+/** 程序内投递一条收件箱消息（活动完成 / 抓到新闻 / 智能体收尾）时可直接用的形状；HTTP 接口也一样。 */
 export interface InboxFeedMessageInput {
   title: string
   summary?: string
@@ -50,6 +53,11 @@ export interface InboxFeedMessageInput {
   priority?: 'low' | 'normal' | 'high'
   dedupeKey?: string
   actions?: unknown
+  /** 来源智能体 / 任务，仅作为溯源信息，不影响投递目标。 */
+  agentId?: string
+  taskId?: string
+  watchId?: string
+  briefingId?: string
 }
 
 class HttpError extends Error {
@@ -84,6 +92,10 @@ function normalizeFeedItem(
   const rawSource = text(o['source'], 40)
   const source = !rawSource || rawSource === 'digest' ? 'inbox-api' : rawSource
   const priority = o['priority'] === 'high' || o['priority'] === 'low' ? o['priority'] : 'normal'
+  const rawTo = text(o['to'], 100)
+  if (rawTo && rawTo !== 'shared') {
+    return { ok: false, error: '收件箱只有一个（用户自己的），to 只能省略或写 shared' }
+  }
   return {
     ok: true,
     input: {
@@ -99,6 +111,10 @@ function normalizeFeedItem(
       dedupeKey: text(o['dedupeKey'], 120),
       // actions 会在 notificationManager.notify 里被逐项校验（只允许白名单 kind / http(s) open）。
       actions: Array.isArray(o['actions']) ? o['actions'] : undefined,
+      agentId: text(o['agentId'], 80),
+      taskId: text(o['taskId'], 80),
+      watchId: text(o['watchId'], 80),
+      briefingId: text(o['briefingId'], 80),
       // 收件箱消息是安静投递：不弹系统通知、不受安静时段和每日提醒额度影响。
       silent: true,
       quietHours: { from: '00:00', to: '00:00' }
@@ -136,6 +152,7 @@ class InboxFeedServer {
         await this.listen(port)
         this.port = port
         this.saveState()
+        setInboxAccess(`http://127.0.0.1:${port}/v1/inbox`, this.token)
         console.log(`[知了] 收件箱消息接口已启动：http://127.0.0.1:${port}/v1/inbox`)
         return
       } catch (err) {
@@ -150,6 +167,7 @@ class InboxFeedServer {
       await this.listen(0)
       this.port = (this.server?.address() as AddressInfo).port
       this.saveState()
+      setInboxAccess(`http://127.0.0.1:${this.port}/v1/inbox`, this.token)
       console.log(`[知了] 收件箱消息接口已启动：http://127.0.0.1:${this.port}/v1/inbox`)
     } catch (err) {
       console.warn('[知了] 收件箱消息接口启动失败：', err)
@@ -159,6 +177,7 @@ class InboxFeedServer {
   async stop(): Promise<void> {
     const server = this.server
     this.server = null
+    clearInboxAccess()
     if (!server) return
     await new Promise<void>((resolve) => {
       server.close(() => resolve())

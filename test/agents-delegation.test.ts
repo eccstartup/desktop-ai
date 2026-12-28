@@ -321,6 +321,7 @@ describe('peer delegation lifecycle', () => {
       )
       expect(endedThread?.status).toBe('done')
       expect(endedThread?.deliverResult).not.toBe(true)
+
     } finally {
       off()
       offTarget()

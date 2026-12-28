@@ -61,6 +61,8 @@ export interface RuntimeHooks {
     durationMs?: number
   }): Promise<{ ok: boolean; content: string; error?: string }>
   notify(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  /** 写入用户自己的收件箱 */
+  inboxSend?(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   getLatestScreen(): ScreenSnapshot | null
   /** 把本机图片或当前屏幕截图加入本次回复，由渠道发回给用户 */
   sendImage?(input: { path?: string; screen?: boolean }): Promise<{ ok: boolean; content: string; error?: string }>

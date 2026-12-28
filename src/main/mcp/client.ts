@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { inboxPluginEnv } from '../proactive/inbox-access'
 
 export interface McpToolInfo {
   name: string
@@ -128,7 +129,8 @@ export class McpClient {
     }
     const command = await resolveCommand(this.config.command ?? '')
     if (!command) throw new Error('MCP 服务器缺少 command')
-    const env = { ...process.env, ...(this.config.env ?? {}) }
+    // 插件 MCP 进程额外拿到知了收件箱接口地址与令牌；宿主注入优先于包内默认值。
+    const env = { ...process.env, ...(this.config.env ?? {}), ...inboxPluginEnv() }
     const child = spawn(command, this.config.args ?? [], {
       env,
       ...(this.config.cwd ? { cwd: this.config.cwd } : {}),

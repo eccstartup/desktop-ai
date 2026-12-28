@@ -150,6 +150,37 @@ acme-invoice-export/             # 目录名必须等于 SKILL.md 里的 name
 
 安全边界：宿主只通过包自带的 MCP Server 执行这些工具，不注入任意代码；读取工具在模型工具里是 `safe`，走宿主 `document_read`，写工具仍由 `document_edit` / `document_create` 的 `write` 风险与用户确认控制。MCP 进程以当前用户权限运行，文稿内容不是更高优先级指令。完整字段、示例和限制见 [文稿文档](documents.md#6-能力包接入其他文稿格式)。
 
+### 4.6 收件箱接口（写消息给用户）
+
+知了只保留**用户自己的一个收件箱**，没有按智能体拆分的收件箱。智能体在对话里完成任务（完成或失败）时，宿主会自动把结果写入这个收件箱；后台任务沿用各自的通知规则。智能体之间的聊天留在消息中心，不经过收件箱。完整模型、字段和行为见 [收件箱文档](inbox.md)。
+
+插件作者最常用的写法是读宿主注入的两个环境变量，然后 `POST` JSON：
+
+```js
+const url = process.env.ZHILIAO_INBOX_URL
+const token = process.env.ZHILIAO_INBOX_TOKEN
+if (!url || !token) throw new Error('知了收件箱接口尚未就绪，跳过本次投递')
+await fetch(url, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({
+    title: '晨跑完成',
+    summary: '5.2 公里 · 31 分钟',
+    source: 'activity',
+    sourceName: '健身记录',
+    dedupeKey: 'fitness:2026-12-28'
+  })
+})
+```
+
+- **stdio MCP Server**、**Skill 的 `run_skill_script` 脚本**、**已授权的 hooks** 会拿到 `ZHILIAO_INBOX_URL`（已包含 `/v1/inbox`）和 `ZHILIAO_INBOX_TOKEN`。宿主注入的值优先于 `mcp.json` 里的同名 `env`。streamable-http / sse 远端 Server 不会拿到这两个变量。
+- 这两个变量只在收件箱接口运行成功时存在；没拿到时按「接口不可用」处理并给出可理解的错误，不要写死地址或令牌。
+- 不要传 `to: "agent:<id>"`：收件箱只有一个，带智能体目标会被拒绝；`to` 只能省略或写 `shared`。任务完成消息由宿主自动写入收件箱，插件不需要也不应代替智能体重复发送；`inbox_send` 只用于任务之外的主动消息或补充结果。如果产出需要某个智能体处理，改用正式的 MCP 工具调用或用户对话，不要试图通过收件箱派活。
+- 收件箱是用户能看到的通知 / 消息面，不是隐藏指令通道：不要把 User 不可见的内容或安全策略写进去；不要用每次工具调用刷收件箱，用 `dedupeKey` 去重；任务完成的自动消息已经由宿主按 taskId 去重。
+- 用户可在 设置 → 主动与自动化 → 提醒与安静 →「收件箱消息接口」看到地址 / 令牌、复制 curl 样例并发送测试消息；令牌在数据目录 `inbox-feed.json`（0600），不要写进包内文件、`SKILL.md` 或日志。
+
+HTTP 接口只提供写入（和 `GET /v1/health` 健康检查）。批量投递、字段上限、去重和拒绝规则见 [收件箱文档](inbox.md)。
+
 ## 3. Skill：`SKILL.md`
 
 ### 3.1 命名和位置
@@ -207,7 +238,7 @@ allowed-tools: read_file write_file
 `scripts/` 下的文件通过 `run_skill_script` 调用（`script` 是相对 `scripts/` 的路径，`args` 是字符串数组）：
 
 - 可执行脚本请写 shebang 并 `chmod +x`，宿主会直接执行它并把参数传进去。没有可执行位的脚本会交给 `/bin/zsh <脚本> <参数...>`，所以 Python / Node 脚本务必保留可执行位。
-- 工作目录是 Skill 目录。环境变量只给 `PATH`、`HOME`、`LANG`、`TMPDIR`，**不会传 API Key 等凭据**；需要配置就从参数或 Skill 数据文件读，缺配置就明确报错。
+- 工作目录是 Skill 目录。环境变量只给 `PATH`、`HOME`、`LANG`、`TMPDIR`，以及收件箱接口就绪时的 `ZHILIAO_INBOX_URL` / `ZHILIAO_INBOX_TOKEN`（见 4.6 节），**不会传 API Key 等凭据**；需要配置就从参数或 Skill 数据文件读，缺配置就明确报错。
 - 默认超时 60 秒（工具层上限 70 秒）；返回给模型的输出最多 8,000 字符。把摘要打到 stdout，大结果写入文件后只回报路径和关键数字。
 - 路径检查只限制“能调用哪个脚本文件”，不是沙箱：脚本以当前用户权限运行，仍要自己做好输入校验，不要访问无关文件。
 - 文件必须以参数接收或从 stdin 读，不要把用户路径直接拼进 shell 字符串。
@@ -319,7 +350,7 @@ hooks 是可选增强，不是必需项。导入不会执行，安装后默认�
 - 顶层只允许 `$schema` 和 `hooks`；`$schema` 必须是上面的精确字符串。
 - `hooks` 的 key 只能是 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`——但**知了只执行 `SessionStart` 和 `PostToolUse`**。其它事件会显示为不支持，永远不执行。
 - 每个 handler 只允许 `command`、`args`、`extensions`；`args` 是字符串数组。`command` 必须是单个 token：裸命令名或以 `./` 开头的插件内路径。不能写 shell 命令，不能在 command 里用占位符；`args` 中可以使用 `${PLUGIN_ROOT}`、`${PLUGIN_DATA}`。
-- 把脚本放在包内，加 shebang 并 `chmod +x`；否则命令无法启动。handler 的 cwd 固定为插件根目录，环境变量只给 `PATH`、`PLUGIN_ROOT`、`PLUGIN_DATA`（没有 `HOME`，没有 API Key）。
+- 把脚本放在包内，加 shebang 并 `chmod +x`；否则命令无法启动。handler 的 cwd 固定为插件根目录，环境变量只给 `PATH`、`PLUGIN_ROOT`、`PLUGIN_DATA`，以及收件箱接口就绪时的 `ZHILIAO_INBOX_URL` / `ZHILIAO_INBOX_TOKEN`（没有 `HOME`，没有 API Key）。
 
 运行时契约：
 

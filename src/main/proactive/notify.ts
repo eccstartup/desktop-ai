@@ -7,6 +7,7 @@ import type {
   ProactiveTimeWindow
 } from '../../shared/agent'
 import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from '../store'
+import { isLegacyAgentInbox } from '../../shared/inbox'
 import { getSettings } from '../store'
 import { emitAll, openBriefing, showChat } from '../windows'
 import { refreshTray } from '../tray'
@@ -193,6 +194,8 @@ export class NotificationManager {
     // 收件箱 / 设置 / 简报一次最多取几千条就够；不让渲染层传上限挤掉更早的待处理项。
     const n = Math.max(1, Math.min(5000, Math.floor(Number(limit)) || 100))
     return readJsonl<AppNotification>('notifications.jsonl')
+      // 旧版按智能体分收件箱留下的记录不再出现在用户收件箱里。
+      .filter((x) => !isLegacyAgentInbox(x))
       .slice(-n)
       .reverse()
       .map((x) => ({

@@ -14,6 +14,7 @@
 ## 开发与扩展
 
 - [架构说明](architecture.md)：模块、数据流和设计取舍
+- [收件箱](inbox.md)：唯一的用户收件箱、写入接口、智能体工具与插件接入
 - [智能体存储即环境状态](agent-storage-environment-plan.md)：单状态库、主体隔离、共享活链接、子智能体候选与迁移记录
 - [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、文稿提供方声明、安装约束与验收清单
 - [能力内核改造记录](capability-kernel.md)：统一能力层与 Interoperable Context 第一批实现

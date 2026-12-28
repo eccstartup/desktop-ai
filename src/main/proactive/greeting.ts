@@ -1,5 +1,6 @@
 import type { CapabilitySuggestion } from '../../shared/capabilities'
 import { MAIN_AGENT_ID } from '../../shared/agents'
+import { isLegacyAgentInbox } from '../../shared/inbox'
 import type {
   GreetingAction,
   GreetingContent,
@@ -117,6 +118,7 @@ export class GreetingManager {
     const settings = getSettings()
     this.offNotification = notificationManager.onNotification((n, queued) => {
       if (queued) return
+      if (isLegacyAgentInbox(n)) return
       if (n.observed || n.status === 'candidate') return
       if (n.kind === 'budget') return
       this.show('new-info')

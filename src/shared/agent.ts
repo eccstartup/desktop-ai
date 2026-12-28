@@ -1068,6 +1068,8 @@ export interface AppNotification {
   observed?: boolean
   /** 只写收件箱、不发系统通知与 IM（安静摘要） */
   silent?: boolean
+  /** @deprecated 旧版按智能体分收件箱留下的字段；现在只保留用户收件箱，读取时隐藏 */
+  recipient?: string
   /** 进入摘要队列的原因 */
   queuedReason?: 'quiet' | 'digest' | 'budget' | 'window' | 'threshold'
   /** 每日简报生成的那条通知，点击可以直接打开对应的简报 */

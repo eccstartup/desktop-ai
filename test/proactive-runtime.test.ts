@@ -253,4 +253,51 @@ describe('proactive runtime attention', () => {
       globalThis.fetch = originalFetch
     }
   })
+  it('automatically delivers a chat task completion to the shared inbox', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    notificationManager.clear()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      sse([toolCall('call_finish', 'finish', '{"summary":"自动投递的结果"}')])) as typeof fetch
+    let offDone: (() => void) | null = null
+    let taskId = ''
+    try {
+      const doneEvent = new Promise<{ status: string }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('runtime timeout')), 8000)
+        offDone = agentRuntime.onEvent((evt) => {
+          if (evt['type'] !== 'agent:done') return
+          clearTimeout(timer)
+          resolve({ status: String(evt['status']) })
+        })
+      })
+      const start = await agentRuntime.startTask('自动投递测试任务', {
+        source: 'chat',
+        background: true,
+        allowTools: ['finish'],
+        noMemory: true
+      })
+      expect(start.error).toBeUndefined()
+      taskId = start.taskId
+      const done = await doneEvent
+      expect(done.status).toBe('done')
+
+      const note = notificationManager
+        .list(100)
+        .find((n) => n.taskId === start.taskId && n.title.startsWith('任务完成'))
+      expect(note).toBeTruthy()
+      expect(note).toMatchObject({
+        source: 'chat',
+        kind: 'feed',
+        status: 'new',
+        sourceName: '知了'
+      })
+      expect(note?.summary).toContain('自动投递的结果')
+    } finally {
+      offDone?.()
+      globalThis.fetch = originalFetch
+      if (taskId) await agentRuntime.stopTask(taskId).catch(() => undefined)
+      notificationManager.clear()
+    }
+  })
+
 })

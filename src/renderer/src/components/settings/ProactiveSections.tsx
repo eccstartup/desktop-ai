@@ -275,7 +275,7 @@ function InboxFeedPanel() {
           `curl -X POST '${info.url}/v1/inbox' \\`,
           `  -H 'Authorization: Bearer ${info.token}' \\`,
           `  -H 'Content-Type: application/json' \\`,
-          `  -d '{"title":"晨跑完成","summary":"5.2 公里 · 31 分钟","source":"activity","sourceName":"健身记录"}'`
+          `  -d '{"to":"shared","title":"晨跑完成","summary":"5.2 公里 · 31 分钟","source":"activity","sourceName":"健身记录"}'`
         ].join('\n')
       : ''
 
@@ -290,9 +290,9 @@ function InboxFeedPanel() {
 
   return (
     <details className="set-advanced" data-highlight="inbox-feed">
-      <summary>收件箱消息接口（活动完成 / 抓到新闻时投递）</summary>
+      <summary>收件箱消息接口（活动完成 / 新闻邮件 / 插件与智能体投递）</summary>
       <div className="row-desc">
-        本机的脚本、自动化、资讯抓取都可以往这个接口投一条消息。投递后它就是收件箱里的一条普通提醒，可以完成、稍后、忽略或「让他去做」；收件箱里显示的「来自 …」就是这里写的 sourceName。接口只监听本机 127.0.0.1，并需要下面的令牌。
+        本机的脚本、插件、自动化、智能体和资讯抓取都可以往这个接口投消息。知了只有你自己的一个收件箱，不按智能体分开；条目可以完成、稍后、忽略或「让他去做」，界面显示的「来自 …」就是 sourceName。插件（stdio MCP、Skill 脚本、hooks）还能直接读取注入的 ZHILIAO_INBOX_URL / ZHILIAO_INBOX_TOKEN。接口只监听本机 127.0.0.1，并需要下面的令牌。
       </div>
       {info?.running ? (
         <>
@@ -330,7 +330,7 @@ function InboxFeedPanel() {
             </button>
           </div>
           <div className="row-desc">
-            也可以一次投多条：{'{ "items": [ { "title": "…" }, { "title": "…" } ] }'}，每次最多 50 条。字段：title（必填）、summary、source、sourceName、url、priority、dedupeKey。
+            也可以一次投多条：{'{ "items": [ { "title": "…" }, { "title": "…" } ] }'}，每次最多 50 条。字段：title（必填）、summary、source、sourceName、url、priority、dedupeKey。智能体在对话里完成任务（完成或失败）时，结果会自动写入收件箱；后台任务仍按原提醒规则进收件箱。
           </div>
         </>
       ) : (
@@ -427,7 +427,7 @@ export function RemindersSettings({ settings, patch, onNote }: ProactiveProps) {
         <div className="row-main">
           <div className="row-label">收件箱</div>
           <div className="row-desc">
-            需要你回答、确认或处理的事都在收件箱：关注任务、自动化、后台任务完成后的提醒，以及下面「收件箱消息接口」投递的活动 / 新闻。每日简报另有独立入口。
+            这里是你的收件箱：需要你回答、确认或处理的事都在这里，包括关注任务、自动化、后台任务完成后的提醒、智能体在对话里完成任务的结果，以及下面「收件箱消息接口」和插件投递的活动 / 新闻 / 邮件 / 订阅。没有按智能体分开的收件箱。每日简报另有独立入口。
           </div>
         </div>
         <button
