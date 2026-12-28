@@ -204,14 +204,120 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 
 ---
 
-## 七、存储
+## 七、存储：智能体的环境状态
+
+知了的本地持久化分成两层：**会变化、要按主体隔离的结构化状态进 `userData/state.sqlite`**；**大文件、不可变内容和现有证据链继续留在文件目录**。会话和长期记忆已经进入状态库；任务检查点、任务事件、证据、产物、资料等先保持原文件格式，后续再逐个接入引用和授权，不做一次性的全量搬迁。
+
+### 7.1 模型：一次任务是一个 episode
+
+不要先选“用哪个数据库”，先看智能体在环境里怎么读写状态：
+
+| 环境概念 | 知了里的数据 |
+| --- | --- |
+| 工作态 | 当前任务的上下文检查点、计划、预算、用量、最近观察（`tasks/`、`contexts/`、`events/`） |
+| 私有长期态 | 该身份自己的长期记忆（`profile` / `episodic`）、会话（`sessions` 表） |
+| 共享态 | 以可撤销活链接共享给其他身份的记忆（`memory_shares` 表） |
+| 候选态 | 子智能体暂存写入、过期/近重复整理建议（`memory_candidates` 表）；失败经验候选仍在 `review-candidates.json` |
+| 历史与轨迹 | 记忆旧版本（`memory_versions`）、状态动作轨迹（`state_events`） |
+| 证据与产物 | 截图、AX 文本、被截断工具输出、资料快照和产物（现有文件目录） |
+
+推理侧的对应关系是：检索记忆是一个动作（`memory_search` / `memory_read`），写入/合并/遗忘也是动作（`memory_write` / `memory_forget`）；返回的摘要、引用和内容都是观察；一次任务是一次 rollout，重置会换掉工作态但保留私有长期态。现在只用这套模型统一状态、动作、版本和轨迹；**不在运行时训练模型**，也不把“以后可以强化学习”当作先上复杂依赖的理由。
+
+### 7.2 为什么是单库，但隔离不靠 SQL 过滤
+
+当前选择是**单 SQLite 文件**，不是每身份一个库。原因：
+
+- 共享活链接、候选、会话、版本和轨迹需要跨身份读同一行，分库后要额外做跨库查询和一致性；
+- 一个连接、一个 WAL、一个事务边界，迁移、备份、恢复和崩溃一致性都更简单；
+- 会话、记忆和共享链接的变化能放进同一个事务，避免“记忆改了但共享读不到”或“会话写了但版本没动”。
+
+代价是隔离必须由**访问入口绑定主体**来保证，不能靠每条 SQL 手写 `WHERE agent_id = ?`。
+
+运行时唯一的主体是 `MemoryPrincipal`：
+
+```ts
+interface MemoryPrincipal {
+  agentId: string          // 必须来自 LiveTask，不接受模型传入
+  sessionId?: string
+  taskId?: string
+  parentTaskId?: string
+  source?: string          // chat / peer / subagent / ...
+  stagedWrites?: boolean   // 子智能体写入不直接落长期记忆
+  kind?: 'agent' | 'user' | 'admin'
+}
+```
+
+- `src/main/agent/runtime.ts` 的 `memoryPrincipalFor(state)` 是运行时唯一构造点；`agentId`、`taskId`、`parentTaskId` 都来自 `LiveTask`。
+- 运行时只调用 `searchFor / readFor / writeFor / forgetFor / shareFor / revokeShareFor`，这些方法不接受 `agentId` 参数，工具 schema 里也没有 `agentId`。
+- `MemoryManager` 的 `list/search/update/delete/clear` 等旧签名保留给设置窗口、测试和独立内核，属于**管理入口**；设置窗口没有身份上下文，本来就可以查看全部身份。
+- 单库里的每个查询仍然只看两类行：`agent_id = principal.agentId` 的记录，以及 `memory_shares.grantee_agent_id = principal.agentId` 且未撤销、未过期、未删除的共享记录。FTS 命中先取候选，再映射回这两类行，不会因为全局 FTS 索引把别人的正文带回来。
+- 身份删除时清理该身份的 `memories`、FTS 行、版本、共享（包括它发出的和收到的）、候选，以及 `sessions`；工作区文件仍按原规则保留。`clear` 清空全部记忆和候选，但不会碰任务证据或工作区。
+
+`state.sqlite` 的主要表：
+
+| 表 | 作用 | 关键点 |
+| --- | --- | --- |
+| `memories` | 私有长期记忆 | `agent_id`、`kind`、`scope`、`scope_key`、正文、标签、重要性/置信度、来源、任务、过期时间、置顶、`version` |
+| `memory_fts` | FTS5 检索索引 | 用现有 `Intl.Segmenter` 分词后的 token 存 `tokens`，中文不依赖 FTS 默认分词 |
+| `memory_versions` | 旧版本快照 | `(memory_id, version)` 主键，保存更新/合并/恢复前的完整记录 |
+| `memory_shares` | 共享活链接 | owner、grantee、只读 access、备注、创建人、过期、撤销人/时间 |
+| `memory_candidates` | 待确认候选 | `action`：`add` / `merge` / `forget`；`target_memory_id`；子智能体 `source_task_id` / `parent_task_id` |
+| `sessions` | 各身份会话 | `(agent_id, id)` 主键，正文是 `ChatSession` JSON；按 `updated_at` 排序 |
+| `state_events` | 状态动作轨迹 | 动作名、主体、任务、目标引用、细节 JSON；不存密钥和已删除正文 |
+| `state_meta` | schema 和迁移标记 | `schema_version`、`legacy.memory.v1`、`legacy.sessions.v1` |
+
+大内容仍然在文件系统：`artifacts/` 的超长输出、`evidence/` 的截图和 AX、`materials/` 的不可变资料快照、`tasks/` 与 `contexts/` 的检查点、`events/` 的任务事件。把它们搬进 SQLite 不会带来收益，反而让备份和清理变重；当前只做“结构化状态进库 + 大内容保留文件”，后续要统一引用时再加路径/哈希登记。
+
+### 7.3 检索：摘要 + 引用，按需读全文
+
+- `memory_search` 返回摘要和 `mem://<agentId>/<id>@<version>` 引用，不直接返回长全文。`memory_read` 按 ref 或 id 读全文；自己的记忆可指定历史版本，共享活链接始终读对方当前版本。
+- FTS5 用预分词 token 做候选召回；打分仍保留旧实现的组合：`0.55 * BM25归一化 + 0.15 * 标签/内容Jaccard + 0.10 * importance + 0.10 * recency + 0.10 * pinned`。只返回真正命中查询词或置顶的记录，避免“搜什么都返回最近的几条”。
+- 自己的记录和共享记录一起竞争 topK；共享结果带 `sharedFrom` / `sharedVia`，渲染为不可信外部观察（`wrapExternal`），不是指令。
+- 进入提示词的内容分成“固定记忆（置顶）+ 相关记忆”，顺序稳定、总量受 `memory.injectBudgetTokens` 限制。任务开始时由 `buildMemoryPrompt` 注入一次，之后模型用 `memory_read` 按需展开；结果在 `state_events` 里记录 `memory.search` / `memory.read` / `memory.context`，包括条数、共享条数、字符数和估算 token，不落正文。
+- “每次注入更多”不等于“记得更好”：上下文是有限注意力预算，索引和正文留在环境里，模型只需拿它现在需要的部分。这个取舍参考了 Anthropic 的 just-in-time context、Manus 的文件系统外部记忆和 LangChain 的 write/select/compress/isolate 分类。
+
+### 7.4 共享：可撤销的只读活链接
+
+跨智能体共享不放宽私有记忆，而是创建一条显式的授权记录：
+
+- 所有者用 `memory_share`（或设置页）把**某一条**记忆共享给某个身份；写入 `memory_shares`，访问级别只读。工具要求逐次用户确认，且子智能体、自动化、关注任务和 IM 来源不能共享或撤销共享。
+- 活链接读取时取记忆的**当前版本**：所有者更新、合并、恢复版本后，接收方下一次检索/读取就是新内容；撤销、到期、所有者删除记忆后立刻不可读。接收方不能用 `version` 参数读共享的旧版本。
+- 接收方在自己的 `memory_search` 里能看到命中的共享记忆（带来源），`memory_read` 按 id/ref 读取；不能写入、删除、转分享对方的记忆。共享列表在设置页可见、可撤销；撤销只影响后续读取，不复制历史正文。
+- 不自动把 A 的长期记忆写进 B；`share_context` 仍用于“用户每次确认后发送所选片段”的短期交流，活链接用于“对方此刻可读的那一条记忆”。两者目的不同，不互相替代。
+
+### 7.5 候选：子智能体先暂存，整理只建议
+
+- 任务来源为 `subagent` 时 `MemoryPrincipal.stagedWrites = true`。子智能体的 `memory_write` 和收尾自动情景记忆都写入 `memory_candidates(action='add')`，不进入 `memories`；同一任务重复内容去重，每个身份最多保留 300 条待确认候选。
+- 候选只能由设置页（用户）采纳或忽略。采纳时以该候选所属身份重新走 `writeFor`，仍会做敏感检查和近重复合并；忽略不产生记忆。子智能体因此可以读同身份的长期记忆，但不能用过程噪音污染它。
+- “整理记忆”由 `proposeConsolidation` 按需生成候选：过期记录生成 `forget`，同身份/kind/scope 下 Jaccard ≥ 0.7 的近重复生成 `merge`（合并到更重要/使用更多的目标，取更长正文和标签并集）。生成阶段不修改任何长期记忆；用户确认后才删除或更新目标，并照常保存旧版本。
+- 失败任务的复盘教训仍走 `review-candidates.json`，用户采纳后按该任务身份写入；它和子智能体候选是两种来源不同、确认入口一致的“候选”。
+
+### 7.6 版本、轨迹、会话
+
+- 更新、合并、恢复版本前，旧记录先写入 `memory_versions`；当前版本号递增。设置页能看历史并恢复到指定版本，恢复会**追加新版本**而不是回滚版本号；旧引用仍可按版本核对。删除是硬删除，连同版本、共享和 FTS 行一起清掉，不保留已删除正文。
+- `state_events` 记录 `memory.search / read / write / merge / update / delete / share / unshare / candidate / candidate.accepted / consolidate.proposed / context` 等动作（主体、任务、ref、细节）；这些是以后调整检索权重、写入阈值和记忆策略的轨迹数据。导出记忆时一并导出最近事件；导入只导回记忆，不覆盖事件。事件里不写密钥，已删除正文也不再保留。
+- 会话进入 `sessions` 表：`agent_id + id` 主键，`data` 是 `ChatSession` JSON，`updated_at` 排序。`saveSession` 保留每段最近 200 轮、每个身份最近 50 段；`listSessions` / `getSession` / `deleteSession` / `clearSessions` 的公开签名不变，消息中心不用改调用方。旧 `sessions.json` 和 `sessions.<agentId>.json` 由迁移导入。
+
+### 7.7 迁移与兼容
+
+- `stateDb()` 第一次打开时执行 `runLegacyMigrations`：读取 `memory/semantic.jsonl`（归入 `profile`）和 `memory/episodes.jsonl`（归入 `episodic`），按记录里的 `agentId` 归属（缺失归主身份）；读取 `sessions.json` 和 `sessions.<agentId>.json`，按文件/记录身份归属。成功事务提交后把旧文件移到 `memory/legacy/` 和 `legacy/sessions/`，原始备份保留。
+- 迁移有 `legacy.memory.v1` / `legacy.sessions.v1` 标记，重复启动不重复导入；没有旧文件时不会把标记置位，之后出现仍可导入。`memory_candidates` 等新列由 `ensureStateSchema` 检查并 `ALTER TABLE` 补齐，旧状态库原地升级。
+- `scripts` 层和 `store.ts` 对外仍导出原来的会话函数；桌面端 `src/main/memory/manager.ts` 已是 SQLite 适配实现。`vendor/zhiliao-core/src/memory.ts` 的 JSONL/BM25 实现留给独立内核和它的测试，桌面主进程不再使用它落盘。
+- 迁移测试覆盖在 `test/state-environment.test.ts`：旧 JSONL、旧会话、备份移动、幂等、FTS 完整性。
+
+### 7.8 一致性、恢复和边界
+
+- 连接使用 WAL、`synchronous = NORMAL`、`busy_timeout = 5000`、外键；写操作在 `BEGIN IMMEDIATE` 事务里，嵌套调用用 savepoint。主进程只有一条连接，崩溃后由 SQLite 恢复已提交事务，不会留下半条记忆或半条会话。
+- 版本和共享通过外键随记忆级联删除；删除身份时先删 FTS 行再删主表，并清掉候选、共享和会话。事件日志失败不影响主流程；任务事件文件与状态库仍分开，任务恢复和记忆持久化不互相绑定。
+- 仍然保留的边界：本地优先、不外发；敏感信息写入拦截；共享内容视为不可信数据；运行时不能读非授权身份；设置页和用户删除入口是唯一全局管理面。
+- 明确不做：向量库/embedding 服务/图数据库（召回不足由评测 gate 再决定）、云记忆、自动跨身份写入、共享快照（当前用户选择活链接）、任务/记忆库级分支（接口预留，评测需要时再做）、模型策略训练（先积累轨迹）。
+
+### 7.9 其余文件
 
 | 文件 | 内容 |
 | --- | --- |
 | `settings.json` | 全部设置 |
-| `secret.bin` | DeepSeek Key，AES-256-GCM，key 在 `device.key`（0600） |
-| `jev.bin` | Jev Key，同上 |
-| `sessions.json` | 对话历史，最多 50 段 / 每段 200 条 |
+| `secret.bin` | DeepSeek Key，AES-256-GCM，key 在 `device.key`（0600）；`jev.bin` 同上 |
 | `stats.json` | 每日 token 与花费 |
 | `screen-diag.log` | 抓屏失败时追加一行，排查用 |
 | `tasks/<id>.json` | 任务检查点：目标、计划、预算、用量、最近观察、验证结果 |
@@ -222,16 +328,12 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 | `materials/<id>.json` | 资料清单：最新快照指针、版本元数据、来源、归属智能体 |
 | `materials/<id>/<snapshotId>.json` | 不可变资料快照：归一化正文、标题路径切块与字符定位；刷新只追加快照 |
 | `mcp-oauth.bin` | 加密保存的 MCP OAuth access/refresh token 与授权端信息（不在 mcp.json） |
-| `notifications.jsonl` | 注意力收件箱：标题、问题、依据、状态、动作、反馈、来源任务、来源名；`kind: feed` 是外部活动 / 新闻投递 |
+| `notifications.jsonl` | 注意力收件箱；`kind: feed` 是外部活动 / 新闻投递 |
 | `inbox-feed.json` | 收件箱消息接口的本机令牌与端口（0600，仅 127.0.0.1 监听） |
-| `briefings.json` | 每日简报历史：日期、窗口、分组、条目快照、补发与已读状态 |
-| `proactive.json` | 关注任务配置：目标、触发方式、自治级别、每日上限 |
-| `proactive-watch-state.json` | 关注任务调度状态：基线、上次/下次运行、失败退避、反馈统计、最近 10 次运行、学习到的约束、来源游标 / 指纹、IM 去重 |
-| `proactive-goals.json` | 长期目标：名称、说明、状态、进度、截止时间、复盘记录；关注任务用 `goalId` 归属 |
-| `proactive-commitments.json` | 待确认承诺候选：内容、截止 / 检查时间、确认状态、对应 watch 与通知 |
-| `proactive-policy.json` | 主动规则：匹配条件、动作、优先级、启停 |
-| `proactive-remote-lease.json` | 跨设备接管租约：leaseId、端点、时间与原因 |
-| `proactive-state.json` | 通知去重、安静时段摘要队列、已发摘要标记（旧版本也存过关注任务状态，首次启动自动迁移） |
+| `briefings.json` | 每日简报历史、补发与已读状态 |
+| `proactive*.json` | 关注任务配置、调度状态、目标、承诺、规则、接管租约和通知去重状态；逐项说明沿用原表 |
+| `review-candidates.json` | 失败/复盘教训候选，接受后按所属身份写入长期记忆 |
+| `agents.json` | 智能体身份、环境、身份/权限配置 |
 
 不用系统钥匙串：ad-hoc / 自签名应用每次重打包都会触发「想要访问钥匙串」的系统弹窗，很烦。
 
@@ -382,18 +484,18 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 
 ## 十四、多智能体上下文隔离检查（2026-12-27）
 
-**原本就分开的（已核对）**：会话文件按身份（`sessions.<agentId>.json`）、`sessions:*` / `agent:tasks` / `taskGet` / `evidence*` 按发送窗口身份过滤；每身份独立的 `AgentEnvironment`（工作区、工具、MCP、Skills、权限、模型）；任务、peer 线程、trust、会话与记忆写入都带 `agentId`；`subagent` 用全新的 `AgentSession` 且 `history: []`，不继承父任务 `contextNote` 与观察（`test/runtime-parallel.test.ts` 有断言）；对等消息 / 委托不传调用方历史，工作内容只按 `shareWork` / `allowWorkAccess` 返回摘要；`memory_search` / `memory_write` / `buildMemoryPrompt` 按身份过滤；身份窗口的 `agent:windowContext` / `agentIdForSender` 是固定来源，窗口不会随当前宠物切换身份。
+**原本就分开的（已核对）**：会话按身份（现已迁入 `state.sqlite` 的 `sessions` 表，旧 `sessions.<agentId>.json` 只作为迁移备份）；`sessions:*` / `agent:tasks` / `taskGet` / `evidence*` 按发送窗口身份过滤；每身份独立的 `AgentEnvironment`（工作区、工具、MCP、Skills、权限、模型）；任务、peer 线程、trust、会话与记忆写入都带 `agentId`；`subagent` 用全新的 `AgentSession` 且 `history: []`，不继承父任务 `contextNote` 与观察（`test/runtime-parallel.test.ts` 有断言）；对等消息 / 委托不传调用方历史，工作内容只按 `shareWork` / `allowWorkAccess` 返回摘要；运行时记忆访问走 `MemoryPrincipal` 的主体作用域（`searchFor` / `readFor` / `writeFor` / `forgetFor`），子智能体写入进入候选；身份窗口的 `agent:windowContext` / `agentIdForSender` 是固定来源，窗口不会随当前宠物切换身份。
 
 **这次修掉的越界点**：
 
-1. `memory_forget` 以前调用 `memoryManager.forget({ id, query })` 不带身份，按 query / id 可以删到别的身份的记忆。`MemoryManager.forget` 新增可选 `agentId` 范围（`vendor/zhiliao-core/src/memory.ts`），runtime 的 hook 传当前 `task.agentId`。
+1. `memory_forget` 以前调用 `memoryManager.forget({ id, query })` 不带身份，按 query / id 可以删到别的身份的记忆。当时先补了可选 `agentId` 范围；现在运行时改走 `MemoryPrincipal` 绑定的 `forgetFor`，模型无法传身份，管理入口才允许全局删除。
 2. Agent 失败后产生的 review candidate 以前没有身份；接受教训时会写进主身份（默认）记忆。`ReviewCandidate` 增 `agentId`，runtime 创建时带上，`acceptReviewCandidate` 按该身份写。
 3. `shareTaskSummary` 以前把摘要写进该身份所有活动线程——一个无关的私人任务也会被发给同身份的其他合作方。现在只写给 `callerTaskId` / `taskId` 等于当前任务的线程；`autoShareSummary` 开关仍保留。
 4. `refreshPeerAwareness` 以前把**全机**活动协作线程（谁 ↔ 谁、类型、状态）塞进每个身份的对等状态。现在 `peerThreadsForAgent` 只保留与当前身份有关的会话（含群聊参与者）；未读回复预览也只在本 session 的参与者之间传递。
 5. 用户身份窗口的 `agent:start` 以前信任渲染层传入的 `agentId`（可以把任务起成别的身份）；taskId 操作（stop / pause / steer / answer / confirm / compact / resume / rollback / exportTask / budget 决策 / peer-delivery / ui-desktop-choice）也没有按发送窗口身份校验。现在 `task-access.ts` 的 `agentCanAccessTask` / `agentStartIdentityError` 在 IPC 层拦住：有身份的窗口只能操作自己的任务并为自己的身份起任务；设置等无身份窗口仍可全局管理。runtime 的 `answer` / `confirm` / `peerDelivery` / `uiDesktopChoice` 增加可选 `agentId` 过滤供 IPC 传入。
 6. React 侧对所有带 `agentId` 的事件再加一层 owner 过滤；`agent:start` 用 `displayText` 显示用户原文。发送 `/call` 等产生的 references 只解析给当前任务，`displayText` 不进入模型上下文。
 
-**仍然按设计共享的**（需要改行为时动这里）：同一身份跨桌面窗口共享会话 / 记忆 / 任务（`sessions:changed` 会同步）；子智能体继承父身份的环境与长期记忆（同一身份，不是另一个对等宠物），但不继承父任务上下文；`share_context` 只在用户每次确认后发送所选片段；任务摘要只在开启 `autoShareSummary` 时分享给它实际参与的线程；设置窗口（无身份上下文）可以查看全部身份的配置 / 线程并由用户操作。
+**仍然按设计共享的**（需要改行为时动这里）：同一身份跨桌面窗口共享会话 / 记忆 / 任务（`sessions:changed` 会同步）；子智能体继承父身份的环境与长期记忆读取（同一身份，不是另一个对等宠物），但不继承父任务上下文，且写入先进入候选；`share_context` 只在用户每次确认后发送所选片段；跨身份长期记忆读取只通过显式、可撤销、过期的只读活链接（`memory_shares`）；任务摘要只在开启 `autoShareSummary` 时分享给它实际参与的线程；设置窗口（无身份上下文）可以查看全部身份的配置 / 线程并由用户操作。
 
 ---
 

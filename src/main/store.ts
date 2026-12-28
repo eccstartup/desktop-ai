@@ -2,8 +2,7 @@ import { app } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ChatSession, HistoryItem, SessionMeta, Settings, Stats, StatsRow, Usage } from '../shared/types'
-import { MAIN_AGENT_ID } from '../shared/agents'
+import type { HistoryItem, Settings, Stats, StatsRow, Usage } from '../shared/types'
 
 const DEFAULTS: Settings = {
   model: 'deepseek-flash',
@@ -497,80 +496,16 @@ export function clearHistory(): void {
 }
 
 /* ---------------- 对话历史 ---------------- */
-
-const SESSIONS = 'sessions.json'
-const MAX_SESSIONS = 50
-
-function sessionFile(agentId?: string): string {
-  const id = (agentId ?? MAIN_AGENT_ID).trim() || MAIN_AGENT_ID
-  if (id === MAIN_AGENT_ID || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) return SESSIONS
-  return `sessions.${id}.json`
-}
-
-export function listSessions(agentId?: string): SessionMeta[] {
-  const all = readJSON<ChatSession[]>(sessionFile(agentId), [])
-  return all
-    .slice()
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((s) => ({
-      id: s.id,
-      title: s.title,
-      updatedAt: s.updatedAt,
-      count: s.turns.length,
-      ...(s.agentId ? { agentId: s.agentId } : {})
-    }))
-}
-
-/** 消息中心需要预览与最后发送者，直接拿完整 session；调用方不要修改返回值。 */
-export function listSessionRecords(agentId?: string): ChatSession[] {
-  return readJSON<ChatSession[]>(sessionFile(agentId), [])
-    .slice()
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-}
-
-export function getSession(id: string, agentId?: string): ChatSession | null {
-  const all = readJSON<ChatSession[]>(sessionFile(agentId), [])
-  return all.find((s) => s.id === id) ?? null
-}
-
-export function saveSession(session: ChatSession, agentId?: string): void {
-  if (!session?.id) return
-  const turns = session.turns.slice(-200)
-  const file = sessionFile(agentId ?? session.agentId)
-  const owner = (agentId ?? session.agentId ?? MAIN_AGENT_ID).trim() || MAIN_AGENT_ID
-  const all = readJSON<ChatSession[]>(file, []).filter((s) => s.id !== session.id)
-  const derivedSummary =
-    session.summary ||
-    turns
-      .slice(-6)
-      .map((t) => `${t.role === 'user' ? '用户' : '助手'}：${t.text.slice(0, 120)}`)
-      .join('\n')
-      .slice(0, 1200)
-  const topics =
-    session.topics ??
-    [...new Set(turns.filter((t) => t.role === 'user').flatMap((t) => t.text.split(/[\s，。,.!?]+/)).filter((w) => w.length >= 2 && w.length <= 12))].slice(0, 8)
-  all.push({
-    ...session,
-    agentId: owner,
-    title: (session.title || '新对话').slice(0, 60),
-    updatedAt: Date.now(),
-    turns,
-    summary: derivedSummary,
-    topics
-  })
-  all.sort((a, b) => b.updatedAt - a.updatedAt)
-  writeJSON(file, all.slice(0, MAX_SESSIONS))
-}
-
-export function deleteSession(id: string, agentId?: string): void {
-  const file = sessionFile(agentId)
-  const all = readJSON<ChatSession[]>(file, []).filter((s) => s.id !== id)
-  writeJSON(file, all)
-}
-
-export function clearSessions(agentId?: string): void {
-  writeJSON(sessionFile(agentId), [])
-}
+// 会话与环境状态（Memory、共享、候选、版本）共用 userData/state.sqlite。
+// 旧 sessions.json / sessions.<agentId>.json 在首次打开状态库时迁移到 legacy/sessions/。
+export {
+  listSessions,
+  listSessionRecords,
+  getSession,
+  saveSession,
+  deleteSession,
+  clearSessions
+} from './state/sessions'
 
 /* ---------------- 用量与花费 ---------------- */
 

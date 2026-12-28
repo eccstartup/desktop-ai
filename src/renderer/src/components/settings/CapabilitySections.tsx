@@ -3,10 +3,14 @@ import type { Settings } from '../../../../shared/types'
 import type {
   MaterialMeta,
   MaterialSearchHit,
+  MemoryCandidate,
   MemoryRecord,
+  MemoryShare,
+  MemoryVersion,
   SkillCandidate,
   SkillMeta
 } from '../../../../shared/agent'
+import type { AgentIdentity } from '../../../../shared/agents'
 import { RecordsDrawer } from './RecordsDrawer'
 import { DrawerPager, DrawerSearch, Num, Toggle } from './controls'
 import { collectSecretRefs, parseMcpConfigJson } from '../../../../shared/mcp-config'
@@ -122,16 +126,33 @@ const MEMORY_PAGE_SIZE = 20
 
 export function MemorySettings({ settings, patch, onNote }: CapProps) {
   const [memories, setMemories] = useState<MemoryRecord[]>([])
+  const [candidates, setCandidates] = useState<MemoryCandidate[]>([])
+  const [shares, setShares] = useState<MemoryShare[]>([])
+  const [agents, setAgents] = useState<AgentIdentity[]>([])
   const [loaded, setLoaded] = useState(false)
   const [query, setQuery] = useState('')
+  const [agentFilter, setAgentFilter] = useState('all')
+  const [tab, setTab] = useState<'memories' | 'candidates' | 'shares'>('memories')
   const [page, setPage] = useState(0)
   const [open, setOpen] = useState(false)
+  const [historyId, setHistoryId] = useState<string | null>(null)
+  const [versions, setVersions] = useState<MemoryVersion[]>([])
+  const [shareMemoryId, setShareMemoryId] = useState('')
+  const [shareAgentId, setShareAgentId] = useState('')
+  const [shareNote, setShareNote] = useState('')
 
   const refresh = useCallback(() => {
-    void window.zhiliao
-      .memoryList()
-      .then((list) => {
+    void Promise.all([
+      window.zhiliao.memoryList(),
+      window.zhiliao.memoryCandidates({ status: 'pending' }),
+      window.zhiliao.memoryShares({ includeRevoked: true }),
+      window.zhiliao.agentsList()
+    ])
+      .then(([list, cands, shareList, agentList]) => {
         setMemories(list)
+        setCandidates(cands)
+        setShares(shareList)
+        setAgents(agentList)
         setLoaded(true)
       })
       .catch(() => setLoaded(true))
@@ -145,18 +166,88 @@ export function MemorySettings({ settings, patch, onNote }: CapProps) {
     void patch({ memory: { ...settings.memory, ...p } })
   }
 
+  const agentName = (id?: string): string => {
+    if (!id) return '未知身份'
+    return agents.find((agent) => agent.id === id)?.name ?? id
+  }
+
+  const selectedAgentId = agentFilter === 'all' ? undefined : agentFilter
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return memories
-    return memories.filter((m) =>
-      `${m.content} ${m.tags.join(' ')} ${m.kind} ${m.scope}`.toLowerCase().includes(q)
-    )
-  }, [memories, query])
+    return memories.filter((m) => {
+      if (agentFilter !== 'all' && m.agentId !== agentFilter) return false
+      if (!q) return true
+      return `${m.content} ${m.tags.join(' ')} ${m.kind} ${m.scope} ${agentName(m.agentId)}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [memories, query, agentFilter, agents])
+  const filteredCandidates = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return candidates.filter((c) => {
+      if (agentFilter !== 'all' && c.agentId !== agentFilter) return false
+      if (!q) return true
+      return `${c.content} ${c.tags.join(' ')} ${agentName(c.agentId)}`.toLowerCase().includes(q)
+    })
+  }, [candidates, query, agentFilter, agents])
+  const filteredShares = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return shares.filter((s) => {
+      if (
+        agentFilter !== 'all' &&
+        s.ownerAgentId !== agentFilter &&
+        s.granteeAgentId !== agentFilter
+      ) {
+        return false
+      }
+      if (!q) return true
+      return `${s.memoryContent ?? ''} ${agentName(s.ownerAgentId)} ${agentName(s.granteeAgentId)}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [shares, query, agentFilter, agents])
   useEffect(() => {
     setPage(0)
-  }, [query])
+  }, [query, agentFilter, tab])
+  useEffect(() => {
+    if (!open) {
+      setHistoryId(null)
+      setVersions([])
+    }
+  }, [open])
   const pageCount = Math.max(1, Math.ceil(filtered.length / MEMORY_PAGE_SIZE))
   const visible = filtered.slice(page * MEMORY_PAGE_SIZE, (page + 1) * MEMORY_PAGE_SIZE)
+  const activeShares = shares.filter((share) => share.active).length
+  const selectedShareMemory = memories.find((m) => m.id === shareMemoryId)
+  const shareTargets = agents.filter((agent) => agent.id !== selectedShareMemory?.agentId)
+
+  const openHistory = (memoryId: string): void => {
+    setHistoryId(memoryId)
+    setVersions([])
+    void window.zhiliao.memoryVersions(memoryId).then((r) => {
+      if (r.ok) setVersions(r.versions ?? [])
+      else onNote(r.error ?? '读取版本失败')
+    })
+  }
+
+  const exportMemories = (): void => {
+    void window.zhiliao.memoryExport(selectedAgentId).then((r) => {
+      onNote(r.ok ? `已导出 ${r.count ?? 0} 条记忆` : r.error ?? '导出失败')
+      if (r.ok) refresh()
+    })
+  }
+
+  const importMemories = (): void => {
+    void window.zhiliao.memoryImport(selectedAgentId).then((r) => {
+      onNote(
+        r.ok
+          ? `已导入 ${r.imported ?? 0} 条，合并 ${r.merged ?? 0} 条，跳过 ${r.skipped ?? 0} 条`
+          : r.error ?? '导入失败'
+      )
+      if (r.ok) refresh()
+    })
+  }
 
   return (
     <>
@@ -197,69 +288,366 @@ export function MemorySettings({ settings, patch, onNote }: CapProps) {
         <div className="row">
           <div className="row-main">
             <div className="row-label">管理记忆</div>
-            <div className="row-desc">查看、搜索、置顶、删除与清空全部记忆；列表在右侧抽屉里展开</div>
+            <div className="row-desc">
+              每个身份默认只读写自己的记忆；跨身份共享是可撤销的只读活链接；子智能体写入先进入候选
+            </div>
           </div>
           <button className="btn btn--ghost btn--sm" onClick={() => setOpen(true)}>
             管理记忆
           </button>
         </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">导出 / 导入</div>
+            <div className="row-desc">备份或迁移记忆（JSON）；按当前管理的身份范围导出 / 导入</div>
+          </div>
+          <div className="row-actions">
+            <button className="btn btn--ghost btn--sm" onClick={exportMemories}>
+              导出
+            </button>
+            <button className="btn btn--ghost btn--sm" onClick={importMemories}>
+              导入
+            </button>
+          </div>
+        </div>
       </section>
       <RecordsDrawer
         open={open}
         title="管理记忆"
-        subtitle={`${memories.length} 条记忆`}
+        subtitle={`${memories.length} 条记忆 · ${candidates.length} 条候选 · ${activeShares} 条活链接`}
         onClose={() => setOpen(false)}
+        tabs={
+          <>
+            <button
+              className={`records-tab ${tab === 'memories' ? 'records-tab--on' : ''}`}
+              onClick={() => setTab('memories')}
+            >
+              记忆 · {memories.length}
+            </button>
+            <button
+              className={`records-tab ${tab === 'candidates' ? 'records-tab--on' : ''}`}
+              onClick={() => setTab('candidates')}
+            >
+              候选 · {candidates.length}
+            </button>
+            <button
+              className={`records-tab ${tab === 'shares' ? 'records-tab--on' : ''}`}
+              onClick={() => setTab('shares')}
+            >
+              共享 · {activeShares}
+            </button>
+          </>
+        }
       >
         <div className="records-toolbar">
           <DrawerSearch value={query} onChange={setQuery} placeholder="搜索记忆内容 / 标签…" />
+          <select
+            className="input input--mini"
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+            aria-label="按智能体筛选"
+          >
+            <option value="all">全部智能体</option>
+            {agents.map((agent) => (
+              <option value={agent.id} key={agent.id}>
+                {agent.name}
+              </option>
+            ))}
+          </select>
         </div>
         {!loaded ? (
           <div className="records-empty">正在读取记忆…</div>
-        ) : filtered.length === 0 ? (
-          <div className="records-empty">{memories.length ? '没有匹配的记忆。' : '还没有记忆。'}</div>
+        ) : tab === 'memories' && historyId ? (
+          <>
+            <div className="row-actions">
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  setHistoryId(null)
+                  setVersions([])
+                }}
+              >
+                ← 返回记忆列表
+              </button>
+            </div>
+            {versions.length === 0 ? (
+              <div className="records-empty">这个记忆还没有历史版本。</div>
+            ) : (
+              versions.map((v) => (
+                <div className="row" key={v.version}>
+                  <div className="row-main">
+                    <div className="row-label">
+                      v{v.version} {v.current ? '（当前）' : ''} {v.content.slice(0, 140)}
+                    </div>
+                    <div className="row-desc">
+                      {v.current ? '正在使用' : `变更来源 ${v.changedBy ?? '未知'} · ${v.reason ?? ''}`}
+                      {v.taskId ? ` · 任务 ${v.taskId}` : ''} ·{' '}
+                      {new Date(v.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  {!v.current && (
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        void window.zhiliao.memoryRestore(historyId, v.version).then((r) => {
+                          onNote(r.ok ? `已恢复到 v${v.version}（保存为新的当前版本）` : r.error ?? '恢复失败')
+                          if (r.ok) {
+                            refresh()
+                            openHistory(historyId)
+                          }
+                        })
+                      }}
+                    >
+                      恢复此版本
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </>
+        ) : tab === 'memories' ? (
+          filtered.length === 0 ? (
+            <div className="records-empty">{memories.length ? '没有匹配的记忆。' : '还没有记忆。'}</div>
+          ) : (
+            <>
+              <DrawerPager page={page} pageCount={pageCount} total={filtered.length} onPage={setPage} />
+              {visible.map((m) => (
+                <div className="row" key={m.id}>
+                  <div className="row-main">
+                    <div className="row-label">
+                      [{m.id}] {m.content.slice(0, 120)}
+                    </div>
+                    <div className="row-desc">
+                      {agentName(m.agentId)} · {m.kind} · {m.scope} · 来源 {m.source} · v
+                      {m.version ?? 1} · confidence {m.confidence}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => openHistory(m.id)}
+                  >
+                    历史
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      setTab('shares')
+                      setShareMemoryId(m.id)
+                      setShareAgentId('')
+                      setShareNote('')
+                    }}
+                  >
+                    共享
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => void window.zhiliao.memoryPin(m.id, !m.pinned).then(refresh)}
+                  >
+                    {m.pinned ? '取消置顶' : '置顶'}
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => void window.zhiliao.memoryDelete(m.id).then(refresh)}
+                  >
+                    删除
+                  </button>
+                </div>
+              ))}
+            </>
+          )
+        ) : tab === 'candidates' ? (
+          <>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">整理记忆</div>
+                <div className="row-desc">
+                  只生成过期失效 / 近重复合并候选，不会自动改动长期记忆；确认后才会应用
+                </div>
+              </div>
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  void window.zhiliao.memoryConsolidate(selectedAgentId).then((r) => {
+                    onNote(r.ok ? `生成 ${r.created} 条整理建议` : r.error ?? '生成失败')
+                    if (r.ok) refresh()
+                  })
+                }}
+              >
+                生成整理建议
+              </button>
+            </div>
+            {filteredCandidates.length === 0 ? (
+              <div className="records-empty">没有待确认的候选。</div>
+            ) : (
+              filteredCandidates.map((c) => (
+                <div className="row" key={c.id}>
+                  <div className="row-main">
+                    <div className="row-label">[{c.id}] {c.content.slice(0, 160)}</div>
+                    <div className="row-desc">
+                      {agentName(c.agentId)} ·{' '}
+                      {c.action === 'forget'
+                        ? `建议失效${c.targetMemoryId ? `（${c.targetMemoryId}）` : ''}`
+                        : c.action === 'merge'
+                          ? `建议合并到 ${c.targetMemoryId ?? '—'}`
+                          : '新增写入'}{' '}
+                      · {c.kind} · {c.scope} · 来自任务 {c.sourceTaskId ?? '—'}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn--primary btn--sm"
+                    onClick={() => {
+                      void window.zhiliao.memoryCandidateAccept(c.id).then((r) => {
+                        onNote(
+                          r.ok
+                            ? c.action === 'forget'
+                              ? '已让目标记忆失效'
+                              : '已采纳'
+                            : r.error ?? '采纳失败'
+                        )
+                        if (r.ok) refresh()
+                      })
+                    }}
+                  >
+                    采纳
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      void window.zhiliao.memoryCandidateDismiss(c.id).then((r) => {
+                        onNote(r.ok ? '已忽略候选' : r.error ?? '忽略失败')
+                        if (r.ok) refresh()
+                      })
+                    }}
+                  >
+                    忽略
+                  </button>
+                </div>
+              ))
+            )}
+          </>
         ) : (
           <>
-            <DrawerPager page={page} pageCount={pageCount} total={filtered.length} onPage={setPage} />
-            {visible.map((m) => (
-              <div className="row" key={m.id}>
-                <div className="row-main">
-                  <div className="row-label">
-                    [{m.id}] {m.content.slice(0, 120)}
-                  </div>
-                  <div className="row-desc">
-                    {m.kind} · {m.scope} · 来源 {m.source} · confidence {m.confidence}
-                  </div>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">建立只读活链接</div>
+                <div className="row-desc">
+                  对方读取时始终看到这条记忆的当前版本；撤销、过期或删除后立即不可读
                 </div>
-                <button
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => void window.zhiliao.memoryPin(m.id, !m.pinned).then(refresh)}
-                >
-                  {m.pinned ? '取消置顶' : '置顶'}
-                </button>
-                <button
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => void window.zhiliao.memoryDelete(m.id).then(refresh)}
-                >
-                  删除
-                </button>
               </div>
-            ))}
+            </div>
+            <div className="row">
+              <select
+                className="input input--mini"
+                value={shareMemoryId}
+                onChange={(e) => {
+                  setShareMemoryId(e.target.value)
+                  setShareAgentId('')
+                }}
+                aria-label="选择要共享的记忆"
+              >
+                <option value="">选择记忆…</option>
+                {filtered.map((m) => (
+                  <option value={m.id} key={m.id}>
+                    {agentName(m.agentId)}：{m.content.slice(0, 40)}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="input input--mini"
+                value={shareAgentId}
+                onChange={(e) => setShareAgentId(e.target.value)}
+                aria-label="选择接收共享的智能体"
+              >
+                <option value="">共享给…</option>
+                {shareTargets.map((agent) => (
+                  <option value={agent.id} key={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input input--mini"
+                value={shareNote}
+                onChange={(e) => setShareNote(e.target.value)}
+                placeholder="备注（可选）"
+              />
+              <button
+                className="btn btn--primary btn--sm"
+                disabled={!shareMemoryId || !shareAgentId}
+                onClick={() => {
+                  void window.zhiliao
+                    .memoryShare({
+                      memoryId: shareMemoryId,
+                      granteeAgentId: shareAgentId,
+                      ...(shareNote.trim() ? { note: shareNote.trim() } : {})
+                    })
+                    .then((r) => {
+                      onNote(r.ok ? '已建立共享活链接' : r.error ?? '共享失败')
+                      if (r.ok) {
+                        setShareMemoryId('')
+                        setShareAgentId('')
+                        setShareNote('')
+                        refresh()
+                      }
+                    })
+                }}
+              >
+                共享
+              </button>
+            </div>
+            {filteredShares.length === 0 ? (
+              <div className="records-empty">还没有共享链接。</div>
+            ) : (
+              filteredShares.map((share) => (
+                <div className="row" key={share.id}>
+                  <div className="row-main">
+                    <div className="row-label">
+                      {agentName(share.ownerAgentId)} → {agentName(share.granteeAgentId)}：
+                      {share.memoryContent?.slice(0, 100) ?? '（记忆已删除）'}
+                    </div>
+                    <div className="row-desc">
+                      {share.active
+                        ? '生效中 · 只读活链接'
+                        : share.revokedAt
+                          ? `已撤销 ${new Date(share.revokedAt).toLocaleString()}`
+                          : '已过期'}{' '}
+                      · v{share.memoryVersion ?? '?'} · {share.note ?? '无备注'}
+                    </div>
+                  </div>
+                  {share.active && (
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        void window.zhiliao.memoryUnshare(share.id).then((r) => {
+                          onNote(r.ok ? '已撤销共享' : r.error ?? '撤销失败')
+                          if (r.ok) refresh()
+                        })
+                      }}
+                    >
+                      撤销
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
           </>
         )}
-        <div className="row-actions records-footer-actions">
-          <button
-            className="btn btn--danger btn--sm"
-            onClick={() => {
-              if (!window.confirm('确定清空全部记忆？此操作无法恢复。')) return
-              void window.zhiliao.memoryClear().then(() => {
-                onNote('已清空全部记忆')
-                refresh()
-              })
-            }}
-          >
-            清空全部记忆
-          </button>
-        </div>
+        {tab === 'memories' && !historyId && (
+          <div className="row-actions records-footer-actions">
+            <button
+              className="btn btn--danger btn--sm"
+              onClick={() => {
+                if (!window.confirm('确定清空全部记忆？此操作无法恢复。')) return
+                void window.zhiliao.memoryClear().then(() => {
+                  onNote('已清空全部记忆')
+                  refresh()
+                })
+              }}
+            >
+              清空全部记忆
+            </button>
+          </div>
+        )}
       </RecordsDrawer>
     </>
   )

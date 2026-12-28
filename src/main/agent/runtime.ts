@@ -42,7 +42,7 @@ import { ToolRegistry, type ToolContext } from './tools/registry'
 import { registerOperationTools } from './tools/operation-tools'
 import { prepareSkillDraft } from './tools/skill-tools'
 import { rollbackTask } from './tools/fs-tools'
-import { memoryManager } from '../memory/manager'
+import { memoryManager, type MemoryPrincipal } from '../memory/manager'
 import { skillManager } from '../skills/manager'
 import { addCandidate } from '../skills/candidates'
 import { addReviewCandidate } from './review'
@@ -162,6 +162,18 @@ import {
   type ToolPolicyContext
 } from '../capability/tool-policy'
 import { operationManager } from './operations/manager'
+
+/** 运行时唯一能构造 MemoryPrincipal 的地方：身份/任务都来自 LiveTask，不接受模型参数。 */
+function memoryPrincipalFor(state: LiveTask): MemoryPrincipal {
+  const source = state.opts.source ?? state.task.source ?? 'chat'
+  return memoryManager.principal(state.task.agentId, {
+    sessionId: state.task.sessionId,
+    taskId: state.task.id,
+    ...(state.task.parentTaskId ? { parentTaskId: state.task.parentTaskId } : {}),
+    source,
+    stagedWrites: source === 'subagent'
+  })
+}
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -2528,10 +2540,9 @@ export class AgentRuntime {
       searchMemory: async (query, opts) => {
         const s = getSettings()
         if (!s.memory.enabled) return { ok: false, content: '记忆功能已关闭' }
-        const records = memoryManager.search(query, {
+        const records = memoryManager.searchFor(memoryPrincipalFor(state), query, {
           kinds: Array.isArray(opts?.['kinds']) ? (opts!['kinds'] as Array<'profile' | 'episodic'>) : undefined,
           topK: typeof opts?.['topK'] === 'number' ? (opts!['topK'] as number) : s.memory.topK,
-          agentId: state.task.agentId,
           touch: true
         })
         if (!records.length) return { ok: true, content: '没有找到相关记忆' }
@@ -2545,9 +2556,8 @@ export class AgentRuntime {
           return { ok: false, content: '', error: '记忆功能已关闭' }
         }
         if (state.opts.noMemory) return { ok: false, content: '', error: '临时对话不写记忆' }
-        const r = memoryManager.write({
+        const r = memoryManager.writeFor(memoryPrincipalFor(state), {
           kind: input['kind'] === 'episodic' ? 'episodic' : 'profile',
-          agentId: state.task.agentId,
           content: String(input['content'] ?? ''),
           tags: Array.isArray(input['tags']) ? (input['tags'] as unknown[]).map(String) : [],
           scope: (['global', 'app', 'project'].includes(String(input['scope'])) ? input['scope'] : 'global') as 'global' | 'app' | 'project',
@@ -2563,8 +2573,72 @@ export class AgentRuntime {
           sourceTaskId: state.task.id
         })
         if (!r.ok) return { ok: false, content: '', error: r.error }
+        if (r.candidate) {
+          return {
+            ok: true,
+            content: `已记为候选 [${r.candidate.id}]，等待用户确认后才会成为长期记忆：${r.candidate.content.slice(0, 80)}`
+          }
+        }
+        if (!r.record) return { ok: false, content: '', error: '记忆写入没有返回记录' }
         this.emit({ type: 'agent:memory-written', taskId: state.task.id, records: [r.record] })
-        return { ok: true, content: `已记住 [${r.record!.id}] ${r.record!.content}` }
+        return { ok: true, content: `已记住 [${r.record.id}] ${r.record.content}` }
+      },
+      readMemory: async (input) => {
+        const s = getSettings()
+        if (!s.memory.enabled) return { ok: false, content: '记忆功能已关闭' }
+        const r = memoryManager.readFor(memoryPrincipalFor(state), {
+          ...(typeof input['ref'] === 'string' ? { ref: input['ref'] } : {}),
+          ...(typeof input['id'] === 'string' ? { id: input['id'] } : {}),
+          ...(typeof input['version'] === 'number' ? { version: input['version'] } : {})
+        })
+        if (!r.ok || !r.record) return { ok: false, content: '', error: r.error ?? '读取记忆失败' }
+        const record = r.record
+        const header = [
+          `[${record.ref ?? record.id}]`,
+          `v${record.version ?? 1}`,
+          record.sharedFrom ? `共享自 ${record.sharedFrom}` : '',
+          record.sourceTaskId ? `来源任务 ${record.sourceTaskId}` : '',
+          record.expiresAt ? `过期时间 ${new Date(record.expiresAt).toISOString()}` : ''
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return {
+          ok: true,
+          content: wrapExternal('记忆读取', `${header}\n${record.content}`)
+        }
+      },
+      shareMemory: async (input) => {
+        const s = getSettings()
+        if (!s.memory.enabled) return { ok: false, content: '', error: '记忆功能已关闭' }
+        const rawGrantee = String(input['granteeAgentId'] ?? '').trim()
+        if (!rawGrantee) return { ok: false, content: '', error: '需要 granteeAgentId' }
+        const grantee = listAgents().find((agent) => agent.id === rawGrantee || agent.name === rawGrantee)?.id
+        if (!grantee) return { ok: false, content: '', error: `找不到这个智能体：${rawGrantee}` }
+        const r = memoryManager.shareFor(memoryPrincipalFor(state), {
+          ...(typeof input['memoryId'] === 'string' ? { memoryId: input['memoryId'] } : {}),
+          ...(typeof input['ref'] === 'string' ? { ref: input['ref'] } : {}),
+          granteeAgentId: grantee,
+          ...(typeof input['note'] === 'string' ? { note: input['note'] } : {}),
+          ...(typeof input['expiresAt'] === 'number' ? { expiresAt: input['expiresAt'] } : {})
+        })
+        if (!r.ok || !r.share) return { ok: false, content: '', error: r.error ?? '共享失败' }
+        return {
+          ok: true,
+          content: `已建立只读活链接 ${r.share.id}：接收方 ${r.share.granteeAgentId}，对方读到的始终是你这条记忆的当前版本；可随时撤销。`
+        }
+      },
+      unshareMemory: async (input) => {
+        const rawGrantee = typeof input['granteeAgentId'] === 'string' ? input['granteeAgentId'].trim() : ''
+        const grantee = rawGrantee
+          ? (listAgents().find((agent) => agent.id === rawGrantee || agent.name === rawGrantee)?.id ?? rawGrantee)
+          : ''
+        const r = memoryManager.revokeShareFor(memoryPrincipalFor(state), {
+          ...(typeof input['shareId'] === 'string' ? { shareId: input['shareId'] } : {}),
+          ...(typeof input['memoryId'] === 'string' ? { memoryId: input['memoryId'] } : {}),
+          ...(grantee ? { granteeAgentId: grantee } : {})
+        })
+        if (!r.ok) return { ok: false, content: '', error: r.error ?? '撤销共享失败' }
+        return { ok: true, content: '已撤销这条共享活链接' }
       },
       forgetMemory: async (input) => {
         if (state.opts.noMemory) return { ok: false, content: '', error: '临时对话不写记忆' }
@@ -2574,7 +2648,7 @@ export class AgentRuntime {
         if (!id && input['confirm'] !== true) {
           return { ok: false, content: '', error: '按 query 删除需要 confirm: true' }
         }
-        const r = memoryManager.forget({ id, query, agentId: state.task.agentId })
+        const r = memoryManager.forgetFor(memoryPrincipalFor(state), { id, query })
         return { ok: true, content: r.removed ? `已删除 ${r.removed} 条记忆` : '没有找到要删除的记忆' }
       },
       saveSkill: (draft) => {
@@ -6880,9 +6954,8 @@ ${text}`
       settings.agent.autoMemory &&
       !state.opts.noMemory
     ) {
-      const r = memoryManager.write({
+      const r = memoryManager.writeFor(memoryPrincipalFor(state), {
         kind: 'episodic',
-        agentId,
         content: `任务「${state.task.goal.slice(0, 80)}」${status === 'done' ? '完成' : '失败'}：${summary.slice(0, 200)}`,
         tags: ['task', state.opts.source ?? 'chat'],
         importance: status === 'done' ? 0.4 : 0.5,

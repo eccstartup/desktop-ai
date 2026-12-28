@@ -1,6 +1,6 @@
 /** 主进程 Agent Runtime 与渲染层共享的类型。 */
 
-import type { ToolSource, ToolRisk } from '../../vendor/zhiliao-core/src/types'
+import type { MemoryKind, MemoryScope, ToolSource, ToolRisk } from '../../vendor/zhiliao-core/src/types'
 import type { ComposerReference } from './composer'
 export type { ToolSource, ToolRisk, ToolSpec, ToolResult, Skill, SkillMeta } from '../../vendor/zhiliao-core/src/types'
 
@@ -273,6 +273,63 @@ export interface ToolCall {
 /* ---------------------------- Memory ---------------------------- */
 
 export type { MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts } from '../../vendor/zhiliao-core/src/types'
+
+/** 子智能体等暂存写入：确认前不是长期记忆。 */
+export interface MemoryCandidate {
+  id: string
+  agentId: string
+  kind: MemoryKind
+  scope: MemoryScope
+  scopeKey?: string
+  content: string
+  tags: string[]
+  importance: number
+  confidence: number
+  source: string
+  sourceTaskId?: string
+  parentTaskId?: string
+  createdAt: number
+  status: 'pending' | 'accepted' | 'dismissed'
+  decidedAt?: number
+  decidedBy?: string
+  acceptedRecordId?: string
+  decisionNote?: string
+  /** add：新增记忆；merge：合并进 targetMemoryId；forget：建议让 targetMemoryId 失效。 */
+  action?: 'add' | 'merge' | 'forget'
+  targetMemoryId?: string
+}
+
+/** 可撤销的共享活链接：读取时始终取所有者的当前版本。 */
+export interface MemoryShare {
+  id: string
+  memoryId: string
+  ownerAgentId: string
+  granteeAgentId: string
+  access: 'read'
+  note?: string
+  createdAt: number
+  createdBy?: string
+  expiresAt?: number
+  revokedAt?: number
+  revokedBy?: string
+  memoryContent?: string
+  memoryKind?: MemoryKind
+  memoryVersion?: number
+  active?: boolean
+}
+
+/** 某个记忆的历史版本（含当前版本，current=true 时 content 为当前值）。 */
+export interface MemoryVersion {
+  memoryId: string
+  version: number
+  current: boolean
+  changedBy?: string
+  taskId?: string
+  reason?: string
+  createdAt: number
+  content: string
+  tags: string[]
+}
 
 /* ---------------------------- Skills ---------------------------- */
 

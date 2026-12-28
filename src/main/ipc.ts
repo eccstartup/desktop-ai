@@ -1277,6 +1277,69 @@ export function registerIpc(): void {
     if (ok) emitChat({ type: 'memory:changed' })
     return { ok }
   })
+  const memoryAdmin = (): { agentId: string; kind: 'user' } => ({ agentId: 'user', kind: 'user' })
+  handle('memory:candidates', (_e, opts?: { agentId?: string; status?: 'pending' | 'accepted' | 'dismissed' | 'all' }) =>
+    memoryManager.listCandidates(opts ?? { status: 'pending' })
+  )
+  handle('memory:candidateAccept', (_e, id: string) => {
+    const r = memoryManager.acceptCandidate(id, 'user')
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:candidateDismiss', (_e, id: string) => memoryManager.dismissCandidate(id, 'user'))
+  handle('memory:consolidate', (_e, agentId?: string) => memoryManager.proposeConsolidation(agentId))
+  handle('memory:shares', (_e, opts?: { ownerAgentId?: string; granteeAgentId?: string; includeRevoked?: boolean }) =>
+    memoryManager.listShares(opts ?? {})
+  )
+  handle(
+    'memory:share',
+    (_e, input: { memoryId?: string; ref?: string; granteeAgentId: string; note?: string; expiresAt?: number }) => {
+      const r = memoryManager.shareFor(memoryAdmin(), input)
+      if (r.ok) emitChat({ type: 'memory:changed' })
+      return r
+    }
+  )
+  handle('memory:unshare', (_e, shareId: string) => {
+    const r = memoryManager.revokeShareFor(memoryAdmin(), { shareId })
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:versions', (_e, memoryId: string) => memoryManager.listVersions(memoryAdmin(), memoryId))
+  handle('memory:restore', (_e, memoryId: string, version: number) => {
+    const r = memoryManager.restoreVersion(memoryAdmin(), memoryId, version)
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:export', async (_e, agentId?: string) => {
+    try {
+      const data = memoryManager.exportData(agentId)
+      const picked = await dialog.showSaveDialog({
+        defaultPath: `zhiliao-memory-${agentId || 'all'}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (picked.canceled || !picked.filePath) return { ok: false, error: '已取消' }
+      fs.mkdirSync(path.dirname(picked.filePath), { recursive: true })
+      fs.writeFileSync(picked.filePath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+      return { ok: true, path: picked.filePath, count: data.memories.length }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  handle('memory:import', async (_e, agentId?: string) => {
+    try {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
+      const parsed = JSON.parse(fs.readFileSync(picked.filePaths[0], 'utf8')) as unknown
+      const r = memoryManager.importData(parsed, agentId)
+      if (r.ok) emitChat({ type: 'memory:changed' })
+      return r
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
 
   /* ---------------- Skills ---------------- */
   handle('skills:list', () => skillManager.metas())

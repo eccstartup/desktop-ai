@@ -50,7 +50,10 @@ export interface RuntimeHooks {
   spawnSubagent?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   sendMessage?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   searchMemory(query: string, opts?: Record<string, unknown>): Promise<{ ok: boolean; content: string }>
+  readMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   writeMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  shareMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  unshareMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   forgetMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   loadSkill(name: string): Promise<{ ok: boolean; content: string; error?: string }>
   saveSkill?(draft: SkillDraft): { ok: boolean; content: string; error?: string }

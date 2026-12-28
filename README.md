@@ -207,7 +207,7 @@
 
 ### 记住与扩展：Memory、资料、Skills、MCP、联网
 
-- **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
+- **Memory**：记住用户偏好、环境事实、任务经历；本地 `state.sqlite` + FTS5 检索（摘要 + 可寻址引用 `mem://…`，需要全文时再 `memory_read`），跨会话生效；每个身份默认只读写自己的记忆。跨身份共享是可撤销、可过期的只读活链接；子智能体写入先进入候选，用户在设置里采纳后才成为长期记忆；密码、密钥等敏感内容拒绝写入；支持版本历史、回滚、导出/导入和过期/近重复整理候选。失败任务继续生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
 - **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms` / `document-work`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。启用后，文字和语音的轻量问答也会带上当前身份可见的 Skill 索引，命中名称或触发词会自动交给 Agent Runtime，并先加载 Skill 全文。
 - **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、用表单新增 / 编辑 / 测试服务器（命令、参数、环境变量、工作目录、超时、OAuth 与密钥引用），查看工具与风险；高级 JSON 只作查看 / 导入导出的备用入口，聊天里也可以直接说「帮我接入 GitHub MCP」。
@@ -370,6 +370,7 @@ src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、�
   agents/         多身份、协作与对等消息
   missions/       协作任务持久化、确定性调度、共享产物与验收
   memory/         适配知了数据目录和主身份
+  state/          环境状态库（单 SQLite：记忆/会话/共享/候选/版本/事件）与旧数据迁移
   materials/      资料库、快照与引用
   documents/      文稿解析器、阅读器数据、内置格式操作与能力包提供方
   skills/         桌面技能、用户覆盖和脚本执行

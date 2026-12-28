@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.16.0（智能体存储升级为环境状态库）
+
+- **单 SQLite 环境状态库**：新增 `src/main/state/db.ts` 与 `src/main/state/sessions.ts`，用 `userData/state.sqlite`（WAL、事务、FTS5）保存长期记忆、会话、共享活链接、候选、记忆版本和状态事件；旧 `memory/*.jsonl` 与 `sessions*.json` 首次启动自动迁移，并保留 `memory/legacy/`、`legacy/sessions/` 备份。schema 与迁移标记见 `state_meta`。
+- **互不干扰的运行时访问**：`MemoryPrincipal`（身份、会话、任务、父任务、来源、暂存写入）只在 `src/main/agent/runtime.ts` 构造；运行时改走 `searchFor / readFor / writeFor / forgetFor`，工具不接受 `agentId`。管理入口（设置页）仍可查看全部身份。删除身份时清理该身份的记忆、FTS 行、版本、共享、候选和会话。
+- **上下文按需读取**：检索返回摘要与 `mem://<agentId>/<id>@<version>` 引用；新增 `memory_read`；提示词由置顶核心记忆和相关记忆组成，受 `memory.injectBudgetTokens` 限制，并记录 `memory.context` 规模事件。FTS5 使用现有 `Intl.Segmenter` 预分词，中文检索仍走原打分组合；只返回命中或置顶记录。
+- **共享是只读活链接**：`memory_shares` + `memory_share` / `memory_unshare` 工具、设置页管理、逐次确认；接收方搜索能看到并读取所有者当前版本，撤销/过期/删除即失效；接收方不能读旧版本、写入或转分享；共享内容作为不可信外部观察渲染。
+- **子智能体候选**：`source=subagent` 的 `memory_write` 和收尾自动情景记忆写入 `memory_candidates(action='add')`，同任务去重、每身份最多 300 条待确认；设置页采纳或忽略，采纳时仍做敏感检查与近重复合并。整理候选 `proposeConsolidation` 仅生成 `merge` / `forget`，确认后才应用。
+- **版本、导出与轨迹**：更新/合并/恢复前保存 `memory_versions`，可查看并恢复为新的当前版本；删除是硬删除并清理版本/共享/FTS；支持记忆导出/导入；`state_events` 记录检索、读取、写入、共享、候选、整理和上下文规模，不存密钥和已删除正文，导出时附带最近事件。
+- **设置页与多智能体交互**：记忆管理抽屉新增按身份筛选、候选、共享、历史版本、整理建议与导出/导入；`memory_share` 受来源限制且逐次确认；对等提示、现有 `share_context`、会话与协作任务边界保持兼容。
+- 新增 `test/state-environment.test.ts`（10 项）；全量 `npm test`（113 个文件 / 561 个测试）、`npm run typecheck`、`npm run build` 通过。存储设计细节已重写进 [docs/architecture.md](docs/architecture.md) 第七节，方案与最终取舍见 [docs/agent-storage-environment-plan.md](docs/agent-storage-environment-plan.md)。
+
 ## 0.15.6（协作任务并入消息中心、会话组织与负责人自主组队）
 
 - **协作任务不再单独开窗**：消息窗口顶部新增「会话 / 任务」标签，任务列表、子任务、验收、共享产物与时间线都在任务标签内展示。左侧「任务」、托盘「协作任务」、`openMissions` 与智能体后台创建任务的事件都统一落到这个消息窗口；后台新建任务只更新角标与托盘计数，不会抢焦点弹窗。消息窗口成为任务 IPC 的唯一渲染入口，移除独立任务窗口的创建与恢复逻辑。

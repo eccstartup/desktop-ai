@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
@@ -429,6 +429,30 @@ export interface ZhiliaoApi {
   memoryForget(query: string): Promise<{ removed: number }>
   memoryClear(): Promise<{ ok: boolean }>
   memoryPin(id: string, pinned: boolean): Promise<{ ok: boolean }>
+  memoryCandidates(opts?: {
+    agentId?: string
+    status?: 'pending' | 'accepted' | 'dismissed' | 'all'
+  }): Promise<MemoryCandidate[]>
+  memoryCandidateAccept(id: string): Promise<{ ok: boolean; record?: MemoryRecord; error?: string }>
+  memoryCandidateDismiss(id: string): Promise<{ ok: boolean; error?: string }>
+  memoryConsolidate(agentId?: string): Promise<{ ok: boolean; created: number; error?: string }>
+  memoryShares(opts?: {
+    ownerAgentId?: string
+    granteeAgentId?: string
+    includeRevoked?: boolean
+  }): Promise<MemoryShare[]>
+  memoryShare(input: {
+    memoryId?: string
+    ref?: string
+    granteeAgentId: string
+    note?: string
+    expiresAt?: number
+  }): Promise<{ ok: boolean; share?: MemoryShare; error?: string }>
+  memoryUnshare(shareId: string): Promise<{ ok: boolean; error?: string }>
+  memoryVersions(memoryId: string): Promise<{ ok: boolean; versions?: MemoryVersion[]; error?: string }>
+  memoryRestore(memoryId: string, version: number): Promise<{ ok: boolean; record?: MemoryRecord; error?: string }>
+  memoryExport(agentId?: string): Promise<{ ok: boolean; path?: string; count?: number; error?: string }>
+  memoryImport(agentId?: string): Promise<{ ok: boolean; imported?: number; merged?: number; skipped?: number; error?: string }>
   /* ---------------- Skills ---------------- */
   skillsList(): Promise<SkillMeta[]>
   /** 当前对话身份真正可用的 Skill（按身份 / 能力包范围过滤过），用于入口分流。 */

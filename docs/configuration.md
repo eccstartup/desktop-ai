@@ -358,7 +358,7 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
   - 默认直接执行命令，不经过 shell；需要 shell 时显式写 `"shell": true`
   - 输出：纯文本作为结果；或 JSON `{ "ok": true, "content": "...", "image": "...", "error": "..." }`
 
-内置工具名（部分）：`observe`、`click`、`press`、`type`、`key`、`scroll`、`shell`、`fs_read`、`fs_write`、`fs_search`、`web_search`、`web_fetch`、`memory_search`、`memory_write`、`spawn_subagent`、`load_skill`、`mcp_config`、`ask_user`、`finish` 等。
+内置工具名（部分）：`observe`、`click`、`press`、`type`、`key`、`scroll`、`shell`、`fs_read`、`fs_write`、`fs_search`、`web_search`、`web_fetch`、`memory_search`、`memory_read`、`memory_write`、`memory_forget`、`memory_share`、`memory_unshare`、`spawn_subagent`、`load_skill`、`mcp_config`、`ask_user`、`finish` 等。
 
 ### MCP 服务器与 OAuth
 

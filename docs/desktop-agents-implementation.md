@@ -19,7 +19,7 @@
 - 新增权限档案 `src/main/agents/permission-profiles.ts`：
   - `default` / `readonly` / `strict`，只能收紧，不能绕过全局危险命令拦截与受保护路径。
   - `strict` 对界面、写入、执行、联网逐次确认；`readonly` 直接拒绝界面 / 写入 / 执行风险工具。
-- 会话按身份隔离（`sessions.<agentId>.json`；主身份继续用 `sessions.json`）；记忆记录带 `agentId` 并只读自己身份的记录；任务带 `agentId`；子代理继承父身份环境。
+- 会话按身份隔离（`state.sqlite` 的 `sessions` 表，`(agent_id, id)` 主键；旧 `sessions.<agentId>.json` / `sessions.json` 首启迁移）；记忆通过 `MemoryPrincipal` 绑定身份，运行时只读自己身份的记录和有效的共享活链接；子代理继承父身份环境、可读同身份长期记忆，但写入先进入候选；任务带 `agentId`。
 - Agent Runtime 每次任务按身份解析环境：提示词、工作区、文件工具根、工具白名单、MCP servers、Skills、权限档案、模型覆盖。
 - Agent 身份设置页 `src/renderer/src/components/AgentSettings.tsx`：使用方式、身份列表、人设 / 环境 / 协作开关编辑、复制 / 删除、协作线程查看 / 停止 / 删除。
 
