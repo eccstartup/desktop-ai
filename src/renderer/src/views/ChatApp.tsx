@@ -44,7 +44,7 @@ import { CAPABILITY_SUGGESTIONS, type CapabilitySuggestion } from '../../../shar
 import { settingsTarget } from '../../../shared/settings-registry'
 import { inboxPendingCount } from '../../../shared/inbox'
 import { isChatModelReady } from '../../../shared/config'
-import { Mascot } from '../components/Mascot'
+import { PetAvatar } from '../components/Avatar'
 import { Markdown } from '../components/Markdown'
 import { CitationCards } from '../components/CitationCards'
 import { EvidenceHistory } from '../components/EvidenceHistory'
@@ -4634,7 +4634,7 @@ export function ChatApp() {
     <div className="bubble">
       <div className="bubble-head">
         <div className="bubble-avatar">
-          <Mascot size={26} />
+          <PetAvatar avatar={agent?.avatar ?? 'zhiliao'} size={26} animate={false} />
         </div>
         <div className="bubble-status">{statusText}</div>
         <div className="bubble-tools">
@@ -4881,7 +4881,7 @@ export function ChatApp() {
       <header className="panel-head">
         <div className="brand">
           <div className="brand-orb">
-            <Mascot size={22} />
+            <PetAvatar avatar={agent?.avatar ?? 'zhiliao'} size={22} animate={false} />
           </div>
           <span className="brand-name">{agent?.name ?? '知了'}</span>
         </div>
@@ -5450,7 +5450,7 @@ export function ChatApp() {
     <div className="call-layer">
       <div className={`call-halo call-halo--${callPhase}`} />
       <div className="call-art">
-        <Mascot size={84} />
+        <PetAvatar avatar={agent?.avatar ?? 'zhiliao'} size={84} animate={false} />
       </div>
       <div className="call-phase">
         {skydiveActive ? `Skydive · ${PHASE_LABEL[callPhase]}` : PHASE_LABEL[callPhase]}
