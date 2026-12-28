@@ -25,6 +25,10 @@ describe('parallel subagents', () => {
     const originalFetch = globalThis.fetch
     const childStarts: Record<string, number> = {}
     const childTexts: string[] = []
+    // Windows runner 的调度抖动更大；子任务内部等待 200ms，
+    // 串行启动的间隔必然超过阈值，并行启动的间隔仍应明显小于阈值。
+    const childDelayMs = process.platform === 'win32' ? 200 : 80
+    const maxStartSpreadMs = process.platform === 'win32' ? 150 : 60
     let parentRound = 0
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
@@ -36,7 +40,7 @@ describe('parallel subagents', () => {
         childTexts.push(text)
         const label = text.includes('子任务A') ? 'A' : 'B'
         childStarts[label] = Date.now()
-        await new Promise((r) => setTimeout(r, 80))
+        await new Promise((r) => setTimeout(r, childDelayMs))
         return sse([
           {
             choices: [
@@ -121,7 +125,7 @@ describe('parallel subagents', () => {
       expect(done['status']).toBe('done')
       expect(childStarts['A']).toBeTruthy()
       expect(childStarts['B']).toBeTruthy()
-      expect(Math.abs(childStarts['A'] - childStarts['B'])).toBeLessThan(60)
+      expect(Math.abs(childStarts['A'] - childStarts['B'])).toBeLessThan(maxStartSpreadMs)
       // 子代理只收到自己的 instructions；父任务的对话历史、contextNote 不进子上下文
       expect(childTexts.length).toBe(2)
       expect(childTexts.join('\n')).not.toContain('PARENT_PRIVATE_HISTORY_MARKER')

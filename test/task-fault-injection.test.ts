@@ -13,7 +13,8 @@ describe('任务副作用故障注入（真实进程被杀）', () => {
     const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-fault-'))
     const previousUserData = process.env['ZHILIAO_TEST_USER_DATA']
     process.env['ZHILIAO_TEST_USER_DATA'] = shared
-    const vitest = path.join(process.cwd(), 'node_modules', '.bin', 'vitest')
+    // Windows 上没有可直接执行的 .bin/vitest shim，统一用 node 执行 vitest 入口。
+    const vitest = path.join(process.cwd(), 'node_modules', 'vitest', 'vitest.mjs')
     try {
       const { reconcileUnresolvedEffects, formatRecoveryOutcomes } = await import(
         '../src/main/agent/task-recovery'
@@ -27,8 +28,8 @@ describe('任务副作用故障注入（真实进程被杀）', () => {
         fs.writeFileSync(target, 'old')
         const taskId = `fault_${boundary}_${Date.now()}`
         const child = spawnSync(
-          vitest,
-          ['run', 'test/task-fault-worker.test.ts', '--reporter=dot'],
+          process.execPath,
+          [vitest, 'run', 'test/task-fault-worker.test.ts', '--reporter=dot'],
           {
             cwd: process.cwd(),
             env: {
