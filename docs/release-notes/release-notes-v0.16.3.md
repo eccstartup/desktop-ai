@@ -23,6 +23,11 @@
 - `npm test`（119 个文件通过、2 个按环境跳过；592 项通过、2 项跳过）、`npm run typecheck`、`npm run build` 通过。
 - 本机 macOS arm64 打包、签名校验、DMG 校验与本地安装验证完成。
 
+## 稳定签名
+
+- 修复签名脚本：不再依赖在部分系统上找不到身份的 `codesign --keychain` 单参数，改回临时挂入项目钥匙串搜索列表的旧签名办法，并在签名后验证 `Authority=Zhiliao Local Signing`。
+- 如果项目稳定身份存在但签名失败，直接中止打包，不再静默退回 ad-hoc。0.16.3 的 app / DMG 已用稳定身份重新签名并替换。
+
 ## 下载
 
 适用于 macOS 14 及以上的 Apple Silicon Mac（arm64）。DMG 使用本地自签名，未经 Apple 公证。
