@@ -3,12 +3,17 @@ import type { RuntimeHooks } from './hooks'
 import type { Source } from './runtime-types'
 import type { ProactivePolicyRule } from '../../shared/agent'
 import { registerMissionTools } from './mission-tools'
+import { LEGACY_DESKTOP_TOOL } from './runtime-utils'
 
 /**
  * 按任务来源注册额外工具：对等协作、图片发送、后台通知、子代理与子代理消息。
  * 工具本身只做参数校验与钩子转发，实际实现仍在 Runtime 中。
  */
-export function registerExtraTools(registry: ToolRegistry, source: Source): void {
+export function registerExtraTools(
+  registry: ToolRegistry,
+  source: Source,
+  opts: { legacyDesktopEnabled?: boolean } = {}
+): void {
   if (source === 'chat') {
     registry.register(
       {
@@ -81,6 +86,52 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
         })
       }
     )
+    if (opts.legacyDesktopEnabled) {
+      registry.register(
+        {
+          name: LEGACY_DESKTOP_TOOL,
+          title: '旧版快速操作桌面',
+          description:
+            '用旧版快速自动执行器完成一个需要看屏幕 / 操作界面的目标：抓屏 + 无障碍树 → 模型一次给出一批 actions → 按顺序执行 → JEV 判断目标完成或界面加载中（JEV 不可用时用无障碍树指纹兜底）。适合点击、输入、打开应用等 GUI 任务；它不替代文件 / 终端 / 联网工具。',
+          guidance:
+            '当前是旧版快速桌面模式。只要目标需要看屏幕、点击、输入、拖拽、切换应用，就调用 legacy_desktop，把用户真正想达成的完整目标写进 goal；不要自己一步步规划点击，也不要因为当前没有 observe/click 工具就说做不到。同一任务中 legacy_desktop 已经完成或正在返回结果时，不要把同一目标重复交给它。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              goal: {
+                type: 'string',
+                description: '要达成的具体界面目标，包含目标应用、对象和停止条件（例如「在微信里点击老婆」）。'
+              },
+              maxRounds: {
+                type: 'number',
+                description: '最多抓屏 / 判断轮数（可选，默认 10，最大 10）'
+              },
+              maxSteps: {
+                type: 'number',
+                description: '最多执行的界面动作数（可选，默认 50，最大 50）'
+              }
+            },
+            required: ['goal']
+          },
+          source: 'builtin',
+          risk: 'ui',
+          confirm: 'never',
+          timeoutMs: 10 * 60_000,
+          maxOutputChars: 8000
+        },
+        async (args, ctx) => {
+          const h = ctx.hooks as unknown as RuntimeHooks
+          if (!h.legacyDesktop) {
+            return { ok: false, content: '', error: '当前任务不支持旧版快速桌面' }
+          }
+          return h.legacyDesktop({
+            goal: String(args['goal'] ?? ''),
+            ...(typeof args['maxRounds'] === 'number' ? { maxRounds: args['maxRounds'] } : {}),
+            ...(typeof args['maxSteps'] === 'number' ? { maxSteps: args['maxSteps'] } : {})
+          })
+        }
+      )
+    }
   }
   if (source === 'chat' || source === 'peer') {
     registry.register(

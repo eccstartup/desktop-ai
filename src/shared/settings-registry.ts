@@ -233,7 +233,14 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
       '桌面操作',
       '操作电脑',
       '界面操作',
-      '界面自动化'
+      '界面自动化',
+      '旧版',
+      '旧版自动',
+      '快速模式',
+      'legacy',
+      'jev',
+      'JEV',
+      'Jev 判断'
     ]
   },
   {

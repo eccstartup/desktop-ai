@@ -23,6 +23,9 @@ export const ACTIONS_UI = [
   'observe'
 ]
 
+/** 旧版快速桌面执行器：CUA 之外的第二条界面操作入口。 */
+export const LEGACY_DESKTOP_TOOL = 'legacy_desktop'
+
 export const PEER_TOOLS = [
   'list_peer_agents',
   'message_agent',

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { Settings } from '../../../../shared/types'
+import type { DesktopMode, Settings } from '../../../../shared/types'
+import { resolveDesktopMode } from '../../../../shared/desktop-mode'
 import { Num, Toggle } from './controls'
 
 interface RuntimeProps {
@@ -11,6 +12,10 @@ interface RuntimeProps {
 export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
   const setAgent = (p: Partial<Settings['agent']>): void => {
     void patch({ agent: { ...settings.agent, ...p } })
+  }
+  const desktopMode = resolveDesktopMode(settings.agent)
+  const setDesktopMode = (mode: DesktopMode): void => {
+    setAgent({ desktopMode: mode, cuaEnabled: mode === 'cua' })
   }
   const setCtx = (p: Partial<Settings['context']>): void => {
     void patch({ context: { ...settings.context, ...p } })
@@ -31,17 +36,23 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
         </div>
         <div className="row">
           <div className="row-main">
-            <div className="row-label">使用 CUA（操作桌面）</div>
+            <div className="row-label">桌面操作模式</div>
             <div className="row-desc">
-              允许 Agent 观察屏幕、读取无障碍树，并用鼠标键盘点击、输入。关闭后仍可聊天、读写文件、联网或运行命令，
-              但不会自动抓屏，也不会操作界面。修改对之后启动的任务生效
+              两种模式都能操作电脑。CUA 由 Agent Runtime 逐步观察、操作并复核；旧版快速模式恢复原来的
+              actions 批量执行，并用 JEV 判断目标完成 / 界面是否仍在加载（未启用 JEV 或判断失败时用无障碍树指纹兜底）。
+              关闭后仍可聊天、读写文件、联网或运行命令，但不会抓屏，也不会操作界面。修改对之后启动的任务生效。
             </div>
           </div>
-          <Toggle
-            label="使用 CUA（操作桌面）"
-            value={settings.agent.cuaEnabled}
-            onChange={(v) => setAgent({ cuaEnabled: v })}
-          />
+          <select
+            className="select"
+            aria-label="桌面操作模式"
+            value={desktopMode}
+            onChange={(e) => setDesktopMode(e.target.value as DesktopMode)}
+          >
+            <option value="cua">使用 CUA（逐步执行）</option>
+            <option value="legacy">旧版快速（JEV 判断）</option>
+            <option value="off">关闭（不操作桌面）</option>
+          </select>
         </div>
         <div className="row">
           <div className="row-main">
@@ -61,7 +72,7 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
           <Toggle
             value={settings.agent.setOfMark}
             onChange={(v) => setAgent({ setOfMark: v })}
-            disabled={!settings.agent.cuaEnabled}
+            disabled={desktopMode === 'off'}
           />
         </div>
         <div className="row">
@@ -72,7 +83,7 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
           <Toggle
             value={settings.agent.ocrFallback}
             onChange={(v) => setAgent({ ocrFallback: v })}
-            disabled={!settings.agent.cuaEnabled}
+            disabled={desktopMode === 'off'}
           />
         </div>
         <div className="row">

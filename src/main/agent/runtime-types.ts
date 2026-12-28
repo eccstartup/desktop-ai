@@ -45,6 +45,10 @@ export interface LiveTask {
   env: ResolvedAgentEnvironment
   /** 本任务启动时的「使用 CUA」开关；中途改设置不会改变正在运行的任务 */
   cuaEnabled: boolean
+  /** 本任务启动时是否启用旧版快速桌面执行器（JEV + actions 批量执行） */
+  legacyDesktopEnabled: boolean
+  /** 最近成功的 UI 动作摘要，供 JEV 判断目标完成 / 加载状态 */
+  uiActionLog: string[]
   /** 任务开始时（或显式能力变更后）解析的能力计划；工具与提示都从这里消费。 */
   capabilityPlan: TaskCapabilityPlan
   /** 启动时 MCP availableTools 的快照（含 deferred 工具），供计划解析时建目录。 */

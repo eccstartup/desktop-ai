@@ -760,7 +760,7 @@ export function JevSettings({
           <div className="row-desc">
             TypeSafe Jev 用 System One 专用协议（只下判断、不生成文字）；也可以换成 DeepSeek、OpenAI、
             Claude、Gemini 等任意 Chat 模型，由模型只返回 JSON 判断。知了每轮把「界面元素 +
-            已做动作」喂给它；官方 Jev 不支持图片输入。
+            已做动作」喂给它；CUA 和旧版快速桌面模式都会使用，开启后可用于减少主模型往返；官方 Jev 不支持图片输入。
           </div>
         </div>
         <Toggle value={settings.jevEnabled} onChange={(v) => void patch({ jevEnabled: v })} />

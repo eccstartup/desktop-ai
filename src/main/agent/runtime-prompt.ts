@@ -9,13 +9,17 @@ import { presenceManager } from '../agents/presence'
 import { listActivePeerAgents } from '../agents/peer'
 import { materialPromptSection } from './runtime-materials'
 import type { LiveTask } from './runtime-types'
-import { PEER_TOOLS, toolCatalog } from './runtime-utils'
+import { LEGACY_DESKTOP_TOOL, PEER_TOOLS, toolCatalog } from './runtime-utils'
 import { desktopGlossaryPrompt } from '../../shared/desktop-glossary'
 import { sortSkillsForText } from '../../shared/skill-intent'
 import { buildPreferencePrompt } from './preferences'
+import { isJevReady } from '../judge'
 
 export const CUA_DISABLED_PROMPT =
   '# CUA 桌面操作已关闭\n用户已在设置中关闭「使用 CUA」。当前任务没有 observe、click、press、type、key、scroll、drag 等桌面工具，不能看当前屏幕，也不要返回旧式 actions。仍可使用文件、终端、联网、资料、记忆和对等协作工具；如果任务必须操作界面，直接说明需要用户在「设置 → 智能体与协作 → 运行与工具」重新打开「使用 CUA」。'
+
+export const LEGACY_DESKTOP_PROMPT =
+  '# 旧版快速桌面模式\n用户选择了旧版快速桌面执行方式。当前任务不直接提供 observe、click、press、type、key、scroll、drag 等 CUA 工具；需要看屏幕或操作界面时，调用 legacy_desktop，把用户真正要达成的完整目标写进 goal。它会用旧版「抓屏 → 批量 actions → 执行 → JEV 判断目标是否完成 / 界面是否加载中」流程操作电脑，JEV 不可用或失败时用无障碍树指纹兜底。文件、终端、联网、记忆和对等协作仍由你直接使用。不要因为当前没有 CUA 工具就说无法操作电脑。'
 
 /**
  * 从任务能力计划里的 context 绑定渲染项目指令 / AGENTS.md。
@@ -214,12 +218,24 @@ export function buildSystemPrompt(
   )
   const preferencePrompt = buildPreferencePrompt(state.task.agentId)
   if (preferencePrompt) parts.push(preferencePrompt)
-  if (!state.cuaEnabled) parts.push(CUA_DISABLED_PROMPT)
   const names = new Set(specs.map((s) => s.name))
+  if (!state.cuaEnabled) {
+    parts.push(names.has(LEGACY_DESKTOP_TOOL) ? LEGACY_DESKTOP_PROMPT : CUA_DISABLED_PROMPT)
+  }
   const capabilities: string[] = []
   if (names.has('observe')) {
     capabilities.push(
-      '桌面是主通道：系统会在每批 UI 动作后自动附上最新观察（含截图；抓不到时会明确说失败），通常直接据此继续，不要紧接着重复 observe；需要等待后刷新或局部放大时才单独 observe。能用元素 id 就用 id；坐标用最新观察图的相对坐标 rx/ry（0~1，左上 (0,0)，右下 (1,1)，至少保留 4 位小数），局部放大观察后以放大图为准。较早的屏幕观察只保留在证据库（需要时用 recall_observation），模型上下文只带最新一份，不能用旧坐标或旧元素 id。'
+      '桌面是主通道：系统会在每批 UI 动作后自动附上最新观察（含截图；抓不到时会明确说失败），通常直接据此继续，不要紧接着重复 observe；需要等待后刷新或局部放大时才单独 observe。能用元素 id 就用 id；坐标用最新观察图的相对坐标 rx/ry（0~1，左上 (0,0)，右下 (1,1)，至少保留 4 位小数），局部放大观察后以放大图为准。较早的屏幕观察只保留在证据库（需要时用 recall_observation），模型上下文只带最新一份，不能用旧坐标或旧元素 id。一组不依赖中间反馈的连续 UI 动作（例如点输入框 → 输入文字 → 按回车）可以在同一轮一起给出，运行时会按顺序执行后统一观察，减少往返。'
+    )
+  }
+  if (names.has('observe') && settings.jevEnabled && isJevReady()) {
+    capabilities.push(
+      'JEV 判断已开启：每批 UI 动作后的自动观察会先交给 JEV 判断「目标是否完成 / 界面是否还在加载」。JEV 判断加载中时宿主会等待并重新观察，不会让主模型空转；判断完成时会直接收尾。JEV 只做快速判断，不代替你自己的复核；JEV 不可用或判断不确定时按正常流程继续。'
+    )
+  }
+  if (names.has(LEGACY_DESKTOP_TOOL)) {
+    capabilities.push(
+      '旧版快速桌面执行器（legacy_desktop）负责界面操作：把完整目标写进 goal 后一次调用即可，不要在调用后自己逐步规划点击；它内部会用 JEV 判断完成 / 加载中（未启用 JEV 或失败时退回无障碍树指纹），执行完返回结果，再由你向用户总结或继续非界面部分。'
     )
   }
   if (names.has('recall_observation') || names.has('read_artifact')) {

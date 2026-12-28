@@ -114,7 +114,13 @@ uiFingerprint 同时返回前台 pid，1 秒内 captureForAgent 直接复用，�
 同一轮先 observe 再动作时，原观察已过期，动作后仍补一次自动观察
 ```
 
-**使用 CUA 开关**：`agent.cuaEnabled`（默认开启）在任务启动时解析到 `LiveTask.cuaEnabled`。关闭时，`toolAllowed` 不会放出 `ACTIONS_UI`（`observe`、点击、输入、键盘、拖拽、切换桌面等），初始观察和自动观察都跳过，`finish` 的界面 checks、`send_image(screen: true)` 与直接 `observe` / `runAction` 调用也会拒绝。系统提示会告诉模型 CUA 已关闭，可继续用文件、终端、联网等工具，并提示用户去「设置 → 智能体与协作 → 运行与工具」开启。
+**桌面操作模式**：`agent.desktopMode` 有 `cua` / `legacy` / `off`；旧配置缺省时按 `cuaEnabled` 推导（兼容关闭 CUA 的历史配置）。任务启动时解析为 `LiveTask.cuaEnabled` 与 `LiveTask.legacyDesktopEnabled`：
+
+- `cua`：`toolAllowed` 放出 `ACTIONS_UI` 和 `observe`，初始观察、每批 UI 动作后的自动观察照旧。开启 Jev 时，自动观察之后先调用 Jev 判断完成 / 加载中；完成则直接收尾，加载中等待重看，判断失败不影响正常流程。
+- `legacy`：`ACTIONS_UI` 不直接提供给模型，改为注册 `legacy_desktop` 工具。主模型把界面目标交给它，它在主进程运行旧版循环“抓屏 + 无障碍树 → 模型返回一批 actions → 执行 → Jev 判断”。内部动作仍经过同一套 `captureForAgent` / `runAgentSteps`、UI 资格、动作稳定等待和证据记录；`shell` 等非界面工具不在这条循环内执行，仍由主模型按现行工具策略处理。Jev 未启用或失败时，由无障碍树指纹等待兜底。
+- `off`：与原来关闭 CUA 一致，不放出桌面工具、不自动观察，`finish` 的界面 checks、`send_image(screen: true)` 与直接 `observe` / `runAction` 调用拒绝。
+
+旧版模式也支持文字和 Skydive / 语音任务，因为它们最终都走同一个身份、同一个 Agent Runtime。系统提示会按任务实际拿到的工具说明当前是 CUA、旧版快速还是关闭状态，避免已经切换到旧版后还错误地说没有桌面能力。
 
 **为什么用路径而不是直接持有 AXUIElement**：`osascript` 每次都是新进程，元素引用跨不过去。路径在界面没变时稳定；界面变了就返回「元素找不到」，不乱点。
 

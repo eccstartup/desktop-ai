@@ -6,6 +6,8 @@ import {
   SAVE_SKILL_TOOL,
 } from '../../shared/agent'
 import type { ExternalOperation, OperationWake } from '../../shared/operations'
+import { resolveDesktopMode } from '../../shared/desktop-mode'
+import type { AgentStep } from '../../shared/types'
 import type {
   AgentBudget,
   AgentStartOptions,
@@ -50,6 +52,7 @@ import type {
 import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeDataJsonDurable, writeDataJsonFast, writeSecretMap } from '../store'
 import { emitAll, notifySkillsChanged } from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
+import { isJevReady, judgeRound, type RoundJudgement } from '../judge'
 import { ToolRegistry, type ToolContext } from './tools/registry'
 import { registerOperationTools } from './tools/operation-tools'
 import { prepareSkillDraft } from './tools/skill-tools'
@@ -861,7 +864,9 @@ export class AgentRuntime {
     citations.restore(resumeFrom?.citations)
     if (resumeFrom) task.citations = citations.list()
     const config = getConfig()
-    const cuaEnabled = settings.agent.cuaEnabled !== false
+    const desktopMode = resolveDesktopMode(settings.agent)
+    const cuaEnabled = desktopMode === 'cua'
+    const legacyDesktopEnabled = desktopMode === 'legacy'
     const registry = new ToolRegistry({
       defaultTimeoutMs: config.params.defaultToolTimeoutMs,
       defaultMaxOutputChars: config.params.defaultToolMaxOutputChars,
@@ -872,7 +877,7 @@ export class AgentRuntime {
       }
     })
     const { installDesktopTools } = await import('./desktop-pack')
-    installDesktopTools(registry, env, source)
+    installDesktopTools(registry, env, source, { legacyDesktopEnabled })
     registerOperationTools(registry, {
       wait: async (taskId, args) => this.handleWaitForOperation(taskId, args),
       list: async (taskId, args) => this.handleListOperations(taskId, args)
@@ -992,6 +997,8 @@ export class AgentRuntime {
       opts,
       env,
       cuaEnabled,
+      legacyDesktopEnabled,
+      uiActionLog: [],
       ...(mcpToolSnapshot ? { mcpToolSnapshot } : {}),
       capabilityPlan,
       agentsMdTargets: [],
@@ -2482,6 +2489,7 @@ export class AgentRuntime {
         this.rememberToolContextImages(state, result)
         if (spec.name === 'observe' && result.ok) lastObserveIndex = callIndex
         if (spec.risk === 'ui') {
+          if (result.ok) this.noteUiAction(state, call)
           uiActed = true
           lastUiActionIndex = callIndex
         }
@@ -2573,6 +2581,14 @@ export class AgentRuntime {
               auto.image
             )
           })
+          const finishedByJev = await this.judgeCuaProgress(
+            state,
+            goal,
+            auto.content,
+            (legacyText ?? text).trim(),
+            images
+          )
+          if (finishedByJev) return
         } else if (!state.abort.signal.aborted) {
           // 失败也必须让模型知道，否则它会按「最新观察已附上」的提示继续用旧画面。
           state.context.messages.push({
@@ -3521,6 +3537,7 @@ export class AgentRuntime {
       ...buildWebHooks(state, (taskId, entry) => this.trace(taskId, entry)),
       observe: (opts) => this.observe(state, opts),
       runAction: (action, args) => this.runAction(state, action, args),
+      legacyDesktop: (input) => this.legacyDesktop(state, input),
       updatePlan: (steps, explanation) => {
         state.task.plan = planFromInput(steps)
         state.task.updatedAt = Date.now()
@@ -3542,11 +3559,11 @@ export class AgentRuntime {
           ['screen_text', 'screen_not_text', 'screen_regex', 'app', 'window_title'].includes(c.type)
         )
         if (needsFreshScreen) {
-          if (!state.cuaEnabled) {
+          if (!state.cuaEnabled && !state.legacyDesktopEnabled) {
             return {
               ok: false,
               content: '',
-              error: '「使用 CUA」已关闭，不能做界面验证；请改用文件检查或移除界面 checks'
+              error: '桌面操作已关闭，不能做界面验证；请改用文件检查或移除界面 checks'
             }
           }
           if (state.opts.observe === false) {
@@ -3564,7 +3581,11 @@ export class AgentRuntime {
               error: `界面相关验证无法获得当前桌面观察：${access.error ?? '没有 UI 执行资格'}`
             }
           }
-          const fresh = await this.observe(state, { withImage: false, maxNodes: 160 })
+          const fresh = await this.observe(state, {
+            withImage: false,
+            maxNodes: 160,
+            legacy: state.legacyDesktopEnabled
+          })
           if (!fresh.ok) {
             return {
               ok: false,
@@ -3698,8 +3719,8 @@ export class AgentRuntime {
         }
         let image: string
         if (input.screen) {
-          if (!state.cuaEnabled) {
-            return { ok: false, content: '', error: '「使用 CUA」已关闭，不能抓取当前屏幕' }
+          if (!state.cuaEnabled && !state.legacyDesktopEnabled) {
+            return { ok: false, content: '', error: '桌面操作已关闭，不能抓取当前屏幕' }
           }
           const access = await this.obtainUiAccess(state)
           if (!access.ok) return { ok: false, content: '', error: access.error ?? '当前没有 UI 执行资格' }
@@ -6676,6 +6697,505 @@ ${text}`
     }
   }
 
+  private noteUiAction(state: LiveTask, call: ToolCall): void {
+    let arg = ''
+    try {
+      arg = JSON.stringify(redactArgs(call.args))
+    } catch {
+      arg = ''
+    }
+    state.uiActionLog.push(
+      `${call.name}${arg && arg !== '{}' ? ` ${arg.slice(0, 180)}` : ''}`
+    )
+    if (state.uiActionLog.length > 40) state.uiActionLog.splice(0, state.uiActionLog.length - 40)
+  }
+
+  /**
+   * 旧版快速桌面执行器。
+   *
+   * 流程保持 0.8.x 自动模式的形态：抓屏 + 无障碍树 → 主模型一次给出一批 actions →
+   * 按顺序执行 → JEV 判断「完成了 / 还在加载」→ 再抓屏。它不依赖 CUA 工具开关，
+   * 但和 CUA 共用同一套无障碍 / 截图 / 键鼠执行层，因此不会绕过界面权限。
+   */
+  private async legacyDesktop(
+    state: LiveTask,
+    input: { goal: string; maxRounds?: number; maxSteps?: number }
+  ): Promise<{ ok: boolean; content: string; error?: string }> {
+    const goal = String(input.goal ?? '').trim().slice(0, 4000) || state.task.goal
+    const maxRounds = Math.max(
+      1,
+      Math.min(10, Math.floor(Number(input.maxRounds ?? 10)) || 10)
+    )
+    const maxSteps = Math.max(
+      1,
+      Math.min(50, Math.floor(Number(input.maxSteps ?? 50)) || 50)
+    )
+    const allowedActions = new Set([
+      'press',
+      'set_value',
+      'focus',
+      'click',
+      'double_click',
+      'right_click',
+      'drag',
+      'switch_desktop',
+      'type',
+      'key',
+      'scroll',
+      'wait',
+      'open',
+      'activate'
+    ])
+    const modelOverride = state.env.model
+      ? `${state.env.model.providerId ? `${state.env.model.providerId}/` : ''}${state.env.model.model}`
+      : undefined
+    let model
+    try {
+      model = resolveModelRole('agent', modelOverride)
+    } catch (err) {
+      return {
+        ok: false,
+        content: '',
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+    if (model.requiresApiKey && !model.apiKey.trim()) {
+      return { ok: false, content: '', error: 'NO_KEY' }
+    }
+
+    const log: string[] = []
+    let stepCount = 0
+    let lastSignature = ''
+    let repeatTimes = 0
+    let lastText = ''
+
+    const legacySystem = [
+      '你处于知了的旧版快速自动模式：用户已经给出目标，你要按目标一步步操作电脑。',
+      '每一轮只做当前这一步或一组确定连续的界面动作；只做目标明确需要的事，不要顺手做别的。完成后不要再给 actions，直接说清结果。',
+      '',
+      '输出格式：需要操作时，先给一句简短说明，然后在最后附一个 ```actions 代码块，里面是 JSON 数组，按顺序执行：',
+      '```actions',
+      '[{"action":"press","id":12},{"action":"type","text":"你好"},{"action":"key","key":"enter"}]',
+      '```',
+      '没有合适元素时才用相对坐标（最新观察图上的 rx/ry，0~1，左上 (0,0)，右下 (1,1)，保留 4 位小数）：',
+      '[{"action":"click","rx":0.5123,"ry":0.2345}]',
+      '',
+      '可用动作：',
+      '- press / set_value / focus：按无障碍元素 id 点击 / 填写 / 聚焦，例如 {"action":"set_value","id":7,"text":"..."}',
+      '- click / double_click / right_click：按相对坐标点击，参数 rx、ry',
+      '- drag：按住拖拽，参数 fromRx、fromRy、toRx、toRy，可选 durationMs',
+      '- switch_desktop：direction 为 left 或 right',
+      '- type：text；key：如 cmd+l、enter、tab；scroll：dy',
+      '- wait：ms；open：target；activate：app',
+      '',
+      '不要调用 shell、文件、联网等工具；这些由主流程处理。只输出上面的内容，不要解释 JSON。',
+      '界面元素 id 只对当前这一次观察有效；换了一轮必须重新使用当前界面元素或坐标。'
+    ].join('\n')
+
+    for (let round = 0; round < maxRounds; round++) {
+      if (state.abort.signal.aborted) {
+        return { ok: false, content: lastText, error: '用户已停止' }
+      }
+      if (state.pauseRequested) {
+        return { ok: true, content: `旧版快速执行已暂停。${lastText}`.trim() }
+      }
+      if (state.steerQueue.length) {
+        return { ok: true, content: `收到用户的新引导，先交还控制权。${lastText}`.trim() }
+      }
+
+      const access = await this.obtainUiAccess(state)
+      if (!access.ok) {
+        return {
+          ok: false,
+          content: lastText,
+          error: access.error ?? '当前没有操作界面的资格'
+        }
+      }
+      if (state.abort.signal.aborted || state.pauseRequested) {
+        return {
+          ok: state.pauseRequested,
+          content: lastText,
+          ...(state.pauseRequested ? {} : { error: '用户已停止' })
+        }
+      }
+
+      const obs = await this.observe(state, {
+        withImage: true,
+        maxNodes: 160,
+        legacy: true
+      })
+      if (!obs.ok) {
+        return { ok: false, content: lastText, error: obs.error ?? '抓不到屏幕' }
+      }
+
+      // JEV：已经做过动作时，先判断目标是否完成、页面是不是还在加载。
+      if (log.length && isJevReady()) {
+        let verdict: RoundJudgement | null = null
+        try {
+          verdict = await judgeRound(
+            goal,
+            [
+              `前台应用 / 最新界面：\n${obs.content.slice(0, 6000)}`,
+              `已做过的动作：\n${log.join('\n')}`
+            ].join('\n\n')
+          )
+        } catch {
+          verdict = null
+        }
+        if (verdict?.ok) {
+          if (verdict.completed >= 0.85) {
+            return {
+              ok: true,
+              content: `JEV 判断目标已完成。${lastText ? `\n${lastText}` : ''}`.trim()
+            }
+          }
+          if (verdict.state === 'loading') {
+            await new Promise((resolve) => setTimeout(resolve, 1200))
+            continue
+          }
+        }
+      }
+
+      if (
+        state.task.budget.maxRounds > 0 &&
+        state.task.usage.rounds >= state.task.budget.maxRounds
+      ) {
+        return {
+          ok: false,
+          content: lastText,
+          error: '已达到本次任务的最大轮数，旧版执行暂停'
+        }
+      }
+
+      const screenPrompt = [
+        `目标：${goal}`,
+        `（当前屏幕截图 ${state.screen?.map.pixelWidth ?? 0}×${state.screen?.map.pixelHeight ?? 0} 像素，对应屏幕 ${state.screen?.map.screenWidth ?? 0}×${state.screen?.map.screenHeight ?? 0} 点）`,
+        obs.content,
+        log.length
+          ? `已经做过：\n${log.join('\n')}\n如果目标已经完成，直接说清楚结果，不要再给 actions。`
+          : '先完成目标最需要的第一步。'
+      ].join('\n\n')
+      const userContent: ModelMessage['content'] = [
+        { type: 'text', text: screenPrompt },
+        ...(obs.image
+          ? [
+              {
+                type: 'image_url' as const,
+                image_url: { url: obs.image, detail: 'high' as const }
+              }
+            ]
+          : [])
+      ]
+
+      state.task.usage.rounds += 1
+      state.task.updatedAt = Date.now()
+      this.emit({
+        type: 'agent:round',
+        taskId: state.task.id,
+        round: state.task.usage.rounds
+      })
+      this.trace(state.task.id, {
+        kind: 'legacy-round',
+        round: state.task.usage.rounds,
+        actions: state.uiActionLog.slice(-20)
+      })
+
+      let result
+      try {
+        result = await streamModel({
+          apiKey: model.apiKey,
+          baseUrl: model.baseUrl,
+          model: model.modelId,
+          messages: [
+            { role: 'system', content: legacySystem },
+            { role: 'user', content: userContent }
+          ],
+          signal: state.abort.signal,
+          pricing: model.pricing,
+          chatPath: model.chatPath,
+          connection: model.connection,
+          extraBody: model.extraBody,
+          temperature: model.temperature,
+          omitTemperature: model.omitTemperature,
+          reasoningEffort: model.reasoningEffort
+        })
+      } catch (err) {
+        if (state.abort.signal.aborted) {
+          return { ok: false, content: lastText, error: '用户已停止' }
+        }
+        return {
+          ok: false,
+          content: lastText,
+          error: `旧版快速模型请求失败：${friendlyError(err)}`
+        }
+      }
+      if (result.usage) {
+        state.task.usage.promptTokens += result.usage.promptTokens
+        state.task.usage.completionTokens += result.usage.completionTokens
+        state.task.usage.costUsd += result.usage.costUsd
+        recordUsage(result.usage)
+      }
+      const raw = (result.text ?? '').trim()
+      const parsed = parseLegacyActions(raw, state.registry)
+      const replyText = (parsed.text || raw).trim()
+      if (replyText) lastText = replyText
+      appendTaskEvent(state.task.id, 'model_turn', {
+        round: state.task.usage.rounds,
+        text: redactText(replyText).slice(0, 2000),
+        tools: parsed.calls.map((c) => c.name),
+        executor: 'legacy-desktop'
+      })
+
+      if (!parsed.calls.length) {
+        if (!replyText) {
+          return { ok: false, content: '', error: '旧版快速模型没有返回任何内容' }
+        }
+        return { ok: true, content: replyText }
+      }
+
+      const calls = parsed.calls.filter((call) => allowedActions.has(call.name))
+      if (!calls.length) {
+        return {
+          ok: false,
+          content: replyText,
+          error: `旧版快速执行不支持这些动作：${parsed.calls.map((c) => c.name).join('、')}`
+        }
+      }
+      const remaining = maxSteps - stepCount
+      if (remaining <= 0) {
+        return {
+          ok: false,
+          content: replyText,
+          error: `旧版快速执行已达到 ${maxSteps} 步上限，尚未确认目标完成`
+        }
+      }
+      const toolBudget = state.task.budget.maxToolCalls
+      const remainingTools =
+        toolBudget > 0 ? Math.max(0, toolBudget - state.task.usage.toolCalls) : remaining
+      if (remainingTools <= 0) {
+        return {
+          ok: false,
+          content: replyText,
+          error: '已达到本次任务的最大工具调用次数，旧版执行停止'
+        }
+      }
+      const toRun = calls.slice(0, Math.min(remaining, remainingTools))
+      const signature = JSON.stringify(toRun.map((c) => [c.name, c.args]))
+      if (signature === lastSignature) {
+        repeatTimes += 1
+        if (repeatTimes >= 2) {
+          return {
+            ok: false,
+            content: replyText,
+            error: '检测到重复执行同一组动作，旧版快速执行已停止'
+          }
+        }
+      } else {
+        repeatTimes = 0
+        lastSignature = signature
+      }
+
+      const steps = toRun
+        .map((call) => stepFromArgs(call.name, call.args))
+        .filter((step): step is AgentStep => Boolean(step))
+      if (!steps.length || !state.screen) {
+        return { ok: false, content: replyText, error: '旧版快速执行没有可执行的界面动作' }
+      }
+      const started = Date.now()
+      for (const call of toRun) {
+        appendTaskEvent(state.task.id, 'tool_intent', {
+          callId: call.id,
+          tool: call.name,
+          risk: 'ui',
+          args: redactArgs(call.args),
+          executor: 'legacy-desktop'
+        })
+        this.emit({
+          type: 'agent:tool-start',
+          taskId: state.task.id,
+          callId: call.id,
+          name: call.name,
+          title: state.registry.getSpec(call.name)?.title ?? call.name,
+          args: redactArgs(call.args),
+          risk: 'ui',
+          source: 'builtin'
+        })
+      }
+      let run
+      try {
+        run = await this.environment.act(
+          state.screen.token,
+          steps,
+          state.screen.map,
+          state.abort.signal,
+          { waitAfter: false }
+        )
+      } catch (err) {
+        run = {
+          ok: false,
+          done: 0,
+          error: err instanceof Error ? err.message : String(err),
+          results: []
+        }
+      }
+      const actionMs = Date.now() - started
+      for (let i = 0; i < toRun.length; i++) {
+        const call = toRun[i]
+        const outcome = run.results[i]
+        const ok = Boolean(outcome?.ok)
+        appendTaskEvent(state.task.id, 'tool_result', {
+          callId: call.id,
+          tool: call.name,
+          ok,
+          durationMs: actionMs,
+          error: ok ? undefined : run.error,
+          executor: 'legacy-desktop'
+        })
+        this.emit({
+          type: 'agent:tool-end',
+          taskId: state.task.id,
+          callId: call.id,
+          name: call.name,
+          ok,
+          output: outcome?.output ?? outcome?.note,
+          error: ok ? undefined : run.error
+        })
+      }
+
+      stepCount += run.done
+      state.task.usage.toolCalls += run.done
+      if (run.done > 0) {
+        const lastStep = steps[Math.min(run.done, steps.length) - 1]
+        state.pendingUiSettle = true
+        state.pendingUiAction = lastStep?.action
+        for (const call of toRun.slice(0, run.done)) this.noteUiAction(state, call)
+      }
+      const describeCall = (call: ToolCall): string => {
+        let args = ''
+        try {
+          args = JSON.stringify(redactArgs(call.args))
+        } catch {
+          args = ''
+        }
+        return `${call.name}${args && args !== '{}' ? ` ${args.slice(0, 100)}` : ''}`
+      }
+      log.push(
+        `${round + 1}. 已做：${toRun
+          .slice(0, Math.max(1, run.done))
+          .map(describeCall)
+          .join('；')}${run.ok ? '' : `（止于：${run.error ?? ''}）`}`
+      )
+      this.persist(state.task)
+      if (!run.ok) {
+        return {
+          ok: false,
+          content: replyText,
+          error: run.error ?? '旧版快速界面动作执行失败'
+        }
+      }
+      if (stepCount >= maxSteps) {
+        return {
+          ok: false,
+          content: replyText,
+          error: `旧版快速执行已达到 ${maxSteps} 步上限，尚未确认目标完成`
+        }
+      }
+      // 有 JEV 时由它判断加载状态；没有 JEV 才退回旧版的固定轮间隔。
+      if (!isJevReady()) {
+        const waitMs = Math.max(0, Number(getSettings().roundDelay) || 0)
+        if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
+      }
+    }
+
+    return {
+      ok: false,
+      content: lastText,
+      error: `旧版快速执行已达到 ${maxRounds} 轮上限，尚未确认目标完成`
+    }
+  }
+
+  /**
+   * CUA 每批 UI 动作后的自动观察之后，先让 JEV 做一个便宜判断：
+   * - 已完成：直接收尾，省掉一次主模型往返；
+   * - 加载中：等待并重新观察，最多几轮，不让主模型空转；
+   * - 不确定 / 未启用：按原流程继续。
+   */
+  private async judgeCuaProgress(
+    state: LiveTask,
+    goal: string,
+    observation: string,
+    fallbackSummary: string,
+    images: string[]
+  ): Promise<boolean> {
+    if (!isJevReady()) return false
+    if (
+      state.abort.signal.aborted ||
+      state.pauseRequested ||
+      state.steerQueue.length
+    ) {
+      return false
+    }
+    const goalText = goal.slice(0, 400)
+    const judge = async (content: string): Promise<RoundJudgement | null> => {
+      try {
+        const verdict = await judgeRound(
+          goalText,
+          [
+            `最近完成的界面动作：\n${state.uiActionLog.slice(-20).join('\n') || '（无）'}`,
+            `最新界面观察：\n${content.slice(0, 6000)}`
+          ].join('\n\n')
+        )
+        return verdict.ok ? verdict : null
+      } catch {
+        return null
+      }
+    }
+    const finish = async (): Promise<boolean> => {
+      if (this.contractRequiresFinish(state)) return false
+      await this.finalize(
+        state,
+        'done',
+        fallbackSummary.trim() || '已通过 JEV 判断目标完成。'
+      )
+      return true
+    }
+
+    let verdict = await judge(observation)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!verdict) return false
+      if (
+        verdict.completed >= 0.85 &&
+        !state.abort.signal.aborted &&
+        !state.pauseRequested &&
+        !state.steerQueue.length
+      ) {
+        if (await finish()) return true
+        return false
+      }
+      if (
+        verdict.state !== 'loading' ||
+        state.abort.signal.aborted ||
+        state.pauseRequested
+      ) {
+        return false
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      if (state.abort.signal.aborted || state.pauseRequested) return false
+      const obs = await this.observe(state, { withImage: true, maxNodes: 140 })
+      if (!obs.ok) return false
+      images.push(obs.image ?? '')
+      state.context.messages.push({
+        role: 'user',
+        content: this.observationContent(
+          `（JEV 判断界面仍在加载，宿主等待后自动重新观察；这仍是最新界面）\n${obs.content}`,
+          obs.image
+        )
+      })
+      verdict = await judge(obs.content)
+    }
+    return false
+  }
+
   private async observe(
     state: LiveTask,
     opts: {
@@ -6683,9 +7203,11 @@ ${text}`
       withImage?: boolean
       region?: { x: number; y: number; width: number; height: number }
       scale?: number
+      /** 旧版快速桌面执行器内部观察：不走 CUA 工具开关 */
+      legacy?: boolean
     }
   ): Promise<{ ok: boolean; content: string; image?: string; output?: string; error?: string }> {
-    if (!state.cuaEnabled) {
+    if (!state.cuaEnabled && !(opts.legacy && state.legacyDesktopEnabled)) {
       return { ok: false, content: '', error: '「使用 CUA」已关闭（可在 设置 → 智能体与协作 → 运行与工具 中开启）' }
     }
     await this.settlePendingUi(state)

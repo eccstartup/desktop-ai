@@ -32,6 +32,7 @@ const DEFAULTS: Settings = {
   position: null,
   agent: {
     enabled: true,
+    desktopMode: 'cua',
     cuaEnabled: true,
     nativeTools: true,
     // 0 = 不限制（按计划默认不设预算）

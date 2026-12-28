@@ -20,7 +20,8 @@ export function installDesktopTools(
     agentId?: string
     tools?: { mcpServers?: string[] | null }
   },
-  source: Source
+  source: Source,
+  opts: { legacyDesktopEnabled?: boolean } = {}
 ): void {
   registerBuiltinTools(registry)
   registerMemoryTools(registry)
@@ -41,5 +42,5 @@ export function installDesktopTools(
   // 装第三方代码只能在桌面对话里由用户明确要求并确认；不从 IM / 自动化 / 对等消息开放。
   if (source === 'chat') registerCapabilityPluginTools(registry)
   registerMaterialTools(registry)
-  registerExtraTools(registry, source)
+  registerExtraTools(registry, source, opts)
 }

@@ -29,6 +29,12 @@ export interface RuntimeHooks {
     action: string,
     args: Record<string, unknown>
   ): Promise<{ ok: boolean; content: string; output?: string; error?: string; verified?: boolean }>
+  /** 旧版快速桌面执行器：按目标运行抓屏 → actions → 执行 → JEV / 无障碍指纹判断 */
+  legacyDesktop?(input: {
+    goal: string
+    maxRounds?: number
+    maxSteps?: number
+  }): Promise<{ ok: boolean; content: string; error?: string }>
   updatePlan(steps: Array<Record<string, unknown>>, explanation?: string): void
   finish(
     summary: string,

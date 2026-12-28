@@ -124,7 +124,7 @@ describe('使用 CUA 设置', () => {
     }
   })
 
-  it('renders an accessible switch in Agent runtime settings', () => {
+  it('renders the desktop mode selector in Agent runtime settings', () => {
     const settings = getSettings()
     const html = renderToStaticMarkup(
       createElement(AgentRuntimeSettings, {
@@ -133,8 +133,11 @@ describe('使用 CUA 设置', () => {
         onNote: () => undefined
       })
     )
-    expect(html).toContain('使用 CUA（操作桌面）')
-    expect(html).toContain('role="switch" aria-checked="false" aria-label="使用 CUA（操作桌面）"')
+    expect(html).toContain('桌面操作模式')
+    expect(html).toContain('aria-label="桌面操作模式"')
+    expect(html).toContain('使用 CUA（逐步执行）')
+    expect(html).toContain('旧版快速（JEV 判断）')
+    expect(html).toContain('<option value="off" selected="">')
   })
 
   it('hides CUA tools, skips the initial screenshot, and rejects a forced click when off', async () => {

@@ -12,6 +12,9 @@ import type { ComposerReference } from './composer'
 /** 应用主题：深色、浅色，或跟随系统外观 */
 export type ThemeMode = 'system' | 'light' | 'dark'
 
+/** 桌面操作方式：CUA 逐步执行、旧版快速自动执行，或完全关闭 */
+export type DesktopMode = 'cua' | 'legacy' | 'off'
+
 /** 聊天面板可拖拽缩放的边 / 角 */
 export type ChatResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
@@ -62,6 +65,8 @@ export interface StreamDone {
 export interface AgentSettings {
   /** 总开关：关闭后回到普通问答，不启用主进程自动工具循环 */
   enabled: boolean
+  /** 桌面操作方式：CUA / 旧版快速自动执行 / 关闭。旧配置缺省时按 cuaEnabled 推导 */
+  desktopMode?: DesktopMode
   /** 允许 Agent 使用 CUA 观察并操作桌面（抓屏、无障碍树、鼠标键盘） */
   cuaEnabled: boolean
   /** 优先使用原生 function calling，不支持时自动回退 ```actions */
