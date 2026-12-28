@@ -22,10 +22,12 @@ if [ -f "$KC" ]; then
   }
   trap restore_keychains EXIT
 
-  # 钥匙串密码只用于本机签名，不进入 app、日志或模型上下文
-  security unlock-keychain -p zhiliao "$KC" >/dev/null 2>&1 || true
+  # 密码只由开发者在系统弹窗里输入，不写进脚本、日志或环境变量。
+  # 先锁定钥匙串，确保每次签名都明确由人解锁。
+  security lock-keychain "$KC"
+  echo "请输入项目钥匙串的密码来解锁 ${IDENTITY}（macOS 会弹出密码框）..." >&2
+  security unlock-keychain -u "$KC"
   security list-keychains -d user -s "$KC" $ORIG
-  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k zhiliao "$KC" >/dev/null 2>&1 || true
   if security find-identity -v -p codesigning 2>/dev/null | grep -F "$IDENTITY" >/dev/null &&
     codesign --force --deep --sign "$IDENTITY" "$APP" &&
     codesign -dv --verbose=4 "$APP" 2>&1 | grep -F "Authority=${IDENTITY}" >/dev/null; then

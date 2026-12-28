@@ -372,7 +372,7 @@ interface MemoryPrincipal {
 
 ## 八、签名
 
-`scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。
+`scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。签名前会锁定项目钥匙串并通过 macOS 密码框请开发者输入密码，密码不写进脚本、日志或仓库；签名后校验 `Authority=Zhiliao Local Signing`，项目钥匙串存在但解锁或签名失败时中止打包。
 
 自签名的好处：**身份跨构建不变**，macOS 的权限授权不会因为重新打包而失效。`.signing/` 已在 gitignore 里，绝不能提交。
 
