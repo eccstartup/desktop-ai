@@ -99,6 +99,15 @@ export function evaluateToolAvailability(
       return deny('source_restricted', '当前任务来源不能使用对等协作工具')
     }
   } else {
+    if (
+      (name === 'memory_share' || name === 'memory_unshare') &&
+      (ctx.source === 'subagent' ||
+        ctx.source === 'automation' ||
+        ctx.source === 'watch' ||
+        ctx.source === 'im')
+    ) {
+      return deny('source_restricted', '当前任务来源不能共享或撤销记忆共享')
+    }
     const enabled = ctx.env.tools.enabled
     if (Array.isArray(enabled) && !enabled.some((p) => matchesToolPattern(p, name))) {
       return deny('identity_scope', '不在这个身份启用的工具范围内')

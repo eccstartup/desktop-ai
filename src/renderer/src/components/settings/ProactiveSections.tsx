@@ -16,6 +16,8 @@ import {
   type DigestNextRun
 } from '../../../../shared/digest'
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
+import type { InboxFeedInfo } from '../../../../shared/api'
+import { inboxPendingCount } from '../../../../shared/inbox'
 import { RecordsDrawer } from './RecordsDrawer'
 import { DrawerSearch, Num, Toggle } from './controls'
 import { fallbackPlatform, usePlatformInfo } from '../../hooks/usePlatform'
@@ -242,6 +244,104 @@ export function DigestSettings({ settings, patch }: ProactiveProps) {
   )
 }
 
+/** 收件箱消息接口：给活动完成、抓到新闻这类外部事件一个写进收件箱的入口。 */
+function InboxFeedPanel() {
+  const [info, setInfo] = useState<InboxFeedInfo | null>(null)
+  const [note, setNote] = useState('')
+  const [sending, setSending] = useState(false)
+
+  useEffect(() => {
+    void window.zhiliao
+      .inboxFeedInfo()
+      .then(setInfo)
+      .catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    if (!note) return
+    const t = window.setTimeout(() => setNote(''), 2600)
+    return () => window.clearTimeout(t)
+  }, [note])
+
+  const copy = (text: string, label: string): void => {
+    void window.zhiliao
+      .copy(text)
+      .then((r) => setNote(r.ok ? `已复制${label}` : '复制失败'))
+      .catch(() => setNote('复制失败'))
+  }
+
+  const example =
+    info?.running
+      ? [
+          `curl -X POST '${info.url}/v1/inbox' \\`,
+          `  -H 'Authorization: Bearer ${info.token}' \\`,
+          `  -H 'Content-Type: application/json' \\`,
+          `  -d '{"title":"晨跑完成","summary":"5.2 公里 · 31 分钟","source":"activity","sourceName":"健身记录"}'`
+        ].join('\n')
+      : ''
+
+  const sendTest = (): void => {
+    setSending(true)
+    void window.zhiliao
+      .inboxFeedTest()
+      .then((r) => setNote(r.ok ? '已向收件箱发送一条测试消息' : r.error ?? '发送失败'))
+      .catch(() => setNote('发送失败'))
+      .finally(() => setSending(false))
+  }
+
+  return (
+    <details className="set-advanced" data-highlight="inbox-feed">
+      <summary>收件箱消息接口（活动完成 / 抓到新闻时投递）</summary>
+      <div className="row-desc">
+        本机的脚本、自动化、资讯抓取都可以往这个接口投一条消息。投递后它就是收件箱里的一条普通提醒，可以完成、稍后、忽略或「让他去做」；收件箱里显示的「来自 …」就是这里写的 sourceName。接口只监听本机 127.0.0.1，并需要下面的令牌。
+      </div>
+      {info?.running ? (
+        <>
+          <div className="key-row">
+            <input
+              className="input"
+              readOnly
+              value={`${info.url}/v1/inbox`}
+              aria-label="收件箱消息接口地址"
+            />
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => copy(`${info.url}/v1/inbox`, '接口地址')}
+            >
+              复制地址
+            </button>
+          </div>
+          <div className="key-row">
+            <input className="input" readOnly value={info.token} aria-label="收件箱消息接口令牌" />
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => copy(info.token, '令牌')}
+            >
+              复制令牌
+            </button>
+          </div>
+          <pre className="inbox-feed-example">{example}</pre>
+          <div className="row-actions">
+            <button
+              className="btn btn--primary btn--sm"
+              disabled={sending}
+              onClick={sendTest}
+            >
+              发送一条测试消息
+            </button>
+          </div>
+          <div className="row-desc">
+            也可以一次投多条：{'{ "items": [ { "title": "…" }, { "title": "…" } ] }'}，每次最多 50 条。字段：title（必填）、summary、source、sourceName、url、priority、dedupeKey。
+          </div>
+        </>
+      ) : (
+        <div className="row-desc">接口正在启动…如果一直没有地址，可能是端口被占用了。</div>
+      )}
+      {note ? <div className="row-desc">{note}</div> : null}
+    </details>
+  )
+}
+
 export function RemindersSettings({ settings, patch, onNote }: ProactiveProps) {
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const proactiveRemote = settings.proactive.remote ?? {
@@ -256,17 +356,12 @@ export function RemindersSettings({ settings, patch, onNote }: ProactiveProps) {
   }
 
   useEffect(() => {
-    void Promise.all([window.zhiliao.notificationsList(), window.zhiliao.commitmentsList()])
+    void Promise.all([
+      window.zhiliao.notificationsList(1000),
+      window.zhiliao.commitmentsList()
+    ])
       .then(([notifications, commitments]) => {
-        const pendingNotifications = notifications.filter(
-          (n) =>
-            n.status !== 'candidate' &&
-            n.status !== 'done' &&
-            n.status !== 'dismissed' &&
-            n.status !== 'snoozed'
-        ).length
-        const pendingCommitments = commitments.filter((c) => c.status === 'pending').length
-        setPendingCount(pendingNotifications + pendingCommitments)
+        setPendingCount(inboxPendingCount(notifications, commitments))
       })
       .catch(() => setPendingCount(null))
   }, [settings])
@@ -333,7 +428,7 @@ export function RemindersSettings({ settings, patch, onNote }: ProactiveProps) {
         <div className="row-main">
           <div className="row-label">收件箱</div>
           <div className="row-desc">
-            通知收件箱与待确认承诺已经移到独立的收件箱入口；设置里只保留这个入口。
+            需要你回答、确认或处理的事都在收件箱：关注任务、自动化、后台任务完成后的提醒，以及下面「收件箱消息接口」投递的活动 / 新闻。每日简报另有独立入口。
           </div>
         </div>
         <button
@@ -343,6 +438,7 @@ export function RemindersSettings({ settings, patch, onNote }: ProactiveProps) {
           {pendingCount === null ? '打开收件箱' : `打开收件箱（${pendingCount}）`}
         </button>
       </div>
+      <InboxFeedPanel />
       <div className="row">
         <div className="row-main">
           <div className="row-label">跨设备接管</div>

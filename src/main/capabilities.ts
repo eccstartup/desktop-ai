@@ -34,7 +34,8 @@ export function listCapabilitySuggestions(limit = 3, now = new Date()): Capabili
       pick('organize-folder'),
       pick('loop-script'),
       pick('run-status'),
-      pick('subagents')
+      pick('subagents'),
+      pick('documents')
     )
     if (safe(() => scriptManager.runningCount(), 0) > 0) {
       items.push(pick('stop-scripts'))

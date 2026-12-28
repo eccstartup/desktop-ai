@@ -49,6 +49,35 @@ function run(command, commandArgs) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
+// 第三方插件由用户在知了里单独安装，不能随知了安装包分发。
+function assertNoBundledPlugins(asarPath) {
+  if (!fs.existsSync(asarPath)) {
+    console.error(`[package] 未找到 app.asar：${asarPath}`)
+    process.exit(1)
+  }
+  const asarCli = path.join(root, 'node_modules', '@electron', 'asar', 'bin', 'asar.js')
+  const result = spawnSync(process.execPath, [asarCli, 'list', asarPath], {
+    cwd: root,
+    encoding: 'utf8',
+    env
+  })
+  if (result.error || result.status !== 0) {
+    console.error(
+      `[package] 无法检查 app.asar 内容：${result.error?.message ?? result.stderr ?? ''}`
+    )
+    process.exit(1)
+  }
+  const bundled = String(result.stdout ?? '')
+    .split(/\r?\n/)
+    .some((line) => /^[\\/]?plugins[\\/]/.test(line))
+  if (bundled) {
+    console.error(
+      '[package] 打包失败：app.asar 中出现了 plugins/ 目录。请检查 electron-builder.yml 的 files。'
+    )
+    process.exit(1)
+  }
+}
+
 const node = process.execPath
 const electronVite = path.join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js')
 const builder = path.join(root, 'node_modules', 'electron-builder', 'cli.js')
@@ -59,20 +88,22 @@ run(node, [electronVite, 'build'])
 if (platform === 'mac') {
   run(node, [builder, '--mac', '--dir'])
   run('bash', ['scripts/adhoc-sign.sh'])
+  const macDir = fs
+    .readdirSync(path.join(root, 'dist'))
+    .filter((name) => name.startsWith('mac'))
+    .map((name) => path.join(root, 'dist', name))
+    .find((dir) => fs.statSync(dir).isDirectory())
+  const app = macDir
+    ? fs.readdirSync(macDir).find((name) => name.endsWith('.app'))
+    : undefined
+  if (!macDir || !app) {
+    console.error('[package] 没找到 dist/mac* 下的 .app，无法继续打包')
+    process.exit(1)
+  }
+  const appPath = path.join(macDir, app)
+  assertNoBundledPlugins(path.join(appPath, 'Contents', 'Resources', 'app.asar'))
   if (mode === 'dist') {
-    const macDir = fs
-      .readdirSync(path.join(root, 'dist'))
-      .filter((name) => name.startsWith('mac'))
-      .map((name) => path.join(root, 'dist', name))
-      .find((dir) => fs.statSync(dir).isDirectory())
-    const app = macDir
-      ? fs.readdirSync(macDir).find((name) => name.endsWith('.app'))
-      : undefined
-    if (!macDir || !app) {
-      console.error('[package] 没找到 dist/mac* 下的 .app，无法生成 DMG')
-      process.exit(1)
-    }
-    run(node, [builder, '--mac', 'dmg', '--prepackaged', path.join(macDir, app)])
+    run(node, [builder, '--mac', 'dmg', '--prepackaged', appPath])
   }
 } else {
   const targetArgs = mode === 'dist' ? ['--win', 'nsis'] : ['--win', '--dir']
@@ -85,4 +116,5 @@ if (platform === 'mac') {
     '--publish',
     'never'
   ])
+  assertNoBundledPlugins(path.join(root, 'dist', 'win-unpacked', 'resources', 'app.asar'))
 }

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>录音纪要</title>
+    <link rel="stylesheet" href="./app.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">录</span>
+          <div>
+            <div class="brand-name">录音纪要</div>
+            <div class="brand-sub">知了 · 第三方插件</div>
+          </div>
+        </div>
+
+        <div class="status-card" id="statusCard">
+          <div class="status-row">
+            <span class="dot" id="asrDot"></span>
+            <span id="asrStatus">正在检查实时语音识别…</span>
+          </div>
+          <div class="status-detail" id="statusDetail"></div>
+        </div>
+
+        <label class="search">
+          <span class="sr-only">搜索本机录音</span>
+          <input id="meetingSearch" type="search" placeholder="搜索录音标题" autocomplete="off" />
+        </label>
+
+        <div class="list-heading">
+          <span>本机录音</span>
+          <span id="meetingCount">0</span>
+        </div>
+        <nav id="meetingList" class="meeting-list" aria-label="本机录音"></nav>
+
+        <div class="sidebar-footer">
+          <span>录音与逐字稿保存在本机</span>
+          <button id="refreshButton" class="text-btn" type="button">刷新</button>
+        </div>
+      </aside>
+
+      <main class="content" id="content">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">LOCAL VOICE NOTES</div>
+            <h1 id="meetingTitle">录音纪要</h1>
+            <div class="meeting-meta" id="meetingMeta"></div>
+          </div>
+          <div class="topbar-actions">
+            <button id="copyMinutesButton" class="ghost-btn" type="button" hidden>复制纪要</button>
+            <button id="deleteMeetingButton" class="danger-btn" type="button" hidden>删除本地记录</button>
+            <button id="helpButton" class="icon-btn" type="button" aria-label="使用说明">?</button>
+          </div>
+        </header>
+
+        <section class="recorder-card" id="recorderCard" aria-labelledby="recorderHeading">
+          <div class="recorder-heading">
+            <div>
+              <h2 id="recorderHeading">录一段音频</h2>
+              <p>麦克风、电脑里播放的声音，或者两者一起。不需要进任何会议软件。</p>
+            </div>
+            <div class="recorder-clock" aria-label="录音时长">
+              <span class="recording-dot" id="recordingDot" hidden></span>
+              <span id="recordingTimer">00:00</span>
+            </div>
+          </div>
+
+          <div class="recorder-form">
+            <label class="field-label" for="recordingTitle">录音标题</label>
+            <input
+              id="recordingTitle"
+              class="title-input"
+              type="text"
+              maxlength="120"
+              autocomplete="off"
+              placeholder="例如：产品周会（可选）"
+            />
+
+            <div class="source-options" role="group" aria-label="录音来源">
+              <label class="source-option">
+                <input id="micSource" type="checkbox" checked />
+                <span>
+                  <strong>麦克风</strong>
+                  <small>我和房间里的人说话</small>
+                </span>
+              </label>
+              <label class="source-option">
+                <input id="systemSource" type="checkbox" />
+                <span>
+                  <strong>电脑声音</strong>
+                  <small>正在播放的会议、视频或网页</small>
+                </span>
+              </label>
+            </div>
+
+            <p class="source-hint" id="sourceHint">
+              电脑声音会打开浏览器的共享选择器。推荐用 Chrome / Edge，选择正在出声的标签页或窗口，并勾选「分享音频」。
+              同时录麦克风和电脑声音时建议戴耳机，避免把外放声音再录一遍。
+            </p>
+
+            <div class="recorder-controls">
+              <button id="startRecordingButton" class="primary-btn" type="button">开始录音</button>
+              <button id="stopRecordingButton" class="stop-btn" type="button" hidden>停止录音</button>
+              <span id="recordingState" class="recording-state" role="status">准备就绪</span>
+            </div>
+            <div class="recorder-notice" id="recorderNotice" role="status" hidden></div>
+          </div>
+        </section>
+
+        <section id="emptyState" class="empty-state">
+          <div class="empty-glyph" aria-hidden="true">声</div>
+          <h2>还没有录音</h2>
+          <p>选好声源，点上面的「开始录音」。麦克风、腾讯会议、视频、语音消息，任何能听到的声音都可以。</p>
+          <p class="empty-hint">
+            也可以对知了说“打开录音面板”。录音结束后，在知了对话框里说“把刚才的录音整理成纪要”。
+          </p>
+        </section>
+
+        <section id="meetingView" class="meeting-view" hidden>
+          <div id="audioPlayerRow" class="audio-row" hidden>
+            <audio id="audioPlayer" controls preload="metadata"></audio>
+            <div class="audio-actions">
+              <span id="audioMeta" class="muted"></span>
+              <a id="downloadAudioButton" class="download-link" download>下载录音</a>
+            </div>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="录音内容">
+            <button class="tab is-active" data-tab="transcript" role="tab" type="button">逐字稿</button>
+            <button class="tab" data-tab="minutes" role="tab" type="button">知了纪要</button>
+            <button class="tab" data-tab="official" role="tab" type="button" hidden>腾讯智能纪要</button>
+          </div>
+
+          <section id="tab-transcript" class="tab-panel" role="tabpanel">
+            <div class="panel-heading">
+              <div>
+                <h2>实时逐字稿</h2>
+                <span class="muted" id="speakerSummary"></span>
+              </div>
+              <span class="live-pill" id="livePill" hidden><span class="pulse"></span> <span id="livePillText">正在录音</span></span>
+            </div>
+            <div id="transcriptNotice" class="transcription-notice" role="status" hidden></div>
+            <div id="transcriptLines" class="transcript-lines" aria-live="polite"></div>
+            <div id="transcriptEmpty" class="panel-empty" hidden>
+              还没有逐字稿。开始录音并说话后，文字会在这里实时出现。
+            </div>
+          </section>
+
+          <section id="tab-minutes" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2>知了纪要</h2>
+                <span class="muted" id="minutesMeta"></span>
+              </div>
+            </div>
+            <div id="minutesEmpty" class="panel-empty">
+              <p>还没有知了纪要。录音结束后回到知了对话框，说：</p>
+              <p class="prompt-example" id="minutesPromptExample">“把刚才的录音整理成会议纪要。”</p>
+              <button id="copyMinutesPromptButton" class="ghost-btn" type="button">复制整理指令</button>
+            </div>
+            <article id="minutesContent" class="markdown-body" hidden></article>
+          </section>
+
+          <section id="tab-official" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2>腾讯智能纪要</h2>
+                <span class="muted">可选导入的腾讯会议云录制参考资料</span>
+              </div>
+            </div>
+            <div id="officialEmpty" class="panel-empty">这场会议没有读取到腾讯智能纪要。</div>
+            <article id="officialContent" class="markdown-body official-body" hidden></article>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="helpDialog" class="help-dialog">
+      <div class="help-header">
+        <div>
+          <div class="eyebrow">HOW IT WORKS</div>
+          <h2>录音与纪要怎么用</h2>
+        </div>
+        <button id="closeHelpButton" class="icon-btn" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="help-grid">
+        <section>
+          <h3>1. 录音不依赖会议软件</h3>
+          <ol>
+            <li>勾选「麦克风」和/或「电脑声音」，可以给这段录音起个标题。</li>
+            <li>点「开始录音」。第一次浏览器会请求麦克风权限；选电脑声音时会弹出共享选择器。</li>
+            <li>用 Chrome / Edge 录电脑声音时，选择正在播放会议或视频的<strong>标签页</strong>，或选整个屏幕／窗口，并勾选<strong>分享音频</strong>。如果选择器没有音频选项，说明这个浏览器不支持，可以只用麦克风，或换 Chrome / Edge。</li>
+            <li>点「停止录音」结束。录音、逐字稿会保存在本机，面板里可以直接回放和下载。</li>
+            <li>回到知了对话框，说“把《录音标题》整理成会议纪要”，知了会读取逐字稿并把纪要保存回这里。</li>
+          </ol>
+        </section>
+        <section>
+          <h3>2. 配置国内实时文字（腾讯云 ASR）</h3>
+          <ol>
+            <li>开通<strong>腾讯云语音识别</strong>，在腾讯云控制台「访问管理 → API 密钥管理」取得 SecretId / SecretKey；在「账号中心」查看 APPID。</li>
+            <li>在知了「设置 → 能力与连接 → MCP 服务器 → tencent-meeting-minutes.minutes → 编辑」的密钥里填：
+              <code>tencent_asr_app_id</code>、<code>tencent_asr_secret_id</code>、<code>tencent_asr_secret_key</code>。
+              这三项是<strong>腾讯云</strong>的凭据，不是腾讯会议企业自建应用凭据。
+            </li>
+            <li>默认引擎是腾讯云实时语音识别 V2 的 <code>16k_zh_en_speaker_2.0</code>：中文为主、支持中英混合和说话人编号，适合长会议。混元 <code>Hy-ASR</code> 只适合 5 分钟以内，本插件默认不用它；确需切换时可改插件环境变量 <code>TENCENT_ASR_ENGINE</code>。</li>
+            <li>保存密钥后若状态仍显示未配置，回到设置里停用再启用一次插件。没配置也能录音，只是面板不会有实时文字。</li>
+          </ol>
+        </section>
+        <section>
+          <h3>3. 数据、可选功能和故障</h3>
+          <ul>
+            <li>音频由浏览器采集，实时以 16 kHz 单声道 PCM 发给腾讯云 ASR 识别并返回文字；录音文件、逐字稿和纪要保存在知了给插件的 <code>PLUGIN_DATA</code> 目录，不经过腾讯会议。</li>
+            <li>实时文字里说话人用「说话人 1、2…」编号，不会猜真实姓名；说话人变化由腾讯云话者分离引擎给出。</li>
+            <li>让知了写纪要时，相关逐字稿会交给知了里配置的聊天模型处理。</li>
+            <li>只录电脑声音但弹出共享选择器时没有「分享音频」选项：换 Chrome / Edge，并选标签页；或者勾上麦克风用外放声音识别。</li>
+            <li>需要导入腾讯会议云端录制时，按插件 README 配置可选的腾讯会议企业自建应用凭据；它和这里独立录音/实时文字无关，不配置也不影响使用。</li>
+            <li>腾讯云 ASR 报鉴权、额度、引擎或网络错误时，面板会保留已录下的音频和已有文字；修正后重新开始录音即可。</li>
+          </ul>
+        </section>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

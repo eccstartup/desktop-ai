@@ -1,5 +1,5 @@
-import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, PlanStep, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskVerification, Watch } from './agent'
+import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
+import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
 import type { PlatformInfo } from './platform'
@@ -29,6 +29,25 @@ import type { GreetingAction, GreetingContent } from './nudge'
 import type { RealtimeConnectionPatch, RealtimeVoiceEvent, RealtimeVoiceInfo } from './realtime'
 import type { SpeechBubbleContent } from './speech'
 import type { ScreenTextContent } from './screenText'
+import type { ComposerFileCandidate, ComposerReference, ComposerTargets } from './composer'
+import type {
+  DocumentProviderInfo,
+  DocumentPdfPayload,
+  DocumentReadOptions,
+  DocumentReadResult
+} from './documents'
+import type {
+  MissionActionResult,
+  MissionArtifact,
+  MissionCreateInput,
+  MissionOpenTarget,
+  MissionRetryInput,
+  MissionSnapshot,
+  MissionSubtaskInput,
+  MissionSubtaskUpdateInput,
+  MissionUpdateInput,
+  MissionView
+} from './mission'
 import type {
   AgentEnvironmentUpdate,
   AgentIdentity,
@@ -37,6 +56,10 @@ import type {
   AgentWorkContent,
   CreateAgentInput,
   HideAgentResult,
+  MessengerGroupInput,
+  MessengerGroupUpdate,
+  MessengerOpenTarget,
+  MessengerSnapshot,
   ModeSwitchResult,
   PeerThread,
   PeerTrust,
@@ -54,7 +77,7 @@ export type AppEvent =
   | { type: 'screen:look' }
   | { type: 'call:state'; active: boolean; phase: string }
   | { type: 'realtime:event'; event: RealtimeVoiceEvent }
-  | { type: 'ask'; payload: { text: string; mode: Settings['mode']; appName?: string; source: 'selection'; via: string } }
+  | { type: 'ask'; payload: { text: string; appName?: string; source: 'selection'; via: string } }
   | { type: 'shot'; payload: ShotResult }
   | { type: 'chat:delta'; id: string; text: string }
   | { type: 'chat:done'; id: string; usage?: unknown; error?: string }
@@ -73,10 +96,12 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
+  | { type: 'agent:brief'; taskId: string; brief?: TaskBrief }
+  | { type: 'agent:task'; taskId: string; task: AgentTask }
   | { type: 'agent:message-delta'; taskId: string; text: string }
   | { type: 'agent:tool-start'; taskId: string; callId: string; name: string; title?: string; args?: unknown; risk?: string; source?: string }
   | { type: 'agent:tool-end'; taskId: string; callId: string; name?: string; ok: boolean; output?: string; error?: string; verified?: boolean }
@@ -87,7 +112,7 @@ export type AppEvent =
   | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
   | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
   | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
-  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[] }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[]; completionReport?: TaskCompletionReport }
   | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
@@ -110,6 +135,9 @@ export type AppEvent =
   | { type: 'agent:peer-result'; taskId: string; result?: unknown }
   | { type: 'agent:peer-delivery'; taskId: string; requestId: string; targetAgentId: string; targetName: string }
   | { type: 'peer:thread'; thread?: PeerThread }
+  | { type: 'messenger:open'; target?: MessengerOpenTarget }
+  | { type: 'mission:changed'; missionId?: string }
+  | { type: 'documents:open'; path?: string }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
   | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
@@ -142,6 +170,15 @@ export interface OverlaySource {
   pixelHeight: number
 }
 
+/** 收件箱消息接口：活动完成 / 抓到新闻时，本机脚本可以 POST 消息进来。 */
+export interface InboxFeedInfo {
+  running: boolean
+  /** 形如 http://127.0.0.1:45913 */
+  url: string
+  token: string
+  port: number
+}
+
 export interface ZhiliaoApi {
   onEvent(cb: (event: AppEvent) => void): () => void
   chat(payload: AskPayload): Promise<{ ok: boolean; error?: string }>
@@ -155,6 +192,12 @@ export interface ZhiliaoApi {
   hideChat(): Promise<{ ok: boolean }>
   togglePanel(): Promise<{ ok: boolean }>
   chatMode(): Promise<'bubble' | 'panel'>
+  /** 拖拽聊天面板的边 / 角调整大小：dx / dy 是相对按下时的屏幕坐标增量 */
+  chatResizeStart(edge?: ChatResizeEdge): Promise<{ ok: boolean }>
+  chatResizeMove(dx: number, dy: number): Promise<{ ok: boolean }>
+  chatResizeEnd(): Promise<{ ok: boolean }>
+  /** 非激活面板里系统不处理 Caps Lock 中英切换，由主进程用 TIS API 切换输入源 */
+  toggleInputSource(): Promise<{ ok: boolean; from?: string; to?: string; reason?: string }>
   chatTakePrefill(): Promise<string | null>
   voiceToggle(): Promise<{ ok: boolean }>
   /** 肚子：进入 / 退出 Skydive 边做边说模式 */
@@ -234,12 +277,16 @@ export interface ZhiliaoApi {
     map: ScreenMap
   ): Promise<{ ok: boolean; done: number; error?: string; results: AgentStepResult[] }>
   /* ---------------- Agent Runtime ---------------- */
+  /** 输入框里的 `/` 指令、`@` 引用：文件候选、原生选择器、桌面智能体 / 最近对话、引用解析 */
+  composerFiles(query: string): Promise<ComposerFileCandidate[]>
+  composerPickFiles(kind: 'file' | 'folder'): Promise<{ canceled: boolean; items: ComposerFileCandidate[] }>
+  composerTargets(): Promise<ComposerTargets>
   agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
   agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentPause(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentSteer(taskId: string, text: string, mode?: 'steer' | 'followup'): Promise<{ ok: boolean; error?: string }>
   agentTakeover(): Promise<{ ok: boolean; paused: string[]; error?: string }>
-  agentAnswer(questionId: string, text: string): Promise<{ ok: boolean }>
+  agentAnswer(questionId: string, text: string, taskId?: string): Promise<{ ok: boolean }>
   agentConfirm(
     callId: string,
     allow: boolean,
@@ -298,11 +345,78 @@ export interface ZhiliaoApi {
   presenceSetFavorite(agentId: string, favorite: boolean): Promise<{ ok: boolean }>
   peerThreads(): Promise<PeerThread[]>
   peerThreadGet(id: string): Promise<PeerThread | null>
+  peerThreadOpen(id: string): Promise<{ ok: boolean; error?: string }>
   peerThreadStop(id: string): Promise<{ ok: boolean; stoppedTaskIds?: string[]; error?: string }>
   peerThreadDelete(id: string): Promise<{ ok: boolean; error?: string }>
   peerPruneFinished(days?: number): Promise<{ ok: boolean; removed: number }>
   peerTrusts(): Promise<PeerTrust[]>
   peerTrustRevoke(callerAgentId: string, targetAgentId: string): Promise<{ ok: boolean; removed: boolean }>
+  /** 从聊天输入框 `/call` / `@` 直接发给另一个智能体（当前窗口身份为发送方）。 */
+  peerCall(input: {
+    targetAgentIds: string[]
+    text: string
+    newSession?: boolean
+    title?: string
+  }): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
+  /** 在消息中心里以用户身份往某个共享会话插话。 */
+  peerUserSend(
+    threadId: string,
+    text: string,
+    targetAgentId?: string,
+    targetAgentIds?: string[]
+  ): Promise<{ ok: boolean; content?: string; error?: string; threadId?: string }>
+  /** 在消息中心里给某个共享会话另开一个上下文隔离的空白 session。 */
+  peerNewSession(threadId: string): Promise<{ ok: boolean; error?: string; threadId?: string }>
+  /* ---------------- 消息中心 ---------------- */
+  messengerSnapshot(): Promise<MessengerSnapshot>
+  messengerUnreadCount(): Promise<number>
+  messengerMarkRead(input: {
+    kind: 'chat' | 'peer'
+    id: string
+    agentId?: string
+  }): Promise<{ ok: boolean; error?: string }>
+  /** 消息中心读取任意智能体的日常对话 session（与 ChatApp 的存储完全一致）。 */
+  messengerChatGet(sessionId: string, agentId: string): Promise<ChatSession | null>
+  messengerChatSave(session: ChatSession & { agentId: string }): Promise<{ ok: boolean }>
+  messengerChatDelete(sessionId: string, agentId: string): Promise<{ ok: boolean; error?: string }>
+  messengerNewChatSession(
+    agentId: string
+  ): Promise<{ ok: boolean; sessionId?: string; error?: string }>
+  openMessages(target?: MessengerOpenTarget): Promise<{ ok: boolean }>
+  messengerTakeOpen(): Promise<MessengerOpenTarget | null>
+  messengerCreateGroup(
+    input: MessengerGroupInput
+  ): Promise<{ ok: boolean; conversationId?: string; threadId?: string; error?: string }>
+  messengerUpdateGroup(input: MessengerGroupUpdate): Promise<{ ok: boolean; error?: string }>
+  /* ---------------- 协作任务（Mission） ---------------- */
+  missionSnapshot(): Promise<MissionSnapshot>
+  missionGet(id: string): Promise<MissionView | null>
+  missionCreate(input: MissionCreateInput): Promise<MissionActionResult>
+  missionUpdate(id: string, input: MissionUpdateInput): Promise<MissionActionResult>
+  missionStart(id: string): Promise<MissionActionResult>
+  missionPause(id: string): Promise<MissionActionResult>
+  missionResume(id: string): Promise<MissionActionResult>
+  missionStop(id: string): Promise<MissionActionResult>
+  missionRetry(id: string, input?: MissionRetryInput): Promise<MissionActionResult>
+  missionApprove(id: string): Promise<MissionActionResult>
+  missionRequestRevision(id: string, note: string): Promise<MissionActionResult>
+  missionDelete(id: string, removeFiles?: boolean): Promise<{ ok: boolean; error?: string }>
+  missionAddSubtask(id: string, input: MissionSubtaskInput): Promise<MissionActionResult>
+  missionUpdateSubtask(
+    id: string,
+    subtaskId: string,
+    input: MissionSubtaskUpdateInput
+  ): Promise<MissionActionResult>
+  missionRemoveSubtask(id: string, subtaskId: string): Promise<MissionActionResult>
+  missionAddNote(id: string, text: string): Promise<MissionActionResult>
+  missionAttachFiles(id: string): Promise<{ ok: boolean; artifacts?: MissionArtifact[]; error?: string }>
+  missionReadArtifact(
+    id: string,
+    artifactIdOrName: string,
+    version?: number
+  ): Promise<{ ok: boolean; artifact?: MissionArtifact; path?: string; text?: string; binary?: boolean; error?: string }>
+  missionReveal(id: string, artifactId?: string): Promise<{ ok: boolean; error?: string }>
+  openMissions(target?: MissionOpenTarget): Promise<{ ok: boolean }>
   /* ---------------- Memory ---------------- */
   memoryList(): Promise<MemoryRecord[]>
   memorySearch(query: string, opts?: MemorySearchOpts): Promise<MemoryRecord[]>
@@ -319,8 +433,34 @@ export interface ZhiliaoApi {
   memoryForget(query: string): Promise<{ removed: number }>
   memoryClear(): Promise<{ ok: boolean }>
   memoryPin(id: string, pinned: boolean): Promise<{ ok: boolean }>
+  memoryCandidates(opts?: {
+    agentId?: string
+    status?: 'pending' | 'accepted' | 'dismissed' | 'all'
+  }): Promise<MemoryCandidate[]>
+  memoryCandidateAccept(id: string): Promise<{ ok: boolean; record?: MemoryRecord; error?: string }>
+  memoryCandidateDismiss(id: string): Promise<{ ok: boolean; error?: string }>
+  memoryConsolidate(agentId?: string): Promise<{ ok: boolean; created: number; error?: string }>
+  memoryShares(opts?: {
+    ownerAgentId?: string
+    granteeAgentId?: string
+    includeRevoked?: boolean
+  }): Promise<MemoryShare[]>
+  memoryShare(input: {
+    memoryId?: string
+    ref?: string
+    granteeAgentId: string
+    note?: string
+    expiresAt?: number
+  }): Promise<{ ok: boolean; share?: MemoryShare; error?: string }>
+  memoryUnshare(shareId: string): Promise<{ ok: boolean; error?: string }>
+  memoryVersions(memoryId: string): Promise<{ ok: boolean; versions?: MemoryVersion[]; error?: string }>
+  memoryRestore(memoryId: string, version: number): Promise<{ ok: boolean; record?: MemoryRecord; error?: string }>
+  memoryExport(agentId?: string): Promise<{ ok: boolean; path?: string; count?: number; error?: string }>
+  memoryImport(agentId?: string): Promise<{ ok: boolean; imported?: number; merged?: number; skipped?: number; error?: string }>
   /* ---------------- Skills ---------------- */
   skillsList(): Promise<SkillMeta[]>
+  /** 当前对话身份真正可用的 Skill（按身份 / 能力包范围过滤过），用于入口分流。 */
+  skillsAvailable(): Promise<SkillMeta[]>
   skillRead(name: string): Promise<{ name: string; body: string; builtin: boolean; dir?: string } | null>
   skillSave(name: string, content: string): Promise<{ ok: boolean; error?: string }>
   skillImport(): Promise<{ ok: boolean; name?: string; error?: string }>
@@ -336,6 +476,18 @@ export interface ZhiliaoApi {
   materialsSearch(query: string): Promise<{ ok: boolean; hits?: MaterialSearchHit[]; error?: string }>
   materialsCitation(citation: MaterialCitation): Promise<MaterialCitationDetail>
   materialsReveal(id: string): Promise<{ ok: boolean; error?: string }>
+  /* ---------------- 文稿 ---------------- */
+  /** 打开文稿阅读器窗口；传 path 可直接定位到该文件，相对路径按 agentId 的工作区解析。 */
+  openDocumentReader(path?: string, agentId?: string): Promise<{ ok: boolean; error?: string }>
+  /** 原生文件选择器：返回选中文稿的路径，取消时 canceled=true。 */
+  documentsPick(): Promise<{ canceled: boolean; path?: string; error?: string }>
+  /** 阅读器启动 / 复用窗口时取一次待打开路径。 */
+  documentsTakeOpen(): Promise<{ path?: string } | null>
+  documentsRead(path: string, options?: DocumentReadOptions): Promise<DocumentReadResult>
+  /** PDF 交给阅读器用 PDF.js 渲染；其他格式走结构化块。 */
+  documentsPdf(path: string): Promise<DocumentPdfPayload>
+  /** 内置和已安装能力包声明的文稿格式（含停用原因）。 */
+  documentsProviders(): Promise<DocumentProviderInfo[]>
   materialsDelete(id: string): Promise<{ ok: boolean; error?: string }>
   materialsToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>
   capabilityPackExport(): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -412,11 +564,15 @@ export interface ZhiliaoApi {
   reviewCandidates(): Promise<ReviewCandidate[]>
   reviewAcceptCandidate(id: string): Promise<{ ok: boolean; recordId?: string; error?: string }>
   reviewDismissCandidate(id: string): Promise<{ ok: boolean }>
+  preferenceRules(): Promise<PreferenceRule[]>
+  preferenceRevoke(id: string): Promise<{ ok: boolean; error?: string }>
   /* ---------------- MCP ---------------- */
   mcpList(): Promise<unknown[]>
   mcpRaw(): Promise<Record<string, unknown>>
   mcpRemoveServer(name: string): Promise<{ ok: boolean }>
   mcpOpenConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** 在访达中显示 mcp.json */
+  mcpRevealConfig(): Promise<{ ok: boolean; path?: string; error?: string }>
   mcpTest(name: string): Promise<{ ok: boolean; error?: string; tools?: number }>
   mcpOAuthLogin(name: string): Promise<{ ok: boolean; error?: string }>
   mcpOAuthLogout(name: string): Promise<{ ok: boolean }>
@@ -429,7 +585,7 @@ export interface ZhiliaoApi {
   webTest(query: string): Promise<{ ok: boolean; results?: Array<{ title: string; url: string; snippet: string }>; error?: string }>
   webClearCache(): Promise<{ ok: boolean }>
   /* ---------------- Proactive / Notifications / Automations ---------------- */
-  notificationsList(): Promise<AppNotification[]>
+  notificationsList(limit?: number): Promise<AppNotification[]>
   notificationRead(id: string): Promise<{ ok: boolean }>
   notificationDelete(id: string): Promise<{ ok: boolean }>
   notificationsClear(): Promise<{ ok: boolean }>
@@ -450,6 +606,8 @@ export interface ZhiliaoApi {
   briefingRead(id: string): Promise<DailyBriefing | null>
   briefingOpen(id?: string): Promise<{ ok: boolean }>
   briefingTakeOpen(): Promise<{ briefingId?: string }>
+  inboxFeedInfo(): Promise<InboxFeedInfo>
+  inboxFeedTest(): Promise<{ ok: boolean; id?: string; duplicate?: boolean; error?: string }>
   watchesList(): Promise<Watch[]>
   watchSave(watch: Partial<Watch> & { name: string; goal: string }): Promise<{ ok: boolean; watch?: Watch; error?: string }>
   watchDelete(id: string): Promise<{ ok: boolean }>

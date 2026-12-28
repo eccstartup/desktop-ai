@@ -313,9 +313,6 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
     "extraInstructions": "回答尽量简短。",
     "agentPrompt": "你是「{{name}}」的主进程 Agent，运行在 {{platform}}，服务 {{userName}}。",
     "basePrompt": "你是「{{name}}」，用户习惯划词或截图后让你直接给结论。",
-    "modes": {
-      "quick": "这次用三句话以内说完。"
-    },
     "visionPrompt": "先一句话说清图里是什么，再解释术语。",
     "intents": {
       "translate": "只给译文，逐行对应。"
@@ -325,9 +322,9 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
 ```
 
 - 支持占位符 `{{name}}`、`{{userName}}`、`{{platform}}`
-- `agentPrompt` / `basePrompt` / `modes` / `visionPrompt` / `intents` 留空会回退内置默认
+- `agentPrompt` / `basePrompt` / `visionPrompt` / `intents` 留空会回退内置默认
 - `extraInstructions` 追加到 Agent 身份提示和普通问答基础提示后面
-- `modes` 对应 `quick` / `explain` / `expand`；`intents` 对应 `ask` / `ocr` / `translate` / `table` / `screen`
+- `intents` 对应 `ask` / `ocr` / `translate` / `table` / `screen`
 - `name` 用于提示词里的助手身份；界面标题和存储目录名不跟着变，避免历史数据路径变化
 
 ---
@@ -380,7 +377,7 @@ connection 里。Key 不再放在知了的 `config.json`：配置里只保留模
   - 默认直接执行命令，不经过 shell；需要 shell 时显式写 `"shell": true`
   - 输出：纯文本作为结果；或 JSON `{ "ok": true, "content": "...", "image": "...", "error": "..." }`
 
-内置工具名（部分）：`observe`、`click`、`press`、`type`、`key`、`scroll`、`shell`、`fs_read`、`fs_write`、`fs_search`、`web_search`、`web_fetch`、`memory_search`、`memory_write`、`spawn_subagent`、`load_skill`、`mcp_config`、`ask_user`、`finish` 等。
+内置工具名（部分）：`observe`、`click`、`press`、`type`、`key`、`scroll`、`shell`、`fs_read`、`fs_write`、`fs_search`、`web_search`、`web_fetch`、`memory_search`、`memory_read`、`memory_write`、`memory_forget`、`memory_share`、`memory_unshare`、`spawn_subagent`、`load_skill`、`mcp_config`、`ask_user`、`finish` 等。
 
 ### MCP 服务器与 OAuth
 
@@ -409,6 +406,7 @@ MCP 配置在 `~/Library/Application Support/知了/mcp.json` 的 `mcpServers` �
 - `exposure`：`auto` 按工具总数决定是否按需发现；`direct` 始终直接声明给模型；`deferred` 只通过 `tool_search` 发现。
 - `oauth`：客户端支持 protected resource metadata、authorization server metadata、动态客户端注册和 PKCE。`clientId` 留空时尝试动态注册；`callbackPort` 留空时用临时本地端口；`authServerMetadataUrl` 可用于跳过自动发现。
 - 授权：设置 → MCP 服务器里点「OAuth 登录」，或在聊天里让知了用 `mcp_config` 的 `oauth_login`；`oauth_logout` 会清除该服务器的 token。
+- 聊天里 `mcp_config` 的 `list` / `test` 免确认；`add` / `update` / `remove` / `enable` / `disable` 和 OAuth 变更仍需确认。开启「确认模式」后，测试连接也会确认。
 - token 加密保存在 `mcp-oauth.bin`，不会写进 `mcp.json`；`${secret:名字}` 引用的密钥仍保存在 `mcp-secrets.bin`。
 - MCP 工具很多时会自动通过 `tool_search` 按需暴露；桌面动作、文件、观察等内置工具始终直接可用。
 

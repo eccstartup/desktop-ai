@@ -13,6 +13,7 @@ export type CapabilityCategory =
   | 'mcp'
   | 'memory'
   | 'materials'
+  | 'documents'
   | 'collaboration'
   | 'terms'
 
@@ -98,6 +99,12 @@ export const CAPABILITY_SUGGESTIONS: CapabilitySuggestion[] = [
     label: '查我的资料',
     prompt: '先从我的资料库里查一下…，引用时带上资料编号。',
     category: 'materials'
+  },
+  {
+    id: 'documents',
+    label: '读 / 改一份文稿',
+    prompt: '帮我用 document_read 读一下这份文稿并总结；如果要改，先用 document_edit 给我看具体改了什么：<文件路径>',
+    category: 'documents'
   },
   {
     id: 'run-status',

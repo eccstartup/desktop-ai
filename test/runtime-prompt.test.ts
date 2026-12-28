@@ -106,8 +106,9 @@ describe('agent system prompt', () => {
       expect(systems[0]).toContain('# 对等智能体')
       expect(systems[0]).toContain('「小美」')
       expect(systems[0]).toContain('负责阅读与资料整理')
-      expect(systems[0]).toContain('message_agent')
       expect(systems[0]).toContain('call_agent')
+      expect(systems[0]).toContain('newSession')
+      expect(systems[0]).not.toContain('message_agent')
       expect(systems[0]).toContain('不要回答「我无法联系其他智能体」')
 
       systems.length = 0

@@ -1,7 +1,7 @@
 {
   "name": "zhiliao",
   "productName": "知了",
-  "version": "0.15.0",
+  "version": "0.16.2",
   "description": "常驻桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
   "main": "./out/main/index.js",
   "author": "eccstartup",
@@ -19,7 +19,8 @@
     "notarize": "bash scripts/notarize.sh",
     "icon": "node scripts/gen-icons.mjs",
     "test": "vitest run",
-    "eval": "vitest run test/runtime-control.test.ts test/runtime-verification.test.ts test/runtime-resume.test.ts test/runtime-environment.test.ts test/evidence.test.ts test/mcp-discovery.test.ts test/mcp-oauth.test.ts test/mcp-client-oauth.test.ts test/materials.test.ts test/materials-runtime.test.ts test/capability-pack.test.ts test/prompt-capabilities.test.ts",
+    "eval": "vitest run test/runtime-control.test.ts test/runtime-verification.test.ts test/runtime-resume.test.ts test/runtime-environment.test.ts test/evidence.test.ts test/mcp-discovery.test.ts test/mcp-oauth.test.ts test/mcp-client-oauth.test.ts test/materials.test.ts test/materials-runtime.test.ts test/capability-pack.test.ts test/prompt-capabilities.test.ts test/task-policy.test.ts test/work-skills.test.ts test/long-task-foundation.test.ts test/long-task-runtime.test.ts test/task-fault-injection.test.ts",
+    "benchmark:long-tasks": "ZHILIAO_BENCH=1 vitest run test/long-task-benchmark.test.ts --reporter=verbose",
     "helper": "node scripts/build-native.mjs",
     "predev": "node scripts/build-native.mjs",
     "prebuild": "node scripts/build-native.mjs"
@@ -44,6 +45,14 @@
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.78.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@napi-rs/canvas": "^1.2.1",
+    "@xmldom/xmldom": "^0.9.12",
+    "docx": "^9.21.0",
+    "exceljs": "^4.4.0",
+    "fflate": "^0.8.4",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "pptxgenjs": "^4.0.1",
     "ws": "^8.23.4"
   }
 }

@@ -11,6 +11,9 @@ fi
 mkdir -p native/bin
 swiftc -O native/desktop-spaces.swift -o native/bin/zhiliao-desktop-spaces
 echo "built native/bin/zhiliao-desktop-spaces"
+# Caps Lock 中英切换：非激活面板里系统不给切，由 helper 用 TIS API 补上。
+swiftc -O native/input-source.swift -o native/bin/zhiliao-input-source
+echo "built native/bin/zhiliao-input-source"
 
 # 逐 Space 窗口绑定 addon。头文件随仓库提供（native/include/node），
 # 不依赖本机是否安装了 Node 头文件。

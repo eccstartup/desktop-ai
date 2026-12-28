@@ -1,7 +1,19 @@
-import type { MaterialCitation, ProactiveTimeWindow, TaskVerification } from './agent'
+import type {
+  MaterialCitation,
+  PlanStep,
+  ProactiveTimeWindow,
+  TaskBrief,
+  TaskCompletionReport,
+  TaskVerification
+} from './agent'
 import type { ExternalOperation } from './operations'
+import type { ComposerReference } from './composer'
 
-export type AnswerMode = 'quick' | 'explain' | 'expand'
+/** 应用主题：深色、浅色，或跟随系统外观 */
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+/** 聊天面板可拖拽缩放的边 / 角 */
+export type ChatResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -18,7 +30,6 @@ export interface AskContext {
 export interface AskPayload {
   id: string
   text: string
-  mode: AnswerMode
   source?: 'selection' | 'typed' | 'image' | 'voice'
   /** 识图类请求的用途，决定提示词 */
   intent?: ShotIntent
@@ -27,6 +38,10 @@ export interface AskPayload {
   history?: Turn[]
   /** 当前这轮回答会通过语音通话念给用户（普通语音链路） */
   voiceCall?: boolean
+  /** 输入框里用 @ / 指令显式添加的参考资料（主进程负责读取与校验） */
+  references?: ComposerReference[]
+  /** 仅消息中心可以指定：这条消息发给哪个智能体身份。普通对话窗忽略此字段。 */
+  agentId?: string
 }
 
 export interface Usage {
@@ -189,7 +204,7 @@ export interface CollaborationSettings {
   enabled: boolean
   /** 允许读取工作内容（目标的 shareWork 还要单独开启） */
   allowWorkAccess: boolean
-  /** 任务成功后自动把摘要共享给当前活动协作线程；只共享摘要，不包含私有 context */
+  /** 任务成功后自动把摘要共享给当前活动的智能体会话；只共享摘要，不包含私有 context */
   autoShareSummary: boolean
   /** 单条对等线程最多消息数；防止两个智能体无限互发 */
   maxMessagesPerThread: number
@@ -214,7 +229,6 @@ export interface GreetingSettings {
 }
 
 export interface Settings {
-  mode: AnswerMode
   model: string
   baseUrl: string
   /** say 语音名称，如 Tingting */
@@ -237,6 +251,10 @@ export interface Settings {
   collapseOnBlur: boolean
   /** 悬浮窗置顶等级：floating 温和，screen-saver 强置顶（可盖全屏） */
   topLevel: 'floating' | 'screen-saver'
+  /** 应用主题：system 跟随 macOS 外观；默认深色保持旧版观感 */
+  theme: ThemeMode
+  /** 用户拖拽后的完整聊天面板大小；null 用默认尺寸。单智能体 / 所有桌面一致的模式共用 */
+  chatPanelSize: { width: number; height: number } | null
   openAtLogin: boolean
   showTray: boolean
   orbSize: number
@@ -295,7 +313,6 @@ export interface Stats {
 
 export interface HistoryItem {
   ts: number
-  mode: AnswerMode
   question: string
   answer: string
   appName?: string
@@ -321,9 +338,13 @@ export interface StoredTurn {
   id: string
   role: 'user' | 'assistant'
   text: string
+  /** 写入时间；旧历史可能没有。 */
+  ts?: number
   error?: string
   fromVoice?: boolean
   hasImage?: boolean
+  /** 发送时输入框里显式添加的参考资料；文件会显示在用户气泡里并可点击预览 */
+  references?: ComposerReference[]
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
   /** 联网回答的来源（可点击） */
   sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
@@ -336,6 +357,14 @@ export interface StoredTurn {
   citations?: MaterialCitation[]
   /** 任务在等待外部长操作时保存的等待卡片状态；重载后据此恢复“等待中”并接回任务 */
   waitingOperations?: ExternalOperation[]
+  /** 任务契约与完成报告：窗口重建后可从会话直接显示任务卡 */
+  brief?: TaskBrief
+  completionReport?: TaskCompletionReport
+  agentPlan?: PlanStep[]
+  taskStatus?: string
+  waitingReason?: string
+  waitingMessage?: string
+  artifacts?: string[]
 }
 
 export interface ChatSession {

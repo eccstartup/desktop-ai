@@ -55,6 +55,9 @@ export interface PanelState {
   x: number
   y: number
   displayId?: string
+  /** 用户拖拽调整后的完整面板大小；缺省时使用默认尺寸 */
+  width?: number
+  height?: number
 }
 
 export interface SingleDesktopLayout {
@@ -238,6 +241,7 @@ export interface ResolvedAgentEnvironment {
 
 export type PeerDelivery = 'insert' | 'queue'
 export type PeerThreadKind = 'message' | 'delegation'
+export type PeerConversationKind = 'direct' | 'group'
 export type PeerThreadStatus =
   | 'pending-confirm'
   | 'queued'
@@ -249,11 +253,14 @@ export type PeerThreadStatus =
 
 export interface PeerMessage {
   id: string
+  /** 发送者：智能体 id、`user`（用户）或 `system`（状态消息） */
   from: string
   text: string
   ts: number
   /** message = 调用方消息；response = 目标回复；work = 工作内容返回；system = 状态 */
   kind?: 'message' | 'response' | 'work' | 'system'
+  /** 这一条消息点名给谁看 / 由谁处理。群聊里可以只点名部分成员。 */
+  recipients?: string[]
   contextRefs?: string[]
 }
 
@@ -266,6 +273,21 @@ export interface PeerResult {
 
 export interface PeerThread {
   id: string
+  /**
+   * 逻辑会话 id。同一个智能体对话的所有 session 共享这个 id；
+   * `id` 表示其中一个独立上下文 / 窗口（session）。
+   */
+  conversationId: string
+  /** direct = 两个身份；group = 三个及以上身份（用户也可以旁观 / 插话） */
+  conversationKind: PeerConversationKind
+  /** 这个对话的全部参与者（不含用户；用户始终可以查看和插话） */
+  participantAgentIds: string[]
+  /** 对话标题，例如「知了 ↔ 小蜜」或群聊名 */
+  title: string
+  /** 会话内第几个 session，从 1 开始；用于窗口标题和排序 */
+  sessionIndex: number
+  /** 尚未被对应智能体读取的消息提醒（用于实时状态 / 未读提示） */
+  unreadForAgentIds?: string[]
   callerAgentId: string
   targetAgentId: string
   /** 工作来源桌面：用于停止 / 隐藏 / 归属；消息本身可以跨桌面 */
@@ -281,8 +303,10 @@ export interface PeerThread {
   messages: PeerMessage[]
   workRefs?: string[]
   result?: PeerResult
-  /** 当前承载这次对等请求的任务 */
+  /** 当前最近一条消息对应的目标任务 */
   taskId?: string
+  /** 这个 session 里仍在运行 / 排队的任务（@ 多人时可以并行存在多个） */
+  activeTaskIds?: string[]
   /** 发起这次对等请求的调用者任务；用于把异步委托结果推回调用者 / 收件箱 */
   callerTaskId?: string
   /** 异步委托完成后是否把结果推回调用者或收件箱；同步等待时由工具直接返回，不重复投递 */
@@ -291,6 +315,84 @@ export interface PeerThread {
   archivedAt?: number
   createdAt: number
   updatedAt: number
+}
+
+/** 群聊本身的信息。一个群聊可以有多个独立的 session，由 PeerThread 承载。 */
+export interface PeerGroup {
+  id: string
+  title: string
+  participantAgentIds: string[]
+  /** 建群者：'user' 或某个智能体 id */
+  createdBy: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 统一消息中心里的对话类型。 */
+export type MessengerConversationKind = 'human-agent' | 'agent-agent' | 'group'
+
+/** 消息中心左侧的一条对话（逻辑对话，下面可以展开多个 session）。 */
+export interface MessengerSessionSummary {
+  /** 跨对话 / 类型的稳定键，用于已读位置与选中状态。 */
+  key: string
+  id: string
+  kind: 'chat' | 'peer'
+  /** human-agent 对话所属的智能体；agent-agent / group 为空。 */
+  agentId?: string
+  title: string
+  preview: string
+  updatedAt: number
+  unread: number
+  active: boolean
+  status?: PeerThreadStatus
+  messageCount: number
+  sessionIndex?: number
+}
+
+export interface MessengerConversationSummary {
+  id: string
+  kind: MessengerConversationKind
+  title: string
+  participantAgentIds: string[]
+  createdBy?: string
+  updatedAt: number
+  unread: number
+  active: boolean
+  lastMessage?: {
+    from: string
+    text: string
+    ts: number
+  }
+  sessions: MessengerSessionSummary[]
+}
+
+export interface MessengerSnapshot {
+  conversations: MessengerConversationSummary[]
+  generatedAt: number
+}
+
+/** 打开消息中心时要定位到的界面状态。 */
+export interface MessengerOpenTarget {
+  /** 会话或协作任务标签；缺省打开会话。 */
+  view?: 'chats' | 'missions'
+  conversationId?: string
+  sessionId?: string
+  threadId?: string
+  agentId?: string
+  newSession?: boolean
+  /** 打开任务标签时要定位到的协作任务。 */
+  missionId?: string
+}
+
+export interface MessengerGroupInput {
+  title?: string
+  participantAgentIds: string[]
+}
+
+export interface MessengerGroupUpdate {
+  conversationId: string
+  title?: string
+  participantAgentIds?: string[]
 }
 
 export interface PeerAgentSummary {
@@ -374,7 +476,7 @@ export interface LinesState {
 /* ---------------------------- 窗口上下文 ---------------------------- */
 
 export interface WindowContext {
-  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines'
+  role: 'pet' | 'chat' | 'settings' | 'stage' | 'overlay' | 'lines' | 'messages'
   mode: AgentUsageMode
   agentId?: string
   desktopKey?: string

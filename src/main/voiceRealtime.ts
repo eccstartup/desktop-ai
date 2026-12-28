@@ -59,7 +59,7 @@ interface RealtimeSession {
   toolCalls: Map<string, RealtimeToolCall[]>
   /** 正在执行的后台任务；开口打断 / 挂断时 abort 会停止运行时里的对应任务 */
   toolRuns: Set<AbortController>
-  /** Skydive：语音驱动的自动模式；用户中途开口会 steer 当前任务而不是取消 */
+  /** Skydive：语音驱动的 Agent 执行；用户中途开口会 steer 当前任务而不是取消 */
   skydive: boolean
   /** Skydive 当前正在跑的语音任务，用来承接中途插话的引导 */
   skydiveTaskId: string | null

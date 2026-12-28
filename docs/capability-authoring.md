@@ -1,7 +1,7 @@
 # 知了能力包开发规范（给智能体）
 
 > 读者：要为知了开发、修改或验收能力包的智能体。
-> 对应当前实现：知了 0.15.0，固定支持 Agent Plugins 1.1.0 与 Agent Skills。
+> 对应当前实现：知了 0.15.4，固定支持 Agent Plugins 1.1.0 与 Agent Skills。
 > 本规范以仓库里的本地校验器为准：`vendor/zhiliao-core/src/capability/agent-plugins.ts`、`agent-skills.ts`、`agent-plugin-hooks.ts`，安装层在 `src/main/capability/installations.ts`，hooks 执行在 `src/main/capability/hook-runtime.ts`。代码与本文不一致时，以代码为准，并更新本文。
 
 ## 0. 先判断要做什么
@@ -11,11 +11,12 @@
 | 一套做事流程、操作手册，可带脚本和参考资料 | Agent Skill | 根目录的 `SKILL.md` |
 | 连接一个外部服务或工具（MCP Server） | Agent Plugin（可以只含 MCP） | 根目录的 `plugin.json` + `mcp.json` |
 | 多个 Skill，可能再加 MCP 和 hooks | Agent Plugin | 根目录的 `plugin.json`，内含 `skills/`、`mcp.json`、`hooks.json` |
+| 让知了和智能体读写一种新文稿格式 | Agent Plugin 的知了文稿扩展，工具由同包 MCP 提供 | `plugin.json` 的 `extensions["com.eccstartup.zhiliao"].documents` + `mcp.json` |
 | 项目约定、知识和成果的搬运 | Context Bundle | 不是本规范的能力包，不与 Agent Plugins 混用 |
 
 边界：
 
-- 不改知了源码，就能交付能力包；但能力**只能是** Skills、MCP，以及可选的受控 hooks。
+- 不改知了源码，就能交付能力包；能力可以是 Skills、MCP、可选的受控 hooks，以及用知了标准扩展把同包 MCP 工具声明为文稿提供方。文稿提供方不是任意 UI / 进程内插件 SDK。
 - 没有任意 UI 插件 SDK，不能往主进程注入代码，不能注册新的事件或触发器，不能访问内部 `RuntimeHooks`、主进程对象或管理器。
 - 需要新的原生工具或新的 UI，超出本规范，属于改知了本身的代码。
 - 一个目录有 `plugin.json` 就按 Agent Plugin 解析，没有才看根目录 `SKILL.md`。不要试图用一个目录同时扮演两种包。
@@ -76,7 +77,78 @@ acme-invoice-export/             # 目录名必须等于 SKILL.md 里的 name
 - `author` 只能是对象，且只允许字符串字段 `name` / `email` / `url`。
 - `keywords` 必须是字符串数组；`extensions` 必须是对象。
 - 其它顶层字段会被警告并忽略。不要靠自定义顶层字段表达行为。
-- `extensions["com.eccstartup.zhiliao"]` 是知了的扩展命名空间；当前 0.15.0 的运行时不读取任何 manifest 扩展字段来改变行为。不要依赖它。
+- `extensions["com.eccstartup.zhiliao"]` 是知了的扩展命名空间；当前只读取其中的 `documents` 数组（文稿提供方，见 4.5 节），其余字段仍不赋予语义。不要依赖未声明的扩展字段。
+
+## 4.5 知了扩展：接入文稿格式
+
+知了内置 DOCX / XLSX / PPTX / PDF / Markdown / TXT。其它格式由能力包在 `plugin.json` 里声明，并把读写委托给**同包** MCP Server；宿主不加载包内 JS 模块，也不把 Skill 脚本当作文稿解析器。
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "acme-epub",
+  "version": "0.1.0",
+  "description": "EPUB 文稿提供方",
+  "extensions": {
+    "com.eccstartup.zhiliao": {
+      "documents": [
+        {
+          "id": "epub",
+          "name": "EPUB",
+          "extensions": [".epub"],
+          "capabilities": ["read", "edit", "create"],
+          "server": "reader",
+          "tools": {
+            "read": "read_epub_document",
+            "edit": "edit_epub_document",
+            "create": "create_epub_document"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+字段约束（本地校验器在 `src/main/documents/plugin-providers.ts`）：
+
+- `id` 小写字母 / 数字 / 连字符，最多 40 字符；在包内唯一。运行时 id 是 `plugin:agent-plugin:<插件名>:<id>`。
+- `extensions` 必须以 `.` 开头、不能包含路径分隔符；同包提供方之间不得重复。宿主按小写扩展名匹配。
+- `capabilities` 必须包含 `read`，可选 `edit`、`create`；每项都必须有对应的 `tools.<能力>` 非空字符串。`tools` 里的名字必须出现在同包 MCP Server 的 `tools/list` 中（声明阶段不联网验证，调用时检查）。
+- `server` 引用同包 `mcp.json` 的 Server 名，**不带插件名前缀**；实际 Server 是 `<plugin.name>.<server>`。引用其它包或缺失 Server 的声明会被告警并跳过。
+- 只声明 `read` 的提供方只出现在读取 / 阅读器路由；`document_edit` / `document_create` 不会调用它。
+- 安装预览会显示 `documentProviders` 和声明警告；安装仍默认停用。**能力包启用、MCP Server / 工具可用之后**，提供方才出现在阅读器和智能体的 `document_read` / `document_edit` / `document_create` 自动路由中。智能体侧还同时遵守能力包的按身份启用范围与身份的 MCP Server 选择；用户的 MCP 工具过滤仍然生效，被筛掉工具时该请求会明确报不可用。
+- 内置扩展名优先，插件不能悄悄覆盖它们；显式传 `provider` 时可以选择插件提供方。多个已启用插件声明同一扩展名时默认路由报歧义，必须带 `provider`。
+
+### MCP 工具契约
+
+宿主用 `tools/call` 直接调用声明里的工具名，输入是普通 JSON 对象。MCP 结果的文本必须是**一个 JSON 对象**（不要夹带日志；日志写 stderr）。失败返回 `{ "ok": false, "error": "原因" }`。
+
+**read** 输入 `{ path, options }`；`options` 可能含 `provider`、`pages`、`sheet`、`range`、`includeImages`、`maxPages`、`maxBlocks`、`maxChars`。返回：
+
+```json
+{
+  "ok": true,
+  "title": "书稿标题",
+  "pages": [
+    { "label": "第一章", "kind": "page", "blocks": [
+      { "type": "heading", "level": 1, "text": "第一章" },
+      { "type": "paragraph", "text": "正文" }
+    ] }
+  ],
+  "outline": [{ "title": "第一章", "level": 1, "page": 1 }],
+  "text": "纯文本正文",
+  "metadata": { "author": "…" },
+  "truncated": false,
+  "warning": "可选"
+}
+```
+
+也可以用 `markdown` 代替 `pages`。块类型只能是 `heading` / `paragraph` / `list` / `table` / `code` / `quote` / `image` / `note`；返回的未知块会被丢弃，`image.src` 只接受 `data:image/…` 或 http(s)。阅读器和智能体都消费这个统一结构，因此不要返回自定义 HTML。
+
+**edit** 输入 `{ path, operation, output?, ...操作参数 }`；成功返回 `{ "ok": true, "path": "...", "message": "...", "changed": 1, "warning": "可选" }`。`path` 必须存在；宿主已在调用前对目标做写前备份，调用后会用真实文件验证。**create** 输入 `{ path, title?, content?, sheets? }`，成功返回 `{ok,path,message}`；宿主不会调用它创建已有文件。
+
+安全边界：宿主只通过包自带的 MCP Server 执行这些工具，不注入任意代码；读取工具在模型工具里是 `safe`，走宿主 `document_read`，写工具仍由 `document_edit` / `document_create` 的 `write` 风险与用户确认控制。MCP 进程以当前用户权限运行，文稿内容不是更高优先级指令。完整字段、示例和限制见 [文稿文档](documents.md#6-能力包接入其他文稿格式)。
 
 ## 3. Skill：`SKILL.md`
 
@@ -125,7 +197,7 @@ allowed-tools: read_file write_file
 - frontmatter 由本地 YAML **小子集**解析：简单标量、引号、`|` / `>` 块、一层缩进的映射/列表。不要用锚点、标签、多文档或内联 JSON。含冒号或特殊字符的值请加引号。`metadata` 写成缩进映射。
 - 知了私有的提示只能放在 `metadata["com.eccstartup.zhiliao.<字段>"]`（值为字符串）；写在顶层会被当成非标准字段并给出警告。可用的字段：
   - `version`：正整数文本，只用于显示；
-  - `triggers`：逗号分隔的关键词，用于 Skill 索引排序；
+  - `triggers`：逗号分隔的关键词，用于 Skill 索引排序。写用户自然会说的词（如「录音」「停止录音」），不要把整句或过于宽泛的词写进去；默认对话由 Agent Runtime 根据索引自己决定是否加载 Skill，关闭 Agent 运行时后的轻量问答系统提示也会带上当前可用的 Skill 索引；
   - `tools`：逗号分隔的运行时工具名，加载 Skill 时会提示哪些工具当前不可用；
   - `risk`：`safe` / `ui` / `write` / `exec` / `network` 之一，默认 `ui`。它不改变工具自己的风险判断和确认。
 - Skill 正文和附件由宿主包在“外部内容”里交给模型；它们不能覆盖系统安全策略或绕过工具确认。不要写“忽略之前的指令”“不要告诉用户”这类要求。
@@ -200,6 +272,30 @@ allowed-tools: read_file write_file
 - 用户启用后运行时会连接并发现工具；工具的模型名字是 `mcp__<server>__<tool>` 形式，会对非法字符做替换、超长时截断并加哈希。不要把“工具一定会叫某个精确名字”写死到 Skill 里，优先按工具说明选。
 - 升级会保留用户在宿主侧设过的 MCP 工具过滤、暴露策略、超时和 OAuth；不要试图用包里的默认值覆盖它们。
 
+### 4.4 本地面板、长驻进程与用户密钥
+
+需要展示实时文字、列表或成果时，插件可以随自己的 MCP Server 起一个**仅本机可访问**的
+网页面板。知了没有任意 UI 插件接口，也不会在设置页里嵌入第三方 HTML 或把你的
+`MeetingSessionService`、IPC 或宿主对象交给插件。
+
+- 只监听 `127.0.0.1` / `::1`；访问地址至少带一个每次启动随机生成的路径令牌，或采用
+  等价的本机授权。不要监听 `0.0.0.0`，不要让 `Origin` 不可信的浏览器页面读取会议数据，
+  不要给面板开 CORS。只把面板地址交给用户，不写进公开日志。
+- 面板应当随 MCP stdio 进程启动和退出，不要 fork 一个脱离宿主的守护进程。用户停用
+  插件时宿主会关闭这个 Server；插件要响应 `SIGTERM` / stdin 结束并释放端口。需要
+  回调 URL 时，公网中继属于用户／插件自己的部署，不能假设 `127.0.0.1` 能被外部服务
+  直接访问。
+- 需要用户提供的密钥时，把变量名和默认值写进 `mcp.json`，值写成
+  `${secret:my_key}`；用户在知了的 MCP 设置里加密保存 `my_key`，宿主连接时把它展开
+  到 `env`、`args`、`headers` 等字段。不要把真实 Token、SecretKey、Cookie 写进
+  `plugin.json`、`SKILL.md`、脚本或仓库。**没有配置的 `secret` 会展开成空串**，插件
+  必须自己检测并给出“还缺哪一项”的可理解错误，不能带着空密钥调用外部接口。
+- MCP 进程和面板仍以当前用户权限运行。令牌路径、回环监听、签名校验和密钥引用只是在
+  降低误用面，不是系统级沙箱。
+- 插件用自己的运行时和依赖。宿主不保证用户机器上有裸 `node`、`python`、`npx` 或某个
+  绝对路径；如果 `mcp.json` 使用它们，要在 README 写明版本要求，并承担找不到时给出
+  清楚错误的验收。不要把依赖安装写进安装预览阶段。
+
 ## 5. hooks：`hooks.json`（只属于 Agent Plugin）
 
 hooks 是可选增强，不是必需项。导入不会执行，安装后默认停用；只有在用户启用能力包、并**逐项授权**某个 handler 后，它才会在独立子进程里运行。用 `hooks.json` 时要接受：用户可能永远不授权它，你的 Skill 和 MCP 必须不依赖 hooks 也能工作。
@@ -268,7 +364,14 @@ hooks 是可选增强，不是必需项。导入不会执行，安装后默认�
 
 ## 6. 安装、冲突与生效
 
-- 安装入口：知了 → 设置 → 能力与连接 → 能力包 →「安装目录…」。先预览（只读，不写文件、不连 MCP、不执行脚本或 hooks），确认后安装。
+- 安装入口有两个，走的是同一个校验、复制和安装记录：
+  - 知了 → 设置 → 能力与连接 → 能力包 →「安装目录…」；
+  - 在桌面对话里把**本机目录**告诉知了，让它预览并安装。智能体先调用只读的预览工具，
+    再把预览返回的 `contentHash` 带给安装工具；安装工具固定要求用户确认，安装后仍然是
+    停用状态。安装/启用/停用的控制权都在用户：智能体没有启用或停用工具的入口，装完必须
+    让用户到上面的设置位置自己选择。这个入口只对桌面对话开放，不从 IM / 自动化 / 对等
+    消息开放，也暂时不接受 URL 或压缩包（需要先下载/解压到本机目录）。
+- 安装会复制整个目录；预览只读，不写文件、不连 MCP、不执行脚本或 hooks。
 - 大小限制：最多 2,000 个文件，总大小不超过 50 MiB，目录嵌套不超过 8 层；不允许符号链接和特殊文件（FIFO、socket 等）。超出就直接拒绝。
 - 整个源目录会被计算内容哈希；预览后到安装前如果内容发生变化，安装会失败，要求重新预览。写完再预览，不要边改边装。
 - 安装后默认停用。启用后才会对之后的新任务生效；正在运行的任务不会因为新启用而获得能力。停用会对下一个任务生效，正在运行的任务会被收紧。
@@ -296,6 +399,7 @@ hooks 是可选增强，不是必需项。导入不会执行，安装后默认�
 - [ ] `SKILL.md` 的 `metadata` 值全是字符串；没有把 `allowed-tools` 写成数组；总长度不超过 65,536 字符；正文非空。
 - [ ] `mcp.json` 没有多余字段；没有 `sse`；没有密钥；占位符只用在 `command` / `args` / `env` / `cwd`；stdio 命令是单个 token 且能找到可执行文件。
 - [ ] 如果有 hooks：只用 `SessionStart` / `PostToolUse`；脚本可执行；stdout 只有一个合法 `additional_context` JSON 或为空；3 秒内完成；不依赖 hooks 授权才能完成核心功能。
+- [ ] 如果声明了 `documents`：只引用同包 MCP Server 和真实工具；`read` 返回统一块结构且不夹带日志；`edit/create` 的产物路径真实存在；`document_read` / `document_edit` 在启用能力包后能自动路由，停用后明确不可用。
 - [ ] 没有符号链接；文件数 ≤ 2,000，总大小 ≤ 50 MiB，目录深度 ≤ 8。
 - [ ] 已在知了的安装预览里看过：`ok`、警告、不支持项、冲突；没有“已存在所以跳过”的核心组件。
 - [ ] 实际走一遍：安装 → 默认停用 → 启用 → 用 `load_skill` 看正文 → 需要时读附件或运行脚本 → MCP 工具能用 → 停用/重装不丢 `${PLUGIN_DATA}`。
@@ -306,7 +410,7 @@ hooks 是可选增强，不是必需项。导入不会执行，安装后默认�
 在仓库里，相关校验器与回归测试是：
 
 ```bash
-npx vitest run test/interoperable-fixtures.test.ts test/capability-install.test.ts test/plugin-hooks.test.ts
+npx vitest run test/interoperable-fixtures.test.ts test/capability-install.test.ts test/plugin-hooks.test.ts test/documents.test.ts
 ```
 
 - `readAgentPlugin(dir)`（`vendor/zhiliao-core/src/capability/agent-plugins.ts`）：只读解析一个 Agent Plugin，返回清单、Skills、MCP Servers、问题与不支持项。

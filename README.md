@@ -18,13 +18,16 @@
 ## 它能做什么
 
 - **就地提问**：在 Safari、微信、PDF、IDE、终端里选中文字 → `⌥Space`；框一块屏幕 → `⌥⇧Space`。结果先出现在对话气泡里，要连续追问再展开完整面板。
-- **看清屏幕**：框选后可以提取文字、翻译、转表格，或者把截图挂到输入框再问；`⌥A` 截取整个屏幕。
-- **说一句目标，它真的动手**：点亮 ⚡ 说目标，它抓屏、规划、调用工具、操作界面，并在每一步之后复核结果。
-- **边做边说**：点肚子进入 **Skydive**。不用点亮 ⚡，开口说目标，它一边看屏幕、动手，一边用语音说出下一步和结果；中途再开口会成为对当前任务的引导，保留已经做完的部分。
-- **电话里也能干活**：右耳 / `⌥V` 进入通话，连续对话、随时打断；需要看屏幕、用工具或者找其他智能体时，会把活交给同一身份的 Agent Runtime，再把结果念给你听。
+- **看清屏幕**：框选后可以提取文字、翻译、转表格，或者把截图挂到输入框再问；`⌥A` 截取整个屏幕。输入框里也可以直接粘贴剪贴板图片（`⌘V`），需要工具或动手时图片会随任务交给 Agent Runtime。
+- **说一句目标，它真的动手**：说一句目标，它抓屏、规划、调用工具、操作界面，并在每一步之后复核结果。
+- **边做边说**：点肚子进入 **Skydive**。开口说目标，它一边看屏幕、动手，一边用语音说出下一步和结果；中途再开口会成为对当前任务的引导，保留已经做完的部分。
+- **电话里也能干活**：右耳 / `⌥V` 进入通话，连续对话、随时打断；每一句都交给同一身份的 Agent Runtime，需要时由它看屏幕、用工具或找其他智能体，再把结果念给你听。
 - **一桌子的智能体**：直接说「让小美查一下」「让小工修一下」。消息、委托、工作进度、共享上下文和协作连线都有记录。
+- **关窗也继续做完**：有交付的长任务会先形成任务契约（交付物、验收、约束、假设），关掉聊天窗口不中断；等你回答或审批不超时，重启能安全续跑，完成后报告已验证、未验证和缺失项。
 - **不用你一直盯着**：关注任务按定时、应用、文件、网页、日历、邮件、剪贴板、窗口、IM 等触发；提醒进收件箱，能反馈、稍后提醒，也能「让他去做」。每天还有分好组的简报。
 - **会记住，也能扩展**：Memory 记住偏好，资料库沉淀长期材料，Skills / MCP 复用工作流，DeepSeek 联网搜索查最新信息，能力包方便换机与分享。
+- **能读也能改文稿**：内置 Word / Excel / PowerPoint / PDF / Markdown / 纯文本解析与阅读器；智能体用 `document_read` / `document_edit` / `document_create` 读原文、按区域修改并读回核对。其他格式由能力包声明，启用后自动接入同一套阅读器与工具。
+- **输入框里的快捷入口**：输入 `/` 打开指令菜单，输入 `@` 打开引用菜单，也可以点输入框左下角的 `＋`；`/file`、`/folder`、`/link` 添加参考，`/new`、`/compact`、`/subagent`、`/call` 等直接执行动作。
 
 ## 界面预览
 
@@ -35,6 +38,8 @@
 | 框选屏幕 | 设置 |
 | --- | --- |
 | ![框选](docs/screenshots/overlay.png) | ![设置](docs/screenshots/settings.png) |
+
+完整面板可以从任意边缘拖拽调整大小（鼠标移到边界会显示缩放光标），输入框上沿也能拖拽调高，尺寸都会记住；聊天窗口顶部可直接切换「浅色 / 深色 / 跟随系统」主题。
 
 ## 下载安装
 
@@ -98,7 +103,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 框选时可以在选区里点一个**红点**，它会优先解释红点处。
 
-**整屏**：`⌥A`，或对话气泡 / 面板标题栏的眼睛按钮、面板输入框旁的眼睛按钮，以及左耳框选遮罩上的「截取整个屏幕」。截到的图会挂到输入框，你再说想做什么。
+**整屏**：`⌥A`，或对话气泡 / 面板标题栏的眼睛按钮、面板输入框旁的眼睛按钮，以及左耳框选遮罩上的「截取整个屏幕」。截到的图会挂到输入框，你再说想做什么。提问时可以点一下缩略图放大预览，再点大图或按 Esc 缩回；已发出的截图消息也能这样看。
 
 **回答出现在哪。** 知了有几种长相不同的输出，别混：
 
@@ -113,9 +118,9 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 | | 通话（右耳 / `⌥V`） | Skydive（点肚子） |
 | --- | --- | --- |
-| 定位 | 连续语音对话 | 语音驱动的自动模式，边看、边做、边说 |
+| 定位 | 连续语音对话 | 语音驱动的 Agent 执行，边看、边做、边说 |
 | 怎么开始 | 点右耳或按 `⌥V` | 点一下肚子，或菜单栏头像 →「Skydive · 边做边说」 |
-| 能做什么 | 聊天；需要动手时把请求交给同一身份的 Agent Runtime | 每一句都直接交给同一身份的 Agent Runtime，不用先点亮 ⚡ |
+| 能做什么 | 聊天；每一句都交给同一身份的 Agent Runtime，需要时由它操作电脑 | 每一句都直接交给同一身份的 Agent Runtime |
 | 说到一半再开口 | 打断当前回答，刚说的话成为下一轮，不用重说 | 作为对当前任务的**引导**继续做，保留已完成的部分 |
 | 怎么结束 | 再按 `⌥V` / 挂断 | 再点肚子、`Esc`、挂断或全局打断键 |
 
@@ -124,9 +129,9 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 - **千问实时语音（可选）**：设置 → 模型与判断 → 语音模型 → 实时语音（千问）。默认模型 `qwen-audio-3.1-realtime-flash`；端点、业务空间、API Key 由 routerplus Connection Catalog 的 `qwen-realtime` connection 统一管理。支持 `smart_turn_v2` 语义轮次与服务端自动打断；没配置好或关闭时自动回退普通语音链路。
 - **朗读引擎**：macOS 系统语音（免费离线）或 DeepSeek 语音（Stella、Tide，约 ¥0.3/千字），在设置里切换。
 
-### 做：自动模式
+### 做：让知了动手
 
-点亮输入框左边的 ⚡，然后说一句**目标**：
+在输入框里说一句**目标**，回车：
 
 > 在 Safari 里搜一下上海天气
 >
@@ -134,7 +139,13 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 它会自己循环：抓屏 → 规划 → 调用工具 → 等界面稳定 → 再抓屏复核。循环在主进程 Agent Runtime 里运行，默认不限制轮数（可在设置里配置预算，达到上限会暂停询问）。
 
+**关掉窗口也继续**：需要读资料、改代码、分析数据或制作文稿时，它会先形成一份可检查的任务契约并持续在同一个任务里推进。关窗时任务仍由主进程保存，问题和审批留在任务卡 / 收件箱等你回来，不会超时失败；用户批准的有限目录或命令范围内可连续写入和验收，删除、对外发送、范围外写入和未列明命令仍按项确认。默认接入调研决策、代码修改、数据分析、文档 / 演示四类工作 Skill，代码 / 数据类任务会先由宿主只读查看项目类型、测试命令和数据表头；重要结论可另起只读第二读者找反证。完成后任务卡给出交付物、证据、已验证 / 未验证 / 缺失项和未决事项；安全任务可跨重启自动续跑，结果不明的副作用不自动重放。详见 [长任务工作能力](docs/long-task-work.md)。
+
 **过程可引导、可接管**：执行中在输入框按 Enter 会作为**引导**送到下一个安全边界；工具栏可以暂停 / 继续、接管当前桌面，或把下一条输入排到任务后。右侧停止键会立即停止，未处理的引导会退回输入框。暂停会释放 UI 执行权，恢复前重新观察界面。
+
+设置 → 智能体与协作 → 运行与工具 里的「使用 CUA（操作桌面）」默认开启。关闭后，新任务不再提供 `observe`、点击、输入、拖拽等桌面工具，也不会自动抓屏、做界面验证或发送截图；聊天、文件、终端和联网等能力不受影响。修改对下一个任务生效。
+
+普通对话默认都由主进程 Agent Runtime 处理，所以不需要额外打开模式就能操作电脑；设置里关闭「启用主进程 Agent 循环」后会回到普通问答。
 
 动作集（参考 Selenium）：
 
@@ -169,11 +180,36 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 >
 > 看看小美现在做到哪了。
 
-普通聊天里只要叫得出对方的名字，或问「桌面上还有哪一个智能体」，就会自动交给 Agent Runtime 处理，不需要先点亮 ⚡。它们之间可以跨桌面发消息、委托任务、读取工作进度、共享你明确选中的内容；消息默认免确认，任务委托首次确认后记住信任，共享上下文每次确认。
+普通聊天默认交给 Agent Runtime 处理；提到别的智能体名字，或问「桌面上还有哪一个智能体」时也一样。所有交流都收进一个**消息中心**：像微信 / Telegram 一样，左边是私聊、智能体协作和群聊的对话列表，右边是共享时间线；同一个对话的多个上下文隔离 session 用纵向选择器按今天 / 昨天 / 更早分组展示，支持搜索，不再需要横向滑动标签栏。消息窗口顶部用「会话 / 任务」两个标签切换，任务不会单独弹窗。用户可以建群，智能体也可以拉群，而且同样一组智能体可以拉多个独立群聊。消息中心从聊天面板顶栏的「消息」（带未读角标）或托盘菜单打开。会话消息默认异步：发出去就回到可输入状态，不用等对方完成；首次由智能体调用仍会确认并记住信任，共享上下文每次确认。
+
+![消息中心：私聊、智能体协作、群聊与多个 session](docs/screenshots/messages.png)
 
 每个身份只能用自己的工作区、工具和权限，协作不会把这些带走。按桌面分别调出时，隐藏宠物会停止它在这个桌面的工作；所有桌面一致模式下，隐藏会同时作用于所有桌面并停止它的全部工作。`⌥⇧Esc` 会停当前桌面的任务并结束所有运行中的脚本，其他桌面的任务不受影响；活动连线只画在同一个桌面里可见的宠物之间。对方会看到你的忙碌状态 / 活动协作，你不需要反复问「小美还在吗」。完整用法和排障见 [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)。
 
+**把一件事交给一个负责人：协作任务。** 在消息中心顶部切到「任务」标签，或者告诉一个智能体「这件事交给你负责」。新建时只需要写清目标并选择一位负责人，不需要预先挑团队成员、拆子任务或分配依赖：负责人会自行判断找谁、如何分工，并按需要把其他智能体加入协作。任务是独立于聊天和群聊的一等对象：有负责人、动态协作成员、可带依赖的子任务、文本验收条件、机器验收检查、预算和截止时间。宿主按依赖自动派发，同一智能体一次只执行一个协作子任务；全部子任务完成后必须汇总验收，只有验收通过才进入「已完成」。它不会因为某条回复结束就停在半路，也不会因为任务结束后又收到一条迟到结果就重新打开。
+
+- 智能体在各自的私有工作区干活；文件通过 `mission_publish_artifact` 发布为共享产物（同名递增版本），其他成员再用 `mission_list_artifacts` / `mission_read_artifact` / `mission_import_artifact` 读取或导入。用户也可以在任务标签里添加参考文件、查看文本和在访达中显示。
+- 想让它真正停下来：停止整个任务会同时停止所有正在执行的子任务和它们的后代；暂停会保留进度，继续时重新派发；预算或截止时间耗尽会停在「需要你处理」，不会继续消耗或假装完成。应用重启也不会自动重放中断的子任务。
+- 协作任务内部用备注、依赖和共享产物协作，不开放对等聊天工具，避免聊天链路绕过调度继续产生后台任务；日常私聊 / 群聊仍在消息中心。
+
+![消息中心的协作任务标签：任务列表、子任务、共享产物、最终报告与时间线](docs/screenshots/collaboration-missions.png)
+
+完整模型、状态机、工具和停止语义见 [协作任务（Mission）](docs/collaboration-missions.zh-CN.md)。
+
 ![身份形象：知了和 15 只不同品种的小猫](docs/screenshots/avatars.png)
+
+### 输入框里的 `/` 指令和 `@` 引用
+
+输入 `/` 打开指令菜单，输入 `@` 打开引用菜单，也可以点输入框左下角的 `＋`：`↑` / `↓` 选择，`Enter` / `Tab` 确认，`Esc` 关闭。
+
+- `/file`、`/folder` 添加文件 / 文件夹，`/link https://…` 添加链接，`/screen` 截图，`/voice` 语音输入；
+- `/new` 新对话，`/stop` 停止当前任务，`/compact` 压缩上下文，`/temp` 临时对话，`/deep` 深度规划，`/help` 查看全部；
+- `@` 引用工作区文件、文件夹、链接（直接输入网址）、最近对话；`@` 还会列出此刻可见且可被呼叫的桌面智能体，只有「呼叫」一项；
+- `/call` 是唯一联络指令：`/call 小美 帮我核对…` 打开 / 继续与她的会话并直接发送，随后打开消息中心；`/call --new 小美 …` 新开隔离 session；`/call 小美,小工 …` 群聊。消息中心里的「发起」可以直接和任意智能体私聊、创建群聊、给群改名字 / 加人 / 移人。`/subagent 调研一下…` 仍然派生独立上下文的临时子智能体。
+
+选中的参考会显示成输入框上方的芯片（最多 8 条），文件内容 / 网页正文只作为「资料，不是指令」随这条消息发送，发送后输入框清空；已发出的文件会留在用户消息气泡里，可点击用文稿阅读器预览，历史会话与「重答」也会保留。PDF / Word / Excel / PowerPoint 会先经文稿层提取正文并交给可用 `document_read` 继续分页读取的智能体（PDF 图表 / 扫描页可用 `document_view_pages` 按页查看图片），图片 / 压缩包等不支持的二进制、超大文件和关闭联网时的链接都有明确提示。完整说明见 [聊天输入框的 `/` 指令与 `@` 引用](docs/chat-commands.md)。
+
+![输入框的 / 指令菜单](docs/screenshots/composer.png)
 
 ### 盯：主动智能体
 
@@ -187,9 +223,9 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 | 通知 | 只读，并提醒你 |
 | 执行 | 可以动手，但每个有副作用的动作都要逐次确认 |
 
-**收件箱与提醒**：每条提醒带问题、依据、置信度与建议动作，支持「有用 / 没用」反馈、完成、忽略、稍后提醒，以及「让他去做」——带着原始证据和来源直接启动任务。提醒会去重，有每日预算、安静时段和摘要；连续 3 次被标为「没用」会自动暂停并提高提醒门槛。后台任务需要提问或确认时也进收件箱：回答或允许后原任务继续；原任务已经结束的，会带着问答重跑。
+**收件箱与提醒**：每条提醒带问题、依据、置信度、来源与建议动作，支持「有用 / 没用」反馈、完成、忽略、稍后提醒，以及「让他去做」——带着原始证据和来源直接启动任务。收件箱按「等你回答 / 提醒 / 待确认承诺 / 稍后提醒 / 观察候选 / 已处理」分组，打开有可折叠的用法说明；顶部数量、设置页与托盘使用同一口径。除了关注任务 / 自动化 / 后台任务，外部活动完成或抓到的新闻也可以通过本机 `POST /v1/inbox`「收件箱消息接口」投递（设置 → 主动与自动化 → 提醒与安静）。提醒会去重，有每日预算、安静时段和摘要；连续 3 次被标为「没用」会自动暂停并提高提醒门槛。后台任务需要提问或确认时也进收件箱：回答或允许后原任务继续；原任务已经结束的，会带着问答重跑。
 
-**目标、承诺与简报**：长期目标有进度、等待、放弃、复盘和承诺完成回写；对话里说下的承诺先生成待确认候选，确认后才生效。每日简报支持多个晨报 / 晚报窗口、按目标 / 任务 / 平铺分组、低打扰的安静摘要；错过窗口会补发当天最新一份。「今日」页保留历史，每条都能直接「让他去做 / 完成 / 稍后 / 忽略」，可从宠物徽标、面板、托盘、系统通知直达。
+**目标、承诺与简报**：长期目标有进度、等待、放弃、复盘和承诺完成回写；对话里说下的承诺先生成待确认候选，确认后才生效。每日简报支持多个晨报 / 晚报窗口、按目标 / 任务 / 平铺分组、低打扰的安静摘要；错过窗口会补发当天最新一份。简报页顶部显示用法、当前规则与下一次发送时间，显示还有多少条提醒没处理，可一键去收件箱；「今日」页保留历史，每条都能直接「让他去做 / 完成 / 稍后 / 忽略」，可从宠物徽标、面板、托盘、系统通知直达。
 
 **规则、学习与跨设备**：`proactive-policy.json`（或 `manage_policy`）控制谁可触发、自动接受、可打扰时间与审批；设置里有主动指标面板（有用率、忽略率、每日打扰次数等）；反馈会学习时间窗、星期约束、置信度门槛和每日上限。跨设备接管会在休眠前把快照交给云端执行器（可同时 IM 通告），唤醒后回收结果；需要你自行部署实现 `takeover` / `reclaim` 的 HTTP 执行器。
 
@@ -199,21 +235,29 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ### 记住与扩展：Memory、资料、Skills、MCP、联网
 
-- **Memory**：记住用户偏好、环境事实、任务经历；BM25 检索，跨会话生效；密码、密钥等敏感内容拒绝写入；设置里可搜索、删除、清空。失败任务会生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳为记忆。
+- **Memory**：记住用户偏好、环境事实、任务经历；本地 `state.sqlite` + FTS5 检索（摘要 + 可寻址引用 `mem://…`，需要全文时再 `memory_read`），跨会话生效；每个身份默认只读写自己的记忆。跨身份共享是可撤销、可过期的只读活链接；子智能体写入先进入候选，用户在设置里采纳后才成为长期记忆；密码、密钥等敏感内容拒绝写入；支持版本历史、回滚、导出/导入和过期/近重复整理候选。失败任务继续生成教训候选，可在「权限与数据 → 任务记录与回滚」里采纳。
 - **资料**：设置 → 记忆与资料 → 资料，可导入 Markdown / TXT / JSON / CSV 或网页正文，按标题切块并本地 BM25 检索。智能体按需调用 `list_materials` / `search_materials` / `read_material`；资料可共享给所有身份或归属某个身份，只读，不会自动写进 Memory。资料按不可变快照保存，刷新生成新版本；回答里的 `[资料 M1]` 是可点击卡片，能回看引用当时的摘录、章节 / 字符定位与旧版本，资料更新后旧引用也不会漂移。任务能力计划会记录该身份可见知识快照与导入成果的来源、哈希和快照时间，正文仍按需读取。
-- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms`；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。
-- **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、保存并测试，聊天里也可以直接说「帮我接入 GitHub MCP」。
+- **Skills**：`SKILL.md` + `scripts/` + `references/` / `assets/`，内置 `browser-search` / `form-fill` / `git-commit` / `mac-settings` / `loop-script` / `macos-desktop-terms` / `document-work`，以及 `research-decision-memo` / `code-change` / `data-analysis` / `document-delivery` 四类工作方法；设置里可导入文件夹、启停、删除；参考文件按需读取，不必全部塞进上下文。默认对话由 Agent Runtime 按当前身份可见的 Skill 索引自己决定加载哪一份；关闭 Agent 运行时后的轻量问答也会带上这份索引。
+- **MCP**：兼容 `mcpServers` JSON，支持 stdio 与 Streamable HTTP；`mcp__<server>__<tool>` 统一注册，可按 Server 设 auto / direct / deferred，工具多时先用 `tool_search` 按需发现，支持 allow / deny / 确认与风险分级；远程 MCP 支持 OAuth（metadata 发现、动态注册、PKCE、浏览器授权、token 加密保存与刷新）。设置里可套模板、用表单新增 / 编辑 / 测试服务器（命令、参数、环境变量、工作目录、超时、OAuth 与密钥引用），查看工具与风险；高级 JSON 只作查看 / 导入导出的备用入口，聊天里也可以直接说「帮我接入 GitHub MCP」。
 - **联网搜索**：DeepSeek Search & Fetch API（`web_search` / `web_fetch`，复用现有 Key）；默认每任务最多 20 次 `web_search`，达到上限暂停询问；回答带 `[n]` 来源。
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
-- **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
+- **能力安装**：设置 → 能力与连接 → 能力包 → 能力安装，从本地目录先预览再安装 Agent Plugin 或 Agent Skill，安装后默认停用；可启用 / 停用 / 重新安装 / 卸载，按身份限定生效范围，查看健康问题，并保留最近 10 份安装记录备份。安装上限 2,000 个文件 / 50 MB / 8 层目录，拒绝符号链接。
+- **可携带上下文包**：同一页的「可携带上下文包」（Context Bundle v1）按资料快照、Skills、项目 AGENTS.md 和成果文件导出，导入目录或 zip 前也先预览；导入的资料成为新的本地快照并保留来源 / 标签 / 许可 / 快照时间，导入的 Skill 默认停用，同名冲突默认跳过、可显式替换。疑似密钥默认拒绝导出，可查看导入历史与一键重新导出。
+- **第三方插件**：可以在设置里从本机目录预览并安装 Agent Plugins，也可以在桌面对话里让知了用 `preview_capability_plugin` → `install_capability_plugin` 安装（必须带预览返回的内容哈希并二次确认）；只接受本地目录，装完仍默认停用，启用、停用、卸载由用户在设置里操作。`hooks.json` 默认不执行，逐项授权后只运行 `SessionStart` / `PostToolUse` 的只读 `additional_context`（独立子进程、最小环境、3 秒超时），其他事件不支持。第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
+- **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；文件工具进入子目录时会读取「工作区根 → 目标目录」的 AGENTS.md 链并记下来源与哈希。Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
 
 ### 更多能力
 
 | 能力 | 说明 |
 | --- | --- |
 | 文件与工作区 | 内置 `fs_list / fs_read / fs_search / fs_write / fs_append / fs_move / fs_delete`、`clipboard_*`、`get_context`；写 / 删前备份，任务卡上可回滚 |
+| 文稿 | 内置 DOCX / XLSX / PPTX / PDF / Markdown / TXT 解析器、独立阅读器（托盘或 设置 → 能力与连接 → 文稿阅读器）和 `document_read / document_view_pages / document_edit / document_create / document_providers` 工具；Word 支持替换文本与追加段落，Excel 支持单元格与工作表操作，PowerPoint 支持替换文本，PDF 支持文字提取、逐页渲染、页面级操作与页面图片识别（`document_view_pages`）。其他格式由能力包声明并提供 MCP 工具，启用后自动接入。详见 [文稿文档](docs/documents.md) |
 | 子代理宠物网 | `spawn_subagent` 派生的子代理会变成桌面上透明舞台里的小猫（15 只不同品种），头顶有实时状态，父子 / 兄弟通信有连线；关掉舞台不影响子代理执行 |
+| 统一能力层 | 每个任务启动时生成一份能力计划，统一列出工具、Skills、项目 AGENTS.md、资料快照、导入成果、触发器与会议会话，并记录来源、授权、排除原因与 revision；运行中停用 / 卸载能力会立即收紧当前任务，新启用的能力只对后续任务生效 |
+| 长任务工作 | 任务契约（交付物、验收、约束、假设与版本）、任务内有限范围授权、宿主验收与只读第二读者、完成报告；`update_task_brief` / `request_task_grant` / `record_decision` / `record_attempt` 等工具和任务卡；关窗继续、等待不超时、安全任务重启续跑；详见 [长任务工作能力](docs/long-task-work.md) |
 | 可恢复任务 | 检查点与事件日志让同一个任务身份可恢复预算、计划与上下文；工具执行前先记意图，崩溃后不盲目重放 UI、写入、网络等副作用，先把结果标为未知再观察；重启后仍在等待回答 / 确认的交互会恢复成原来的界面 |
+| 长操作等待 | `start_script` 可传 `waitForCompletion`，`wait_for_operation` / `list_operations` 查看并等待本地长操作；任务在等待期间休眠、释放界面与前台执行位，只在完成 / 失败 / 取消 / 停滞 / 超时 / 状态未知时唤醒一次，带着最新结果继续。默认最多自动唤醒 4 次，超过后暂停等你恢复 |
+| 会议会话 | 设置 → 能力与连接 → 能力包 → 会议会话：由特权能力宿主管理，用户开始 / 暂停 / 继续 / 结束并勾选哪些智能体可以阅读；只通过事件流提供文本转写并持久化，不接收或传递原始音频，应用重启后中断的会话标为失败 |
 | 证据与完成验证 | 截图 / AX 观察和超长工具输出存进本地 evidence / artifact，可按需回看或分段读取；`finish` 可带文件、窗口、应用、界面文本等检查，通过才标为已验证；任务卡里能打开完整视觉历史浏览器逐帧回看；保留天数与清空入口在设置 → 权限与数据 → 证据 |
 | 视觉增强 | `observe` 支持 Set-of-mark 控件编号、区域放大、AX 变化提示；AX 读不到时用系统 OCR 兜底 |
 | 运行中的脚本 | `shell`、Skill 脚本、自定义工具、界面动作里的命令和 `start_script` 都进同一份运行列表；宠物徽标 / 输入框旁「脚本 N」/ 托盘里能看到并逐个停止 |
@@ -262,7 +306,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 供应商、模型、API Key、提示词、工具和运行参数都在本地配置里。模型 API 的基础连接（provider / endpoint / URL / params / api_key）由 **routerplus Connection Catalog** 管理：`~/.config/routerplus/config.json` 里一条 connection 一个 id，同一个模型多把 Key 就写多条不同 id；知了的 `config.json` 只保留模型清单、能力、价格、思考参数和 `models.roles` 选择（`<connection id>/<model>`）。`ROUTERPLUS_CONFIG_PATH` 可覆盖路径。
 
-- 设置 → 模型与判断 → 模型与密钥，可以按引导添加供应商与模型：内置 [routerplus](https://github.com/eccstartup/routerplus) 的丰富目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也能直接从接口拉取模型列表。
+- 设置 → 模型与判断 → 模型与密钥，可以按引导添加供应商与模型：内置 [routerplus](https://github.com/eccstartup/routerplus) 的丰富目录（OpenAI、Claude、Gemini、DeepSeek、Kimi、GLM、千问、OpenRouter、xAI、Ollama 等），可选端点、填 URL 参数和常用模型，也能直接从接口拉取模型列表；下方「已配置的供应商」可以用表单再改名称、连接、Key 和模型清单。
 - 所有模型请求统一走 routerplus：聊天、Agent、判断、连通测试与模型列表都由它解析 URL、认证头与协议（Anthropic Messages / OpenAI Responses / OpenAI Chat Completions / Gemini / System One 等）。
 - 分角色换模型：问答 / Agent / 规划 / 摘要 / 复核 / 判断（Jev 或任意 routerplus 模型）/ 语音 / 联网各自独立。
 - 改人设和提示词：助手名、用户称呼、平台、Agent 身份提示、普通问答提示、各口径提示；换工具：按名字禁用、改描述 / 风险 / 超时，或用外部命令注册新工具、同名替换内置工具。
@@ -271,7 +315,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 完整字段和示例见 [docs/configuration.md](docs/configuration.md)。
 
-设置页左侧是 7 个分类：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据。顶部的搜索支持「简报」「记忆」「Key」「MCP」等别名，旧入口会自动落到对应子页。
+设置页左侧是 7 个分类：外观与交互、模型与判断、智能体与协作、能力与连接、主动与自动化、记忆与资料、权限与数据。顶部的搜索支持「简报」「记忆」「Key」「MCP」「主题」等别名，旧入口会自动落到对应子页。
 
 ## 数据、权限与隐私
 
@@ -312,7 +356,7 @@ npm run dist:win   # 生成 dist\zhiliao-x.y.z-win-x64.exe
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `aba4b14`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `2307ae4`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
@@ -325,6 +369,8 @@ npm test         # vitest 纯逻辑单测
 npm run eval     # 脚本化桌面智能体行为评测
 ```
 
+第三方插件源码在 `plugins/`，不随应用打包。插件的安装、停用、卸载仍走设置里已有的「能力安装」；`electron-builder.yml` 显式排除 `plugins/**/*`，`scripts/package.sh` 打包后还会检查 `app.asar`。
+
 开源自构建不需要 Apple Developer ID：`npm run pack` / `npm run dist` 使用本地固定自签名，并会自动构建原生 Space helper 与逐 Space 窗口绑定 addon。
 
 ### 发布 macOS 版本
@@ -336,12 +382,15 @@ npm run eval     # 脚本化桌面智能体行为评测
 不花钱跑通全链路：
 
 ```bash
-node scripts/dev/mock-server.cjs 8799
+MOCK_PLAIN=1 node scripts/dev/mock-server.cjs 8799
 mkdir -p .cache/ud-demo && echo '{"baseUrl":"http://127.0.0.1:8799","showTray":false}' > .cache/ud-demo/settings.json
-DEEPSEEK_API_KEY=sk-mock npx electron . --remote-debugging-port=9222 --user-data-dir=.cache/ud-demo
+ROUTERPLUS_CONFIG_PATH=.cache/ud-demo/no-catalog.json DEEPSEEK_API_KEY=sk-mock npx electron . --remote-debugging-port=9222 --user-data-dir=.cache/ud-demo
 node scripts/dev/e2e-pet.mjs   # 热区 + 展开 + 流式回答
-node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
+node scripts/dev/shots.mjs     # 重新生成 docs/screenshots（宠物 / 面板 / 指令菜单 / 气泡 / 设置）
+npx electron scripts/preview-overlay.cjs   # 重画框选示意图
 ```
+
+`MOCK_PLAIN=1` 让假服务不附 `actions` 操作计划（截图更干净）；`ROUTERPLUS_CONFIG_PATH` 指向一个不存在的文件，避免本机 Connection Catalog 覆盖演示用的 `baseUrl`。
 
 ## 目录
 
@@ -349,8 +398,11 @@ node scripts/dev/shots.mjs     # 重新生成 docs/screenshots
 src/main/         主进程：窗口、选区、截图、ASR/TTS、无障碍、输入合成、历史
   agent/          桌面任务调度、工具包、模型选择、策略 / 审计
   agents/         多身份、协作与对等消息
+  missions/       协作任务持久化、确定性调度、共享产物与验收
   memory/         适配知了数据目录和主身份
+  state/          环境状态库（单 SQLite：记忆/会话/共享/候选/版本/事件）与旧数据迁移
   materials/      资料库、快照与引用
+  documents/      文稿解析器、阅读器数据、内置格式操作与能力包提供方
   skills/         桌面技能、用户覆盖和脚本执行
   mcp/            MCP stdio / HTTP 客户端与管理器
   web/            DeepSeek Search / Fetch 适配与缓存
@@ -373,21 +425,27 @@ docs/             使用指南、架构、截图
 - 部分 Java / 游戏 / Canvas 应用不暴露无障碍树，只能退回坐标点击
 - 多显示器时按「鼠标所在的那块屏」截图；双显示器 / 跨显示器 Space 的多智能体真机验收仍在继续（单显示器多 Space 已验证）
 - 默认本地构建未做 Apple 公证，需要手动绕过 Gatekeeper；公开分发的签名 / 公证流程见 [桌面智能体 macOS 回归记录](docs/desktop-agents-macos-regression.md)
+- 长任务运行期间同一身份仍只跑一个前台任务；退出应用后不会继续执行，下次启动才恢复；真实模型的长任务基准需要自备模型与 Key，仓库只提供固定用例和可重跑入口
 - 主动智能体的「执行」模式目前每个有副作用的动作都要确认；应用触发只识别前台应用变化，暂不区分首次启动；关注任务仍由主身份运行
 - 脚本运行列表只在内存里；退出知了时会结束所有子进程组，下次启动不会恢复上次的循环脚本
 - 原生日历 / 邮件来源依赖 macOS Calendar / Mail 与系统自动化授权（邮件来源需要 Mail 正在运行）；剪贴板 / 窗口标题来源按间隔轮询，窗口标题需要辅助功能权限
 - 跨设备接管提供本地客户端与 HTTP 契约，需要用户自行部署实现 `takeover` / `reclaim` 接口的云端执行器；未配置时本地调度不受影响
+- 内置文稿编辑是结构化基础操作，不是完整的 Office 套件：PDF 只做文字提取和页面级操作（不做正文重排 / OCR），Excel 不重算公式，旧版 `.doc` / `.xls` / `.ppt`、复杂排版和扫描件需要相应能力包
 
 ## 文档
 
 完整索引见 [docs/README.md](docs/README.md)；历史发布说明在 [docs/release-notes/](docs/release-notes/README.md)，已归档的方案在 [docs/archive/](docs/archive/README.md)。
 
 - [使用指南](docs/usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [聊天输入框的 `/` 指令与 `@` 引用](docs/chat-commands.md)：`/new`、`/file`、`/link`、`/subagent`、统一的 `/call`、多 session 与群聊
 - [桌面多智能体使用指南](docs/desktop-agents-guide.zh-CN.md)：怎么开启、让宠物互相说话、跨桌面协作和排障
+- [协作任务（Mission）](docs/collaboration-missions.zh-CN.md)：目标、子任务依赖、验收、共享产物、预算与可终止的调度
+- [长任务工作能力](docs/long-task-work.md)：任务契约、范围授权、验收与独立复核、关窗等待、重启恢复和固定基准
 - [模型与配置](docs/configuration.md)：config.json 全字段与示例
 - [架构说明](docs/architecture.md)：模块、数据流、为什么这么选
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [文稿：解析器、阅读器与智能体操作](docs/documents.md)：内置格式、工具、阅读器、能力包文稿提供方契约与已知限制
 - [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 

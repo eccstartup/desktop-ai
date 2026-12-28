@@ -3,7 +3,9 @@ import {
   MAIN_AGENT_ID,
   type AgentIdentity,
   type PeerAgentSummary,
+  type PeerConversationKind,
   type PeerDelivery,
+  type PeerGroup,
   type PeerMessage,
   type PeerThread,
   type PeerThreadKind,
@@ -11,7 +13,7 @@ import {
   type PeerTrust
 } from '../../shared/agents'
 import { getSettings, readDataJson, writeDataJson } from '../store'
-import { getAgent, listAgents } from './identity-registry'
+import { agentDisplayName, getAgent, listAgents } from './identity-registry'
 import { presenceManager } from './presence'
 
 const FILE = 'peer-threads.json'
@@ -20,6 +22,225 @@ const MAX_THREADS = 200
 const FINISHED_STATUSES: PeerThreadStatus[] = ['done', 'failed', 'stopped']
 const RETENTION_CHECK_INTERVAL = 60 * 60 * 1000
 let lastRetentionCheck = 0
+
+/** 双人对话 id 只由两个参与者决定；同一个方向 / 反向的消息属于同一个逻辑会话。 */
+export function directConversationId(a: string, b: string): string {
+  return `dm_${pairKey(a, b).replace('|', '_')}`
+}
+
+export function peerConversationTitle(
+  participants: readonly string[],
+  kind: PeerConversationKind,
+  title?: string
+): string {
+  const explicit = title?.trim()
+  if (explicit) return explicit.slice(0, 120)
+  const names = participants.map((id) => agentDisplayName(id))
+  if (kind === 'group') return `群聊 · ${names.join('、')}`.slice(0, 120)
+  return names.join(' ↔ ').slice(0, 120)
+}
+
+/** 用户也始终可以查看 / 插话，所以这里的“参与者”仅列智能体身份。 */
+export function peerThreadForAgent(thread: PeerThread, agentId: string): boolean {
+  return (
+    thread.participantAgentIds.includes(agentId) ||
+    thread.callerAgentId === agentId ||
+    thread.targetAgentId === agentId
+  )
+}
+
+export function listPeerThreadsForConversation(conversationId: string): PeerThread[] {
+  return loadThreads()
+    .filter((thread) => thread.conversationId === conversationId)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/** 最近一个 session；调用方自己决定是否只取未停止 / 未超限的。 */
+export function latestPeerThreadForConversation(conversationId: string): PeerThread | null {
+  return listPeerThreadsForConversation(conversationId)[0] ?? null
+}
+
+/** 按参与者集合找最近的群聊（不看 session，一个群聊 id 下可以有多个 session）。 */
+export function findPeerGroupConversation(
+  participantIds: readonly string[],
+  title?: string
+): string | null {
+  const wanted = [...new Set(participantIds)].sort().join('|')
+  const matches = listPeerGroups().filter(
+    (group) => [...new Set(group.participantAgentIds)].sort().join('|') === wanted
+  )
+  const named = title?.trim()
+    ? matches.find((group) => group.title === title.trim())
+    : undefined
+  return (named ?? matches[0])?.id ?? null
+}
+
+/* ---------------------------- 群聊本身 ---------------------------- */
+
+const GROUPS_FILE = 'peer-groups.json'
+
+interface GroupsFile {
+  version: number
+  groups: PeerGroup[]
+}
+
+function loadGroupsFile(): PeerGroup[] {
+  const raw = readDataJson<GroupsFile | unknown[] | null>(GROUPS_FILE, null)
+  const list = Array.isArray(raw)
+    ? raw
+    : isPlainObject(raw) && Array.isArray(raw['groups'])
+      ? raw['groups']
+      : []
+  const out: PeerGroup[] = []
+  for (const item of list) {
+    if (!isPlainObject(item) || typeof item['id'] !== 'string') continue
+    const participantAgentIds = (Array.isArray(item['participantAgentIds'])
+      ? item['participantAgentIds']
+      : []
+    ).filter((id): id is string => typeof id === 'string' && Boolean(id))
+    if (!participantAgentIds.length) continue
+    out.push({
+      id: item['id'],
+      title:
+        typeof item['title'] === 'string' && item['title'].trim()
+          ? item['title'].trim().slice(0, 120)
+          : peerConversationTitle(participantAgentIds, 'group'),
+      participantAgentIds: [...new Set(participantAgentIds)],
+      createdBy: typeof item['createdBy'] === 'string' ? item['createdBy'] : 'system',
+      createdAt: typeof item['createdAt'] === 'number' ? item['createdAt'] : Date.now(),
+      updatedAt: typeof item['updatedAt'] === 'number' ? item['updatedAt'] : Date.now()
+    })
+  }
+  return out
+}
+
+function saveGroups(groups: PeerGroup[]): void {
+  writeDataJson(GROUPS_FILE, { version: 1, groups } satisfies GroupsFile)
+}
+
+/**
+ * 群聊记录是“逻辑对话”的元数据，一个群聊可以有多个 session。
+ * 旧版本只在 PeerThread 上保存参与者 / 标题，这里按 conversationId 懒补齐。
+ */
+export function listPeerGroups(): PeerGroup[] {
+  const groups = loadGroupsFile()
+  let changed = false
+  for (const thread of loadThreads()) {
+    if (thread.conversationKind !== 'group') continue
+    const index = groups.findIndex((group) => group.id === thread.conversationId)
+    if (index < 0) {
+      groups.push({
+        id: thread.conversationId,
+        title: thread.title || peerConversationTitle(thread.participantAgentIds, 'group'),
+        participantAgentIds: [...new Set(thread.participantAgentIds)],
+        createdBy: thread.callerAgentId || 'system',
+        createdAt: thread.createdAt,
+        updatedAt: thread.updatedAt
+      })
+      changed = true
+      continue
+    }
+    const current = groups[index]
+    if (!current) continue
+    const merged = [...new Set([...current.participantAgentIds, ...thread.participantAgentIds])]
+    if (merged.length !== current.participantAgentIds.length) {
+      groups[index] = { ...current, participantAgentIds: merged }
+      changed = true
+    }
+  }
+  if (changed) saveGroups(groups)
+  return groups.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export function getPeerGroup(id: string): PeerGroup | null {
+  return listPeerGroups().find((group) => group.id === id) ?? null
+}
+
+export function createPeerGroup(input: {
+  id?: string
+  title?: string
+  participantAgentIds: string[]
+  createdBy?: string
+}): PeerGroup {
+  const participantAgentIds = [...new Set(input.participantAgentIds.filter(Boolean))]
+  const now = Date.now()
+  const group: PeerGroup = {
+    id: input.id || `grp_${crypto.randomBytes(5).toString('hex')}`,
+    title: peerConversationTitle(participantAgentIds, 'group', input.title),
+    participantAgentIds,
+    createdBy: input.createdBy || 'system',
+    createdAt: now,
+    updatedAt: now
+  }
+  const groups = loadGroupsFile()
+  const existing = groups.findIndex((item) => item.id === group.id)
+  if (existing >= 0) groups[existing] = group
+  else groups.push(group)
+  saveGroups(groups)
+  return clone(group)
+}
+
+export function updatePeerGroup(
+  id: string,
+  patch: { title?: string; participantAgentIds?: string[] }
+): PeerGroup | null {
+  const groups = loadGroupsFile()
+  const index = groups.findIndex((group) => group.id === id)
+  if (index < 0) return null
+  const current = groups[index]
+  if (!current) return null
+  const participantAgentIds = patch.participantAgentIds
+    ? [...new Set(patch.participantAgentIds.filter(Boolean))]
+    : current.participantAgentIds
+  if (!participantAgentIds.length) return null
+  const next: PeerGroup = {
+    ...current,
+    participantAgentIds,
+    ...(patch.title?.trim() ? { title: patch.title.trim().slice(0, 120) } : {}),
+    updatedAt: Date.now()
+  }
+  groups[index] = next
+  saveGroups(groups)
+  return clone(next)
+}
+
+/** 发送方 @ 了新成员、或群聊参与者变化后，把群记录同步到并集。 */
+export function syncPeerGroupParticipants(
+  conversationId: string,
+  participantAgentIds: readonly string[],
+  title?: string,
+  createdBy?: string
+): PeerGroup | null {
+  const group = getPeerGroup(conversationId)
+  if (group) {
+    const merged = [...new Set([...group.participantAgentIds, ...participantAgentIds])]
+    if (
+      merged.length === group.participantAgentIds.length &&
+      (!title || title === group.title)
+    ) {
+      return group
+    }
+    return updatePeerGroup(conversationId, {
+      participantAgentIds: merged,
+      ...(title ? { title } : {})
+    })
+  }
+  if (!participantAgentIds.length) return null
+  return createPeerGroup({
+    id: conversationId,
+    title,
+    participantAgentIds: [...participantAgentIds],
+    createdBy: createdBy || 'system'
+  })
+}
+
+export function touchPeerGroup(conversationId: string): void {
+  const groups = loadGroupsFile()
+  const group = groups.find((item) => item.id === conversationId)
+  if (!group) return
+  group.updatedAt = Date.now()
+  saveGroups(groups)
+}
 
 interface ThreadsFile {
   version: number
@@ -43,6 +264,24 @@ function normalizeThread(raw: unknown): PeerThread | null {
   ) {
     return null
   }
+  const callerAgentId = raw['callerAgentId']
+  const targetAgentId = raw['targetAgentId']
+  const participantAgentIds = [
+    ...new Set(
+      (Array.isArray(raw['participantAgentIds'])
+        ? raw['participantAgentIds'].filter((item): item is string => typeof item === 'string')
+        : []
+      ).concat(callerAgentId === 'user' ? [targetAgentId] : [callerAgentId, targetAgentId])
+    )
+  ]
+  const conversationKind: PeerConversationKind =
+    raw['conversationKind'] === 'group' || participantAgentIds.length > 2 ? 'group' : 'direct'
+  const conversationId =
+    typeof raw['conversationId'] === 'string' && raw['conversationId']
+      ? raw['conversationId']
+      : conversationKind === 'direct'
+        ? directConversationId(callerAgentId, targetAgentId)
+        : `grp_${raw['id']}`
   const statuses: PeerThreadStatus[] = [
     'pending-confirm',
     'queued',
@@ -68,6 +307,9 @@ function normalizeThread(raw: unknown): PeerThread | null {
         text: m['text'].slice(0, 12000),
         ts: typeof m['ts'] === 'number' ? m['ts'] : Date.now(),
         kind,
+        ...(Array.isArray(m['recipients'])
+          ? { recipients: m['recipients'].filter((x): x is string => typeof x === 'string') }
+          : {}),
         ...(Array.isArray(m['contextRefs'])
           ? { contextRefs: m['contextRefs'].filter((x): x is string => typeof x === 'string') }
           : {})
@@ -77,8 +319,33 @@ function normalizeThread(raw: unknown): PeerThread | null {
   const resultRaw = isPlainObject(raw['result']) ? raw['result'] : undefined
   return {
     id: raw['id'],
-    callerAgentId: raw['callerAgentId'],
-    targetAgentId: raw['targetAgentId'],
+    conversationId,
+    conversationKind,
+    participantAgentIds,
+    title:
+      typeof raw['title'] === 'string' && raw['title'].trim()
+        ? raw['title'].trim().slice(0, 120)
+        : peerConversationTitle(participantAgentIds, conversationKind),
+    sessionIndex:
+      typeof raw['sessionIndex'] === 'number' && raw['sessionIndex'] > 0
+        ? Math.floor(raw['sessionIndex'])
+        : 1,
+    ...(Array.isArray(raw['unreadForAgentIds'])
+      ? {
+          unreadForAgentIds: raw['unreadForAgentIds'].filter(
+            (x): x is string => typeof x === 'string'
+          )
+        }
+      : {}),
+    ...(Array.isArray(raw['activeTaskIds'])
+      ? {
+          activeTaskIds: raw['activeTaskIds'].filter(
+            (x): x is string => typeof x === 'string'
+          )
+        }
+      : {}),
+    callerAgentId,
+    targetAgentId,
     originDesktopKey: typeof raw['originDesktopKey'] === 'string' ? raw['originDesktopKey'] : 'system',
     delivery: raw['delivery'] === 'queue' ? 'queue' : 'insert',
     kind: raw['kind'] === 'delegation' ? 'delegation' : 'message',
@@ -190,9 +457,27 @@ export function deletePeerThread(id: string): boolean {
 
 export function deletePeerThreadsForAgent(agentId: string): number {
   const threads = loadThreads()
-  const next = threads.filter((t) => t.callerAgentId !== agentId && t.targetAgentId !== agentId)
+  const next = threads.filter(
+    (t) =>
+      t.callerAgentId !== agentId &&
+      t.targetAgentId !== agentId &&
+      !t.participantAgentIds.includes(agentId)
+  )
   const removed = threads.length - next.length
   if (removed) saveThreads(next)
+  const groups = loadGroupsFile()
+  const keptGroups: PeerGroup[] = []
+  let groupsChanged = false
+  for (const group of groups) {
+    if (!group.participantAgentIds.includes(agentId)) {
+      keptGroups.push(group)
+      continue
+    }
+    const participants = group.participantAgentIds.filter((id) => id !== agentId)
+    groupsChanged = true
+    if (participants.length >= 2) keptGroups.push({ ...group, participantAgentIds: participants })
+  }
+  if (groupsChanged) saveGroups(keptGroups)
   return removed
 }
 
@@ -245,6 +530,32 @@ export function checkPeerSend(
   return { ok: true, caller, target }
 }
 
+/** 用户直接在智能体对话窗口插话时没有发送方智能体，只校验目标是否活跃 / 可呼叫。 */
+export function checkPeerTarget(
+  targetAgentId: string
+): { ok: boolean; error?: string; target?: AgentIdentity } {
+  if (!canUsePeerCollaboration()) return { ok: false, error: '全局协作已关闭' }
+  const target = getAgent(targetAgentId)
+  if (!target) return { ok: false, error: '目标身份不存在或已被删除' }
+  if (!target.callable) return { ok: false, error: `「${target.name}」已关闭「可被呼叫」` }
+  if (!presenceManager.isAgentActive(targetAgentId)) {
+    return { ok: false, error: `「${target.name}」当前在所有桌面都隐藏，不能接收消息 / 请求` }
+  }
+  return { ok: true, target }
+}
+
+/** 某个智能体开始处理 / 打开会话后，清掉它对应的未读提醒。 */
+export function markPeerThreadRead(threadId: string, agentId: string): PeerThread | null {
+  const threads = loadThreads()
+  const thread = threads.find((item) => item.id === threadId)
+  if (!thread) return null
+  if (!thread.unreadForAgentIds?.includes(agentId)) return clone(thread)
+  thread.unreadForAgentIds = thread.unreadForAgentIds.filter((id) => id !== agentId)
+  thread.updatedAt = Date.now()
+  saveThreads(threads)
+  return clone(thread)
+}
+
 export function checkWorkAccess(
   targetAgentId: string
 ): { ok: boolean; error?: string; target?: AgentIdentity } {
@@ -264,36 +575,104 @@ export function checkWorkAccess(
 export interface CreateThreadInput {
   callerAgentId: string
   targetAgentId: string
+  /** 省略时：双人对话使用两个成员的稳定 id；群聊按相同参与者集合复用 / 新建 */
+  conversationId?: string
+  conversationKind?: PeerConversationKind
+  participantAgentIds?: string[]
+  title?: string
+  sessionIndex?: number
   originDesktopKey: string
   delivery?: PeerDelivery
   kind?: PeerThreadKind
   status?: PeerThreadStatus
-  text: string
+  text?: string
+  /** 只建一个空 session（对话窗口的「新会话」），第一条用户消息再由 append 写入 */
+  allowEmpty?: boolean
+  /** 第一条消息点名给谁处理；默认目标身份 */
+  recipients?: string[]
   callerTaskId?: string
   deliverResult?: boolean
   sharedContext?: boolean
 }
 
 export function createPeerThread(input: CreateThreadInput): { ok: boolean; thread?: PeerThread; error?: string } {
-  const check = checkPeerSend(input.callerAgentId, input.targetAgentId)
+  // 用户在消息中心建群 / 开新 session 时，发送方是 'user'，只校验目标身份存在。
+  const check =
+    input.callerAgentId === 'user'
+      ? getAgent(input.targetAgentId)
+        ? { ok: true }
+        : { ok: false, error: '目标身份不存在或已被删除' }
+      : checkPeerSend(input.callerAgentId, input.targetAgentId)
   if (!check.ok) return { ok: false, error: check.error }
   const text = (input.text ?? '').trim()
-  if (!text) return { ok: false, error: '消息不能为空' }
+  if (!text && input.allowEmpty !== true) return { ok: false, error: '消息不能为空' }
   const settings = getSettings().collaboration
   maybePrunePeerHistory()
   const threads = loadThreads()
+  const participantAgentIds = [
+    ...new Set(
+      (input.participantAgentIds?.length
+        ? input.participantAgentIds
+        : input.callerAgentId === 'user'
+          ? [input.targetAgentId]
+          : [input.callerAgentId, input.targetAgentId]
+      ).filter(Boolean)
+    )
+  ]
+  const conversationKind: PeerConversationKind =
+    input.conversationKind === 'group' || participantAgentIds.length > 2
+      ? 'group'
+      : input.conversationId
+        ? (input.conversationKind ?? 'direct')
+        : 'direct'
+  const conversationId =
+    input.conversationId ||
+    (conversationKind === 'direct'
+      ? directConversationId(participantAgentIds[0], participantAgentIds[1])
+      : findPeerGroupConversation(participantAgentIds, input.title) ??
+        `grp_${crypto.randomBytes(5).toString('hex')}`)
+  const group =
+    conversationKind === 'group'
+      ? getPeerGroup(conversationId) ??
+        syncPeerGroupParticipants(
+          conversationId,
+          participantAgentIds,
+          input.title,
+          input.callerAgentId
+        )
+      : null
+  const sessionIndex =
+    input.sessionIndex ??
+    Math.max(
+      0,
+      ...threads
+        .filter((thread) => thread.conversationId === conversationId)
+        .map((thread) => thread.sessionIndex)
+    ) + 1
   const activePair = threads.filter(
     (t) =>
-      ((t.callerAgentId === input.callerAgentId && t.targetAgentId === input.targetAgentId) ||
-        (t.callerAgentId === input.targetAgentId && t.targetAgentId === input.callerAgentId)) &&
+      t.conversationId === conversationId &&
       !['done', 'failed', 'stopped'].includes(t.status)
   )
   if (activePair.length >= settings.maxThreadsPerPair) {
-    return { ok: false, error: `与这个身份的未完成线程已达上限（${settings.maxThreadsPerPair}）` }
+    return { ok: false, error: `这个对话未完成的 session 已达上限（${settings.maxThreadsPerPair}）` }
   }
   const now = Date.now()
+  const firstRecipients = input.recipients?.length
+    ? input.recipients
+    : [input.targetAgentId]
   const thread: PeerThread = {
     id: `th_${crypto.randomBytes(5).toString('hex')}`,
+    conversationId,
+    conversationKind,
+    participantAgentIds,
+    title:
+      group?.title ??
+      peerConversationTitle(participantAgentIds, conversationKind, input.title),
+    sessionIndex,
+    unreadForAgentIds: text
+      ? [...new Set(firstRecipients)].filter((id) => id !== input.callerAgentId)
+      : [],
     callerAgentId: input.callerAgentId,
     targetAgentId: input.targetAgentId,
     originDesktopKey: input.originDesktopKey || 'system',
@@ -303,15 +682,18 @@ export function createPeerThread(input: CreateThreadInput): { ok: boolean; threa
     ...(input.callerTaskId ? { callerTaskId: input.callerTaskId } : {}),
     ...(input.deliverResult ? { deliverResult: true } : {}),
     ...(input.sharedContext ? { sharedContext: true } : {}),
-    messages: [
-      {
-        id: `pm_${crypto.randomBytes(4).toString('hex')}`,
-        from: input.callerAgentId,
-        text: text.slice(0, 12000),
-        ts: now,
-        kind: 'message'
-      }
-    ],
+    messages: text
+      ? [
+          {
+            id: `pm_${crypto.randomBytes(4).toString('hex')}`,
+            from: input.callerAgentId,
+            text: text.slice(0, 12000),
+            ts: now,
+            kind: 'message',
+            ...(firstRecipients.length ? { recipients: [...new Set(firstRecipients)] } : {})
+          }
+        ]
+      : [],
     createdAt: now,
     updatedAt: now
   }
@@ -327,21 +709,36 @@ export function appendPeerMessage(
   const threads = loadThreads()
   const thread = threads.find((t) => t.id === threadId)
   if (!thread) return { ok: false, error: '线程不存在' }
-  if (thread.status === 'stopped') return { ok: false, error: '线程已停止，不能继续发送' }
   const limit = Math.max(1, Math.floor(getSettings().collaboration.maxMessagesPerThread || 24))
   if (thread.messages.length >= limit) {
     return { ok: false, error: `线程消息已达上限（${limit}），请新建线程` }
   }
   const text = (message.text ?? '').trim()
   if (!text) return { ok: false, error: '消息不能为空' }
+  const recipients = (message.recipients ?? []).filter((id) => typeof id === 'string' && id)
+  const impliedRecipients =
+    message.from === 'system'
+      ? []
+      : recipients.length > 0
+        ? recipients
+        : message.from === 'user'
+          ? thread.participantAgentIds
+          : thread.participantAgentIds.filter((id) => id !== message.from)
+  const unread = new Set(thread.unreadForAgentIds ?? [])
+  if (message.from !== 'user' && message.from !== 'system') unread.delete(message.from)
+  for (const id of impliedRecipients) {
+    if (id !== message.from) unread.add(id)
+  }
   thread.messages.push({
     id: message.id ?? `pm_${crypto.randomBytes(4).toString('hex')}`,
     from: message.from,
     text: text.slice(0, 12000),
     ts: message.ts ?? Date.now(),
     kind: message.kind ?? 'message',
+    ...(recipients.length ? { recipients } : {}),
     ...(message.contextRefs ? { contextRefs: message.contextRefs } : {})
   })
+  thread.unreadForAgentIds = [...unread]
   thread.updatedAt = Date.now()
   saveThreads(threads)
   return { ok: true, thread: clone(thread) }
@@ -369,6 +766,7 @@ export function stopPeerThread(
   if (!thread) return { ok: false, error: '线程不存在' }
   if (thread.status === 'stopped') return { ok: true, thread: clone(thread) }
   thread.status = 'stopped'
+  thread.activeTaskIds = []
   thread.result = { ok: false, error: reason }
   thread.archivedAt = Date.now()
   thread.updatedAt = Date.now()

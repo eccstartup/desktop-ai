@@ -1,5 +1,108 @@
 # 更新日志
 
+## 0.16.2（默认由 Agent Runtime 处理对话）
+
+- **默认进入 Agent Runtime**：`ChatApp` 取消按关键词 / Skill 触发词 / 对等智能体名字 / 自动模式按钮分流的 `shouldUseAgent`，普通文字、图片、文稿附件、重答和「让知了处理」都直接 `agent:start`；消息中心私聊同样默认交给该身份的 Agent Runtime。关闭设置「启用主进程 Agent 循环」后才回退轻量 `chat` / 识图 / 语音链路。移除输入框 ⚡ 自动模式按钮、`/auto` 指令与文档里的自动模式入口，危险命令报错改为「命令风险太高，不执行」。
+- **语音默认进入 Agent Runtime**：麦克风语音提问不再只走轻量链路，默认 `agent:start` 并带 `fromVoice`，气泡保留语音来源标记、回答按朗读设置播放；通话与 Skydive 中每一句都交给同一身份的 Agent Runtime，挂断 / 打断仍停止对应任务；普通语音提问后清掉挂起的图片与屏幕快照上下文。
+- **MCP 只读免确认**：`mcp_config` 的 `list` / `test`（含未指定 action）不弹确认，`add` / `update` / `remove` / `enable` / `disable` 与 OAuth 变更仍需确认；开启确认模式后仍逐项确认。
+- **文档与测试**：同步更新 README、使用指南、架构说明、聊天指令、配置、文稿与能力包文档；新增 `/auto` 不再是指令的用例与 MCP 确认策略用例。`npm test`（120 个文件 / 591 个测试，589 项通过、2 项按环境默认跳过）、`npm run typecheck`、`npm run build` 通过；本机 macOS arm64 打包、签名校验与本地安装验证完成。
+
+## 0.16.1（长任务工作能力：关掉窗口也把同一个任务做完）
+
+- **任务契约与完成报告**：有交付的复杂任务先形成 `TaskBrief`（目标、交付物、必需项、约束、非目标、输入、验收、假设、写入范围和预算快照），简单问答不强制；模型只能追加约束 / 交付物 / 验收，不能删必需项、改预算或扩权，每次修改版本递增并保留旧版本。计划步骤新增 `outputs` / `doneWhen` / `evidenceIds`；新增 `update_task_brief`、`record_decision`、`record_attempt` 工具，关键决定、被否方案和失败路线在压缩或恢复后仍注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项、下一步）。任务卡展示契约、验收证据、计划、决定、授权和交付报告。`finish` 新增一次 `rebuttal` 答辩参数，宿主检查新增 `file_sha256` / `file_regex` / `json_valid` / `json_path` / `json_equals` / `document_shape` / `document_contains` / `xlsx_table` / `command`。
+- **关窗继续、等待不超时**：任务状态、检查点、问题、审批和交付先原子写盘再通知窗口（临时文件、`fsync`、rename、目录 `fsync`，事件追加也 `fsync`）；窗口重建后从持久任务补回任务卡、问题、计划、契约、产物、验证与报告。问题和确认取消自动超时，任务进入 `waiting` 并记录 `waitingReason`，同时进入收件箱；任务被自动恢复或只能从检查点处理时，回答 / 确认会先找回原任务。预算到达上限时保留已完成部分，等用户决定继续、调整或停止，模型不能自行延长。
+- **一次范围授权与审批绑定**：新增 `request_task_grant`。用户可批准有限目录范围、是否允许执行命令和确切命令清单；授权绑定任务 ID，任务结束即失效并保留历史。路径按真实落点校验（父目录 / 目标符号链接、`..`、同前缀兄弟目录），额外禁止根目录、整个 home、系统目录和知了自己配置 / 状态目录。范围内可备份撤销的写入与验收可自动执行；删除、对外发送、网络、UI、范围外写入和未列明命令仍逐次审批。审批绑定工具、任务、目标、前像 / 后像或参数摘要，保存实际 diff / 命令预览；等待期间文件或参数变化会让旧同意失效并重新询问。文件工具按真实物理目标串行化，保留写前备份与写后 `fsync`。
+- **工作 Skills、预检与第二读者**：新增 `research-decision-memo` / `code-change` / `data-analysis` / `document-delivery` 四个内置工作 Skill 与正反触发样例；代码 / 数据任务开始时由宿主只读预检项目类型、可用测试 / 构建命令、数据文件表头和上次失败证据，查不到写未知。需要复核时另起无工具、只读的第二读者，只给契约、交付物和宿主记录的读取 / 执行清单；blocking 问题先回执行者修复，执行者可答辩一次，仍有分歧交用户并原样写进报告；复核失败或无可靠模型时标为未验证。必需验收失败或交付缺失不能标记为已验证完成，纯文本回复也不能绕过必需契约。
+- **重启恢复与故障注入**：启动时扫描未完成任务，核对未决工具意图的本地写入前后像；安全中断任务自动续跑（同一身份仍前台串行，忙时稍后重试），待回答 / 审批恢复原卡片，用户手动暂停、预算 / 上下文等待保持手动，外部发送 / UI / 网络等未知副作用转为 `unknown_effect` 等待用户、不自动重放。恢复沿用原契约、原范围授权、原权限和原预算。新增子进程真实 `SIGKILL` 故障注入测试，核对保存意图、写入和结果边界不会重复副作用。
+- **偏好与经验**：任务中连续两次用户补充生成偏好候选，用户采纳后才写入可撤销的长期规则并保留来源、版本和旧文本；一次成功只记低信任经历，同一模式成功三次才生成人工审阅的 Skill / 方法候选；失败按任务 / 环境、上下文、计划、工具、验收、权限分层归因。设置页「任务记录与回滚」新增已确认长期规则列表和撤销。
+- **固定基准**：新增 `benchmarks/long-tasks/cases.json`（12 例，覆盖调研备忘录、代码修改、数据分析、文档 / 演示交付和简单问答，默认每例重复 3 次）与 `benchmarks/work-skills/triggers.json`；`npm run benchmark:long-tasks` 需要真实模型和 API Key，默认 CI 只跑结构与行为回归。真实模型分数尚未预置。
+- **文档整理**：新增 [长任务工作能力](docs/long-task-work.md) 作为当前说明，原长任务计划移入归档；更新 README、[使用指南](docs/usage.zh-CN.md) 和 [架构说明](docs/architecture.md) 的任务契约、授权、验收与恢复章节，补齐问题台账和恢复语义。
+- 测试：新增 `test/long-task-runtime.test.ts`、`test/long-task-foundation.test.ts`、`test/task-policy.test.ts`、`test/work-skills.test.ts`、`test/task-fault-injection.test.ts`、`test/task-fault-worker.test.ts`、`test/long-task-benchmark.test.ts`；`npm test`（120 个文件 / 590 个测试，588 项通过、2 项按环境默认跳过）、`npm run typecheck`、`npm run build` 通过；本机 macOS arm64 打包、签名校验与本地安装验证完成。
+
+## 0.16.0（智能体存储升级为环境状态库）
+
+- **单 SQLite 环境状态库**：新增 `src/main/state/db.ts` 与 `src/main/state/sessions.ts`，用 `userData/state.sqlite`（WAL、事务、FTS5）保存长期记忆、会话、共享活链接、候选、记忆版本和状态事件；旧 `memory/*.jsonl` 与 `sessions*.json` 首次启动自动迁移，并保留 `memory/legacy/`、`legacy/sessions/` 备份。schema 与迁移标记见 `state_meta`。
+- **互不干扰的运行时访问**：`MemoryPrincipal`（身份、会话、任务、父任务、来源、暂存写入）只在 `src/main/agent/runtime.ts` 构造；运行时改走 `searchFor / readFor / writeFor / forgetFor`，工具不接受 `agentId`。管理入口（设置页）仍可查看全部身份。删除身份时清理该身份的记忆、FTS 行、版本、共享、候选和会话。
+- **上下文按需读取**：检索返回摘要与 `mem://<agentId>/<id>@<version>` 引用；新增 `memory_read`；提示词由置顶核心记忆和相关记忆组成，受 `memory.injectBudgetTokens` 限制，并记录 `memory.context` 规模事件。FTS5 使用现有 `Intl.Segmenter` 预分词，中文检索仍走原打分组合；只返回命中或置顶记录。
+- **共享是只读活链接**：`memory_shares` + `memory_share` / `memory_unshare` 工具、设置页管理、逐次确认；接收方搜索能看到并读取所有者当前版本，撤销/过期/删除即失效；接收方不能读旧版本、写入或转分享；共享内容作为不可信外部观察渲染。
+- **子智能体候选**：`source=subagent` 的 `memory_write` 和收尾自动情景记忆写入 `memory_candidates(action='add')`，同任务去重、每身份最多 300 条待确认；设置页采纳或忽略，采纳时仍做敏感检查与近重复合并。整理候选 `proposeConsolidation` 仅生成 `merge` / `forget`，确认后才应用。
+- **版本、导出与轨迹**：更新/合并/恢复前保存 `memory_versions`，可查看并恢复为新的当前版本；删除是硬删除并清理版本/共享/FTS；支持记忆导出/导入；`state_events` 记录检索、读取、写入、共享、候选、整理和上下文规模，不存密钥和已删除正文，导出时附带最近事件。
+- **设置页与多智能体交互**：记忆管理抽屉新增按身份筛选、候选、共享、历史版本、整理建议与导出/导入；`memory_share` 受来源限制且逐次确认；对等提示、现有 `share_context`、会话与协作任务边界保持兼容。
+- 新增 `test/state-environment.test.ts`（10 项）；全量 `npm test`（113 个文件 / 561 个测试）、`npm run typecheck`、`npm run build` 通过。存储设计细节已重写进 [docs/architecture.md](docs/architecture.md) 第七节，方案与最终取舍见 [docs/agent-storage-environment-plan.md](docs/agent-storage-environment-plan.md)。
+
+## 0.15.6（协作任务并入消息中心、会话组织与负责人自主组队）
+
+- **协作任务不再单独开窗**：消息窗口顶部新增「会话 / 任务」标签，任务列表、子任务、验收、共享产物与时间线都在任务标签内展示。左侧「任务」、托盘「协作任务」、`openMissions` 与智能体后台创建任务的事件都统一落到这个消息窗口；后台新建任务只更新角标与托盘计数，不会抢焦点弹窗。消息窗口成为任务 IPC 的唯一渲染入口，移除独立任务窗口的创建与恢复逻辑。
+- **会话选择器替代横向滚动**：会话条改为当前会话下拉按钮，弹出按「今天 / 昨天 / 更早」分组的纵向列表，展示标题、最近消息、时间、未读与运行状态；会话超过 4 个时提供本地搜索。会话切换、新会话与独立上下文提示保留在同一个会话条内，不再需要左右滑动标题栏下的标签。
+- **委派只需指定一位负责人**：新建表单移除「参与团队」复选与手动子任务分配，只保留任务名称、目标、一位负责人和可选验收标准；机器检查、预算与截止时间收进可折叠的「高级设置」。界面委派始终启用自动汇总验收，不再暴露关闭验收的开关；新任务文案明确“负责人自行组队与分配、宿主调度并汇总验收”。
+- **负责人自主组队与收口保证**：没有显式子任务的任务由宿主创建 `orchestrator` 统筹子任务；负责人拿到可召集智能体目录，可自己完成，也可用 `mission_add_subtask` 按需加入成员并安排依赖。负责人完成统筹轮次不会结束任务：宿主继续派发协作者，全部普通子任务完成后再进入 `finalizer`，全部验收通过才 `completed`。`mission_create` / `mission_add_subtask` 的工具说明改为默认只委派负责人，由负责人决定怎么组队与分工。
+- 新增 `test/messenger-sessions.test.ts`（3 项：会话显示名 / 倒序、标题与预览搜索、按日期分组）及 `test/missions.test.ts` 的“只指定负责人，负责人自行组队，全部验收通过才结束”回归测试（含统筹 / 汇总角色由宿主维护、动态纳入新成员、负责人统筹轮次不提前完成任务）。`npm test`（112 个文件 / 551 个测试）、`npm run typecheck`、`npm run build` 通过；在隔离数据目录中实机验证任务标签、会话选择器与委派表单。
+
+## 0.15.5（文稿解析、阅读器与智能体操作）
+
+- 新增统一**文稿层**：内置 Markdown / TXT / DOCX / XLSX / PPTX / PDF 解析器，输出统一块结构、目录、正文与元数据。Word 支持标题、列表、表格、图片与段落内加粗 / 斜体；Excel 按工作表暴露行列坐标、值与公式；PowerPoint 读取标题 / 文本 / 表格 / 备注 / 图片；PDF 提取文字、书签与元数据。限制明确：PDF 不做正文重排 / OCR，Excel 不重算公式，旧版 `.doc` / `.xls` / `.ppt` 和复杂版式编辑不在内置范围。
+- 新增五个智能体工具：`document_read`（正文 / 目录 / 元数据，PDF / PPTX 分页、XLSX 指定 sheet / range）、`document_view_pages`（PDF 图表 / 图片 / 扫描页按页查看）、`document_edit`（文本替换、章节、段落、单元格 / 工作表、PDF 页面操作、另存）、`document_create`（Word / Excel / PowerPoint / Markdown / TXT）与 `document_providers`。沿用身份工作区边界、MCP 范围和写前备份；内置 Skill `document-work` 与系统提示要求先读后改、改后回读核对。
+- 新增独立**文稿阅读器**窗口（托盘「文稿阅读器…」或 设置 → 能力与连接 → 文稿阅读器）：PDF 用 PDF.js 逐页渲染并可切到文字，Markdown 安全渲染，Office 用结构化块展示，左侧有目录与最近打开；「让知了处理…」把当前文件预填到对话，由智能体的 `document_edit` 完成修改。
+- 新增能力包**文稿提供方**契约：`plugin.json` 的 `extensions["com.eccstartup.zhiliao"].documents` 声明扩展名、能力和同包 MCP 工具；安装预览展示声明与校验警告，启用后 `document_read` / `document_edit` / `document_create` 和阅读器按扩展名自动路由，并遵守能力包按身份启用范围与身份的 MCP Server 选择。内置格式优先；多个插件冲突时用 `provider` 明确选择。规范见 `docs/documents.md` 与 `docs/capability-authoring.md`。
+- 新增 `test/documents.test.ts`（9 项：各内置格式的真实读写、工具与工作区越界、PDF 页面图片进入视觉上下文、`.demo` 能力包路由与身份 / MCP 范围、安装预览声明）及系统提示 / 能力建议测试；修复 `document_edit.operation` 不得限制为内置枚举，否则插件自定义操作会被提前拒绝。`npm test`（111 个文件 / 547 个测试）、`npm run typecheck`、`npm run build` 通过；另用本机 LibreOffice 独立验证修改后的 DOCX / XLSX / PPTX 可正常打开转换为 PDF，并在隔离实例中实机验证文稿窗口、四种内置格式和中文 PDF 页面渲染。
+- 修复输入框附件无法读文档：`/file` / `@` 选中的 PDF / DOCX / XLSX / PPTX 不再被当成二进制拒绝，改由文稿层提取正文、页数 / 工作表信息与截断提示随消息附上；带这类附件的消息交给 Agent Runtime，可用 `document_read` 按页 / 区域继续读。同时去掉添加文件 / 文件夹后的「已添加」提示，芯片本身即反馈，不打断后续输入。补充 `test/composer-references.test.ts` 回归测试（PDF / DOCX 附件、截断、无文字层、运行时路由）。
+- 发出的文件不再消失：用户消息气泡里显示文件芯片，点击用文稿阅读器预览；附件随会话历史保存，刷新会话或点「重答」仍会保留（相对路径按当前身份工作区解析）。
+- 输入框支持直接粘贴剪贴板图片（`⌘V`）：挂成图片缩略图，发送后显示在用户气泡；普通识图回答走轻量视觉链路，自动模式或需要工具 / 动手执行时连同图片交给 Agent Runtime。
+- 新增 `document_view_pages` 工具：把 PDF 指定页渲染成 JPEG 放进模型视觉上下文（一次最多 4 页），用来识别图表、图片版式和没有文字层的扫描页；`document_read` 结果、系统提示与 `document-work` 会提示按需调用。新增 `src/main/documents/pdf-pages.ts`，并把 PDF.js 已依赖的 `@napi-rs/canvas` 声明为直接依赖。
+
+## 0.15.4（协作任务：依赖调度、验收与共享产物）
+
+- 新增**协作任务（Mission）**：独立于消息会话的一等对象，包含目标、负责人、参与团队、可带依赖的子任务、文本验收条件、机器验收检查、预算 / 截止时间、共享产物、备注和事件时间线。入口：消息中心左侧「任务」、托盘「协作任务」或智能体工具 `mission_create`；独立窗口支持创建、启动、暂停、继续、停止、重试、退回修改、确认验收、删除和子任务增删改。
+- 新增确定性宿主调度器：按依赖自动派发子任务；同一身份同一时间只执行一个协作子任务，遇到用户对话 / 后台任务时排队而不抢占；失败自动重试并回传失败原因；全部普通子任务完成后自动创建「汇总与验收」，只有机器验收通过（以及可选的人工确认）才进入 `completed`。预算 / 最长执行时间 / 截止时间超限会停止当前子任务并停在 `needs_user`；应用重启不自动重放中断的子任务。
+- 完整停止语义：用户停止会终止整棵运行时任务树并保留已完成结果；暂停保留进度并在继续时重新派发；外部停止进入 `needs_user`；任务关闭后收到的迟到结果只写入 `lateCompletions` 审计，不重新打开任务；子任务可用 `mission_fail_subtask` 主动报告无法完成。
+- 新增任务级共享产物与文件交接：每个身份仍在自己的私有工作区执行；`mission_publish_artifact` 发布共享产物（同名递增版本、sha256、发布者、备注），`mission_list_artifacts` / `mission_read_artifact` / `mission_import_artifact` 读取或导回私有工作区；用户可在任务窗口添加文件、查看文本、在访达中显示。共享目录在 `userData/missions/<id>/shared`，最终报告为 `final-report.md`。
+- 新增协作任务工具（`mission_list` / `mission_get` / `mission_create` / `mission_add_subtask` / `mission_update_subtask` / `mission_remove_subtask` / `mission_note` / 共享产物工具 / `mission_fail_subtask`）。`mission_create` 默认创建即启动并需要用户确认；协作任务内部不能再创建嵌套任务，也不开放对等聊天工具，避免绕过调度产生不受控的后台任务。
+- Agent Runtime 新增任务来源 `mission`：与用户前台任务互斥但排队不抢占，确认 / 提问会进入通知体系，支持父子任务树停止；协作任务子任务使用 `noMemory`，不污染智能体长期记忆。
+- 新增 `test/missions.test.ts`（13 项：依赖、并发、每身份单任务、重试、预算、验收、人工确认、退回修改、暂停、停止、迟到结果、版本化产物、崩溃恢复）和 `test/missions-runtime.test.ts`（真实 Agent Runtime 集成：共享产物发布、机器验收、显式失败上报，以及普通对话通过 `mission_create` 创建任务并排队调度）。`npm test`（110 个文件 / 534 个测试）、`npm run typecheck`、`npm run build` 通过。设计说明见 [docs/collaboration-missions.zh-CN.md](docs/collaboration-missions.zh-CN.md)。
+
+## 0.15.3（消息中心：私聊、智能体协作、群聊与多 session）
+
+- 新增统一的**消息中心**（聊天面板顶栏「消息」/ 托盘菜单 / `/call` 后打开）：一个窗口里用类似微信 / Telegram 的三栏布局展示对话列表、共享时间线和会话标签；不再为每个 session 单独弹窗，群聊和聊天记录不会再散落。左侧可按全部 / 私聊 / 协作 / 群聊筛选和搜索，未读角标同步到聊天顶栏与托盘。
+- **和每个智能体身份私聊**：消息中心复用该身份原本的 `ChatSession` 历史，同一对话可开多个互相隔离的 session；每个智能体仍用自己的身份、模型、权限、工作区和记忆。旧历史会在对应身份的对话里自然出现。
+- 把“对等消息线程 / 委托线程”升级成**会话模型**：一个逻辑对话可以包含多个上下文隔离的 session；默认复用最近有消息的 session，`newSession` / `/call --new` 新开。旧 `peer-threads.json` 自动补齐字段并兼容；空白新 session 不会把整条对话的最近消息预览顶掉。
+- 统一输入框入口：`@小美 正文` 与 `/call 小美 正文` 是同一个动作，直接把消息以当前窗口身份发到消息中心，不再先启动一次当前智能体的模型任务；移除 `/msg`。目标完成后回复和 `finish` summary 都留在共享时间线，调用方下次运行也能看到未读回复摘要。
+- **群聊功能完整化**：新增 `PeerGroup` 群聊元数据（群名 / 成员 / 建群者），可以改群名、加人、移人；用户可以从「发起 → 创建群聊」建群，智能体可用 `call_agent` 的多人 `to` 拉群，并传 `newGroup: true` 在同一组成员下拉多个独立群聊。正文 `@名字` 触发对应成员回复；同一 session 可有多个并行任务，全部完成后才归档。多人呼叫的首次确认 / 方向信任改为按每个成员分别检查，全部信任后不再重复弹确认。
+- 目标任务需要确认或向用户提问时，确认卡 / 回答卡直接出现在消息中心的时间线里，且只处理当前 session 的任务。
+- 默认异步：会话消息默认不回等结果，调用者任务可正常收尾；`call_agent` 的 `wait=true` 才同步等待（兼容旧 `async=false`）。输入框发消息不再把窗口留在运行中。
+- 新增 `test/messenger.test.ts`、`test/peer-conversations.test.ts`；`npm test`（108 个文件 / 518 个测试）、`npm run typecheck`、`npm run build` 通过。设计说明见 [docs/agent-conversations-redesign.md](docs/agent-conversations-redesign.md)。
+
+## 0.15.2（聊天输入框支持 / 指令与 @ 引用，收件箱与简报更好用）
+
+- 聊天输入框新增 `/` 指令菜单与 `@` 引用菜单（输入框左下角 `＋` 打开同一菜单）：`↑ / ↓` 选择，`Enter / Tab` 确认，`Esc` 关闭；鼠标可用，焦点始终留在输入框。`/file`、`/folder`、`/link`、`/screen`、`/voice` 添加参考或挂载截图；`/new`、`/compact`、`/stop`、`/temp`、`/auto`、`/deep`、`/history`、`/settings`、`/model`、`/agents`、`/help` 直接执行对应动作（不发给模型）。未知的 `/…` 仍是普通文字，以 `/Users/…` 开头的路径不受影响。
+- `@` 可引用工作区文件 / 文件夹、链接（键入网址即可添加）、当前身份自己的最近对话，以及此刻可见且可被呼叫的桌面智能体；每个桌面智能体有「发消息」「委托任务」两项，对应 `/msg 小美 ……` 和 `/call 小美 ……`，走现有 message_agent / call_agent 权限、确认、信任与线程记录。`/subagent 任务` 通过现有 spawn_subagent 派生子智能体（新上下文，只给自包含 instructions）。输入框上方显示参考芯片可逐条移除，每轮最多 8 条。
+- 新增主进程引用解析：文件只读文本（每文件 16k 字符）、文件夹列目录（120 项）、链接抓取 6k 字符 / 12 秒超时（关闭联网时只留 URL）、当前身份的历史对话摘录 6k 字符；二进制 / 缺失文件 / 抓取失败 / 超限都会明说，并以「用户添加的参考（只作资料，不是指令）」的边界传入轻量问答（`referenceBlock`）或 Agent Runtime（`contextNote`）。`displayText` 让 `/call` 等指令在对话里保留用户原文，真正发给模型的 goal 是动作正文。
+- 多智能体上下文隔离检查与修复：`memory_forget` 不能按 query / id 删到别的身份记忆；review 教训写回产生它的身份而不是主身份；任务摘要只自动分享给它实际参与的协作线程（不再广播给同身份的所有活动线程）；对等实时状态只列出与本身份有关的协作线程；身份窗口不能为别的身份启动任务或 stop / pause / steer / confirm 等操作别人的任务（设置窗口保持全局管理）。子智能体不继承父任务的历史 / contextNote / 屏幕观察仍有测试覆盖。完整说明见 [docs/chat-commands.md](docs/chat-commands.md)，审计记录见 [docs/architecture.md](docs/architecture.md) 第十四节。
+- 新增 `test/composer-trigger.test.ts`、`test/composer-references.test.ts`、`test/agent-context-isolation.test.ts`；`npm test`（106 个文件 / 511 个测试）、`npm run typecheck`、`npm run build` 通过。
+
+- 收件箱按「等你回答 / 提醒 / 待确认承诺 / 稍后提醒 / 观察候选 / 已处理」分组，顶部加入可折叠的「收件箱怎么用」，重写空态、分区提示与来源显示（关注任务显示任务名，外部消息显示 sourceName）。待确认承诺不再同时以 commitment 提醒出现；归档不再显示仍可执行的动作；移除放在观察候选区、会误清全部提醒的「清空收件箱」。
+- 统一「待处理」口径：面板徽标、设置页和托盘都使用 `shared/inbox.ts` 的同一套分组计数，不计稍后提醒、观察候选和每日简报的指针提醒，待确认承诺只计一次；每日清单可用 `notificationsList(limit)` 拉取更长历史，不再会被 100 条上限挤掉旧待办。
+- 每日简报页显示当前规则、下一次发送时间、可折叠用法和「还有 N 条提醒没处理 / 去收件箱统一处理」；底部提示按最新设置显示下次发送时间，分组提示按内容区分；打开简报后对应的「简报已生成」提醒会一并标为已处理。修复从收件箱 / 系统通知打开简报时面板仍停在收件箱的问题。
+- 截图提问时可预览大图：输入框附件、气泡提问栏缩略图，以及对话 / 证据里的截图都能点一下放大到整窗预览，再点大图、右上角 × 或按 Esc 收起；Esc 先收预览，不会把聊天窗口一起关掉。缩略图上加了「点击放大」提示。
+- 新增「收件箱消息接口」：设置 → 主动与自动化 → 提醒与安静 显示本机地址与令牌，可复制 curl 或发送测试消息。仅监听 127.0.0.1、Bearer 令牌鉴权；`POST /v1/inbox` 支持单条或 `{items:[…]}`（最多 50 条）、`GET /v1/health`。活动完成 / 抓到的新闻以 `kind: feed` 写入收件箱（来源显示为 sourceName），不弹系统通知、不占每日提醒额度、不受安静时段影响，也会进入每日简报与统计；`title` 必填，`url` 仅接受 http(s)。
+- 新增 `test/inbox.test.ts`、`test/inbox-feed.test.ts` 与通知预算 / 简报已处理提醒的测试；`npm run typecheck`、`npm run build` 通过。
+
+## 0.15.1（聊天窗口可自由缩放，对话安装插件）
+
+- 完整聊天面板可以从任意一条边或角拖拽调整大小：鼠标移到边界会出现对应方向的缩放光标，右下角保留缩放手柄；拖住哪条边，哪条边就跟手、对边不动，最小 300×460，最大不超过当前屏幕工作区。输入框上沿可以上下拖拽改变高度（也支持 ↑ / ↓），高度会记住；窄面板的标题栏和工具栏会自动收紧。单智能体 / 所有桌面一致模式记在全局设置里（换 Space、重启后仍保留），所有桌面分别显示的模式按「身份 + 桌面」记在 presence 里；隐藏后重开、切到气泡再切回面板都会恢复尺寸，气泡提醒保持固定尺寸。
+- 修复启动时冒出一个空的「回答好了」聊天气泡：启动后只显示宠物，不再把上次退出时开着的对话窗（presence 里的 open 状态）自动恢复出来；位置和尺寸仍保留，下次手动打开照旧。
+- 去掉「秒懂 / 展开 / 往外挖」三种回答方式及设置页「回答方式」：普通问答统一用基础提示，回答长短跟着问题走；聊天请求、历史记录与 config 的 `identity.modes` 不再携带 / 读取这个区分（旧配置里的该字段会在下次保存时被清理）。
+- 聊天窗口标题栏（气泡与完整面板）新增主题下拉：可直接选「浅色 / 深色 / 跟随系统」，不必再去设置页；与设置 → 外观与交互 → 桌面与菜单栏 的主题是同一个设置。各窗口样式统一用语义颜色变量，设置窗口原生底色、关于页、截图遮罩与屏幕文字等覆盖层都已适配。
+- MCP 设置交互重做：已配置的服务器用卡片展示状态、工具与风险，可在表单里编辑命令 / 参数 / 环境变量 / 工作目录 / 超时 / 工具暴露 / OAuth 与密钥引用（`${secret:key}`），改名不会丢原有 cwd / timeout / tools 等字段；新增「只保存」「保存并测试」、删除前确认、「打开 mcp.json」直接打开文件与「在访达中显示」。高级 JSON 仍保留，但改为显式的高级入口，支持校验、合并导入、覆盖保存、复制与两种常见格式。
+- 模型与密钥页新增「已配置的供应商」列表：每个供应商都有「编辑」按钮，打开 ProviderWizard 表单修改名称、连接、Key 和模型清单（编辑时不会自动勾选预设里多出来的模型）；专用连接（实时语音等）的编辑按钮会禁用并提示到对应页面。高级配置（JSON）文案明确标注为一般不需要。
+- 补齐窗口缩放 / 主题 / MCP JSON 校验的测试；`npm test`（101 个文件 / 469 个测试）、`npm run typecheck`、`npm run build` 通过；「录音纪要」插件 51 项测试通过。
+- 修复非激活面板（聊天窗、设置窗）里按 Caps Lock 中英切换不生效：系统只为激活应用处理 Caps Lock 的输入源切换；新增原生 `zhiliao-input-source` helper，面板收到 CapsLock 后经 IPC 用 TIS API 在拉丁 / 非拉丁输入源间切换（遵循系统的 `TISRomanSwitchState` 设置，显式关闭时 no-op）。
+- 修复 Caps Lock 切换时好时坏：之前只在焦点位于 textarea / input 时才处理，焦点落在按钮或消息上时被忽略；现在改为整窗应用级响应，双事件按 80ms 手势去重，切换进行中再按会排队补切。
+- 修复「知了」对已启用 Skill 感知不足：轻量问答（文字 / 语音）的系统提示也会带当前身份可用的 Skill 索引；输入命中 Skill 名称或触发词（例如「关闭录音服务」命中录音纪要的「录音」）时，文字、语音和「重答」都会自动交给 Agent Runtime，不再需要先说「看一下技能」。运行时提示同时要求先 `load_skill` 读全文再照做。
+- 第三方插件不随知了安装包分发：`plugins/` 只保留插件源码，打包由 `electron-builder.yml` 显式排除，并在打包后检查 `app.asar`。
+- 更新 [能力包开发规范](docs/capability-authoring.md)（本机回环面板、长驻进程、MCP `${secret:…}` 与运行时约束）。
+- 新增桌面对话安装插件的智能体工具：`preview_capability_plugin`（只读）、`install_capability_plugin`（必须带预览返回的内容哈希、固定二次确认、复制目录后仍停用）与 `list_capability_plugins`。安装成功后设置页立即刷新，但智能体没有启用/停用/卸载入口；只对 `chat` 来源注册，不从 IM / 自动化 / 对等消息开放。只接受本机目录，不接受网址直装。
+- 补智能体安装流程测试：一句话 → 预览 → 确认 → 安装 → 安装项保持停用并可在设置里看到；以及安装工具的 `chat` 来源隔离和写入确认。
+
 ## 0.15.0（统一能力层与长操作等待）
 
 - 在 `zhiliao-core` 新增统一能力层：只读 Capability Catalog 汇总工具、Skill、AGENTS.md、资料知识快照、导入成果、触发器与会话能力；`resolveTaskCapabilityPlan()` 按身份与策略生成确定性的 `TaskCapabilityPlan`（tools / skills / context / triggers / sessions / grants / provenance / excluded / revision）

@@ -9,7 +9,7 @@ import type {
   ProviderKeyStatus,
   ConnectionCatalogStatus
 } from '../../../../shared/config'
-import { PROVIDER_PRESETS } from '../../../../shared/providerPresets'
+import { PROVIDER_PRESETS, getProviderPreset } from '../../../../shared/providerPresets'
 import type { SettingsSectionId } from '../../../../shared/settings-registry'
 import { ProviderWizard } from '../ProviderWizard'
 import { Toggle } from './controls'
@@ -54,6 +54,22 @@ function keyRefLabel(status: ProviderKeyStatus): string {
   }
 }
 
+/** 能不能用 ProviderWizard 的表单安全地编辑这个供应商（而不是退回 JSON） */
+function canStructuredEdit(provider: ProviderConfig): boolean {
+  if (!provider.routerplus) return true
+  const rp = provider.routerplus
+  if (typeof rp.provider !== 'string') return false
+  const preset = getProviderPreset(rp.provider)
+  if (!preset?.routerplus) return false
+  // 实时语音 / 转写 / 嵌入等专用 connection 有各自的设置页，不走对话模型向导
+  if (!provider.models.length) return false
+  if (rp.endpoint) {
+    const endpoint = preset.routerplus.endpoints.find((e) => e.id === rp.endpoint)
+    if (!endpoint || endpoint.family !== 'chat') return false
+  }
+  return true
+}
+
 /** 模型与密钥：DeepSeek Key、配置、供应商、模型角色与高级 JSON。 */
 export function ModelKeysSettings({
   onNote,
@@ -72,6 +88,7 @@ export function ModelKeysSettings({
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({})
+  const [providerEdit, setProviderEdit] = useState<{ providerId: string; nonce: number } | null>(null)
   const setAgent = (p: Partial<Settings['agent']>): void => {
     void patch({ agent: { ...settings.agent, ...p } })
   }
@@ -316,11 +333,57 @@ export function ModelKeysSettings({
           <ProviderWizard
             config={info.config}
             providerKeys={info.providerKeys}
+            editRequest={providerEdit}
             onNote={onNote}
             onRefresh={async () => {
               await refreshConfig()
             }}
           />
+
+          <section className="sec">
+            <h2>已配置的供应商</h2>
+            <p className="row-desc">
+              用表单改名称、连接地址、Key 和模型清单，不用编辑 JSON。实时语音等专用连接请到各自页面设置。
+            </p>
+            {Object.entries(info.config.models.providers).map(([id, provider]) => {
+              const usedBy = Object.entries(info.config.models.roles)
+                .filter(([, value]) => typeof value === 'string' && (value === id || value.startsWith(`${id}/`)))
+                .map(([role]) => role)
+              const editable = canStructuredEdit(provider)
+              return (
+                <div className="row" key={id}>
+                  <div className="row-main">
+                    <div className="row-label">
+                      {provider.name ?? id} <code className="code">{id}</code>
+                    </div>
+                    <div className="row-desc">
+                      {provider.models.length} 个模型
+                      {usedBy.length ? ` · 用于 ${usedBy.join(' / ')}` : ''}
+                      {provider.routerplus
+                        ? ' · routerplus 连接'
+                        : provider.baseUrl
+                          ? ` · ${provider.baseUrl}`
+                          : ''}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn--ghost btn--sm"
+                    disabled={!editable}
+                    title={
+                      editable
+                        ? '用表单编辑这个供应商'
+                        : '这个连接比较特殊，请到对应功能页或高级配置（JSON）里编辑'
+                    }
+                    onClick={() =>
+                      setProviderEdit({ providerId: id, nonce: Date.now() + Math.random() })
+                    }
+                  >
+                    编辑
+                  </button>
+                </div>
+              )
+            })}
+          </section>
 
           <details className="sec set-advanced">
             <summary>本地配置文件与模板（高级）</summary>
@@ -328,6 +391,7 @@ export function ModelKeysSettings({
               这里保存知了自己的配置：模型角色（选 Connection Catalog 的 id 和模型）、模型清单 /
               能力 / 价格 / 思考参数、身份提示词、工具和运行参数。
               模型 API 的 URL 与 Key 由 routerplus 的 Connection Catalog 管理。
+              一般不需要打开文件：上面的表单已经覆盖了日常的供应商、模型和密钥设置。
             </p>
             <div className="config-file-box">
               <code className="code config-path">{info.path}</code>
@@ -444,9 +508,10 @@ export function ModelKeysSettings({
           </section>
 
           <details className="set-advanced">
-            <summary>高级配置（JSON）</summary>
+            <summary>高级：直接编辑 config.json（一般不需要）</summary>
             <p className="row-desc">
-              这里就是本地 config.json 的完整内容：可以改供应商（routerplus 连接 / endpoint /
+              日常改供应商、模型、密钥请用上面的表单。这里适合批量修改或调试：就是本地
+              config.json 的完整内容，可以改供应商（routerplus 连接 / endpoint /
               params，或旧版 baseUrl / apiKey，以及模型清单和请求头）、模型角色、身份提示词、
               工具（禁用、覆盖、自定义命令工具）和运行时参数。
               保存前会校验，改错不会生效；保存 JSON 会把整份配置写入 config.json。

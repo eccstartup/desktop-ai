@@ -18,6 +18,7 @@ import { DEFAULT_IDENTITY } from '../config/defaults'
 import { getConfig, saveConfig } from '../config'
 import { dataPath, getSettings, readDataJson, writeDataJson } from '../store'
 import { memoryManager } from '../memory/manager'
+import { deleteSessionsByAgent } from '../state/sessions'
 import {
   DEFAULT_PERMISSION_PROFILE_ID,
   getPermissionProfile,
@@ -576,9 +577,8 @@ export function updateAgent(id: string, patch: AgentUpdate): { ok: boolean; agen
 }
 
 function removeSessionFile(agentId: string): void {
-  if (agentId === MAIN_AGENT_ID) return
   try {
-    fs.rmSync(dataPath(`sessions.${agentId}.json`), { force: true })
+    deleteSessionsByAgent(agentId)
   } catch {
     /* ignore */
   }

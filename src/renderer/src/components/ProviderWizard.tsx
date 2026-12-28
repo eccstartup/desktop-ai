@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   GlobalConfig,
   ModelProfile,
@@ -18,6 +18,8 @@ interface Props {
   providerKeys: ProviderKeyStatus[]
   onNote: (text: string) => void
   onRefresh: () => Promise<void>
+  /** 从「已配置的供应商」点编辑时传入；nonce 变化就打开该供应商的表单 */
+  editRequest?: { providerId: string; nonce: number } | null
 }
 
 interface Candidate extends ProviderPresetModel {
@@ -131,7 +133,7 @@ function sameParams(a: Record<string, string> | undefined, b: Record<string, str
   )
 }
 
-export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Props) {
+export function ProviderWizard({ config, providerKeys, onNote, onRefresh, editRequest }: Props) {
   const [show, setShow] = useState(false)
   const [showAllProviders, setShowAllProviders] = useState(false)
   const [presetId, setPresetId] = useState('')
@@ -146,6 +148,7 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
   const [fetching, setFetching] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const appliedEditRef = useRef(0)
 
   const existing = form ? config.models.providers[form.id] : undefined
   const preset = presetId && presetId !== '__custom__' ? getProviderPreset(presetId) : undefined
@@ -189,6 +192,54 @@ export function ProviderWizard({ config, providerKeys, onNote, onRefresh }: Prop
     }
     if (!selectedIds.includes(roleModel)) setRoleModel(selectedIds[0] ?? '')
   }, [selectedIds, roleModel])
+
+  // 结构化编辑已有供应商：复用添加向导，但不把它当成「新建」。
+  useEffect(() => {
+    if (!editRequest || editRequest.nonce === appliedEditRef.current) return
+    appliedEditRef.current = editRequest.nonce
+    const provider = config.models.providers[editRequest.providerId]
+    if (!provider) return
+    const rp = provider.routerplus
+    const preset =
+      rp && typeof rp.provider === 'string'
+        ? getProviderPreset(rp.provider)
+        : getProviderPreset(provider.id)
+    const sameRoute = Boolean(rp && preset && rp.provider === preset.id)
+    if (rp && !sameRoute) {
+      // 连接不是向导支持的 routerplus preset（比如自定义内联连接）：不冒险用表单覆盖
+      return
+    }
+    setPresetId(sameRoute && preset ? preset.id : '__custom__')
+    setForm({
+      id: provider.id,
+      name: provider.name ?? preset?.name ?? provider.id,
+      baseUrl: provider.baseUrl ?? (sameRoute ? '' : preset?.baseUrl ?? ''),
+      auth: provider.auth ?? preset?.auth ?? 'bearer',
+      thinkingStyle: provider.thinkingStyle ?? preset?.thinkingStyle ?? 'none',
+      reasoningEffort: provider.reasoningEffort ?? preset?.reasoningEffort ?? '',
+      keyUrl: preset?.keyUrl,
+      source: sameRoute ? 'routerplus' : 'legacy',
+      endpoint: sameRoute
+        ? provider.routerplus?.endpoint ?? preset?.routerplus?.defaultEndpoint ?? ''
+        : '',
+      params: sameRoute ? { ...(provider.routerplus?.params ?? {}) } : {}
+    })
+    setKeyStorage(provider.apiKey ? 'inline' : 'encrypted')
+    setRoleTarget('none')
+    // 编辑时只保留已有模型为已选；预设里多出来的模型先不勾，避免保存时悄悄加模型
+    setCandidates(
+      candidatesFor(sameRoute ? preset : undefined, provider).map((c) =>
+        c.existing ? c : { ...c, checked: false }
+      )
+    )
+    setRoleModel(provider.models[0]?.id ?? '')
+    setCustomModel('')
+    setFilter('')
+    setKeyInput('')
+    setShowAllProviders(false)
+    setError(null)
+    setShow(true)
+  }, [editRequest, config])
 
   const clearForm = (): void => {
     setPresetId('')

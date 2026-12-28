@@ -120,6 +120,16 @@ export function InboxIcon({ size = 17, className }: IconProps) {
   )
 }
 
+/** 消息中心：两个对话气泡，和收件箱区分开。 */
+export function MessagesIcon({ size = 17, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M4 5.2A2.2 2.2 0 0 1 6.2 3h8.1A2.2 2.2 0 0 1 16.5 5.2v5.1a2.2 2.2 0 0 1-2.2 2.2H9l-3.2 2.2v-2.2H6.2A2.2 2.2 0 0 1 4 10.3z" />
+      <path d="M16.5 8.5h1.3A2.2 2.2 0 0 1 20 10.7v4.6a2.2 2.2 0 0 1-2.2 2.2h-.3v2l-2.7-2h-3.2a2.2 2.2 0 0 1-2.1-1.6" />
+    </svg>
+  )
+}
+
 export function TrashIcon({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>
@@ -189,6 +199,16 @@ export function CloseIcon({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>
       <path d="m6 6 12 12M18 6 6 18" />
+    </svg>
+  )
+}
+
+export function MissionIcon({ size = 18, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="4" y="3.5" width="16" height="17" rx="2.6" />
+      <path d="M8 8.5h8M8 12.5h8M8 16.5h5" />
+      <path d="m3 8 1.5 1.5L7 7" />
     </svg>
   )
 }

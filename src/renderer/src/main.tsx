@@ -14,6 +14,8 @@ const LinesApp = lazy(() => import('./views/LinesApp').then((m) => ({ default: m
 const GreetingApp = lazy(() => import('./views/GreetingApp').then((m) => ({ default: m.GreetingApp })))
 const SpeechApp = lazy(() => import('./views/SpeechApp').then((m) => ({ default: m.SpeechApp })))
 const ScreenTextApp = lazy(() => import('./views/ScreenTextApp').then((m) => ({ default: m.ScreenTextApp })))
+const MessengerApp = lazy(() => import('./views/MessengerApp').then((m) => ({ default: m.MessengerApp })))
+const DocumentsApp = lazy(() => import('./views/DocumentsApp').then((m) => ({ default: m.DocumentsApp })))
 
 const view = (location.hash.replace(/^#\/?/, '') || 'assistant').split('?')[0]
 document.body.dataset.view = view
@@ -69,13 +71,56 @@ function Root() {
                   ? SpeechApp
                   : view === 'screen-text'
                     ? ScreenTextApp
-                    : ChatApp
+                    : view === 'messages'
+                      ? MessengerApp
+                      : view === 'documents'
+                        ? DocumentsApp
+                        : ChatApp
   return (
     <Suspense fallback={null}>
       <View />
     </Suspense>
   )
 }
+
+// macOS 的 Caps Lock「中英切换」只对当前激活的应用生效；知了为了不切 Space，
+// 聊天窗、设置窗都是非激活 NSPanel，系统不会替面板切输入源。面板里 Chromium
+// 仍会把 CapsLock 的 keyup 发给页面（一次按下会连发两三条相邻事件），所以这里
+// 按一次按键补一次切换；是否该由 Caps Lock 切换由主进程按系统设置判断。
+// Caps Lock 切换是应用级行为：焦点在按钮、消息等非输入框元素上时也必须生效。
+let capsLockSwitching = false
+let capsLockQueued = false
+let lastCapsLockAt = 0
+
+function runCapsLockSwitch(): void {
+  capsLockSwitching = true
+  void window.zhiliao
+    .toggleInputSource()
+    .catch(() => undefined)
+    .finally(() => {
+      capsLockSwitching = false
+      if (capsLockQueued) {
+        capsLockQueued = false
+        runCapsLockSwitch()
+      }
+    })
+}
+
+function onCapsLockSwitchKey(event: KeyboardEvent): void {
+  if (event.key !== 'CapsLock' || event.repeat) return
+  const now = Date.now()
+  // 同一次按下 Chromium 会给两三条相邻的 CapsLock 事件，按手势去重；
+  // 去重窗口不能太大，否则用户连续快按几次会被吃掉。
+  if (now - lastCapsLockAt < 80) return
+  lastCapsLockAt = now
+  if (capsLockSwitching) {
+    capsLockQueued = true
+    return
+  }
+  runCapsLockSwitch()
+}
+window.addEventListener('keydown', onCapsLockSwitchKey)
+window.addEventListener('keyup', onCapsLockSwitchKey)
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

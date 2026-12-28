@@ -10,6 +10,8 @@ artifactName: zhiliao-${version}-${arch}.${ext}
 files:
   - out/**/*
   - package.json
+  # 第三方插件由用户在知了里单独安装，不进入知了安装包。
+  - "!plugins/**/*"
 asar: true
 mac:
   category: public.app-category.productivity
@@ -18,6 +20,8 @@ mac:
       to: licenses/routerplus-LICENSE
     - from: native/bin/zhiliao-desktop-spaces
       to: zhiliao-desktop-spaces
+    - from: native/bin/zhiliao-input-source
+      to: zhiliao-input-source
     - from: native/bin/zhiliao-space-window.node
       to: zhiliao-space-window.node
   target:

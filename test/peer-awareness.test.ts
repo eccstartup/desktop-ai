@@ -154,7 +154,7 @@ describe('peer live awareness', () => {
       awarenessThread({ id: `th_${i}`, updatedAt: i })
     )
     const text = renderPeerAwareness([peer()], many, 'zhiliao')
-    expect(text).toContain('还有 2 条正在进行的线程')
+    expect(text).toContain('还有 2 个正在进行的会话')
   })
 
   it('changes the signature when a peer becomes busy or a thread changes state', () => {

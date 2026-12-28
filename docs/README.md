@@ -5,13 +5,17 @@
 ## 使用与配置
 
 - [使用指南](usage.zh-CN.md)：每个功能怎么点、参数怎么调
+- [文稿：解析器、阅读器与智能体操作](documents.md)：内置 Office / PDF / Markdown 能力、独立阅读器、`document_*` 工具与能力包接入契约
+- [聊天输入框的 `/` 指令与 `@` 引用](chat-commands.md)：输入框里的指令、文件 / 链接 / 对话引用，以及子智能体与桌面多智能体点名
 - [桌面多智能体使用指南](desktop-agents-guide.zh-CN.md)：开启、对话、协作和排障
+- [协作任务（Mission）](collaboration-missions.zh-CN.md)：任务、子任务依赖、验收、共享产物、预算、停止与迟到结果
 - [模型与配置](configuration.md)：config.json 全字段与示例
 
 ## 开发与扩展
 
 - [架构说明](architecture.md)：模块、数据流和设计取舍
-- [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
+- [智能体存储即环境状态](agent-storage-environment-plan.md)：单状态库、主体隔离、共享活链接、子智能体候选与迁移记录
+- [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、文稿提供方声明、安装约束与验收清单
 - [能力内核改造记录](capability-kernel.md)：统一能力层与 Interoperable Context 第一批实现
 - [特权能力宿主](privileged-capability-host.md)：会议会话等长生命周期特权能力的宿主层
 - [边界与命名空间 ADR](adr/0001-interoperable-context-boundaries.md)：标准版本、扩展命名空间、hooks 口径
@@ -20,8 +24,11 @@
 ## 实现记录
 
 - [桌面多智能体架构实现记录](desktop-agents-implementation.md)
+- [智能体交流重新设计：会话、多 session 与群聊](agent-conversations-redesign.md)
+- [协作任务（Mission）](collaboration-missions.zh-CN.md)
 - [桌面智能体 · 原生 helper 与 macOS 升级回归记录](desktop-agents-macos-regression.md)
 - [长任务监控实现记录](long-task-monitoring-implementation.md)
+- [长任务工作能力：任务契约、范围授权、验收、独立复核、重启恢复与基准](long-task-work.md)
 
 ## 其它
 

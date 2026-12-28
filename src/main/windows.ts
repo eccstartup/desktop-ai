@@ -1,12 +1,13 @@
-import { BrowserWindow, app, screen } from 'electron'
+import { BrowserWindow, app, nativeTheme, screen } from 'electron'
 import type { WebContents } from 'electron'
 import {
   MAIN_AGENT_ID,
   isSynchronizedVisibility,
   type AgentUsageMode,
+  type MessengerOpenTarget,
   type WindowContext
 } from '../shared/agents'
-import { getSettings } from './store'
+import { getSettings, setSettings } from './store'
 import { clamp, preloadPath, rendererUrl } from './util'
 import { devShot } from './devshot'
 import { hardenWebContents } from './security'
@@ -29,11 +30,50 @@ import { refreshTrayIcon } from './tray-icon'
 import { normalizeSettingsTarget, type SettingsTarget } from '../shared/settings-registry'
 import { IS_MAC, PLATFORM_INFO } from './platform'
 import type { GreetingContent } from '../shared/nudge'
+import type { ChatResizeEdge } from '../shared/types'
+import { getPeerThread } from './agents/peer'
+import type { MissionOpenTarget } from '../shared/mission'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
 export const PANEL_W = 460
 export const PANEL_H = 690
+/** 完整面板拖拽缩放的下限；更窄时输入框和工具栏就放不下了 */
+export const PANEL_MIN_W = 300
+export const PANEL_MIN_H = 460
+
+const THEME_BACKGROUND = { dark: '#15161b', light: '#f6f4ef' }
+
+/** 设置 / 关于窗口的原生背景色，跟随当前有效主题（含「跟随系统」） */
+function themeBackground(): string {
+  return nativeTheme.shouldUseDarkColors ? THEME_BACKGROUND.dark : THEME_BACKGROUND.light
+}
+
+/** 把设置里的 theme 同步给 Electron；渲染窗口通过 prefers-color-scheme 自动跟随 */
+export function applyTheme(): void {
+  const theme = getSettings().theme
+  nativeTheme.themeSource = theme === 'light' || theme === 'dark' ? theme : 'system'
+  syncThemeBackgrounds()
+}
+
+/** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
+export function syncThemeBackgrounds(): void {
+  const background = themeBackground()
+  for (const win of [settingsWin, aboutWin, messagesWin, documentsWin]) {
+    if (win && !win.isDestroyed()) {
+      try {
+        win.setBackgroundColor(background)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+interface ChatSize {
+  width: number
+  height: number
+}
 
 const SINGLE_DESKTOP = 'single'
 
@@ -44,6 +84,11 @@ const chatWindows = new Map<string, BrowserWindow>()
 const chatModes = new Map<string, ChatMode>()
 const chatShown = new Map<string, boolean>()
 const windowContexts = new Map<number, WindowContext>()
+/** 正在拖拽调整聊天面板大小时：webContents id → 起始 bounds 与拖拽的边 / 角 */
+const chatResizeStates = new Map<
+  number,
+  { win: BrowserWindow; start: Electron.Rectangle; edge: ChatResizeEdge }
+>()
 /** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
 const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
@@ -53,6 +98,14 @@ const floatingListeners = new Set<() => void>()
 const captureHideHooks = new Set<() => () => void>()
 let settingsWin: BrowserWindow | null = null
 let aboutWin: BrowserWindow | null = null
+/** 唯一的消息中心窗口：私聊、智能体协作、群聊和它们的多个 session 都在这个窗口里。 */
+let messagesWin: BrowserWindow | null = null
+let messagesLoaded = false
+let pendingMessagesOpen: MessengerOpenTarget | null = null
+/** 独立文稿阅读器：在当前窗口内切换文件，不随某个聊天气泡关闭。 */
+let documentsWin: BrowserWindow | null = null
+let documentsLoaded = false
+let pendingDocumentPath: string | null = null
 let quitting = false
 /** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
 let pendingSettingsTarget: SettingsTarget | null = null
@@ -83,10 +136,13 @@ function windowKey(agentId: string, desktopKey: string): string {
 }
 
 function normalizeContext(ctx: Partial<WindowContext>): WindowContext {
+  const role = ctx.role ?? 'pet'
   return {
-    role: ctx.role ?? 'pet',
+    role,
     mode: presenceManager.mode,
-    agentId: ctx.agentId ?? MAIN_AGENT_ID,
+    // 消息中心（含任务标签）没有自己的智能体身份：它只是用户查看、选择与管理的界面，
+    // 不能把主身份默认塞进去，否则会挡住“和任意身份开始任务”。
+    ...(role === 'messages' ? {} : { agentId: ctx.agentId ?? MAIN_AGENT_ID }),
     desktopKey: ctx.desktopKey ?? SINGLE_DESKTOP
   }
 }
@@ -205,6 +261,22 @@ export function raiseFloatingWindows(): void {
   for (const win of chatWindows.values()) raiseIfVisible(win)
 }
 
+/**
+ * 消息中心是普通桌面窗口，但聊天面板常驻置顶。消息中心获得焦点时先把聊天面板
+ * 降回普通层，避免它们互相遮挡；消息中心失焦或关闭后再恢复原层级。
+ */
+function setChatFloatingForMessages(floating: boolean): void {
+  const level = getSettings().topLevel
+  for (const win of chatWindows.values()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.setAlwaysOnTop(floating, level)
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function contextForSender(sender: WebContents): WindowContext | null {
   const ctx = windowContexts.get(sender.id)
   return ctx ? refreshedContext(ctx) : null
@@ -235,10 +307,12 @@ export function targetContextForPoint(point?: { x: number; y: number }): WindowC
 
 export function emitChat(event: Record<string, unknown>, context?: WindowContext | null): void {
   const targetAgentId = typeof event['agentId'] === 'string' ? event['agentId'] : undefined
+  const mirror = MESSENGER_LIST_EVENTS.has(String(event['type'] ?? ''))
   if (context?.agentId) {
     const key = windowKey(context.agentId, windowDesktopFor(context))
     const win = chatWindows.get(key)
     if (win && !win.isDestroyed()) win.webContents.send('app:event', event)
+    if (mirror) emitMessages(event)
     return
   }
   for (const [key, win] of chatWindows) {
@@ -247,6 +321,35 @@ export function emitChat(event: Record<string, unknown>, context?: WindowContext
     if (targetAgentId && keyAgentId !== targetAgentId) continue
     win.webContents.send('app:event', event)
   }
+  if (mirror) emitMessages(event)
+}
+
+/** 消息中心的列表只关心低频变化：会话内容、身份、在线状态与 session 列表。 */
+const MESSENGER_LIST_EVENTS = new Set([
+  'peer:thread',
+  'agents:changed',
+  'presence:changed',
+  'sessions:changed'
+])
+
+/** 消息中心里的 peer 任务卡片需要这些事件；它们都带 threadId（由 runtime 补上）。 */
+const MESSENGER_RUNTIME_EVENTS = new Set([
+  'agent:ask',
+  'agent:confirm-request',
+  'agent:budget-exceeded',
+  'agent:done',
+  'agent:stopped'
+])
+
+function emitMessages(event: Record<string, unknown>): void {
+  if (!messagesWin || messagesWin.isDestroyed()) return
+  messagesWin.webContents.send('app:event', event)
+}
+
+/** 协作任务现在嵌在消息中心里；只通知消息中心，避免其它窗口为任务面板刷新而醒来。 */
+export function emitMission(event: Record<string, unknown>): void {
+  if (!messagesWin || messagesWin.isDestroyed()) return
+  messagesWin.webContents.send('app:event', event)
 }
 
 export function emitPet(event: Record<string, unknown>, context?: WindowContext | null): void {
@@ -267,10 +370,21 @@ export function emitPet(event: Record<string, unknown>, context?: WindowContext 
 
 export function emitAll(
   event: Record<string, unknown>,
-  owner?: { agentId: string; originDesktopKey: string } | null
+  owner?: { agentId: string; originDesktopKey: string; messages?: boolean } | null
 ): void {
-  const routed = owner ? emitChatToTaskOwner(event, owner) : false
+  const ownerIsMessages = owner?.messages === true
+  const routed = ownerIsMessages
+    ? (emitMessages(event), true)
+    : owner
+      ? emitChatToTaskOwner(event, owner)
+      : false
   if (!routed) emitChat(event)
+  if (
+    !ownerIsMessages &&
+    MESSENGER_RUNTIME_EVENTS.has(String(event['type'] ?? ''))
+  ) {
+    emitMessages(event)
+  }
   // 设置窗不在 chatWindows 里，但它新增了 capability / meeting 的实时订阅。
   // 不补发的话，设置页里的 capability:changed / meeting:changed 监听永远不会触发。
   if (
@@ -804,6 +918,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     chatWindows.delete(key)
     chatModes.delete(key)
     chatShown.delete(key)
+    chatResizeStates.delete(windowContextIds.get(win) ?? -1)
     forgetContext(win)
   })
 
@@ -814,20 +929,353 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     presenceManager.movePanel(agentId, presenceDesktopFor(refreshedContext(ctx)), b.x, b.y, String(display.id))
   })
 
+  // 拖拽窗口边缘（系统缩放）后记住新尺寸。setBounds 的程序化调整也会触发 resize，
+  // 但同值写回无副作用；只在完整面板可见时记录，避免把气泡提醒的尺寸存成面板尺寸。
+  let resizeTimer: NodeJS.Timeout | undefined
+  win.on('resize', () => {
+    if (win.isDestroyed()) return
+    if (resizeTimer) clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      if (win.isDestroyed()) return
+      if (!chatShown.get(key) || chatModes.get(key) !== 'panel') return
+      const b = win.getBounds()
+      const wa = screen.getDisplayMatching(b).workArea
+      const size = clampChatSize({ width: b.width, height: b.height }, 'panel', wa)
+      rememberChatSize(ctx, size.width, size.height)
+    }, 180)
+  })
+  win.on('closed', () => {
+    if (resizeTimer) clearTimeout(resizeTimer)
+  })
+
   return win
+}
+
+function cleanMessagesTarget(target?: MessengerOpenTarget | null): MessengerOpenTarget | null {
+  if (!target || typeof target !== 'object') return null
+  const out: MessengerOpenTarget = {}
+  if (target.view === 'missions' || target.view === 'chats') out.view = target.view
+  for (const key of ['conversationId', 'sessionId', 'threadId', 'agentId'] as const) {
+    const value = target[key]
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim()
+  }
+  const missionId = target.missionId
+  if (typeof missionId === 'string' && missionId.trim()) out.missionId = missionId.trim()
+  if (target.newSession === true) out.newSession = true
+  return Object.keys(out).length ? out : null
+}
+
+/** 把“打开消息中心并定位到…”排给渲染进程；加载完成前后都不会丢。 */
+function queueMessagesTarget(target?: MessengerOpenTarget | null): void {
+  const clean = cleanMessagesTarget(target)
+  if (!clean) return
+  // 新的定位目标整体替换旧目标；不要合并旧 threadId + 新 agentId，否则会定位到旧会话。
+  pendingMessagesOpen = clean
+  if (messagesLoaded && messagesWin && !messagesWin.isDestroyed()) {
+    messagesWin.webContents.send('app:event', {
+      type: 'messenger:open',
+      target: pendingMessagesOpen
+    })
+  }
+}
+
+export function consumePendingMessagesOpen(): MessengerOpenTarget | null {
+  const target = pendingMessagesOpen
+  pendingMessagesOpen = null
+  return target
+}
+
+export function consumePendingDocumentOpen(): { path?: string } | null {
+  if (pendingDocumentPath === null) return null
+  const path = pendingDocumentPath
+  pendingDocumentPath = null
+  return { path }
+}
+
+function presentDocumentsWindow(win: BrowserWindow, focus: boolean): void {
+  if (win.isDestroyed()) return
+  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  if (focus) {
+    setChatFloatingForMessages(false)
+    raiseWindowToFront(win)
+  } else if (!win.isVisible()) {
+    win.showInactive()
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  }
+}
+
+/**
+ * 打开独立文稿阅读器。path 可省略（用户随后在窗口内选文件）；
+ * 窗口已存在时切换当前文稿，不重新创建窗口。
+ */
+export function showDocumentWindow(filePath?: string, focus = true): boolean {
+  const cleanPath = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : undefined
+  if (documentsWin && !documentsWin.isDestroyed()) {
+    if (cleanPath) {
+      if (documentsLoaded) {
+        documentsWin.webContents.send('app:event', { type: 'documents:open', path: cleanPath })
+      } else {
+        pendingDocumentPath = cleanPath
+      }
+    }
+    presentDocumentsWindow(documentsWin, focus)
+    return true
+  }
+  if (cleanPath) pendingDocumentPath = cleanPath
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  const width = Math.min(1240, Math.max(880, wa.width - 24))
+  const height = Math.min(860, Math.max(600, wa.height - 24))
+  const win = new BrowserWindow({
+    width,
+    height,
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
+    minWidth: Math.min(920, width),
+    minHeight: Math.min(620, height),
+    show: false,
+    title: '知了 · 文稿',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: themeBackground(),
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  disableWindowAnimations(win)
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
+  documentsWin = win
+  documentsLoaded = false
+  void win.loadURL(rendererUrl('/documents'))
+  hardenWebContents(win.webContents)
+  win.webContents.once('did-finish-load', () => {
+    documentsLoaded = true
+  })
+  win.once('ready-to-show', () => {
+    presentDocumentsWindow(win, focus)
+    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'documents', 1800)
+  })
+  win.on('closed', () => {
+    forgetContext(win)
+    if (documentsWin === win) {
+      documentsWin = null
+      documentsLoaded = false
+      pendingDocumentPath = null
+    }
+  })
+  return true
+}
+
+/**
+ * 兼容旧入口：协作任务不再单独开窗，统一在消息中心的任务标签里展示。
+ * target.missionId 仍可把任务列表定位到指定任务。
+ */
+export function showMissionsWindow(target?: MissionOpenTarget | null, focus = true): boolean {
+  const missionId =
+    target && typeof target.missionId === 'string' && target.missionId.trim()
+      ? target.missionId.trim()
+      : undefined
+  return showMessagesWindow(
+    { view: 'missions', ...(missionId ? { missionId } : {}) },
+    focus
+  )
+}
+
+function presentMessagesWindow(win: BrowserWindow, focus: boolean): void {
+  if (win.isDestroyed()) return
+  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  if (focus) {
+    setChatFloatingForMessages(false)
+    raiseWindowToFront(win)
+  } else if (!win.isVisible()) {
+    win.showInactive()
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  }
+}
+
+/**
+ * 唯一的消息中心窗口：左侧是会话与群聊，右侧是当前 session 的时间线。
+ * 不再为每个 session 创建独立窗口；微信 / Telegram 式的对话切换都发生在这里。
+ */
+export function showMessagesWindow(target?: MessengerOpenTarget | null, focus = true): boolean {
+  const clean = cleanMessagesTarget(target)
+  if (clean) queueMessagesTarget(clean)
+  if (messagesWin && !messagesWin.isDestroyed()) {
+    presentMessagesWindow(messagesWin, focus)
+    return true
+  }
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  const width = Math.min(1080, Math.max(720, wa.width - 24))
+  const height = Math.min(740, Math.max(480, wa.height - 24))
+  const win = new BrowserWindow({
+    width,
+    height,
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
+    minWidth: Math.min(840, width),
+    minHeight: Math.min(560, height),
+    show: false,
+    title: '知了 · 消息',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: themeBackground(),
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  disableWindowAnimations(win)
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
+  messagesWin = win
+  messagesLoaded = false
+  rememberContext(win, normalizeContext({ role: 'messages' }))
+  void win.loadURL(rendererUrl('/messages'))
+  hardenWebContents(win.webContents)
+  win.webContents.once('did-finish-load', () => {
+    messagesLoaded = true
+  })
+  win.once('ready-to-show', () => {
+    presentMessagesWindow(win, focus)
+    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'messages', 2200)
+  })
+  win.on('focus', () => setChatFloatingForMessages(false))
+  win.on('blur', () => setChatFloatingForMessages(true))
+  win.on('closed', () => {
+    setChatFloatingForMessages(true)
+    forgetContext(win)
+    if (messagesWin === win) messagesWin = null
+    messagesLoaded = false
+    pendingMessagesOpen = null
+  })
+  return true
+}
+
+/** 兼容旧调用：现在“打开智能体会话”统一落到唯一的消息中心窗口。 */
+export function showPeerConversationWindow(threadId: string, focus = false): boolean {
+  if (!getPeerThread(threadId)) return false
+  return showMessagesWindow({ threadId }, focus)
+}
+
+function chatWindowForSender(sender: WebContents): BrowserWindow | null {
+  for (const win of chatWindows.values()) {
+    if (!win.isDestroyed() && win.webContents.id === sender.id) return win
+  }
+  return null
+}
+
+const CHAT_RESIZE_EDGES: readonly ChatResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+
+function normalizeChatResizeEdge(edge: unknown): ChatResizeEdge {
+  return typeof edge === 'string' && (CHAT_RESIZE_EDGES as readonly string[]).includes(edge)
+    ? (edge as ChatResizeEdge)
+    : 'se'
+}
+
+/** 渲染层边 / 角手柄按下：记下起始 bounds 与方向，后续按屏幕坐标增量缩放 */
+export function startChatResize(sender: WebContents, edge: ChatResizeEdge = 'se'): boolean {
+  const win = chatWindowForSender(sender)
+  if (!win) return false
+  const ctx = contextForWindow(win)
+  if (!ctx) return false
+  const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+  if (chatModes.get(key) !== 'panel') return false
+  chatResizeStates.set(sender.id, {
+    win,
+    start: win.getBounds(),
+    edge: normalizeChatResizeEdge(edge)
+  })
+  return true
+}
+
+/**
+ * 根据起始 bounds 与拖拽方向计算新 bounds：抓住的边跟着指针走，对边不动；
+ * 宽高限制在面板最小值与当前屏幕工作区之间。
+ */
+export function resizeChatBounds(
+  start: Electron.Rectangle,
+  edge: ChatResizeEdge,
+  dx: number,
+  dy: number,
+  wa: Electron.Rectangle
+): Electron.Rectangle {
+  const margin = 8
+  const widthLimit = Math.max(PANEL_MIN_W, wa.width - margin * 2)
+  const heightLimit = Math.max(PANEL_MIN_H, wa.height - margin * 2)
+  let { x, y, width, height } = start
+  if (edge.includes('e')) {
+    const maxWidth = Math.min(
+      widthLimit,
+      Math.max(PANEL_MIN_W, wa.x + wa.width - margin - start.x)
+    )
+    width = Math.round(clamp(start.width + dx, PANEL_MIN_W, maxWidth))
+  } else if (edge.includes('w')) {
+    const maxWidth = Math.min(
+      widthLimit,
+      Math.max(PANEL_MIN_W, start.x + start.width - (wa.x + margin))
+    )
+    width = Math.round(clamp(start.width - dx, PANEL_MIN_W, maxWidth))
+    x = start.x + start.width - width
+  }
+  if (edge.includes('s')) {
+    const maxHeight = Math.min(
+      heightLimit,
+      Math.max(PANEL_MIN_H, wa.y + wa.height - margin - start.y)
+    )
+    height = Math.round(clamp(start.height + dy, PANEL_MIN_H, maxHeight))
+  } else if (edge.includes('n')) {
+    const maxHeight = Math.min(
+      heightLimit,
+      Math.max(PANEL_MIN_H, start.y + start.height - (wa.y + margin))
+    )
+    height = Math.round(clamp(start.height - dy, PANEL_MIN_H, maxHeight))
+    y = start.y + start.height - height
+  }
+  // 起始 bounds 正常都在工作区内；兜底避免损坏的坐标把窗口拖出屏幕。
+  x = clamp(x, wa.x + margin, Math.max(wa.x + margin, wa.x + wa.width - margin - width))
+  y = clamp(y, wa.y + margin, Math.max(wa.y + margin, wa.y + wa.height - margin - height))
+  return { x, y, width, height }
+}
+
+/** 拖拽缩放中：按方向更新 bounds，并限制在当前屏幕工作区内 */
+export function dragChatResize(sender: WebContents, dx: number, dy: number): void {
+  const state = chatResizeStates.get(sender.id)
+  if (!state || state.win.isDestroyed()) return
+  const wa = screen.getDisplayMatching(state.start).workArea
+  state.win.setBounds(resizeChatBounds(state.start, state.edge, dx, dy, wa))
+}
+
+/** 拖拽缩放结束：把最终尺寸写入 presence，下次打开仍保持 */
+export function endChatResize(sender: WebContents): void {
+  const state = chatResizeStates.get(sender.id)
+  chatResizeStates.delete(sender.id)
+  if (!state || state.win.isDestroyed()) return
+  const ctx = contextForWindow(state.win)
+  if (!ctx) return
+  const b = state.win.getBounds()
+  const wa = screen.getDisplayMatching(b).workArea
+  const size = clampChatSize({ width: b.width, height: b.height }, 'panel', wa)
+  rememberChatSize(ctx, size.width, size.height)
 }
 
 function computeChatBounds(
   anchor: BrowserWindow | null | undefined,
   mode: ChatMode,
-  fallbackDesktopKey: string
+  fallbackDesktopKey: string,
+  size?: ChatSize
 ): Electron.Rectangle {
-  const width = mode === 'panel' ? PANEL_W : BUBBLE_W
-  const height = mode === 'panel' ? PANEL_H : BUBBLE_H
   const display = anchor && !anchor.isDestroyed()
     ? screen.getDisplayMatching(anchor.getBounds())
     : displayForDesktopKey(fallbackDesktopKey) ?? screen.getPrimaryDisplay()
   const wa = display.workArea
+  const { width, height } = clampChatSize(
+    size ?? (mode === 'panel' ? { width: PANEL_W, height: PANEL_H } : { width: BUBBLE_W, height: BUBBLE_H }),
+    mode,
+    wa
+  )
   const anchorBounds = anchor && !anchor.isDestroyed()
     ? anchor.getBounds()
     : { x: wa.x + wa.width - width - 20, y: wa.y + 20, width: 0, height: 0 }
@@ -843,12 +1291,77 @@ function computeChatBounds(
   return { x, y, width, height }
 }
 
+function clampChatSize(size: ChatSize, mode: ChatMode, wa: Electron.Rectangle): ChatSize {
+  if (mode === 'bubble') {
+    return { width: Math.min(size.width, Math.max(200, wa.width - 16)), height: Math.min(size.height, Math.max(200, wa.height - 16)) }
+  }
+  const maxWidth = Math.max(PANEL_MIN_W, wa.width - 16)
+  const maxHeight = Math.max(PANEL_MIN_H, wa.height - 16)
+  return {
+    width: clamp(Math.round(size.width), PANEL_MIN_W, maxWidth),
+    height: clamp(Math.round(size.height), PANEL_MIN_H, maxHeight)
+  }
+}
+
+/** 完整面板记住用户拖拽后的尺寸；气泡提醒保持固定尺寸 */
+function chatSizeFor(ctx: WindowContext, mode: ChatMode): ChatSize {
+  if (mode === 'bubble') return { width: BUBBLE_W, height: BUBBLE_H }
+  // 单智能体 / 所有桌面一致时只有一个全局聊天窗口（跨 Space 共用），尺寸也必须是全局的，
+  // 否则换个 Space 或重启后就回到默认大小。所有桌面分别显示时才按「身份 + 桌面」记。
+  if (windowDesktopFor(ctx) === SINGLE_DESKTOP) {
+    const global = getSettings().chatPanelSize
+    if (
+      global &&
+      typeof global.width === 'number' &&
+      typeof global.height === 'number' &&
+      Number.isFinite(global.width) &&
+      Number.isFinite(global.height) &&
+      global.width > 0 &&
+      global.height > 0
+    ) {
+      return { width: global.width, height: global.height }
+    }
+  }
+  const panel = presenceManager.panelState(ctx.agentId ?? MAIN_AGENT_ID, presenceDesktopFor(ctx))
+  if (panel && typeof panel.width === 'number' && typeof panel.height === 'number') {
+    return { width: panel.width, height: panel.height }
+  }
+  return { width: PANEL_W, height: PANEL_H }
+}
+
+/** 记住拖拽后的面板大小；同步模式写全局设置，多桌面模式写对应桌面的 presence */
+function rememberChatSize(ctx: WindowContext, width: number, height: number): void {
+  const size = { width, height }
+  if (windowDesktopFor(ctx) === SINGLE_DESKTOP) {
+    setSettings({ chatPanelSize: size })
+  }
+  presenceManager.setPanelSize(
+    ctx.agentId ?? MAIN_AGENT_ID,
+    presenceDesktopFor(refreshedContext(ctx)),
+    width,
+    height
+  )
+}
+
+/** 完整面板允许从窗口边缘 / 右下角拖拽缩放；气泡提醒不能缩放 */
+function applyChatModePolicy(win: BrowserWindow, mode: ChatMode): void {
+  if (win.isDestroyed()) return
+  if (mode === 'panel') {
+    win.setResizable(true)
+    win.setMinimumSize(PANEL_MIN_W, PANEL_MIN_H)
+  } else {
+    // 先把下限放开，再关掉缩放，否则气泡模式无法 setBounds 到较小的尺寸
+    win.setMinimumSize(0, 0)
+    win.setResizable(false)
+  }
+}
+
 function positionChatFor(win: BrowserWindow, mode: ChatMode, anchor?: BrowserWindow | null): void {
   if (win.isDestroyed()) return
   const ctx = contextForWindow(win)
   if (!ctx) return
   const pet = anchor ?? petWindows.get(windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx)))
-  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
   win.setBounds(bounds)
 }
 
@@ -864,7 +1377,8 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const previousMode = chatModes.get(key)
   const wasVisible = chat.isVisible() && chatShown.get(key) === true
   chatModes.set(key, mode)
-  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx))
+  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
+  applyChatModePolicy(chat, mode)
   chat.setBounds(bounds)
   if (mode === 'panel') {
     chat.show()
@@ -876,7 +1390,11 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   }
   applyWindowSpacePolicy(chat, desktopKey)
   chatShown.set(key, true)
-  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), bounds)
+  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), {
+    x: bounds.x,
+    y: bounds.y,
+    ...(mode === 'panel' ? { width: bounds.width, height: bounds.height } : {})
+  })
   emitChat({ type: 'ui:mode', mode }, ctx)
   if (mode === 'panel' && (!wasVisible || previousMode !== 'panel')) {
     // 展开 / 重新显示完整面板后，主进程的 focus 可能仍停在关闭按钮上；
@@ -1136,9 +1654,20 @@ export function applyOrbSize(): void {
 
 export function applyTopLevel(): void {
   const s = getSettings()
-  for (const win of [...petWindows.values(), ...chatWindows.values()]) {
+  for (const win of petWindows.values()) {
     if (win.isDestroyed()) continue
     win.setAlwaysOnTop(true, s.topLevel)
+    const ctx = contextForWindow(win)
+    applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+  }
+  const messagesFocused = Boolean(
+    messagesWin &&
+      !messagesWin.isDestroyed() &&
+      (messagesWin as unknown as { isFocused?: () => boolean }).isFocused?.()
+  )
+  for (const win of chatWindows.values()) {
+    if (win.isDestroyed()) continue
+    win.setAlwaysOnTop(!messagesFocused, s.topLevel)
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
@@ -1156,6 +1685,9 @@ export function hideAllFloatingForCapture(): () => void {
   const greetingWasVisible = Boolean(
     greetingWin && !greetingWin.isDestroyed() && greetingWin.isVisible()
   )
+  const messagesWasVisible = Boolean(
+    messagesWin && !messagesWin.isDestroyed() && messagesWin.isVisible()
+  )
   for (const win of petWindows.values()) {
     if (!win.isDestroyed() && win.isVisible()) {
       shownPets.push(win)
@@ -1168,6 +1700,7 @@ export function hideAllFloatingForCapture(): () => void {
       win.hide()
     }
   }
+  if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) messagesWin.hide()
   if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) greetingWin.hide()
   return () => {
     for (const win of shownPets) {
@@ -1188,6 +1721,10 @@ export function hideAllFloatingForCapture(): () => void {
       }
       win.showInactive()
       applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+    }
+    if (messagesWasVisible && messagesWin && !messagesWin.isDestroyed()) {
+      messagesWin.showInactive()
+      applyWindowSpacePolicy(messagesWin, SINGLE_DESKTOP)
     }
     if (greetingWasVisible && greetingWin && !greetingWin.isDestroyed()) {
       greetingWin.showInactive()
@@ -1254,7 +1791,7 @@ export function openSettings(target?: SettingsTarget): void {
     title: IS_MAC ? '知了 · 设置' : `${PLATFORM_INFO.productName} · 设置`,
     show: false,
     ...titleBarOptions(),
-    backgroundColor: '#15161b',
+    backgroundColor: themeBackground(),
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
   })
@@ -1325,6 +1862,14 @@ h1 { margin: 20px 0 3px; font-size: 24px; letter-spacing: .04em; }
 }
 a { color: #ffb257; text-decoration: none; }
 .footer { margin-top: auto; padding-top: 18px; color: #6f7680; font-size: 10.5px; text-align: center; }
+@media (prefers-color-scheme: light) {
+  body { background: radial-gradient(circle at 50% 10%, #fff8ec 0, #f6f4ef 62%); color: #20242c; }
+  .version { color: #667080; }
+  .tagline { color: #3b4250; }
+  .about-card { border-color: rgba(24,28,36,.12); background: rgba(24,28,36,.04); color: #667080; }
+  a { color: #b45f06; }
+  .footer { color: #7a8290; }
+}
 </style>
 </head>
 <body>
@@ -1358,7 +1903,7 @@ export function openAbout(): void {
     title: IS_MAC ? '关于知了' : `关于 ${PLATFORM_INFO.productName}`,
     show: false,
     ...titleBarOptions(),
-    backgroundColor: '#15161b',
+    backgroundColor: themeBackground(),
     ...panelWindowOptions(),
     webPreferences: {
       sandbox: true,

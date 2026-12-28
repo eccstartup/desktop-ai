@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AnswerMode, Settings, VoiceInfo } from '../../../../shared/types'
+import type { Settings, ThemeMode, VoiceInfo } from '../../../../shared/types'
 import { settingsTarget } from '../../../../shared/settings-registry'
 import { Toggle } from './controls'
 import { WINDOWS_SHORTCUTS } from '../../../../shared/platform'
@@ -11,16 +11,68 @@ interface BaseProps {
   onNote?: (text: string) => void
 }
 
-const MODES: Array<{ key: AnswerMode; label: string; desc: string }> = [
-  { key: 'quick', label: '秒懂', desc: '120 字以内，带一个类比' },
-  { key: 'explain', label: '展开', desc: '结论 → 是什么 → 比方 → 例子' },
-  { key: 'expand', label: '往外挖', desc: '前置概念、相邻概念、延伸方向' }
+const THEME_OPTIONS: Array<{ key: ThemeMode; label: string; hint: string }> = [
+  { key: 'light', label: '浅色', hint: '明亮清爽的浅色界面' },
+  { key: 'dark', label: '深色', hint: '沿用原有的深色外观' },
+  { key: 'system', label: '跟随系统', hint: '随 macOS 外观自动切换' }
 ]
+
+function ThemeIcon({ kind }: { kind: ThemeMode }) {
+  if (kind === 'light') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.2" />
+        <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" />
+      </svg>
+    )
+  }
+  if (kind === 'dark') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+        <path d="M20 14.6A8.6 8.6 0 0 1 9.4 4 8.6 8.6 0 1 0 20 14.6Z" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4.5" width="18" height="12.5" rx="2.2" />
+      <path d="M9 20h6M12 17v3" />
+    </svg>
+  )
+}
 
 export function DesktopSettings({ settings, patch }: BaseProps) {
   const platform = usePlatformInfo()
   const isWindows = (platform?.platform ?? fallbackPlatform()) === 'windows'
   return (
+    <>
+    <section className="sec">
+      <h2>外观主题</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">主题</div>
+          <div className="row-desc">
+            浅色 / 深色立即生效；「跟随系统」会随 macOS 的外观自动切换。
+          </div>
+        </div>
+        <div className="theme-picker" role="radiogroup" aria-label="主题">
+          {THEME_OPTIONS.map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              role="radio"
+              aria-checked={settings.theme === o.key}
+              title={o.hint}
+              className={`theme-option ${settings.theme === o.key ? 'theme-option--on' : ''}`}
+              onClick={() => void patch({ theme: o.key })}
+            >
+              <ThemeIcon kind={o.key} />
+              <span>{o.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
     <section className="sec">
       <h2>{isWindows ? '桌面与托盘' : '桌面与菜单栏'}</h2>
       <div className="row">
@@ -67,26 +119,7 @@ export function DesktopSettings({ settings, patch }: BaseProps) {
         <Toggle value={settings.showTray} onChange={(v) => void patch({ showTray: v })} />
       </div>
     </section>
-  )
-}
-
-export function AnswerSettings({ settings, patch }: BaseProps) {
-  return (
-    <section className="sec">
-      <h2>默认回答方式</h2>
-      <div className="mode-cards">
-        {MODES.map((m) => (
-          <button
-            key={m.key}
-            className={`mode-card ${settings.mode === m.key ? 'mode-card--on' : ''}`}
-            onClick={() => void patch({ mode: m.key })}
-          >
-            <strong>{m.label}</strong>
-            <span>{m.desc}</span>
-          </button>
-        ))}
-      </div>
-    </section>
+    </>
   )
 }
 

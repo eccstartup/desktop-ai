@@ -2,6 +2,7 @@ import type { ToolRegistry } from './tools/registry'
 import type { RuntimeHooks } from './hooks'
 import type { Source } from './runtime-types'
 import type { ProactivePolicyRule } from '../../shared/agent'
+import { registerMissionTools } from './mission-tools'
 
 /**
  * 按任务来源注册额外工具：对等协作、图片发送、后台通知、子代理与子代理消息。
@@ -102,20 +103,26 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
     registry.register(
       {
         name: 'message_agent',
-        title: '给对等智能体发消息',
+        title: '给对等智能体发会话消息（兼容旧名）',
         description:
-          '向另一个活跃、可被呼叫的对等智能体发消息 / 提问 / 请求做事；可以跨桌面。默认免确认。消息线程独立于用户日常对话。',
+          '兼容旧版的别名；与 call_agent 一样把消息发到消息中心。新调用请优先用 call_agent。',
         inputSchema: {
           type: 'object',
           properties: {
-            to: { type: 'string', description: '目标智能体 id 或名字' },
+            to: {
+              anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+              description: '目标智能体 id 或名字；多个目标会创建 / 使用群聊'
+            },
             text: { type: 'string' },
             delivery: {
               type: 'string',
               enum: ['insert', 'queue'],
               description: '目标忙时：insert 在安全边界插进来（默认）；queue 排到当前工作之后'
             },
-            threadId: { type: 'string', description: '可选：继续已有消息线程' }
+            threadId: { type: 'string', description: '可选：继续已有会话 session' },
+            newSession: { type: 'boolean', description: 'true：在同一逻辑对话中新开上下文隔离的 session' },
+            newGroup: { type: 'boolean', description: 'to 是多人时：true 会新建一个独立群聊（参与者可与已有群聊相同）' },
+            title: { type: 'string', description: '新建 / 群聊会话的标题' }
           },
           required: ['to', 'text']
         },
@@ -188,16 +195,24 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
     registry.register(
       {
         name: 'call_agent',
-        title: '委托任务给对等智能体',
+        title: '呼叫对等智能体（对话）',
         description:
-          '把一个有明确目标的子任务委托给另一个活跃智能体，由它用自己的 context 与环境执行并返回结果。首次委托需要用户确认，批准后记住这条委托信任；结果不回传目标私有 context。async=true 时后台执行，结果会推回运行中的调用者或进入任务收件箱。',
+          '在消息中心给另一个（或一组）活跃智能体发消息。默认复用同一个逻辑对话的最近 session；newSession=true 强制另开上下文隔离的新会话，to 传数组会创建 / 使用群聊，newGroup=true 可再拉一个参与者相同的独立群聊。消息默认异步，对方完成后回复会显示在会话时间线；正文里 @名字 也会触发对应成员回复。首次呼叫需确认，之后记住信任。只有 wait=true 才同步等待结果；旧参数 async=true 仍可用。',
         inputSchema: {
           type: 'object',
           properties: {
-            to: { type: 'string' },
+            to: {
+              anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+              description: '目标智能体 id 或名字；多个目标会创建 / 使用群聊'
+            },
             goal: { type: 'string' },
             delivery: { type: 'string', enum: ['insert', 'queue'] },
-            async: { type: 'boolean', description: 'true 表示后台委托、立即返回；默认同步等待结果' },
+            threadId: { type: 'string', description: '指定继续某个已有会话 session' },
+            newSession: { type: 'boolean', description: '在同一逻辑对话中新开一个上下文隔离的 session' },
+            newGroup: { type: 'boolean', description: 'to 是多人时：true 会新建一个独立群聊（参与者可与已有群聊相同）' },
+            title: { type: 'string', description: '新建 / 群聊会话的标题' },
+            wait: { type: 'boolean', description: 'true：同步等待结果（默认 false，回复会进入消息中心 / 异步结果）' },
+            async: { type: 'boolean', description: '兼容旧参数：false 等同于 wait=true' },
             timeoutMs: { type: 'number', description: '同步等待的最长毫秒数（默认 10 分钟）' }
           },
           required: ['to', 'goal']
@@ -993,4 +1008,5 @@ export function registerExtraTools(registry: ToolRegistry, source: Source): void
       return { ok: r.ok, content: r.content, error: r.error }
     }
   )
+  registerMissionTools(registry, source)
 }

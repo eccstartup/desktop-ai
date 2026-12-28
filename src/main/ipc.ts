@@ -1,10 +1,19 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, screen, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import type { AgentStep, AskPayload, ChatSession, ScreenMap, ShotResult } from '../shared/types'
+import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
 import type { ConfigInfo, ConfigSaveResult, ProbeModelsInput, ProbeModelsResult } from '../shared/config'
+import type {
+  MissionCreateInput,
+  MissionRetryInput,
+  MissionSubtaskInput,
+  MissionSubtaskUpdateInput,
+  MissionUpdateInput
+} from '../shared/mission'
 import {
   addHistory,
   clearHistory,
@@ -68,6 +77,15 @@ import {
   openSettings,
   showChat,
   showChatFor,
+  showMessagesWindow,
+  showMissionsWindow,
+  showDocumentWindow,
+  consumePendingDocumentOpen,
+  consumePendingMessagesOpen,
+  startChatResize,
+  dragChatResize,
+  endChatResize,
+  applyTheme,
   consumePendingBriefingOpen,
   consumePendingInboxOpen,
   consumePendingChatPrefill,
@@ -77,6 +95,7 @@ import {
   togglePanelFor
 } from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
+import { toggleInputSource } from './input-source'
 import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
 import type { UpdateProgressEvent } from '../shared/update'
 import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
@@ -85,7 +104,15 @@ import { getPet } from './windows'
 import { clamp } from './util'
 import { isAppUrl } from './util'
 import { agentRuntime } from './agent/runtime'
+import { missionManager } from './missions/manager'
+import { missionSharedDir } from './missions/store'
+import { artifactAbsolutePath, findArtifact, readArtifact } from './missions/artifacts'
+import { getMission } from './missions/store'
+import { agentCanAccessTask, agentStartIdentityError } from './agents/task-access'
+import { listComposerFiles, listComposerTargets, pickComposerPaths, resolveComposerReferences } from './composer'
 import { materialManager } from './materials/manager'
+import { documentService } from './documents'
+import type { DocumentReadOptions } from '../shared/documents'
 import { exportCapabilityPack, importCapabilityPack, parseCapabilityPackFile } from './packages/manager'
 import {
   installCapability,
@@ -115,11 +142,13 @@ import {
   previewAgentPluginSelectionExport
 } from './capability/plugin-export'
 import { listCapabilityHookViews, setCapabilityHookApproval } from './capability/hook-runtime'
+import { listAvailableSkillMetas } from './capability/skill-scope'
 import { meetingSessionService } from './host/meeting'
 import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
 import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
 import { acceptReviewCandidate, dismissReviewCandidate, listReviewCandidates } from './agent/review'
+import { listPreferenceRules, revokePreferenceRule } from './agent/preferences'
 import { mcpManager } from './mcp/manager'
 import type { McpServerConfig } from './mcp/client'
 import { executeSearch } from './web/search'
@@ -134,6 +163,7 @@ import { probeProviderModels } from './config/probe'
 import { webErrorMessage } from './web/provider'
 import { notificationManager } from './proactive/notify'
 import { briefingManager } from './proactive/briefings'
+import { inboxFeedServer } from './proactive/inbox-feed'
 import { watchManager } from './proactive/watches'
 import { goalManager, type GoalInput } from './proactive/goals'
 import { commitmentManager } from './proactive/commitments'
@@ -162,7 +192,10 @@ import {
   MAIN_AGENT_ID,
   type AgentUpdate,
   type AgentUsageMode,
-  type CreateAgentInput
+  type CreateAgentInput,
+  type MessengerGroupInput,
+  type MessengerGroupUpdate,
+  type MessengerOpenTarget
 } from '../shared/agents'
 import { getAgent, listAgents } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
@@ -191,6 +224,11 @@ import {
   prunePeerThreadsByRetention,
   revokePeerTrust
 } from './agents/peer'
+import {
+  buildMessengerSnapshot,
+  markMessengerRead,
+  messengerUnreadCount
+} from './agents/messenger'
 
 const inflight = new Map<string, AbortController>()
 
@@ -221,12 +259,29 @@ export function registerIpc(): void {
   const senderAgentId = (event: IpcMainInvokeEvent): string =>
     agentIdForSender(event.sender) ?? MAIN_AGENT_ID
 
+  /** 设置 / 全局窗口没有身份上下文，仍可全局管理；身份窗口只能操作自己的任务。 */
+  const taskAccessError = (event: IpcMainInvokeEvent, taskId: string): string | null => {
+    const senderAgent = agentIdForSender(event.sender)
+    if (!senderAgent) return null
+    const task = agentRuntime.getTask(taskId)
+    if (!task) return null
+    return agentCanAccessTask(senderAgent, task) ? null : '当前窗口不能操作其他智能体的任务'
+  }
+
   handle('chat', async (event, payload: AskPayload) => {
     const id = payload?.id
     if (!id) return { ok: false, error: 'bad request' }
 
-    const settings = getSettings()
-    const chatAgentId = senderAgentId(event)
+    const requestContext = contextForSender(event.sender)
+    const requestedAgentId =
+      requestContext?.role === 'messages' && typeof payload.agentId === 'string'
+        ? payload.agentId.trim()
+        : ''
+    const chatAgentId = requestedAgentId || senderAgentId(event)
+    if (requestedAgentId && !getAgent(requestedAgentId)) {
+      event.sender.send('app:event', { type: 'chat:done', id, error: '找不到这个智能体身份' })
+      return { ok: false, error: '找不到这个智能体身份' }
+    }
     const chatEnv = resolveAgentEnvironment(chatAgentId)
     const chatModelOverride = chatEnv.model
       ? `${chatEnv.model.providerId ? `${chatEnv.model.providerId}/` : ''}${chatEnv.model.model}`
@@ -248,15 +303,19 @@ export function registerIpc(): void {
     inflight.set(id, ctrl)
     const timer = setTimeout(() => ctrl.abort(), getConfig().params.chatTimeoutMs)
 
+    const composer = payload.references?.length
+      ? await resolveComposerReferences(payload.references, chatAgentId)
+      : { block: '', problems: [] as string[] }
     const messages = buildMessages({
       text: payload.text ?? '',
-      mode: payload.mode ?? settings.mode,
       source: payload.source ?? (payload.imageDataUrl ? 'image' : 'typed'),
       imageDataUrl: payload.imageDataUrl,
       context: payload.context,
       history: payload.history,
       intent: payload.intent,
       voiceCall: payload.voiceCall === true,
+      skills: listAvailableSkillMetas(chatAgentId),
+      referenceBlock: composer.block || undefined,
       ...(getAgent(chatAgentId) ? { identity: getAgent(chatAgentId)!.identity } : {})
     })
 
@@ -287,7 +346,6 @@ export function registerIpc(): void {
       event.sender.send('app:event', { type: 'chat:done', id, usage })
       addHistory({
         ts: Date.now(),
-        mode: payload.mode ?? settings.mode,
         question: (payload.text ?? '').slice(0, 500),
         answer: text.slice(0, 8000),
         appName: payload.context?.appName,
@@ -428,6 +486,18 @@ export function registerIpc(): void {
     const ctx = senderContext(event)
     return getChatMode(ctx ? { ...ctx, role: 'chat' } : null)
   })
+  /** 聊天面板边 / 角拖拽缩放：渲染层传方向和屏幕坐标增量，主进程负责限制尺寸 / 记住大小 */
+  handle('chat:resizeStart', (event, edge: unknown) => ({
+    ok: startChatResize(event.sender, edge as ChatResizeEdge)
+  }))
+  handle('chat:resizeMove', (event, dx: number, dy: number) => {
+    dragChatResize(event.sender, Number(dx) || 0, Number(dy) || 0)
+    return { ok: true }
+  })
+  handle('chat:resizeEnd', (event) => {
+    endChatResize(event.sender)
+    return { ok: true }
+  })
   handle('chat:takePrefill', () => consumePendingChatPrefill())
   handle('ui:bubble', (event) => {
     const ctx = senderContext(event)
@@ -447,6 +517,7 @@ export function registerIpc(): void {
     else toggleChatPanel()
     return { ok: true }
   })
+  handle('input:toggleSource', () => toggleInputSource())
   handle('capture', async (event) => {
     const ctx = senderContext(event)
     if (ctx?.agentId) setCurrentAgent(ctx.agentId, desktopKeyForSender(event.sender) ?? undefined)
@@ -485,11 +556,20 @@ export function registerIpc(): void {
     // API 地址只允许通过配置文件修改；不让渲染层改它，避免 Key 被重定向到别的服务器
     const safePatch = { ...patch }
     delete safePatch['baseUrl']
+    if (
+      safePatch['theme'] !== undefined &&
+      safePatch['theme'] !== 'system' &&
+      safePatch['theme'] !== 'light' &&
+      safePatch['theme'] !== 'dark'
+    ) {
+      delete safePatch['theme']
+    }
     const next = setSettings(safePatch as never)
     if (next.openAtLogin !== before.openAtLogin) {
       setAutoLaunch(next.openAtLogin)
     }
     if (next.topLevel !== before.topLevel) applyTopLevel()
+    if (next.theme !== before.theme) applyTheme()
     if (next.im.enabled !== before.im.enabled) {
       void channelManager.refreshConnections().catch(() => undefined)
     }
@@ -601,13 +681,32 @@ export function registerIpc(): void {
   handle('agent:start', async (event, goal: string, opts: AgentStartOptions = {}) => {
     const ctx = contextForSender(event.sender)
     const nextOpts: AgentStartOptions = { ...opts }
-    if (!nextOpts.agentId && ctx?.agentId) nextOpts.agentId = ctx.agentId
+    // 身份窗口只能为窗口所属身份启动任务：不接受渲染层把 agentId 指向别的身份。
+    if (ctx?.agentId) {
+      const denied = agentStartIdentityError(ctx.agentId, nextOpts.agentId)
+      if (denied) return { taskId: '', error: denied }
+      nextOpts.agentId = ctx.agentId
+    }
+    // 只有消息中心发起的直接私聊任务把事件发回消息中心；其他窗口忽略这个标记。
+    if (ctx?.role === 'messages') nextOpts.originSurface = 'messages'
+    else if (nextOpts.originSurface === 'messages') delete nextOpts.originSurface
     if (!nextOpts.originDesktopKey) {
       nextOpts.originDesktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     }
     if (nextOpts.originDesktopKey && nextOpts.originDesktopKey !== 'system') {
       presenceManager.markDesktopFocused(nextOpts.originDesktopKey)
     }
+    // 输入框里用 @ / 指令添加的参考资料：解析成提示词上下文后再交给运行时。
+    if (nextOpts.references?.length) {
+      const resolved = await resolveComposerReferences(
+        nextOpts.references,
+        nextOpts.agentId ?? MAIN_AGENT_ID
+      )
+      if (resolved.block) {
+        nextOpts.contextNote = [nextOpts.contextNote, resolved.block].filter(Boolean).join('\n\n')
+      }
+    }
+    // 原文留在选项中：agent:start 会带回给输入框所在窗口，用户气泡据此显示文件并可点击预览。
     const res = await agentRuntime.startTask(goal, nextOpts)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
@@ -616,37 +715,55 @@ export function registerIpc(): void {
     }
     return res
   })
-  handle('agent:stop', (_e, taskId: string) => agentRuntime.stopTask(taskId))
-  handle('agent:pause', (_e, taskId: string) => agentRuntime.pauseTask(taskId))
+  handle('agent:stop', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.stopTask(taskId)
+  })
+  handle('agent:pause', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.pauseTask(taskId)
+  })
   handle(
     'agent:steer',
-    (_e, taskId: string, text: string, mode?: 'steer' | 'followup') =>
-      agentRuntime.steerTask(taskId, text, mode ?? 'steer')
+    (event, taskId: string, text: string, mode?: 'steer' | 'followup') => {
+      const denied = taskAccessError(event, taskId)
+      return denied
+        ? { ok: false, error: denied }
+        : agentRuntime.steerTask(taskId, text, mode ?? 'steer')
+    }
   )
   handle('agent:takeover', (event) => {
     const desktopKey = desktopKeyForSender(event.sender) ?? targetDesktopKey()
     return agentRuntime.takeOverDesktop(desktopKey)
   })
-  handle('agent:answer', (_e, questionId: string, text: string) =>
-    agentRuntime.answer(questionId, text)
-  )
+  handle('agent:answer', (event, questionId: string, text: string) => {
+    return agentRuntime.answer(questionId, text, agentIdForSender(event.sender) ?? undefined)
+  })
   handle(
     'agent:confirm',
-    (_e, callId: string, allow: boolean, _remember?: boolean, taskId?: string) =>
-      agentRuntime.confirm(callId, allow, taskId)
+    (event, callId: string, allow: boolean, _remember?: boolean, taskId?: string) => {
+      return agentRuntime.confirm(callId, allow, taskId, agentIdForSender(event.sender) ?? undefined)
+    }
   )
   handle(
     'agent:budget-decision',
-    (_e, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) =>
-      agentRuntime.budgetDecision(taskId, decision, extension)
+    (event, taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number) => {
+      const denied = taskAccessError(event, taskId)
+      return denied
+        ? { ok: false }
+        : agentRuntime.budgetDecision(taskId, decision, extension)
+    }
   )
-  handle('agent:peer-delivery', (_e, requestId: string, delivery: 'insert' | 'queue') =>
-    agentRuntime.peerDelivery(requestId, delivery)
+  handle('agent:peer-delivery', (event, requestId: string, delivery: 'insert' | 'queue') =>
+    agentRuntime.peerDelivery(requestId, delivery, agentIdForSender(event.sender) ?? undefined)
   )
-  handle('agent:ui-desktop-choice', (_e, requestId: string, desktopKey: string) =>
-    agentRuntime.uiDesktopChoice(requestId, desktopKey)
+  handle('agent:ui-desktop-choice', (event, requestId: string, desktopKey: string) =>
+    agentRuntime.uiDesktopChoice(requestId, desktopKey, agentIdForSender(event.sender) ?? undefined)
   )
-  handle('agent:compact', (_e, taskId: string) => agentRuntime.compactTask(taskId))
+  handle('agent:compact', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.compactTask(taskId)
+  })
   handle('agent:tasks', (event) => {
     const agentId = agentIdForSender(event.sender)
     const tasks = agentRuntime.listTasks()
@@ -663,9 +780,18 @@ export function registerIpc(): void {
     if (task && agentId && (task.agentId ?? MAIN_AGENT_ID) !== agentId) return null
     return task
   })
-  handle('agent:rollback', (_e, taskId: string) => agentRuntime.rollback(taskId))
-  handle('agent:resume', (_e, taskId: string) => agentRuntime.resumeTask(taskId))
-  handle('agent:exportTask', (_e, taskId: string) => agentRuntime.exportTask(taskId))
+  handle('agent:rollback', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.rollback(taskId)
+  })
+  handle('agent:resume', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { taskId: '', error: denied } : agentRuntime.resumeTask(taskId)
+  })
+  handle('agent:exportTask', (event, taskId: string) => {
+    const denied = taskAccessError(event, taskId)
+    return denied ? { ok: false, error: denied } : agentRuntime.exportTask(taskId)
+  })
   handle('agent:evidence', (event, taskId: string, evidenceId: string) => {
     const task = agentRuntime.getTask(taskId)
     if (!task) return { ok: false, error: '任务不存在' }
@@ -684,9 +810,9 @@ export function registerIpc(): void {
     }
     return agentRuntime.listEvidence(taskId)
   })
-  handle('agent:pending', (event) =>
-    agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
-  )
+  handle('agent:pending', (event) => {
+    return agentRuntime.listPendingInteractions(agentIdForSender(event.sender) ?? undefined)
+  })
   handle('evidence:clear', () => agentRuntime.clearEvidence())
   handle('agent:stopAll', async () => {
     const stopped = agentRuntime.stopAll()
@@ -750,6 +876,14 @@ export function registerIpc(): void {
       }
     )
   })
+  /* ---------------- 输入框的 @ 引用 / 指令 ---------------- */
+  handle('composer:files', (event, query: string) =>
+    listComposerFiles(senderAgentId(event), String(query ?? ''))
+  )
+  handle('composer:pickFiles', (event, kind: string) =>
+    pickComposerPaths(senderAgentId(event), kind === 'folder' ? 'folder' : 'file')
+  )
+  handle('composer:targets', (event) => listComposerTargets(senderAgentId(event)))
   handle('agents:list', () => listAgents())
   handle('agent:get', (_e, id: string) => getAgent(id))
   handle('agent:create', (_e, input: CreateAgentInput) => createAgentInMode(input))
@@ -779,8 +913,17 @@ export function registerIpc(): void {
 
   handle('peer:threads', () => listPeerThreads())
   handle('peer:threadGet', (_e, id: string) => getPeerThread(id))
+  handle('peer:threadOpen', (_e, id: string) => {
+    if (!getPeerThread(id)) return { ok: false, error: '会话不存在或已删除' }
+    showMessagesWindow({ threadId: id }, true)
+    return { ok: true }
+  })
   handle('peer:threadStop', (_e, id: string) => agentRuntime.stopPeerThread(id))
-  handle('peer:threadDelete', (_e, id: string) => deletePeerThreadSafe(id))
+  handle('peer:threadDelete', (_e, id: string) => {
+    const res = deletePeerThreadSafe(id)
+    if (res.ok) emitAll({ type: 'peer:thread' })
+    return res
+  })
   handle('peer:prune', (_e, days?: number) => {
     const removed =
       typeof days === 'number' && Number.isFinite(days) && days > 0
@@ -793,6 +936,307 @@ export function registerIpc(): void {
     ok: true,
     removed: revokePeerTrust(callerAgentId, targetAgentId)
   }))
+  handle(
+    'peer:call',
+    async (
+      event,
+      input: { targetAgentIds?: unknown; text?: unknown; newSession?: unknown; title?: unknown } = {}
+    ) => {
+      const ctx = contextForSender(event.sender)
+      if (!ctx?.agentId) return { ok: false, error: '当前窗口没有可用的发送方身份' }
+      const targetAgentIds = Array.isArray(input.targetAgentIds)
+        ? input.targetAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+        : []
+      if (!targetAgentIds.length) return { ok: false, error: '没有指定目标智能体' }
+      const text = typeof input.text === 'string' ? input.text : ''
+      if (!text.trim()) return { ok: false, error: '消息不能为空' }
+      const result = await agentRuntime.sendPeerConversation({
+        fromAgentId: ctx.agentId,
+        targetAgentIds,
+        text,
+        newSession: input.newSession === true,
+        ...(typeof input.title === 'string' && input.title.trim()
+          ? { title: input.title.trim() }
+          : {}),
+        originDesktopKey: desktopKeyForSender(event.sender) ?? undefined
+      })
+      if (result.ok && result.threadId) {
+        // /call 是用户主动“去聊天”的动作：打开唯一的消息中心并定位到该会话；
+        // 不再为每个 session 创建独立弹窗。
+        showMessagesWindow({ threadId: result.threadId }, true)
+      }
+      return result
+    }
+  )
+  handle(
+    'peerUserSend',
+    (event, threadId: string, text: string, targetAgentId?: string, targetAgentIds?: string[]) => {
+      const ctx = contextForSender(event.sender)
+      if (ctx?.role !== 'messages') return { ok: false, error: '这个窗口不能操作智能体会话' }
+      if (typeof threadId !== 'string' || !getPeerThread(threadId)) {
+        return { ok: false, error: '会话不存在或已删除' }
+      }
+      return agentRuntime.sendPeerThreadUserMessage(
+        threadId,
+        typeof text === 'string' ? text : '',
+        typeof targetAgentId === 'string' ? targetAgentId : undefined,
+        Array.isArray(targetAgentIds)
+          ? targetAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+          : undefined
+      )
+    }
+  )
+  handle('peerNewSession', (event, threadId: string) => {
+    const ctx = contextForSender(event.sender)
+    if (ctx?.role !== 'messages') return { ok: false, error: '这个窗口不能创建智能体会话' }
+    const result = agentRuntime.newPeerSession(threadId)
+    if (result.ok && result.thread) return { ok: true, threadId: result.thread.id }
+    return { ok: false, error: result.error ?? '创建新会话失败' }
+  })
+
+  /* ---------------- 消息中心 ---------------- */
+  handle('messengerSnapshot', () => buildMessengerSnapshot())
+  handle('messengerUnreadCount', () => messengerUnreadCount())
+  handle('messengerMarkRead', (_e, input: { kind?: unknown; id?: unknown; agentId?: unknown }) => {
+    if (!input || typeof input !== 'object') return { ok: false, error: '请求无效' }
+    return markMessengerRead({
+      kind: input.kind === 'peer' ? 'peer' : 'chat',
+      id: typeof input.id === 'string' ? input.id : '',
+      ...(typeof input.agentId === 'string' ? { agentId: input.agentId } : {})
+    })
+  })
+  handle('messengerChatGet', (event, sessionId: string, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') return null
+    if (typeof agentId !== 'string' || !getAgent(agentId)) return null
+    return getSession(sessionId, agentId)
+  })
+  handle('messengerChatSave', (event, session: ChatSession & { agentId: string }) => {
+    if (contextForSender(event.sender)?.role !== 'messages') return { ok: false }
+    const agentId = typeof session?.agentId === 'string' ? session.agentId : ''
+    if (!session?.id || !getAgent(agentId)) return { ok: false }
+    const saved: ChatSession = { ...session, agentId }
+    saveSession(saved, agentId)
+    emitChat({ type: 'sessions:changed', sessionId: saved.id, agentId })
+    return { ok: true }
+  })
+  handle('messengerChatDelete', (event, sessionId: string, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能删除会话' }
+    }
+    if (!sessionId || !getAgent(agentId)) return { ok: false, error: '会话不存在或已删除' }
+    deleteSession(sessionId, agentId)
+    emitChat({ type: 'sessions:changed', sessionId, agentId })
+    return { ok: true }
+  })
+  handle('messengerNewChatSession', (event, agentId: string) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能创建会话' }
+    }
+    const agent = typeof agentId === 'string' ? getAgent(agentId) : null
+    if (!agent) return { ok: false, error: '找不到这个智能体身份' }
+    const now = Date.now()
+    const id = crypto.randomUUID()
+    saveSession(
+      { id, agentId: agent.id, title: '新对话', createdAt: now, updatedAt: now, turns: [] },
+      agent.id
+    )
+    emitChat({ type: 'sessions:changed', sessionId: id, agentId: agent.id })
+    return { ok: true, sessionId: id }
+  })
+  handle('app:openMessages', (_e, target?: MessengerOpenTarget) => {
+    showMessagesWindow(target, true)
+    return { ok: true }
+  })
+  handle('messengerTakeOpen', () => consumePendingMessagesOpen())
+  handle('messengerCreateGroup', (event, input: MessengerGroupInput) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能创建群聊' }
+    }
+    const participantAgentIds = Array.isArray(input?.participantAgentIds)
+      ? input.participantAgentIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+      : []
+    const result = agentRuntime.createUserGroupConversation(
+      participantAgentIds,
+      typeof input?.title === 'string' ? input.title : undefined
+    )
+    if (!result.ok) return { ok: false, error: result.error }
+    return {
+      ok: true,
+      conversationId: result.conversationId,
+      threadId: result.threadId
+    }
+  })
+  handle('messengerUpdateGroup', (event, input: MessengerGroupUpdate) => {
+    if (contextForSender(event.sender)?.role !== 'messages') {
+      return { ok: false, error: '这个窗口不能修改群聊' }
+    }
+    return agentRuntime.updateUserGroupConversation({
+      conversationId: typeof input?.conversationId === 'string' ? input.conversationId : '',
+      ...(typeof input?.title === 'string' ? { title: input.title } : {}),
+      ...(Array.isArray(input?.participantAgentIds)
+        ? {
+            participantAgentIds: input.participantAgentIds.filter(
+              (id): id is string => typeof id === 'string' && Boolean(id)
+            )
+          }
+        : {})
+    })
+  })
+
+  /* ---------------- 协作任务（Mission） ---------------- */
+  const requireMissionsWindow = (event: IpcMainInvokeEvent): boolean =>
+    contextForSender(event.sender)?.role === 'messages'
+
+  handle('missionSnapshot', (event) => {
+    if (!requireMissionsWindow(event)) return { missions: [], generatedAt: Date.now() }
+    return missionManager.snapshot()
+  })
+  handle('mission:get', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return null
+    return typeof id === 'string' ? missionManager.get(id) : null
+  })
+  handle('mission:create', (event, input: MissionCreateInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能创建协作任务' }
+    if (!input || typeof input !== 'object') return { ok: false, error: '请求无效' }
+    return missionManager.createMission(input, 'user')
+  })
+  handle('mission:update', (event, id: string, input: MissionUpdateInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    if (typeof id !== 'string' || !input || typeof input !== 'object') {
+      return { ok: false, error: '请求无效' }
+    }
+    return missionManager.updateMission(id, input)
+  })
+  handle('mission:start', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能启动协作任务' }
+    return typeof id === 'string' ? missionManager.startMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:pause', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能暂停协作任务' }
+    return typeof id === 'string' ? missionManager.pauseMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:resume', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能继续协作任务' }
+    return typeof id === 'string' ? missionManager.resumeMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:stop', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能停止协作任务' }
+    return typeof id === 'string' ? missionManager.stopMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:retry', (event, id: string, input?: MissionRetryInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能重试协作任务' }
+    if (typeof id !== 'string') return { ok: false, error: '请求无效' }
+    return missionManager.retryMission(id, input && typeof input === 'object' ? input : {})
+  })
+  handle('mission:approve', (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能确认协作任务' }
+    return typeof id === 'string' ? missionManager.approveMission(id) : { ok: false, error: '请求无效' }
+  })
+  handle('mission:revision', (event, id: string, note: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能退回协作任务' }
+    return typeof id === 'string'
+      ? missionManager.requestRevision(id, typeof note === 'string' ? note : '')
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:delete', (event, id: string, removeFiles?: boolean) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能删除协作任务' }
+    return typeof id === 'string'
+      ? missionManager.deleteMission(id, removeFiles === true)
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:addSubtask', (event, id: string, input: MissionSubtaskInput) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    if (typeof id !== 'string' || !input || typeof input !== 'object') {
+      return { ok: false, error: '请求无效' }
+    }
+    return missionManager.addSubtask(id, input)
+  })
+  handle(
+    'mission:updateSubtask',
+    (event, id: string, subtaskId: string, input: MissionSubtaskUpdateInput) => {
+      if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+      if (typeof id !== 'string' || typeof subtaskId !== 'string' || !input || typeof input !== 'object') {
+        return { ok: false, error: '请求无效' }
+      }
+      return missionManager.updateSubtask(id, subtaskId, input)
+    }
+  )
+  handle('mission:removeSubtask', (event, id: string, subtaskId: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能修改协作任务' }
+    return typeof id === 'string' && typeof subtaskId === 'string'
+      ? missionManager.removeSubtask(id, subtaskId)
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:addNote', (event, id: string, text: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能添加协作备注' }
+    return typeof id === 'string'
+      ? missionManager.addNote(id, { from: 'user', text: typeof text === 'string' ? text : '' })
+      : { ok: false, error: '请求无效' }
+  })
+  handle('mission:attachFiles', async (event, id: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能添加协作文件' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    if (mission.status === 'completed' || mission.status === 'failed' || mission.status === 'stopped') {
+      return { ok: false, error: '已结束的协作任务不能添加文件' }
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: '选择要加入协作任务的共享文件',
+      properties: ['openFile', 'multiSelections']
+    }
+    const picked = parent
+      ? await dialog.showOpenDialog(parent, options)
+      : await dialog.showOpenDialog(options)
+    if (picked.canceled || !picked.filePaths.length) return { ok: true, artifacts: [] }
+    const artifacts = []
+    const errors: string[] = []
+    for (const filePath of picked.filePaths.slice(0, 30)) {
+      const result = missionManager.publishUserArtifact(id, filePath)
+      if (result.ok && result.artifact) artifacts.push(result.artifact)
+      else errors.push(result.error ?? '添加失败')
+    }
+    return {
+      ok: artifacts.length > 0 || errors.length === 0,
+      artifacts,
+      ...(errors.length ? { error: errors.join('；') } : {})
+    }
+  })
+  handle('mission:readArtifact', (event, id: string, artifactIdOrName: string, version?: number) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能读取协作产物' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    const key = typeof artifactIdOrName === 'string' ? artifactIdOrName : ''
+    const artifact = key.startsWith('ma_')
+      ? findArtifact(mission, { artifactId: key })
+      : findArtifact(mission, { name: key, version })
+    return readArtifact(id, {
+      ...(artifact?.id ? { artifactId: artifact.id } : { name: key, ...(version !== undefined ? { version } : {}) })
+    })
+  })
+  handle('mission:reveal', async (event, id: string, artifactId?: string) => {
+    if (!requireMissionsWindow(event)) return { ok: false, error: '这个窗口不能打开协作目录' }
+    const mission = typeof id === 'string' ? getMission(id) : null
+    if (!mission) return { ok: false, error: '协作任务不存在' }
+    try {
+      if (typeof artifactId === 'string' && artifactId) {
+        const artifact = findArtifact(mission, { artifactId })
+        if (!artifact) return { ok: false, error: '共享产物不存在' }
+        shell.showItemInFolder(artifactAbsolutePath(id, artifact))
+        return { ok: true }
+      }
+      const dir = missionSharedDir(id)
+      fs.mkdirSync(dir, { recursive: true })
+      const error = await shell.openPath(dir)
+      return error ? { ok: false, error } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  handle('app:openMissions', (_e, target) => {
+    showMissionsWindow(target, true)
+    return { ok: true }
+  })
 
   /* ---------------- Memory ---------------- */
   handle('memory:list', () => memoryManager.list())
@@ -838,9 +1282,73 @@ export function registerIpc(): void {
     if (ok) emitChat({ type: 'memory:changed' })
     return { ok }
   })
+  const memoryAdmin = (): { agentId: string; kind: 'user' } => ({ agentId: 'user', kind: 'user' })
+  handle('memory:candidates', (_e, opts?: { agentId?: string; status?: 'pending' | 'accepted' | 'dismissed' | 'all' }) =>
+    memoryManager.listCandidates(opts ?? { status: 'pending' })
+  )
+  handle('memory:candidateAccept', (_e, id: string) => {
+    const r = memoryManager.acceptCandidate(id, 'user')
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:candidateDismiss', (_e, id: string) => memoryManager.dismissCandidate(id, 'user'))
+  handle('memory:consolidate', (_e, agentId?: string) => memoryManager.proposeConsolidation(agentId))
+  handle('memory:shares', (_e, opts?: { ownerAgentId?: string; granteeAgentId?: string; includeRevoked?: boolean }) =>
+    memoryManager.listShares(opts ?? {})
+  )
+  handle(
+    'memory:share',
+    (_e, input: { memoryId?: string; ref?: string; granteeAgentId: string; note?: string; expiresAt?: number }) => {
+      const r = memoryManager.shareFor(memoryAdmin(), input)
+      if (r.ok) emitChat({ type: 'memory:changed' })
+      return r
+    }
+  )
+  handle('memory:unshare', (_e, shareId: string) => {
+    const r = memoryManager.revokeShareFor(memoryAdmin(), { shareId })
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:versions', (_e, memoryId: string) => memoryManager.listVersions(memoryAdmin(), memoryId))
+  handle('memory:restore', (_e, memoryId: string, version: number) => {
+    const r = memoryManager.restoreVersion(memoryAdmin(), memoryId, version)
+    if (r.ok) emitChat({ type: 'memory:changed' })
+    return r
+  })
+  handle('memory:export', async (_e, agentId?: string) => {
+    try {
+      const data = memoryManager.exportData(agentId)
+      const picked = await dialog.showSaveDialog({
+        defaultPath: `zhiliao-memory-${agentId || 'all'}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (picked.canceled || !picked.filePath) return { ok: false, error: '已取消' }
+      fs.mkdirSync(path.dirname(picked.filePath), { recursive: true })
+      fs.writeFileSync(picked.filePath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+      return { ok: true, path: picked.filePath, count: data.memories.length }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  handle('memory:import', async (_e, agentId?: string) => {
+    try {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: '已取消' }
+      const parsed = JSON.parse(fs.readFileSync(picked.filePaths[0], 'utf8')) as unknown
+      const r = memoryManager.importData(parsed, agentId)
+      if (r.ok) emitChat({ type: 'memory:changed' })
+      return r
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
 
   /* ---------------- Skills ---------------- */
   handle('skills:list', () => skillManager.metas())
+  handle('skills:available', (event) => listAvailableSkillMetas(senderAgentId(event)))
   handle('skills:read', (_e, name: string) => {
     const raw = skillManager.readRaw(name)
     if (!raw) return null
@@ -955,6 +1463,76 @@ export function registerIpc(): void {
     }
     return { ok: false, error: '这份资料没有原文件或网址位置' }
   })
+  /* ---------------- 文稿 ---------------- */
+  handle('documents:openReader', async (_event, filePath?: unknown, agentId?: unknown) => {
+    if (filePath !== undefined && typeof filePath !== 'string') {
+      return { ok: false, error: '文稿路径无效' }
+    }
+    let clean = typeof filePath === 'string' ? filePath.trim() : ''
+    if (clean === '~' || clean.startsWith('~/')) {
+      clean = path.join(os.homedir(), clean.slice(2))
+    } else if (clean && !path.isAbsolute(clean)) {
+      const owner = typeof agentId === 'string' ? agentId.trim() : ''
+      if (!owner || !getAgent(owner)) {
+        return { ok: false, error: '相对路径需要当前智能体的工作区' }
+      }
+      clean = path.resolve(resolveAgentEnvironment(owner).workspaceRoot, clean)
+    }
+    if (clean && !fs.existsSync(clean)) return { ok: false, error: '文稿不存在' }
+    return { ok: showDocumentWindow(clean || undefined) }
+  })
+  handle('documents:pick', async (event) => {
+    const filters = [
+      {
+        name: '文稿',
+        extensions: [
+          ...new Set(
+            documentService
+              .listProviders()
+              .filter((provider) => provider.available)
+              .flatMap((provider) => provider.extensions)
+              .map((ext) => ext.replace(/^\./, ''))
+          )
+        ]
+      },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = { properties: ['openFile'], filters }
+    const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
+    if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
+    return { canceled: false, path: picked.filePaths[0] }
+  })
+  handle('documents:takeOpen', () => consumePendingDocumentOpen())
+  handle('documents:read', async (_event, filePath: unknown, rawOptions: unknown) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { ok: false, error: '文稿路径不能为空' }
+    }
+    const source = rawOptions && typeof rawOptions === 'object' ? (rawOptions as Record<string, unknown>) : {}
+    const pages = source['pages'] === undefined
+      ? undefined
+      : Array.isArray(source['pages'])
+        ? (source['pages'] as unknown[]).filter((item): item is number => typeof item === 'number')
+        : typeof source['pages'] === 'number'
+          ? source['pages']
+          : undefined
+    const options: DocumentReadOptions = {
+      ...(typeof source['provider'] === 'string' ? { provider: source['provider'] } : {}),
+      ...(typeof source['sheet'] === 'string' ? { sheet: source['sheet'] } : {}),
+      ...(typeof source['range'] === 'string' ? { range: source['range'] } : {}),
+      ...(pages !== undefined ? { pages } : {}),
+      ...(typeof source['includeImages'] === 'boolean' ? { includeImages: source['includeImages'] } : {}),
+      ...(typeof source['maxPages'] === 'number' ? { maxPages: Math.min(300, Math.max(1, source['maxPages'])) } : {}),
+      ...(typeof source['maxBlocks'] === 'number' ? { maxBlocks: Math.min(4000, Math.max(20, source['maxBlocks'])) } : {}),
+      ...(typeof source['maxChars'] === 'number' ? { maxChars: Math.min(2_000_000, Math.max(1000, source['maxChars'])) } : {})
+    }
+    return documentService.read(filePath, options)
+  })
+  handle('documents:pdf', async (_event, filePath: unknown) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) return { ok: false, error: '文稿路径不能为空' }
+    return documentService.pdfPayload(filePath)
+  })
+  handle('documents:providers', () => documentService.listProviders())
   handle('pack:export', async () => {
     const picked = await dialog.showSaveDialog({
       defaultPath: 'zhiliao-capability-pack.json',
@@ -1251,6 +1829,8 @@ export function registerIpc(): void {
     return r
   })
   handle('review:dismissCandidate', (_e, id: string) => dismissReviewCandidate(id))
+  handle('preferences:list', () => listPreferenceRules())
+  handle('preferences:revoke', (_e, id: string) => revokePreferenceRule(id, 'user-revoked'))
 
   handle('mcp:list', () => mcpManager.list())
   handle('mcp:test', (_e, name: string) => mcpManager.test(name))
@@ -1304,7 +1884,7 @@ export function registerIpc(): void {
   })
 
   /* ---------------- Proactive / Notifications / Automations ---------------- */
-  handle('notifications:list', () => notificationManager.list())
+  handle('notifications:list', (_e, limit?: number) => notificationManager.list(limit))
   handle('notifications:read', (_e, id: string) => {
     notificationManager.markRead(id)
     return { ok: true }
@@ -1407,6 +1987,7 @@ export function registerIpc(): void {
   handle('briefings:read', (_e, id: string) => {
     const record = briefingManager.markRead(id)
     if (record) {
+      if (record.notificationId) notificationManager.completeBriefingNotice(record.notificationId)
       emitAll({ type: 'briefing:updated', briefingId: id })
       try {
         refreshTray()
@@ -1423,6 +2004,12 @@ export function registerIpc(): void {
     return { ok: true }
   })
   handle('briefing:takeOpen', () => ({ briefingId: consumePendingBriefingOpen() ?? undefined }))
+  /* ---------------- 收件箱消息接口（活动完成 / 抓到新闻） ---------------- */
+  handle('inboxFeed:info', async () => {
+    await inboxFeedServer.start()
+    return inboxFeedServer.info()
+  })
+  handle('inboxFeed:test', () => inboxFeedServer.test())
   handle('watches:list', () => watchManager.list())
   handle('watches:save', (_e, watch: Partial<Watch> & { name: string; goal: string }) =>
     watchManager.upsert(watch)
@@ -1549,11 +2136,20 @@ export function registerIpc(): void {
     const file = dataPath('mcp.json')
     try {
       if (!fs.existsSync(file)) fs.writeFileSync(file, '{\n  "mcpServers": {}\n}\n', { mode: 0o600 })
-      const dir = path.dirname(file)
-      const err = await shell.openPath(dir)
-      return err ? { ok: false, error: err, path: dir } : { ok: true, path: dir }
+      const err = await shell.openPath(file)
+      return err ? { ok: false, error: err, path: file } : { ok: true, path: file }
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err), path: path.dirname(file) }
+      return { ok: false, error: err instanceof Error ? err.message : String(err), path: file }
+    }
+  })
+  handle('mcp:revealConfig', () => {
+    const file = dataPath('mcp.json')
+    try {
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '{\n  "mcpServers": {}\n}\n', { mode: 0o600 })
+      shell.showItemInFolder(file)
+      return { ok: true, path: file }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), path: file }
     }
   })
 

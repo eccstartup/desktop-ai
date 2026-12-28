@@ -26,7 +26,9 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
         <div className="row">
           <div className="row-main">
             <div className="row-label">启用主进程 Agent 循环</div>
-            <div className="row-desc">自动模式在主进程规划、调工具、记记忆；关闭后回到普通问答</div>
+            <div className="row-desc">
+              普通对话默认都在主进程规划、调工具、记记忆；关闭后回到普通问答，不能操作电脑
+            </div>
           </div>
           <Toggle value={settings.agent.enabled} onChange={(v) => setAgent({ enabled: v })} />
         </div>
@@ -252,7 +254,7 @@ export function AgentRuntimeSettings({ settings, patch }: RuntimeProps) {
       </section>
 
       <section className="sec">
-        <h2>自动执行节奏</h2>
+        <h2>执行节奏</h2>
         <div className="row">
           <div className="row-main">
             <div className="row-label">每步间隔</div>

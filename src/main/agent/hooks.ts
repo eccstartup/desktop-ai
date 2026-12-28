@@ -33,8 +33,19 @@ export interface RuntimeHooks {
   finish(
     summary: string,
     evidence?: string,
-    checks?: VerificationCheckInput[]
+    checks?: VerificationCheckInput[],
+    rebuttal?: string
   ): Promise<{ ok: boolean; content: string; verification?: TaskVerification; error?: string }>
+  /** 形成或更新当前任务的交付契约；模型不能借此扩大权限或预算。 */
+  updateTaskBrief?(
+    input: Record<string, unknown>
+  ): { ok: boolean; content: string; error?: string }
+  /** 请求用户确认有限的任务范围授权；批准后也只覆盖该范围。 */
+  requestTaskGrant?(
+    input: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }>
+  recordDecision?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
+  recordAttempt?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
   /** 在桌面角落弹出一条这个身份的说话气泡；用户点击后展开完整对话 */
   showSpeechBubble?(input: { text: string }): Promise<{ ok: boolean; content: string; error?: string }>
@@ -50,7 +61,10 @@ export interface RuntimeHooks {
   spawnSubagent?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   sendMessage?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   searchMemory(query: string, opts?: Record<string, unknown>): Promise<{ ok: boolean; content: string }>
+  readMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   writeMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  shareMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  unshareMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   forgetMemory(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   loadSkill(name: string): Promise<{ ok: boolean; content: string; error?: string }>
   saveSkill?(draft: SkillDraft): { ok: boolean; content: string; error?: string }
@@ -87,6 +101,12 @@ export interface RuntimeHooks {
   webFetch(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   fsOp(tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string; meta?: Record<string, unknown> }>
   mcpConfigure?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  previewCapabilityPlugin?(sourcePath: string): Promise<{ ok: boolean; content: string; error?: string; contentHash?: string; name?: string }>
+  installCapabilityPlugin?(input: {
+    sourcePath: string
+    expectedHash: string
+  }): Promise<{ ok: boolean; content: string; error?: string; name?: string }>
+  listCapabilityPlugins?(): Promise<{ ok: boolean; content: string; error?: string }>
   listPeerAgents?(): Promise<{ ok: boolean; content: string; error?: string }>
   messagePeer?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   requestPeerWork?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
@@ -95,4 +115,9 @@ export interface RuntimeHooks {
   waitPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   cancelPeerTask?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   sharePeerContext?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
+  /** 协作任务工具统一走这里；具体工具名与参数由 mission-tools 转发。 */
+  missionTool?(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }>
 }

@@ -15,7 +15,6 @@ export type SettingsGroupId =
 export type SettingsSectionId =
   | 'appearance/desktop'
   | 'appearance/greeting'
-  | 'appearance/answer'
   | 'appearance/voice'
   | 'appearance/shortcuts'
   | 'models/setup'
@@ -31,6 +30,7 @@ export type SettingsSectionId =
   | 'capabilities/mcp'
   | 'capabilities/im'
   | 'capabilities/pack'
+  | 'capabilities/documents'
   | 'proactive/digest'
   | 'proactive/reminders'
   | 'proactive/watches'
@@ -71,7 +71,7 @@ export interface SettingsSectionDef {
 }
 
 export const SETTINGS_GROUPS: SettingsGroupDef[] = [
-  { id: 'appearance', label: '外观与交互', summary: '桌面、回答方式、语音与快捷键' },
+  { id: 'appearance', label: '外观与交互', summary: '桌面、主题、语音与快捷键' },
   { id: 'models', label: '模型与判断', summary: '主模型、自动判断、语音模型与密钥' },
   { id: 'agents', label: '智能体与协作', summary: '使用方式、身份、协作、运行与子代理' },
   { id: 'capabilities', label: '能力与连接', summary: '联网、Skills、MCP、IM 与能力包' },
@@ -85,8 +85,26 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/desktop',
     group: 'appearance',
     label: '桌面与菜单栏',
-    description: '置顶强度、小球大小、开机自启与菜单栏图标。',
-    aliases: ['桌面', '置顶', '小球', '开机自启', '菜单栏', '托盘', 'topLevel', '托盘图标']
+    description: '主题（浅色 / 深色 / 跟随系统）、置顶强度、小球大小、开机自启与菜单栏图标。',
+    aliases: [
+      '主题',
+      '外观',
+      '亮色',
+      '浅色',
+      '深色',
+      '暗色',
+      '跟随系统',
+      'theme',
+      'appearance',
+      '桌面',
+      '置顶',
+      '小球',
+      '开机自启',
+      '菜单栏',
+      '托盘',
+      'topLevel',
+      '托盘图标'
+    ]
   },
   {
     id: 'appearance/greeting',
@@ -108,13 +126,6 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
       'nudge',
       'tips'
     ]
-  },
-  {
-    id: 'appearance/answer',
-    group: 'appearance',
-    label: '回答方式',
-    description: '选择默认回答口径：秒懂、展开或往外挖。',
-    aliases: ['回答', '口径', '模式', '秒懂', '展开', '往外挖', 'mode']
   },
   {
     id: 'appearance/voice',
@@ -193,9 +204,9 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'agents/collab',
     group: 'agents',
-    label: '协作与信任',
-    description: '协作线程与委托信任；按摘要查看、需要时打开抽屉。',
-    aliases: ['协作', '线程', '委托', '信任', 'peer', 'thread']
+    label: '智能体会话与信任',
+    description: '每个对话的多个 session、智能体协作、群聊与委托信任；需要时打开抽屉。',
+    aliases: ['协作', '会话', '线程', '群聊', '委托', '信任', 'peer', 'thread']
   },
   {
     id: 'agents/runtime',
@@ -268,6 +279,28 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     aliases: ['能力包', 'pack', '导出', '导入', '上下文包', 'context bundle', 'AGENTS.md']
   },
   {
+    id: 'capabilities/documents',
+    group: 'capabilities',
+    label: '文稿阅读器',
+    description: '内置文稿格式、能力包接入的文稿提供方，以及独立阅读器入口。',
+    aliases: [
+      '文稿',
+      '文档',
+      '阅读器',
+      '解析器',
+      'Office',
+      'Word',
+      'DOCX',
+      'Excel',
+      'XLSX',
+      'PowerPoint',
+      'PPTX',
+      'PDF',
+      'Markdown',
+      'documents'
+    ]
+  },
+  {
     id: 'proactive/digest',
     group: 'proactive',
     label: '每日简报',
@@ -278,8 +311,21 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'proactive/reminders',
     group: 'proactive',
     label: '提醒与安静',
-    description: '主动智能体总开关、安静时段与每日总提醒上限。',
-    aliases: ['提醒', '安静', '免打扰', 'quiet', 'daily limit', '收件箱']
+    description: '主动智能体总开关、安静时段、每日总提醒上限与收件箱消息接口。',
+    aliases: [
+      '提醒',
+      '安静',
+      '免打扰',
+      'quiet',
+      'daily limit',
+      '收件箱',
+      '收件箱接口',
+      '收件箱消息接口',
+      'inbox api',
+      'webhook',
+      '活动',
+      '新闻'
+    ]
   },
   {
     id: 'proactive/watches',

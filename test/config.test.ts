@@ -77,34 +77,34 @@ describe('global configuration', () => {
       `你是「知了」的主进程 Agent，运行在用户自己的 ${platformName} 电脑上`
     )
     expect(prompts.basePrompt).toContain('一只停在用户屏幕顶端的 AI 助手')
-    expect(prompts.modes.quick).toContain('这次要「秒懂」')
+    expect(prompts.basePrompt).toContain('回答长短跟着问题走')
 
-    const messages = buildMessages({ text: '你好', mode: 'quick', source: 'typed' })
+    const messages = buildMessages({ text: '你好', source: 'typed' })
     const system = messages[0].content as string
     expect(system).toContain('一只停在用户屏幕顶端的 AI 助手')
-    expect(system).toContain('这次要「秒懂」')
+    expect(system).not.toContain('这次要「秒懂」')
   })
 
-  it('uses spoken-style instructions for voice calls instead of the written outline modes', () => {
-    const voice = buildMessages({ text: '你好', mode: 'explain', source: 'voice' })
+  it('uses spoken-style instructions for voice calls instead of the written answer prompt', () => {
+    const voice = buildMessages({ text: '你好', source: 'voice' })
     const voiceSystem = voice[0].content as string
     expect(voiceSystem).toContain('用户正在用语音和你通话')
     expect(voiceSystem).not.toContain('这次要「讲清楚」')
 
-    const typed = buildMessages({ text: '你好', mode: 'explain', source: 'typed' })
-    expect(typed[0].content as string).toContain('这次要「讲清楚」')
+    const typed = buildMessages({ text: '你好', source: 'typed' })
+    expect(typed[0].content as string).toContain('回答长短跟着问题走')
+    expect(typed[0].content as string).not.toContain('用户正在用语音和你通话')
   })
 
   it('adds the end_call marker prompt only while actually in a voice call', () => {
     const inCall = buildMessages({
       text: '你退出吧',
-      mode: 'explain',
       source: 'voice',
       voiceCall: true
     })
     expect(inCall[0].content as string).toContain('```end_call')
 
-    const dictation = buildMessages({ text: '你好', mode: 'explain', source: 'voice' })
+    const dictation = buildMessages({ text: '你好', source: 'voice' })
     expect(dictation[0].content as string).not.toContain('```end_call')
   })
 
@@ -216,8 +216,7 @@ describe('global configuration', () => {
         userName: '小明',
         platform: '测试机',
         extraInstructions: '回答最后加一句「可以继续追问」。',
-        agentPrompt: '我是{{name}}，运行在{{platform}}，服务{{userName}}。',
-        modes: { quick: '两句话说完，叫{{userName}}。' }
+        agentPrompt: '我是{{name}}，运行在{{platform}}，服务{{userName}}。'
       }
     })
     expect(saved.ok).toBe(true)
@@ -237,11 +236,9 @@ describe('global configuration', () => {
     }
     expect(prompts.basePrompt).toContain('你是「小知」')
     expect(prompts.basePrompt).toContain('回答最后加一句「可以继续追问」。')
-    expect(prompts.modes.quick).toBe('两句话说完，叫小明。')
-    expect(prompts.modes.explain).toContain('**一句话**')
 
-    const messages = buildMessages({ text: '你好', mode: 'quick', source: 'typed' })
-    expect(messages[0].content).toContain('两句话说完，叫小明。')
+    const messages = buildMessages({ text: '你好', source: 'typed' })
+    expect(messages[0].content).toContain('回答最后加一句「可以继续追问」。')
   })
 
   it('supports disabling, overriding and replacing tools from config', async () => {

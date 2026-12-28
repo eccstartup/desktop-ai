@@ -27,6 +27,8 @@ export interface NotifyInput {
   confidence?: number
   priority?: string
   source?: string
+  /** 给人看的来源名，例如「每日新闻」「健身记录」 */
+  sourceName?: string
   url?: string
   dedupeKey?: string
   kind?: AppNotification['kind']
@@ -189,12 +191,14 @@ export class NotificationManager {
   }
 
   list(limit = 100): AppNotification[] {
+    // 收件箱 / 设置 / 简报一次最多取几千条就够；不让渲染层传上限挤掉更早的待处理项。
+    const n = Math.max(1, Math.min(5000, Math.floor(Number(limit)) || 100))
     return readJsonl<AppNotification>('notifications.jsonl')
-      .slice(-limit)
+      .slice(-n)
       .reverse()
-      .map((n) => ({
-        ...n,
-        status: n.status ?? (n.observed ? 'candidate' : n.read ? 'seen' : 'new')
+      .map((x) => ({
+        ...x,
+        status: x.status ?? (x.observed ? 'candidate' : x.read ? 'seen' : 'new')
       }))
   }
 
@@ -277,6 +281,7 @@ export class NotificationManager {
       x.kind !== 'system' &&
       x.kind !== 'budget' &&
       x.kind !== 'commitment' &&
+      x.kind !== 'feed' &&
       x.source !== 'digest'
     let overBudget = false
     const maxPerDay = Number(input.maxPerDay)
@@ -296,6 +301,7 @@ export class NotificationManager {
       input.kind !== 'system' &&
       input.kind !== 'budget' &&
       input.kind !== 'commitment' &&
+      input.kind !== 'feed' &&
       input.source !== 'digest' &&
       Number.isFinite(globalLimit) &&
       globalLimit > 0
@@ -346,6 +352,7 @@ export class NotificationManager {
           : undefined,
       priority: (input.priority as AppNotification['priority']) ?? 'normal',
       source: input.source,
+      sourceName: input.sourceName?.trim().slice(0, 60) || undefined,
       url: input.url,
       dedupeKey,
       kind: input.kind ?? 'watch',
@@ -593,6 +600,36 @@ export class NotificationManager {
     state.queues = {}
     state.notified = {}
     this.saveState(state)
+  }
+
+  /**
+   * 用户打开某份每日简报后，把它对应的「简报已生成」提醒一并标为已处理。
+   * 否则这条例行公事的提醒会一直留在收件箱里，看起来像一件没做的事。
+   */
+  completeBriefingNotice(briefingId: string): number {
+    if (!briefingId) return 0
+    const rows = readJsonl<AppNotification>('notifications.jsonl')
+    let changed = 0
+    const now = Date.now()
+    const next = rows.map((r) => {
+      if (r.source !== 'digest' || r.briefingId !== briefingId) return r
+      if (r.status === 'done' || r.status === 'dismissed') return r
+      changed += 1
+      return {
+        ...r,
+        status: 'done' as NotificationStatus,
+        read: true,
+        resolvedAt: r.resolvedAt ?? now
+      }
+    })
+    if (!changed) return 0
+    writeJsonl('notifications.jsonl', next)
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+    return changed
   }
 
   drainDigest(): AppNotification[] {

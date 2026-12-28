@@ -429,7 +429,7 @@ export function AgentUsageSettings({
               })
             }
           />
-          任务成功后自动把摘要共享给当前活动的协作线程（只共享摘要，不共享私有 context / 环境）
+          任务成功后自动把摘要共享给当前活动的智能体会话（只共享摘要，不共享私有 context / 环境）
         </label>
       </section>
 
@@ -665,7 +665,7 @@ export function AgentUsageSettings({
 const THREAD_PAGE_SIZE = 20
 const TRUST_PAGE_SIZE = 20
 
-/** 协作与信任：页面只放摘要与入口，线程 / 信任列表在抽屉里按需加载。 */
+/** 智能体会话与信任：页面只放摘要与入口，会话 / 信任列表在抽屉里按需加载。 */
 export function AgentCollabSettings({
   onNote,
   settings,
@@ -706,7 +706,11 @@ export function AgentCollabSettings({
     })
   }, [refresh])
 
-  const nameOf = (id: string): string => agents.find((a) => a.id === id)?.name ?? id
+  const nameOf = (id: string): string => {
+    if (id === 'user') return '用户'
+    if (id === 'system') return '系统'
+    return agents.find((a) => a.id === id)?.name ?? id
+  }
 
   const matchingThreads = useMemo(() => {
     const query = threadQuery.trim().toLowerCase()
@@ -718,6 +722,10 @@ export function AgentCollabSettings({
       const haystack = [
         nameOf(thread.callerAgentId),
         nameOf(thread.targetAgentId),
+        ...thread.participantAgentIds.map((id) => nameOf(id)),
+        thread.title,
+        thread.conversationId,
+        String(thread.sessionIndex),
         thread.callerAgentId,
         thread.targetAgentId,
         thread.kind,
@@ -774,7 +782,7 @@ export function AgentCollabSettings({
     if (!res.ok) onNote(res.error ?? '删除失败')
     else {
       await refresh()
-      onNote('协作线程记录已删除')
+      onNote('智能体会话记录已删除')
     }
   }
 
@@ -795,21 +803,21 @@ export function AgentCollabSettings({
   return (
     <>
       <section className="sec">
-        <h2>协作与信任</h2>
+        <h2>智能体会话与信任</h2>
         <p className="row-desc">
-          对等消息 / 委托 / 工作内容请求的记录。消息默认免确认；工作内容只返回状态、摘要、产物与任务共享项，不包含私有
-          context 或环境。
+          每个智能体对话可以有多个互相隔离的 session；每条会话都有自己的窗口和共享消息时间线。可以在这里打开指定
+          session；工作内容只返回状态、摘要、产物与任务共享项，不包含私有 context 或环境。
         </p>
         <div className="row">
           <div className="row-main">
             <div className="row-label">
-              协作线程 · {threads.length}
+              智能体会话 · {threads.length}
               <span className="pill">进行中 {activeThreadCount}</span>
             </div>
-            <div className="row-desc">搜索、筛选、停止或删除线程；默认展开在抽屉里。</div>
+            <div className="row-desc">搜索、筛选、打开独立窗口、停止或删除会话；默认展开在抽屉里。</div>
           </div>
           <button className="btn btn--ghost btn--sm" onClick={() => openDrawer('threads')}>
-            查看协作记录
+            查看会话记录
           </button>
         </div>
         <div className="row">
@@ -845,8 +853,8 @@ export function AgentCollabSettings({
 
       <RecordsDrawer
         open={drawer !== null}
-        title="协作与信任"
-        subtitle={`协作线程 ${threads.length} 条 · 委托信任 ${trusts.length} 条`}
+        title="智能体会话与信任"
+        subtitle={`智能体会话 ${threads.length} 个 · 委托信任 ${trusts.length} 条`}
         onClose={() => setDrawer(null)}
         tabs={
           <>
@@ -854,7 +862,7 @@ export function AgentCollabSettings({
               className={`records-tab ${drawerTab === 'threads' ? 'records-tab--on' : ''}`}
               onClick={() => setDrawerTab('threads')}
             >
-              协作线程
+              智能体会话
             </button>
             <button
               className={`records-tab ${drawerTab === 'trusts' ? 'records-tab--on' : ''}`}
@@ -871,14 +879,14 @@ export function AgentCollabSettings({
               <DrawerSearch
                 value={threadQuery}
                 onChange={setThreadQuery}
-                placeholder={`搜索身份、消息内容、${DESKTOP}或状态`}
+                placeholder={`搜索身份、群名、消息内容、${DESKTOP}或状态`}
               />
               <select
                 className="select"
                 value={threadScope}
                 onChange={(e) => setThreadScope(e.target.value as 'all' | 'active' | 'finished')}
               >
-                <option value="all">全部线程</option>
+                <option value="all">全部会话</option>
                 <option value="active">进行中</option>
                 <option value="finished">已结束</option>
               </select>
@@ -897,9 +905,9 @@ export function AgentCollabSettings({
                 清理超过该天数的已结束线程
               </button>
             </div>
-            {threads.length === 0 && <div className="records-empty">还没有协作线程。</div>}
+            {threads.length === 0 && <div className="records-empty">还没有智能体会话。</div>}
             {threads.length > 0 && matchingThreads.length === 0 && (
-              <div className="records-empty">没有匹配的协作线程。</div>
+              <div className="records-empty">没有匹配的智能体会话。</div>
             )}
             <DrawerPager
               page={threadPage}
@@ -914,8 +922,11 @@ export function AgentCollabSettings({
                   <div className="agent-card-head">
                     <div className="row-main">
                       <div className="row-label">
-                        {nameOf(thread.callerAgentId)} → {nameOf(thread.targetAgentId)}
-                        <span className="pill">{thread.kind === 'delegation' ? '任务委托' : '对等消息'}</span>
+                        {thread.title}
+                        <span className="pill">
+                          {thread.conversationKind === 'group' ? '群聊' : '双人'} · session{' '}
+                          {thread.sessionIndex}
+                        </span>
                         <span
                           className={`pill ${active ? 'pill--warn' : thread.status === 'done' ? 'pill--ok' : ''}`}
                         >
@@ -924,12 +935,19 @@ export function AgentCollabSettings({
                         <span className="pill">{thread.delivery === 'queue' ? '排队' : '插进来'}</span>
                       </div>
                       <div className="row-desc">
-                        来源{DESKTOP}：{thread.originDesktopKey}
+                        参与者：{thread.participantAgentIds.map((id) => nameOf(id)).join('、')} · 来源{DESKTOP}：
+                        {thread.originDesktopKey}
                         {thread.uiDesktopKey ? ` · UI ${DESKTOP}：${thread.uiDesktopKey}` : ''} ·{' '}
                         {thread.messages.length} 条消息
                       </div>
                     </div>
                     <div className="agent-actions">
+                      <button
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => void window.zhiliao.peerThreadOpen(thread.id)}
+                      >
+                        在消息中心打开
+                      </button>
                       {active && (
                         <button
                           className="btn btn--danger btn--sm"

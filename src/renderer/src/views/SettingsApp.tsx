@@ -15,7 +15,6 @@ import {
 import appIcon from '../assets/app-icon.png'
 import { fallbackPlatform, usePlatformInfo } from '../hooks/usePlatform'
 import {
-  AnswerSettings,
   DesktopSettings,
   GreetingCardSettings,
   ShortcutsSettings,
@@ -30,6 +29,7 @@ import {
   PetNetSettings
 } from '../components/settings/ConnectionSections'
 import { ContextBundleSection } from '../components/settings/ContextBundleSection'
+import { DocumentsSettings } from '../components/settings/DocumentSections'
 import { AgentPluginExportSection } from '../components/settings/AgentPluginExportSection'
 import { MeetingSection } from '../components/settings/MeetingSection'
 import {
@@ -181,6 +181,12 @@ export function SettingsApp() {
       `[data-highlight="${CSS.escape(highlight.id)}"]`
     )
     if (!el) return
+    // 深链指向折叠区里的控件时，先把外层 <details> 展开再滚动
+    let details = el.closest('details') as HTMLDetailsElement | null
+    while (details) {
+      details.open = true
+      details = details.parentElement?.closest('details') ?? null
+    }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' })
     el.classList.add('set-highlight')
     const timer = window.setTimeout(() => el.classList.remove('set-highlight'), 1600)
@@ -214,8 +220,6 @@ export function SettingsApp() {
         return <DesktopSettings settings={settings!} patch={patch} />
       case 'appearance/greeting':
         return <GreetingCardSettings settings={settings!} patch={patch} />
-      case 'appearance/answer':
-        return <AnswerSettings settings={settings!} patch={patch} />
       case 'appearance/voice':
         return <VoiceSettings settings={settings!} patch={patch} />
       case 'appearance/shortcuts':
@@ -258,6 +262,8 @@ export function SettingsApp() {
             <MeetingSection onNote={flash} />
           </>
         )
+      case 'capabilities/documents':
+        return <DocumentsSettings onNote={flash} />
       case 'proactive/digest':
         return <DigestSettings {...common} />
       case 'proactive/reminders':

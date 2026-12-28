@@ -19,7 +19,7 @@
 - 新增权限档案 `src/main/agents/permission-profiles.ts`：
   - `default` / `readonly` / `strict`，只能收紧，不能绕过全局危险命令拦截与受保护路径。
   - `strict` 对界面、写入、执行、联网逐次确认；`readonly` 直接拒绝界面 / 写入 / 执行风险工具。
-- 会话按身份隔离（`sessions.<agentId>.json`；主身份继续用 `sessions.json`）；记忆记录带 `agentId` 并只读自己身份的记录；任务带 `agentId`；子代理继承父身份环境。
+- 会话按身份隔离（`state.sqlite` 的 `sessions` 表，`(agent_id, id)` 主键；旧 `sessions.<agentId>.json` / `sessions.json` 首启迁移）；记忆通过 `MemoryPrincipal` 绑定身份，运行时只读自己身份的记录和有效的共享活链接；子代理继承父身份环境、可读同身份长期记忆，但写入先进入候选；任务带 `agentId`。
 - Agent Runtime 每次任务按身份解析环境：提示词、工作区、文件工具根、工具白名单、MCP servers、Skills、权限档案、模型覆盖。
 - Agent 身份设置页 `src/renderer/src/components/AgentSettings.tsx`：使用方式、身份列表、人设 / 环境 / 协作开关编辑、复制 / 删除、协作线程查看 / 停止 / 删除。
 
@@ -59,6 +59,9 @@
 
 ### 4. 对等消息、委托与工作内容（P5 基础）
 
+> 2026-12-27 起，这一节的“消息线程 / 委托线程”已升级为 **会话 + 多 session + 独立窗口**，详见第 10 节和
+> [智能体交流重新设计](agent-conversations-redesign.md)。以下保留当年落地记录。
+
 - 新增线程存储 `src/main/agents/peer.ts`，记录 `PeerThread`：调用方、目标、发起桌面、投递方式、消息、状态、UI 桌面、结果。
 - Runtime 新增对等工具面：
   - `list_peer_agents`：列出活跃对等身份及 `callable` / `shareWork`。
@@ -74,7 +77,7 @@
 - 异步委托结果：调用者任务仍在运行时把只读结果推进它的上下文并发出 `agent:peer-result`；调用者已结束时进入现有任务收件箱（通知中心）并带不可重复的 dedupe key；不会自动新开模型轮次，也不会重试。
 - 委托信任按「调用方 → 目标」方向保存在 `peer-trust.json`；首次 `call_agent` 被用户允许后自动记住，设置里可撤销；删除身份会清理相关线程和信任。
 - 显式共享上下文用 `shared` 类型参与同桌面连线；线程记录保留共享内容与会话状态，目标任务以 `noMemory` 运行，不写长期记忆。
-- 任务成功后可按全局开关把摘要自动共享给当前活动协作线程（默认开启）；只共享摘要，不含私有 context / 环境；设置 → 智能体可关闭。
+- 任务成功后可按全局开关把摘要自动共享给「这条任务实际参与」的活动协作线程（`thread.callerTaskId === task.id`；默认开启）；只共享摘要，不含私有 context / 环境；设置 → 智能体可关闭。2026-12-27 收紧：以前会给该身份的全部活动线程都写一份摘要，会泄漏无关私人任务的结论。
 - 线程有消息数 / 线程数 / 深度上限；子智能体、自动化、关注任务、IM 不能发起对等线程。
 - 协作线程 UI 位于设置 → 智能体；可查看消息、停止、删除已结束线程。
 
@@ -130,11 +133,30 @@
 - Runtime 的 `buildSystem` 新增 `peerPrompt`：只有多智能体模式、全局协作开启、当前身份工具集中有对等工具、且存在至少一个可见对等身份时，才把名单注入系统提示。
   - 名单包含名字、id、描述、是否可被呼叫、是否允许读取工作内容；只列出此刻至少在一个桌面可见的身份。
   - 同时写明 `message_agent` / `call_agent` / `request_agent_work` / `observe_agent_task` / `share_context` 的用途与确认规则，并明确要求用户点名时直接发起协作，不要声称「无法联系其他智能体」。
+  - 实时状态里的活动线程只保留与当前身份有关的（`peerThreadsForAgent`）；其他身份之间的线程不互相暴露。
+  - 输入框的 `@` 可选此刻可见且可被呼叫的桌面智能体，每个身份只有「呼叫」；`/call` 是唯一联络指令。
   - 单智能体模式、无可见对等身份或当前身份没有对等工具时不注入，避免诱导模型尝试不存在的协作。
 - `src/shared/peer-intent.ts` 负责识别用户是否在说对等智能体：优先匹配动态读取的身份名字（支持用户自定义名字），也识别「其他智能体」「桌面上还有哪一个智能」等问法。
-- ChatApp 在普通输入和「重答」前调用该判断；命中的请求交给 Agent Runtime，因此能看到屏幕、看到对等名单并调用协作工具。普通知识问答仍走原来的轻量问答路径。
+- ChatApp 的普通输入和「重答」默认交给 Agent Runtime，因此能看到屏幕、看到对等名单并调用协作工具；关闭「启用主进程 Agent 循环」后才回退到轻量问答。消息中心私聊采用同一规则。
 - 任务发起桌面优先：`ensureUiAccess` 在目标于多个桌面都是当前宠物时，优先使用 `task.originDesktopKey`（只要目标在该桌面仍是当前宠物）；只有发起桌面不适用时才弹出桌面选择。详见第 3 节。
 - 设置页版本号改为通过 IPC 读取 `app.getVersion()`，不再写死版本。
+
+### 10. 消息中心、多 session 与群聊（2026-12-27，第二版）
+
+- `PeerThread` 从一个“一次性消息 / 委托线程”升级为 **session**：新增 `conversationId`（逻辑对话，稳定复用）、`conversationKind`（direct / group）、`participantAgentIds`、`title`、`sessionIndex`、`activeTaskIds`、`unreadForAgentIds`；旧 `peer-threads.json` 读入时自动补齐并由稳定双人 id 归并。
+- 统一入口：
+  - `AgentRuntime.sendPeerConversation()`：当前窗口身份直接发送消息，默认复用同一逻辑对话的最近 session，`newSession: true` 新建上下文隔离 session；`targetAgentIds` 多个即群聊；
+  - `sendPeerThreadUserMessage()`：用户在消息中心插话，支持按所选回复人、`targetAgentIds`（群聊「全部成员」）或正文 `@名字` 路由；
+  - `newPeerSession()`：同参与者新建空白 session；
+  - 旧 `dispatchPeer` / `message_agent` / `call_agent` 工具改为同一会话引擎的薄封装。
+- 异步默认：`call_agent` 默认不等结果，调用者任务可以正常收尾；`wait: true` 才同步等待（兼容旧 `async: false`）。目标任务完成后 `finish` summary 自动作为回复追加到共享时间线，并给原发送方写未读提醒。
+- 群聊与多个群聊：新增 `peer-groups.json` 里的 `PeerGroup`（`id` / `title` / `participantAgentIds` / `createdBy`），与 session 分离；一个 session 可并行多个目标任务的 `activeTaskIds`，全部完成才归档；正文 `@名字` 触发对应成员，支持把活跃新成员加入当前会话并转为群聊。多个 `to` 目标默认创建 / 复用群聊，`newGroup: true` 允许同一组成员再拉一个独立群聊；用户可以从消息中心创建群聊，`updateUserGroupConversation` 支持改名 / 加人 / 移人并同步到该群所有 session。
+- **统一的 `MessengerApp` 消息中心**（`/messages`，`showMessagesWindow` 只创建一个窗口）：左侧导航 / 对话列表，右侧共享时间线；聚合现有 `ChatSession`（用户 ↔ 某身份，复用原本历史）和 `PeerThread`（智能体协作 / 群聊）。顶部 session 条可切换 / 新开多个上下文隔离 session；群管理、搜索、未读、确认 / 提问卡片都在这里。旧的每 session 一个 `PeerChatApp` 窗口与 `/peer-chat` 视图已删除；`showPeerConversationWindow` 只保留为打开消息中心并定位的兼容别名。
+- 未读与打开策略：`agents/messenger.ts` 的 `buildMessengerSnapshot()` / `markMessengerRead()` / `messengerUnreadCount()` 维护 `messenger-state.json`；主进程不再为新消息反复弹窗，只在 `/call`、显式打开、新 session 首次出现以及任务等待确认 / 回答时展示消息中心。聊天顶栏「消息」图标与托盘菜单同步未读角标。
+- 上下文隔离：Peer 任务的 `contextNote` 只读本 session 的消息 transcript；新 session 不包含旧 session 内容，也不会读取用户与该身份的日常会话。
+- 输入框只剩 `/call`（`--new`、逗号分隔多目标群聊）；`@` 菜单每个智能体只有「呼叫」一项；`/msg` 移除。`@` / `/call` 直接调用 `peer:call`，不再先启动一次模型任务；发完不会把当前窗口留在运行中状态。
+- 设置 → 智能体 → 智能体会话显示对话标题、参与者、session 序号，按钮改为「在消息中心打开」。
+- 新增 `test/messenger.test.ts`（聚合 / 未读基线 / 用户建群与群管理 / 多群 / 多 session 隔离）和 `test/peer-conversations.test.ts`；`npm test` 与 `npm run typecheck` 通过。
 
 ## 验证
 
@@ -147,7 +169,7 @@
   - `test/stage.test.ts`：子智能体出现 / 离开时舞台显示 / 隐藏；父宠物隐藏后舞台隐藏、重新显示后恢复。
   - `test/space-window.test.ts`：Space 键绑定、display / single 键不绑定、绑定成功时不固定所有 Space、addon 缺失或抛错时回退固定所有 Space。
   - `test/runtime-prompt.test.ts`：系统提示只在对等工具可见时注入联网 / 并行委派指导；多智能体且有可见对等身份时注入名单，无对等工具或身份隐藏时不注入。
-  - `test/peer-intent.test.ts`：动态身份名、泛指其他智能体 / 桌面宠物的问法能分流；普通问答不被分流。
+  - `test/peer-intent.test.ts`：动态身份名、泛指其他智能体 / 桌面宠物的问法能识别；普通问答不被误判。
 - `npm run build` 通过（包含 helper 构建）。
 - `npm run pack` 通过：本地稳定身份签名（`codesign --verify --deep --strict` 通过），打包后的 app 在隔离 user-data-dir 下做过启动 smoke：宠物窗口和设置窗口出现，智能体设置页加载新的协作搜索 / 清理 UI，`peerPruneFinished` IPC 可用，退出时主进程无未捕获异常。
 - 逐 Space 绑定 smoke（单显示器、5 个 Space）：多智能体模式下给 `space:3` 显示知了，宠物窗口的 Space 成员关系是 `[3]`；把当前 Space 切到 2970 后出现绑定到 `[2970]` 的宠物窗口，旧窗口仍是 `[3]` 且不再位于当前 Space；切回 3 后恢复。App 没有自动切换 Space。

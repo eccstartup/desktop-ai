@@ -337,7 +337,7 @@ async function execStep(
 
   if (step.action === 'shell') {
     if (isDangerousCommand(step.command)) {
-      return { ok: false, error: `命令风险太高，自动模式不执行：${step.command.slice(0, 60)}` }
+      return { ok: false, error: `命令风险太高，不执行：${step.command.slice(0, 60)}` }
     }
     const res = await scriptManager.run({
       command: step.command,

@@ -63,7 +63,14 @@ export function derivePendingInteractions(
         title: asString(e['title']) ?? rich?.title ?? asString(e['tool']) ?? '工具调用',
         ...(source ? { source: source as ToolSource } : {}),
         ...(risk ? { risk: risk as ToolRisk } : {}),
-        ...(e['args'] !== undefined ? { args: e['args'] } : rich?.args !== undefined ? { args: rich.args } : {})
+        // 持久任务里的请求是完整形状（尤其是范围授权）；日志里可能是脱敏/截断版本。
+        ...(rich?.args !== undefined ? { args: rich.args } : e['args'] !== undefined ? { args: e['args'] } : {}),
+        ...(rich?.effect
+          ? { effect: rich.effect }
+          : e['effect'] && typeof e['effect'] === 'object'
+            ? { effect: e['effect'] as import('../../shared/agent').TaskEffectBinding }
+            : {}),
+        ...(rich?.purpose ? { purpose: rich.purpose } : {})
       })
     }
   }
@@ -85,6 +92,10 @@ export function removePendingInteraction(task: AgentTask, id: string): void {
 export interface InteractionHost {
   emit(evt: Record<string, unknown>): void
   persist(): void
+  notifyAsk?(request: AskRequest): void
+  notifyConfirm?(request: ConfirmRequest): void
+  settleNotice?(kind: 'ask' | 'confirm', id: string, allowed?: boolean): void
+  restoredGrantApproved?(pending: PendingInteraction): { ok: boolean; error?: string } | void
 }
 
 /**
@@ -115,24 +126,30 @@ export async function restorePendingInteractions(
         allowFreeText: request.allowFreeText,
         restored: true
       })
-      state.task.status = 'paused'
+      state.task.status = 'waiting'
+      state.task.waitingReason = 'answer'
+      state.task.waitingMessage = request.question
       host.persist()
       const answer = await new Promise<string>((resolve) => {
-        const timer = setTimeout(() => {
-          state.pendingAsks.delete(request.questionId)
-          appendTaskEvent(state.task.id, 'user_answer', {
-            questionId: request.questionId,
-            timedOut: true
-          })
-          resolve('（用户未回答，问题超时）')
-        }, 10 * 60_000)
-        state.pendingAsks.set(request.questionId, { request, resolve, timer })
+        // 等待用户不是失败：没有超时，窗口关闭或重启后仍保留原卡片。
+        state.pendingAsks.set(request.questionId, { request, resolve })
+        host.notifyAsk?.(request)
         host.emit({ type: 'agent:ask', taskId: state.task.id, request })
       })
       state.pendingRestore.shift()
       removePendingInteraction(state.task, pending.id)
+      host.settleNotice?.('ask', pending.id)
       if (state.abort.signal.aborted) return
+      if (state.pauseRequested) {
+        state.task.status = 'paused'
+        state.task.waitingReason = 'user'
+        state.task.waitingMessage = undefined
+        host.persist()
+        return
+      }
       state.task.status = 'running'
+      state.task.waitingReason = undefined
+      state.task.waitingMessage = undefined
       state.context.messages.push({
         role: 'user',
         content: `[恢复的待回答问题] 上次任务在等你回答：${request.question}\n用户回答：${answer}`
@@ -147,7 +164,9 @@ export async function restorePendingInteractions(
         title: pending.title ?? tool,
         source: (pending.source ?? 'builtin') as ToolSource,
         risk: (pending.risk ?? 'safe') as ToolRisk,
-        args: pending.args ?? {}
+        args: pending.args ?? {},
+        ...(pending.effect ? { effect: pending.effect } : {}),
+        ...(pending.purpose ? { purpose: pending.purpose } : {})
       }
       appendTaskEvent(state.task.id, 'awaiting_confirm', {
         callId: request.callId,
@@ -158,36 +177,52 @@ export async function restorePendingInteractions(
         args: request.args,
         restored: true
       })
+      state.task.status = 'waiting'
+      state.task.waitingReason = 'approval'
+      state.task.waitingMessage = request.title
+      host.persist()
       const allowed = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => {
-          state.pendingConfirms.delete(request.callId)
-          appendTaskEvent(state.task.id, 'user_confirm', {
-            callId: request.callId,
-            allow: false,
-            timedOut: true
-          })
-          resolve(false)
-        }, 5 * 60_000)
+        // 没有人点不是拒绝：没有超时，批准卡一直保留到用户回来处理。
         state.pendingConfirms.set(request.callId, {
           request,
-          timer,
           resolve: (allow) => {
-            clearTimeout(timer)
             resolve(allow)
           }
         })
+        host.notifyConfirm?.(request)
         host.emit({ type: 'agent:confirm-request', taskId: state.task.id, request })
       })
       state.pendingRestore.shift()
       removePendingInteraction(state.task, pending.id)
+      host.settleNotice?.('confirm', pending.id, allowed)
       if (state.abort.signal.aborted) return
       if (allowed) {
-        state.approvedCalls.add(callSignature(request.tool, request.args))
+        if (pending.effect) state.approvedEffects.push(pending.effect)
+        else if (request.risk === 'safe' || request.tool === SAVE_SKILL_TOOL) {
+          state.approvedCalls.set(callSignature(request.tool, request.args), null)
+        }
       }
+      if (state.pauseRequested) {
+        state.task.status = 'paused'
+        state.task.waitingReason = 'user'
+        state.task.waitingMessage = undefined
+        host.persist()
+        return
+      }
+      state.task.status = 'running'
+      state.task.waitingReason = undefined
+      state.task.waitingMessage = undefined
+      const restoredGrant =
+        allowed && pending.purpose === 'task_grant'
+          ? host.restoredGrantApproved?.(pending)
+          : undefined
+      const grantFailed = restoredGrant && restoredGrant.ok === false
       state.context.messages.push({
         role: 'user',
         content: allowed
-          ? `[恢复的待确认请求] 用户允许了上次等待确认的 ${request.tool}（${request.title}），参数：${JSON.stringify(tool === SAVE_SKILL_TOOL ? request.args ?? {} : redactArgs(request.args ?? {}))}。这次批准只对相同工具与参数有效一次；界面可能已变化，任何 UI 动作前仍必须重新 observe，不要自动重放旧调用。`
+          ? grantFailed
+            ? `[恢复的待确认请求] 用户允许了 ${request.tool}，但授权无法生效：${restoredGrant?.error ?? '目标已变化'}。请重新确认范围，不要假设已获得权限。`
+            : `[恢复的待确认请求] 用户允许了上次等待确认的 ${request.tool}（${request.title}），参数：${JSON.stringify(tool === SAVE_SKILL_TOOL ? request.args ?? {} : redactArgs(request.args ?? {}))}。这次批准只对相同工具与参数有效一次；界面可能已变化，任何 UI 动作前仍必须重新 observe，不要自动重放旧调用。`
           : `[恢复的待确认请求] 用户拒绝了上次等待确认的 ${request.tool}（${request.title}）。请换方案或收尾。`
       })
       host.persist()

@@ -2,7 +2,6 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { systemPreferences } from 'electron'
-import { getSettings } from './store'
 import { IS_MAC, PLATFORM_INFO } from './platform'
 import { resolveModelRole } from './config/models'
 import { accessibilityTrusted, readSelection } from './selection'
@@ -69,7 +68,6 @@ export async function askFromSelection(): Promise<void> {
     type: 'ask',
     payload: {
       text: selection.text,
-      mode: getSettings().mode,
       appName,
       source: 'selection',
       via: selection.via
@@ -154,7 +152,7 @@ export function toggleVoice(): void {
   emitChat({ type: 'call:toggle' })
 }
 
-/** 肚子 / 菜单：Skydive 边做边说 —— 语音控制自动模式 */
+/** 肚子 / 菜单：Skydive 边做边说 —— 语音指挥 Agent 动手 */
 export function toggleSkydive(): void {
   if (!requireKey()) return
   if (!isChatVisible()) showChat('bubble')

@@ -1,4 +1,4 @@
-import { appendJsonl, dataPath } from '../store'
+import { appendJsonl, appendJsonlDurable, dataPath } from '../store'
 import fs from 'node:fs'
 import { redactArgs } from './audit'
 
@@ -29,6 +29,22 @@ export type TaskEventType =
   | 'agents_md_loaded'
   | 'plugin_hooks_session_start'
   | 'plugin_hooks_post_tool_use'
+  | 'brief'
+  | 'decision'
+  | 'attempt'
+  | 'grant_requested'
+  | 'grant_granted'
+  | 'grant_revoked'
+  | 'review'
+  | 'acceptance'
+  | 'task_accepted'
+  | 'context_manifest'
+  | 'tool_recovery'
+  | 'recovery'
+  | 'skill_loaded'
+  | 'preference_candidate'
+  | 'completion'
+  | 'preflight'
 
 export interface TaskEvent {
   schemaVersion?: number
@@ -46,6 +62,14 @@ function newEventId(): string {
   return `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+const fastTaskIds = new Set<string>()
+
+/** 只给不承载用户交付的子代理任务使用；主任务和后台长任务始终 fsync。 */
+export function setTaskFastPersistence(taskId: string, fast: boolean): void {
+  if (fast) fastTaskIds.add(taskId)
+  else fastTaskIds.delete(taskId)
+}
+
 export function appendTaskEvent(
   taskId: string,
   type: TaskEventType,
@@ -58,7 +82,8 @@ export function appendTaskEvent(
     type === 'capability_plan' ? Number.MAX_SAFE_INTEGER : 400
   ) as Record<string, unknown>
   const event: TaskEvent = { schemaVersion: 1, id: newEventId(), ts: Date.now(), type, ...safe }
-  appendJsonl(`events/${safeTask(taskId)}.jsonl`, [event])
+  if (fastTaskIds.has(taskId)) appendJsonl(`events/${safeTask(taskId)}.jsonl`, [event])
+  else appendJsonlDurable(`events/${safeTask(taskId)}.jsonl`, [event])
 }
 
 export function readTaskEvents(taskId: string, limit = 2000): TaskEvent[] {
@@ -90,14 +115,17 @@ export function readTaskEvents(taskId: string, limit = 2000): TaskEvent[] {
 export function unresolvedToolIntents(taskId: string): TaskEvent[] {
   const events = readTaskEvents(taskId)
   const results = new Set<string>()
+  const recovered = new Set<string>()
   for (const e of events) {
     if (e.type === 'tool_result' && typeof e['callId'] === 'string') results.add(e['callId'])
+    if (e.type === 'tool_recovery' && typeof e['callId'] === 'string') recovered.add(e['callId'])
   }
   return events.filter(
     (e) =>
       e.type === 'tool_intent' &&
       typeof e['callId'] === 'string' &&
       !results.has(e['callId']) &&
+      !recovered.has(e['callId']) &&
       ['ui', 'write', 'exec', 'network'].includes(String(e['risk'] ?? ''))
   )
 }

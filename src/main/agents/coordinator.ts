@@ -127,6 +127,9 @@ export function initializeAgentCoordination(): void {
   refreshScreenDesktops()
   registerScreenListeners()
   registerSpaceListener()
+  // 不把上次退出时打开的聊天窗口带回新的一次启动：启动后只显示宠物，
+  // 用户点了宠物 / 用快捷键时才重新打开对话。
+  presenceManager.closeAllPanels()
   reconcileWindows()
   changed()
 }
