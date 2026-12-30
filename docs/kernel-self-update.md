@@ -81,15 +81,15 @@
 - **协作取消与进度**：扩展 runner 支持 `cancel` 消息、`context.signal` 与 `context.progress()`；宿主先发协作取消，经有界宽限后仍强制回收子进程；每次调用最多转发 200 条进度，字段受限；`partial` 部分结果经 `ToolResult.partial` 转发；超时 / 取消仍保留原有失败状态。
 - **立即反思**：设置页「立即反思一次」走 `SelfReflectionScheduler.triggerNow()`，不等待空闲阈值、也不要求自动反思开关打开，但仍受最短间隔、每日模型调用预算、运行中任务检查与模型 / 权限配置约束，并计入同一份反思记录与计数。
 - **扩展获取成本**：`selfEvolution.acquisitionMaxCallsPerDay`（默认 12）、`acquisitionMaxTokensPerDay`（默认 500000）、`acquisitionMaxCostUsdPerDay`（默认 2）单独约束第 4 层作者模型调用；`growth-budget.json` 按本地日期累计 token / 费用，获取历史显示逐次尝试成本、停止原因与建议退避。
-- **按工具启停与状态修复**：扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源，只检查记录的本地来源目录，不联网）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。
+- **按工具启停、图标与状态修复**：扩展清单支持可选 `icon`（png / svg / webp / jpeg，宿主只从已安装版本读取、限制 64KB 并转为 data URL 显示）；扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源，只检查记录的本地来源目录，不联网）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。
 - **事件源唤醒**：`StandaloneRuntime` 支持 `eventSources.watchPaths` / `debounceMs`（CLI 用 `ZHILIAO_WATCH_PATHS` 配置逗号分隔路径），文件变化只提前唤醒正常 tick，仍受同一权限、预算和单执行者约束。
 
 ## 8. 实际验证记录
 
 本轮实际执行：
 
-- 内核仓库：`npm run build` + `node --test test/*.test.mjs`，**75 项通过**（含内核版本槽校验 / 回滚 / 观察期、客户端 API 鉴权、协作取消 / 进度、延迟集成验证、事件源测试）。
-- 桌面：`npm run typecheck` 通过；`npm test` **140 个文件通过、688 项通过、3 项按环境跳过**（`input-source.test.ts` 曾因并发原生 helper 偶发失败，单独复跑 3 项通过）。
+- 内核仓库：`npm run build` + `node --test test/*.test.mjs`，**76 项通过**（含内核版本槽校验 / 回滚 / 观察期、客户端 API 鉴权、协作取消 / 进度、延迟集成验证、事件源测试）。
+- 桌面：`npm run typecheck` 通过；`npm test` **140 个文件通过、689 项通过、3 项按环境跳过**（`input-source.test.ts` 曾因并发原生 helper 偶发失败，单独复跑 3 项通过）。
 - 构建：`npm run dist` 生成 `dist/zhiliao-0.19.0-arm64.dmg`（本地自签名）；打包脚本校验 Resources/kernel 与 Resources/supervisor 均在，产物包含默认内核、源码、测试、构建器、Node 26 / TypeScript 工具链。
 - 内核完整编译集成测试：`ZHILIAO_KERNEL_REAL_BUILD=1 npx vitest run test/kernel-real-build.test.ts` 通过（应用内构建、修改源码再构建、签名、激活、观察期提升）。
 - **打包应用真实内核切换（隔离 `--user-data-dir`）**：

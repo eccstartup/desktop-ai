@@ -337,4 +337,25 @@ describe('desktop executable extensions', () => {
     await uninstallDesktopExtension(agentId, id)
   })
 
+  it('exposes a bounded installed extension icon to the settings list', async () => {
+    const agentId = getMainAgent().id
+    const source = makeExtensionSource(path.join(testData, 'icon-source'))
+    const manifestFile = path.join(source, 'manifest.json')
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Record<string, unknown>
+    manifest.icon = 'icon.png'
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
+    // 1x1 transparent PNG
+    fs.writeFileSync(
+      path.join(source, 'icon.png'),
+      Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    )
+    const installed = await installDesktopExtension(agentId, source, { approve: true })
+    expect(installed.ok).toBe(true)
+    if (!installed.ok) return
+    const summary = desktopExtensionSummaries(agentId).find((item) => item.id === 'ext:desktop-hello')
+    expect(summary?.icon?.startsWith('data:image/png;base64,')).toBe(true)
+    expect((summary?.icon?.length ?? 0)).toBeLessThan(87 * 1024)
+    await uninstallDesktopExtension(agentId, 'ext:desktop-hello')
+  })
+
 })

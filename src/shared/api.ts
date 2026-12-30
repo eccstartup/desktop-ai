@@ -230,6 +230,8 @@ export interface ExecutableExtensionView {
   credentials?: Array<{ name: string; configured: boolean; updatedAt?: number }>
   /** 被按工具停用的工具名（仅投影开关，不改变权限 / 审批）。 */
   disabledTools?: string[]
+  /** 已安装版本的可选图标（受限大小的 data URL）。 */
+  icon?: string
   /** 本地更新策略：manual 手动，local-source 检查已记录的本地来源目录。 */
   updatePolicy?: 'manual' | 'local-source'
   updateAvailable?: { version: string; sourcePath?: string }

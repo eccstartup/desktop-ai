@@ -519,6 +519,13 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
             <div className="row" key={item.id}>
               <div className="row-main">
                 <div className="row-label">
+                  {item.icon && (
+                    <img
+                      src={item.icon}
+                      alt=""
+                      style={{ width: 22, height: 22, objectFit: 'contain', verticalAlign: 'middle', marginRight: 6 }}
+                    />
+                  )}
                   {item.name ?? item.id}
                   {item.version ? ` · v${item.version}` : ''} · {STATUS_LABEL[item.status] ?? item.status} ·{' '}
                   {HEALTH_LABEL[item.health] ?? item.health}

@@ -352,6 +352,39 @@ export function desktopExtensionToolNames(agentIdInput?: string): Set<string> {
   return names
 }
 
+function extensionIconDataUrl(
+  agentId: string,
+  extensionId: string,
+  version: string | undefined,
+  iconPath: string | undefined
+): string | undefined {
+  if (!version || !iconPath) return undefined
+  try {
+    const root = path.resolve(
+      dataPath('extensions', agentId, 'installed', extensionId.replace(/:/g, '__'), version)
+    )
+    const target = path.resolve(root, iconPath)
+    if (target !== root && !target.startsWith(root + path.sep)) return undefined
+    const stat = fs.lstatSync(target)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) return undefined
+    const real = fs.realpathSync(target)
+    const realRoot = fs.realpathSync(root)
+    if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return undefined
+    const ext = path.extname(target).toLowerCase()
+    const mime =
+      ext === '.svg'
+        ? 'image/svg+xml'
+        : ext === '.webp'
+          ? 'image/webp'
+          : ext === '.jpg' || ext === '.jpeg'
+            ? 'image/jpeg'
+            : 'image/png'
+    return `data:${mime};base64,${fs.readFileSync(target).toString('base64')}`
+  } catch {
+    return undefined
+  }
+}
+
 export function desktopExtensionSummaries(
   agentIdInput?: string
 ): Array<ExtensionSummary & { credentials: Array<{ name: string; configured: boolean; updatedAt?: number }> }> {
@@ -364,6 +397,12 @@ export function desktopExtensionSummaries(
   return entry.runtime.list().map((item) => {
     const manifest = manifests.get(item.id)
     const names = manifest ? [...new Set(collectExtensionPermissions(manifest).credentials)] : []
+    const icon = extensionIconDataUrl(
+      agentId,
+      item.id,
+      item.activeVersion ?? item.installedVersions.at(-1),
+      manifest?.icon
+    )
     const updatePolicy = getExtensionUpdatePolicy(agentId, item.id)
     let updateAvailable: { version: string; sourcePath?: string } | undefined
     if (updatePolicy === 'local-source') {
@@ -384,6 +423,7 @@ export function desktopExtensionSummaries(
       ...item,
       credentials: listExtensionCredentialStatus(agentId, item.id, names),
       disabledTools: disabledToolsFor(agentId, item.id),
+      ...(icon ? { icon } : {}),
       updatePolicy,
       ...(updateAvailable ? { updateAvailable } : {})
     }

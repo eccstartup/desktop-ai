@@ -338,7 +338,7 @@
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `b4ebe9a`，记录在 `vendor/zhiliao-core.snapshot.json`，内核架构见 [ARCHITECTURE.md](vendor/zhiliao-core/docs/ARCHITECTURE.md)）。更新快照运行 `npm run sync:core`：默认读取同级 `../zhiliao-core`（不存在时克隆到 `.cache/zhiliao-core`），用 `git archive` 导出 `origin/main` 并替换 `vendor/zhiliao-core`，同步版本号后构建并运行内核测试；可用 `ZHILIAO_CORE_DIR` 指定仓库路径，`--ref <分支|标签|提交>` 指定版本，`--no-fetch` 离线使用本地引用，`--no-test` 跳过内核测试。`npm run check:core` 只校验快照与记录提交逐文件一致，不改文件。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `3f600e0`，记录在 `vendor/zhiliao-core.snapshot.json`，内核架构见 [ARCHITECTURE.md](vendor/zhiliao-core/docs/ARCHITECTURE.md)）。更新快照运行 `npm run sync:core`：默认读取同级 `../zhiliao-core`（不存在时克隆到 `.cache/zhiliao-core`），用 `git archive` 导出 `origin/main` 并替换 `vendor/zhiliao-core`，同步版本号后构建并运行内核测试；可用 `ZHILIAO_CORE_DIR` 指定仓库路径，`--ref <分支|标签|提交>` 指定版本，`--no-fetch` 离线使用本地引用，`--no-test` 跳过内核测试。`npm run check:core` 只校验快照与记录提交逐文件一致，不改文件。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
