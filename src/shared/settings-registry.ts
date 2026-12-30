@@ -368,7 +368,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     group: 'proactive',
     label: '自主演化',
     description:
-      '空闲时自动反思、每日模型调用预算、最短间隔与是否自动执行代码类演化（默认不自动执行）。',
+      '空闲时自动反思、每日模型调用预算、最短间隔与是否自动执行代码类演化或受控自主管理动作（默认不自动执行）。',
     aliases: [
       '自主演化',
       '自我演化',

@@ -568,4 +568,104 @@ describe('self reflection scheduler', () => {
     expect(third.reason).toBeTruthy()
   })
 
+  it('把扩展 / 能力包事实交给反思，并在自动执行开启后才运行自主管理动作', async () => {
+    const actions = [
+      {
+        action: 'restart' as const,
+        reason: '扩展状态长时间不刷新'
+      },
+      {
+        action: 'uninstall_extension' as const,
+        target: 'ext:self-generated',
+        reason: '自己生成的扩展持续失败'
+      },
+      {
+        action: 'set_capability_plugin_enabled' as const,
+        target: 'self-plugin',
+        enabled: true,
+        reason: '模型尝试代替用户启用'
+      }
+    ]
+    let executed = 0
+    let receivedActions: unknown[] = []
+    const makeScheduler = (autoExecute: boolean) =>
+      new SelfReflectionScheduler({
+        now: () => now,
+        getSettings: () => settings({ autoExecute }),
+        listAgentIds: () => [agentId],
+        listTasks: () => [],
+        subscribeEvents: () => () => undefined,
+        readSelfManagementFacts: () => ({
+          extensions: [
+            {
+              id: 'ext:self-generated',
+              name: 'self-generated',
+              enabled: true,
+              status: 'active',
+              health: 'ready',
+              generated: true,
+              tools: ['hello'],
+              missingPermissions: []
+            }
+          ],
+          capabilityPlugins: [
+            {
+              id: 'self-plugin',
+              name: 'self-plugin',
+              enabled: false,
+              kind: 'agent-plugin',
+              health: 'disabled',
+              installedBy: 'agent'
+            }
+          ]
+        }),
+        callModel: async (input) => {
+          expect(input.user).toContain('selfManagement')
+          expect(input.user).toContain('ext:self-generated')
+          expect(input.user).toContain('installedBy')
+          expect(input.system).toContain('selfActions')
+          return JSON.stringify({
+            noChange: true,
+            summary: '发现自己的扩展持续失败',
+            selfActions: actions
+          })
+        },
+        executeSelfManagementActions: async (_agentId, proposed) => {
+          executed += 1
+          receivedActions = proposed
+          return proposed.map((item) => ({
+            action: item.action,
+            ...(item.target ? { target: item.target } : {}),
+            ok: true,
+            at: now,
+            reason: item.reason
+          }))
+        },
+        log: () => undefined
+      })
+
+    const manual = makeScheduler(false)
+    now += IDLE_MS + 60_000
+    await manual.tick()
+    expect(executed).toBe(0)
+    const skipped = readReflectionState()?.agents[agentId]?.lastSelfActions
+    expect(skipped?.autoExecute).toBe(false)
+    expect(skipped?.actions.length).toBe(actions.length)
+    expect(skipped?.actions.every((item) => item.ok === false)).toBe(true)
+    expect(skipped?.actions[0]?.detail).toContain('自动执行已关闭')
+
+    // 新的时间点与新的调度器状态：开启自动执行后同一批动作交给执行器。
+    now += 2 * 60 * 60_000
+    fs.rmSync(dataPath('self'), { recursive: true, force: true })
+    const automatic = makeScheduler(true)
+    now += IDLE_MS + 60_000
+    await automatic.tick()
+    expect(executed).toBe(1)
+    expect(receivedActions).toEqual(actions)
+    const recorded = readReflectionState()?.agents[agentId]?.lastSelfActions
+    expect(recorded?.autoExecute).toBe(true)
+    expect(recorded?.actions.length).toBe(actions.length)
+    expect(readReflectionState()?.agents[agentId]?.lastSummary).toContain('自主管理')
+  })
+
 })

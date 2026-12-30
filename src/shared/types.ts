@@ -197,7 +197,10 @@ export interface SelfEvolutionSettings {
   acquisitionMaxTokensPerDay?: number
   /** 扩展获取每日费用上限（美元，按模型定价估算）；默认 2。 */
   acquisitionMaxCostUsdPerDay?: number
-  /** 是否自动执行第 4–6 层代码类演化；默认关闭，且必须使用受信任仓库的独立工作树 */
+  /**
+   * 是否自动执行第 4–6 层代码类演化，以及反思提出的受控自主管理动作
+   * （重启、停用 / 卸载自己生成的扩展与自己安装的能力包）；默认关闭。
+   */
   autoExecute: boolean
   /**
    * 验证通过后是否由宿主自动合并候选、提升版本、自签名构建并交给独立更新器。

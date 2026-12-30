@@ -3,6 +3,7 @@
 ## 0.19.1（自包含内核自更新、扩展发布签名与远程更新源）
 
 - **对话里直接管理自己**：新增可执行扩展管理工具 `list_extensions / preview_extension / install_extension / enable_extension / disable_extension / uninstall_extension / grow_extension`，以及能力包启停 / 卸载工具 `set_capability_plugin_enabled / uninstall_capability_plugin`；在桌面 chat / code 任务里可以直接说「你重启一下」「更新一下某个内核能力」「写个插件安装上去」「卸载某个插件」，自主演化任务也能调用同一套工具。安装第三方代码、启停与卸载都会再次请求确认；缺失权限 / 凭据时停在等待授权，不自动批准；卸载默认保留插件数据；这些工具不从 IM、自动化、关注任务或对等消息开放。
+- **知了可以自主管理自己**：用户开启「自动执行代码类演化」后，空闲反思除了内核更新与扩展获取，还可以根据真实事实自行重启、停用 / 卸载**自己生成的**可执行扩展与**自己安装的**能力包；不会代替用户重新启用，也不会处理用户安装的扩展 / 能力包，每次结果写入反思状态 `lastSelfActions` 便于审计。能力包安装记录新增 `installedBy`（`user` / `agent`），缺失权限 / 凭据仍停在等待授权。
 - **内核变成真正的可替换版本槽**：新增 `zhiliao-core` 的 `self/kernel-update.ts`（清单 / 哈希 / 本机 Ed25519 签名 / 状态机 / 观察期 / 回滚）与 `tools/kernel-builder.mjs`；桌面增加稳定引导 `out/main/bootstrap.js`，主进程业务的内核导入外部化为 `zhiliao-kernel/*`，按 userData 版本槽解析，不再把内核打进宿主业务 chunk。应用自带受管内核源码、测试、Node 26 与 TypeScript 工具链，`kernel_build` 在应用内编译、运行全部内核测试并签名，`kernel_activate` 只登记候选并重启；启动自检失败 / 连续崩溃 / 显式回滚回到上一稳定版本。
 - **知了可以自己改内核**：新增模型工具 `kernel_status/list/read/write/build/activate/rollback/restart`（只在桌面 chat / code 暴露），设置页新增「可替换内核」面板；第 5–6 层自动演化在没有受信任源码仓库时改用受管内核源码副本，`autoUpdate` 默认关闭时只留下已签名版本槽。
 - **插件兼容性**：新内核激活前校验扩展清单 / 状态格式 / runner 协议与扩展声明的 Node 引擎范围，不兼容的扩展明确停用并说明，回滚恢复原状态；缺少凭据的扩展保持停用并标记 `needs-config`。
@@ -11,7 +12,8 @@
 - **P1**：扩展协作取消 / 有界进度 / 部分结果；批准后真实环境集成验证与未自动验证行为记录；设置页立即反思一次（仍受预算 / 间隔 / 运行中任务约束）；扩展获取独立的每日模型调用 / token / 费用上限与逐次 usage 记录；文件事件源唤醒独立服务；按工具启停、扩展图标、扩展数据清理、来源 / 签名说明、重装 / 修复与本地来源更新策略。
 - **扩展发布签名与远程签名更新源**：扩展可带 `release.json`，列出全部文件的大小 / sha256 并由发布者 Ed25519 私钥签名；设置页支持导入 / 移除发布公钥，本地安装与远程更新都必须通过受信任签名校验，已签名版本不能被未签名版本覆盖。远程源只接受 HTTPS（本机回环可用 HTTP）、不跟随重定向且要求文件同源，先验签清单再下载、逐文件复核哈希后进入原有隔离安装路径；启动与设置页可检查更新，确认后按原启停状态应用，不自动安装或批准新增权限。新增 `scripts/sign-extension.mjs` 发布者签名工具与 [发布签名文档](docs/extension-release-signing.md)。
 - **修正打包**：`scripts/build-kernel.mjs` 纳入打包流程并校验 Resources/kernel；`scripts/package.sh` 在本地已有 Electron zip 时离线打包，避免打包阶段联网失败。
-- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 与 `npm run build` 通过，`npm test` 142 个文件 / 697 项通过、3 项按环境跳过（含扩展发布签名 / 远程更新与对话管理自己的工具）；`npm run dist` 生成 0.19.1 本地自签名 DMG 并发布到 GitHub Release；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/archive/kernel-self-update.md](docs/archive/kernel-self-update.md) 与 [docs/extension-release-signing.md](docs/extension-release-signing.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
+- **扩展自生长可靠性与真实模型验证**：`zhiliao-core` 扩展作者提示补齐完整手脚契约字段示例（同步内核快照 `08559db`），真实模型下「写个插件安装上去」可以一次生成并通过隔离验证、安装启用。真实模型（DeepSeek）在隔离 userData 中实测：`list_extensions → uninstall_extension` 卸载插件、`kernel_restart` 重启、`grow_extension` 生成并安装 `ext:integer-add`、`kernel_write → kernel_build`（76/76 测试通过）→ `kernel_activate` 登记内核候选；自主管理只有自己生成 / 自己安装的目标被允许停用 / 卸载。
+- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 与 `npm run build` 通过，`npm test` 142 个文件 / 699 项通过、3 项按环境跳过（含扩展发布签名 / 远程更新、对话管理与自主管理测试；`input-source` 并发原生 helper 偶发失败后单独复跑通过）；`npm run dist` 生成 0.19.1 本地自签名 DMG 并发布到 GitHub Release；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/archive/kernel-self-update.md](docs/archive/kernel-self-update.md) 与 [docs/extension-release-signing.md](docs/extension-release-signing.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
 
 ## 0.19.0（权限粒度、自我更新与待授权卸载）
 

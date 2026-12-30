@@ -524,6 +524,7 @@ function makeRecord(input: {
   enabled: boolean
   installedAt: number
   sourcePath: string
+  installedBy?: 'user' | 'agent'
   previous?: CapabilityInstallRecord
 }): CapabilityInstallRecord {
   const { analysis, root, dataDir, skills, servers, enabled } = input
@@ -540,6 +541,7 @@ function makeRecord(input: {
     ...(analysis.version ? { version: analysis.version } : {}),
     ...(analysis.description ? { description: analysis.description } : {}),
     sourcePath: input.sourcePath,
+    installedBy: input.previous?.installedBy ?? input.installedBy ?? 'user',
     contentHash: analysis.contentHash ?? '',
     installedAt: input.installedAt,
     updatedAt: Date.now(),
@@ -599,7 +601,10 @@ function configsFor(
  * 把一个目录（Agent Plugin 或 Agent Skill）安装到受管目录，默认停用。
  * 复制到临时目录后重新校验；导入失败不留下半成品。
  */
-export function installCapability(sourceDir: string): CapabilityInstallResult {
+export function installCapability(
+  sourceDir: string,
+  options: { installedBy?: 'user' | 'agent' } = {}
+): CapabilityInstallResult {
   let sourceRoot: string
   try {
     sourceRoot = fs.realpathSync(path.resolve(sourceDir))
@@ -671,7 +676,8 @@ export function installCapability(sourceDir: string): CapabilityInstallResult {
       servers,
       enabled: false,
       installedAt: Date.now(),
-      sourcePath: sourceRoot
+      sourcePath: sourceRoot,
+      installedBy: options.installedBy === 'agent' ? 'agent' : 'user'
     })
     const records = readInstallRecords()
     records.push(record)

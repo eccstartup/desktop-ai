@@ -46,6 +46,8 @@ export interface CapabilityInstallRecord {
   updatedAt: number
   /** 安装包的受管副本目录。 */
   root: string
+  /** 安装来源：用户从设置 / 对话安装，或由知了自己安装。用于限制自主管理只能处理自己安装的能力包。 */
+  installedBy?: 'user' | 'agent'
   /** 独立的持久化数据目录（${PLUGIN_DATA}）；升级保留，卸载时由用户决定是否清除。 */
   dataDir: string
   enabled: boolean

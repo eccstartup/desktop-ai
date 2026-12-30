@@ -292,7 +292,7 @@ export function installCapabilityPluginForAgent(
     }
   }
 
-  const installed = installCapability(resolved.path)
+  const installed = installCapability(resolved.path, { installedBy: 'agent' })
   if (!installed.ok || !installed.record) {
     return {
       ok: false,

@@ -40,6 +40,15 @@ import {
   ensureDesktopSelfState,
   recordDesktopSelfReflection
 } from './desktop-self'
+import {
+  SELF_MANAGEMENT_ACTION_KINDS,
+  executeSelfManagementActions,
+  readSelfManagementFacts,
+  type SelfManagementActionKind,
+  type SelfManagementActionProposal,
+  type SelfManagementActionRecord,
+  type SelfManagementFacts
+} from './self-management'
 
 /** 反思调度状态（模型调用预算、最近反思与错误）的持久化位置，相对 userData。 */
 export const REFLECTION_STATE_FILE = 'self/reflection-state.json'
@@ -170,6 +179,12 @@ export interface ReflectionAgentState {
     /** 已经根据任务结果完成 / 失败标记的时间，避免重复收尾。 */
     settledAt?: number
   }
+  /** 最近一次反思产生的自主管理动作及真实结果（是否执行、失败原因）。 */
+  lastSelfActions?: {
+    at: number
+    autoExecute: boolean
+    actions: SelfManagementActionRecord[]
+  }
 }
 
 export interface ReflectionSchedulerState {
@@ -198,6 +213,15 @@ export interface ReflectionSchedulerDeps {
   subscribeEvents?: (cb: (evt: Record<string, unknown>) => void) => () => void
   callModel?: ReflectionModelCaller
   executeProposal?: EvolutionProposalExecutor
+  /** 反思模型可见的扩展 / 能力包事实；默认读取当前身份的真实状态。 */
+  readSelfManagementFacts?: (
+    agentId: string
+  ) => Promise<SelfManagementFacts> | SelfManagementFacts
+  /** 反思决定后的自主管理动作执行器；默认执行受控的重启 / 停用 / 卸载。 */
+  executeSelfManagementActions?: (
+    agentId: string,
+    actions: SelfManagementActionProposal[]
+  ) => Promise<SelfManagementActionRecord[]>
   /** 默认执行器在启动演化任务前确认工作区已受信任且可建独立工作树。 */
   resolveWorkspace?: (
     agentId: string,
@@ -264,12 +288,21 @@ interface ParsedEvolution {
   acceptanceCriteria: string[]
 }
 
+interface ParsedSelfAction {
+  action: SelfManagementActionKind
+  target?: string
+  enabled?: boolean
+  reason: string
+  evidence?: string
+}
+
 interface ParsedReflection {
   noChange: boolean
   summary?: string
   updates: Array<{ target: string; correction: string }>
   newIntents: ParsedNewIntent[]
   evolution?: ParsedEvolution
+  selfActions: ParsedSelfAction[]
   askUser?: { question: string; why: string }
   warnings: string[]
 }
@@ -289,7 +322,8 @@ const REFLECTION_SYSTEM_PROMPT = [
   '3. 先选择最低、最可逆、足够解决问题的一层：1 修正自我认识，2 记住经验或固定做法，3 增加或调整声明式能力 / 技能，4 编写新的扩展或工具代码，5 修改内核或应用源码，6 发布新的软件版本。',
   '4. 能力 / 技能类提案只记录目标，宿主不会自动安装；代码类提案由宿主在受信任仓库的独立工作树中执行并验证。你的输出不会直接修改任何文件。',
   '5. 不提出绕过用户权限、预算、确认流程或修改用户当前工作区的建议。',
-  '6. 只输出一个 JSON 对象，不要输出 markdown 代码围栏或任何额外文字。',
+  '6. 你可以通过 selfActions 对自己做事：restart（重启自己）、set_extension_enabled / uninstall_extension（停用 / 卸载由知了自己生成的扩展）、set_capability_plugin_enabled / uninstall_capability_plugin（停用 / 卸载由知了自己安装的能力包）。只能处理事实清单里标记为 generated=true 或 installedBy=agent 的对象，且只能停用（enabled=false），不能代替用户重新启用；用户安装的扩展 / 能力包只能建议用户处理，不能放进 selfActions。只有事实里的 selfManagement.autoExecute=true 时宿主才会执行，否则只记录；不要为了清缓存频繁重启。',
+  '7. 只输出一个 JSON 对象，不要输出 markdown 代码围栏或任何额外文字。',
   '',
   'JSON 结构（字段都可以省略，但至少给出 noChange 或一个具体结果）：',
   '{',
@@ -298,6 +332,7 @@ const REFLECTION_SYSTEM_PROMPT = [
   '  "updates": [{ "target": "被修正的认识对象", "correction": "更准确的说法" }],',
   '  "newIntents": [{ "title": "意图标题", "description": "说明", "priority": 1, "rung": 1 }],',
   '  "evolution": { "title": "演化标题", "reason": "依据的事实与理由", "rung": 1, "expectedEffect": "预期效果", "acceptanceCriteria": ["可检查的验收标准"], "cost": "代价", "risk": "风险" },',
+  '  "selfActions": [{ "action": "uninstall_extension", "target": "扩展 id 或名称", "enabled": false, "reason": "依据的事实与理由", "evidence": "来自事实的具体证据" }],',
   '  "askUser": { "question": "确实需要用户回答的问题", "why": "为什么无法从事实判断" }',
   '}',
   'priority 取 1（最高）到 5（最低），rung 取 1 到 6；evolution 必须给出至少一条 acceptanceCriteria。'
@@ -383,6 +418,46 @@ function normalizeAgentState(raw: unknown): ReflectionAgentState {
       }
     }
   }
+  const lastSelfActionsRaw = item['lastSelfActions']
+  let lastSelfActions: ReflectionAgentState['lastSelfActions']
+  if (
+    lastSelfActionsRaw &&
+    typeof lastSelfActionsRaw === 'object' &&
+    !Array.isArray(lastSelfActionsRaw)
+  ) {
+    const raw = lastSelfActionsRaw as Record<string, unknown>
+    const at = optionalNumber(raw['at'])
+    const rawActions = Array.isArray(raw['actions']) ? raw['actions'] : []
+    const actions: SelfManagementActionRecord[] = []
+    for (const entry of rawActions) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const record = entry as Record<string, unknown>
+      const action = typeof record['action'] === 'string' ? record['action'] : ''
+      if (!SELF_MANAGEMENT_ACTION_KINDS.includes(action as SelfManagementActionKind)) continue
+      const recordAt = optionalNumber(record['at'])
+      const reason = optionalString(record['reason'], 600)
+      if (recordAt === undefined || !reason) continue
+      actions.push({
+        action: action as SelfManagementActionKind,
+        ok: record['ok'] === true,
+        at: recordAt,
+        reason,
+        ...(optionalString(record['target'], 300)
+          ? { target: optionalString(record['target'], 300) }
+          : {}),
+        ...(optionalString(record['detail'], 600)
+          ? { detail: optionalString(record['detail'], 600) }
+          : {})
+      })
+    }
+    if (at !== undefined) {
+      lastSelfActions = {
+        at,
+        autoExecute: raw['autoExecute'] === true,
+        actions: actions.slice(-10)
+      }
+    }
+  }
   return {
     ...(lastReflectionAt !== undefined ? { lastReflectionAt } : {}),
     ...(lastAttemptAt !== undefined ? { lastAttemptAt } : {}),
@@ -394,7 +469,8 @@ function normalizeAgentState(raw: unknown): ReflectionAgentState {
     ...(lastError ? { lastError } : {}),
     ...(lastErrorAt !== undefined ? { lastErrorAt } : {}),
     ...(lastQuestion ? { lastQuestion } : {}),
-    ...(lastExecution ? { lastExecution } : {})
+    ...(lastExecution ? { lastExecution } : {}),
+    ...(lastSelfActions ? { lastSelfActions } : {})
   }
 }
 
@@ -576,19 +652,64 @@ function parseAskUser(value: unknown): { question: string; why: string } | undef
   return { question, why: optionalString(record['why'], 400) ?? '' }
 }
 
+function parseSelfActions(value: unknown, warnings: string[]): ParsedSelfAction[] {
+  const list = Array.isArray(value) ? value : value === undefined ? [] : [value]
+  const out: ParsedSelfAction[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      warnings.push('自主管理动作不是对象，已忽略')
+      continue
+    }
+    const record = item as Record<string, unknown>
+    const actionRaw = typeof record['action'] === 'string' ? record['action'].trim() : ''
+    if (!SELF_MANAGEMENT_ACTION_KINDS.includes(actionRaw as SelfManagementActionKind)) {
+      warnings.push(`未知的自主管理动作「${actionRaw || '(空)'}」，已忽略`)
+      continue
+    }
+    const action = actionRaw as SelfManagementActionKind
+    const reason = optionalString(record['reason'], 400)
+    if (!reason) {
+      warnings.push(`自主管理动作「${action}」缺少理由，已忽略`)
+      continue
+    }
+    const target = optionalString(record['target'], 300)
+    if (action !== 'restart' && !target) {
+      warnings.push(`自主管理动作「${action}」缺少目标，已忽略`)
+      continue
+    }
+    const needsEnabled =
+      action === 'set_extension_enabled' || action === 'set_capability_plugin_enabled'
+    if (needsEnabled && typeof record['enabled'] !== 'boolean') {
+      warnings.push(`自主管理动作「${action}」缺少 enabled，已忽略`)
+      continue
+    }
+    const evidence = optionalString(record['evidence'], 400)
+    out.push({
+      action,
+      ...(target ? { target } : {}),
+      ...(needsEnabled ? { enabled: record['enabled'] === true } : {}),
+      reason,
+      ...(evidence ? { evidence } : {})
+    })
+    if (out.length >= 5) break
+  }
+  return out
+}
+
 function parseReflectionOutput(text: string): ParsedReflection {
   const raw = parseReflectionJson(text)
   const warnings: string[] = []
   const updates = parseUpdates(raw['updates'])
   const newIntents = parseNewIntents(raw['newIntents'])
   const evolution = parseEvolution(raw['evolution'], warnings)
+  const selfActions = parseSelfActions(raw['selfActions'], warnings)
   const askUser = parseAskUser(raw['askUser'])
   const noChange = raw['noChange'] === true
   const summary = optionalString(raw['summary'], 500) ?? optionalString(raw['reason'], 500)
   if (raw['evolution'] !== undefined && !evolution) {
     warnings.push('演化提案不完整，未记录为演化目标')
   }
-  return { noChange, ...(summary ? { summary } : {}), updates, newIntents, ...(evolution ? { evolution } : {}), ...(askUser ? { askUser } : {}), warnings }
+  return { noChange, ...(summary ? { summary } : {}), updates, newIntents, selfActions, ...(evolution ? { evolution } : {}), ...(askUser ? { askUser } : {}), warnings }
 }
 
 function outcomeFromParsed(
@@ -668,6 +789,14 @@ function summarizeReflection(
   trigger: ReflectionTrigger,
   parsed: ParsedReflection | undefined
 ): string {
+  if (result.outcome?.kind === 'no-change' && parsed?.selfActions.length) {
+    return clip(
+      `自主管理：${parsed.selfActions
+        .map((action) => `${action.action}${action.target ? `(${action.target})` : ''}`)
+        .join('、')}`,
+      600
+    )
+  }
   if (result.evolution) {
     return clip(`提出演化目标：${result.evolution.title}（第 ${result.evolution.rung} 层）`, 600)
   }
@@ -732,8 +861,11 @@ function buildModelInput(input: {
   document: SelfStateDocument
   triggers: ReflectionTrigger[]
   now: number
+  management?: SelfManagementFacts
+  autoExecute: boolean
+  autoUpdate: boolean
 }): string {
-  const { agentId, document, triggers, now } = input
+  const { agentId, document, triggers, now, management } = input
   const model = document.selfModelHistory.at(-1)?.model
   const usable = (model?.capabilities ?? []).filter(
     (capability) => capability.state.available && capability.state.authorized && !capability.state.disabled
@@ -868,7 +1000,13 @@ function buildModelInput(input: {
         ...(evidence.at ? { at: new Date(evidence.at).toISOString() } : {}),
         ...(evidence.count ? { count: evidence.count } : {})
       }))
-    }))
+    })),
+    selfManagement: {
+      autoExecute: input.autoExecute,
+      autoUpdate: input.autoUpdate,
+      extensions: (management?.extensions ?? []).slice(0, 20),
+      capabilityPlugins: (management?.capabilityPlugins ?? []).slice(0, 20)
+    }
   }
   const json = JSON.stringify(facts, null, 2)
   const body =
@@ -1712,7 +1850,22 @@ export class SelfReflectionScheduler {
     }
 
     const system = REFLECTION_SYSTEM_PROMPT
-    const user = buildModelInput({ agentId, document, triggers, now })
+    let management: SelfManagementFacts | undefined
+    try {
+      const readManagement = this.deps.readSelfManagementFacts ?? readSelfManagementFacts
+      management = await readManagement(agentId)
+    } catch (err) {
+      this.log('[知了] 读取自主管理事实失败（本次反思不提供扩展清单）', err)
+    }
+    const user = buildModelInput({
+      agentId,
+      document,
+      triggers,
+      now,
+      ...(management ? { management } : {}),
+      autoExecute: settings.autoExecute,
+      autoUpdate: settings.autoUpdate
+    })
     const controller = new AbortController()
     this.activeAbort = controller
     const timeout = setTimeout(
@@ -1817,6 +1970,57 @@ export class SelfReflectionScheduler {
         at: now,
         trigger: trigger.kind
       })
+
+      // 自主管理动作只在用户显式开启自动执行后运行；目标归属与动作范围由
+      // self-management 再严格校验（不自主启用、不处理用户安装的扩展 / 能力包）。
+      if (parsed?.selfActions.length) {
+        const current = this.readSettings()
+        if (!current.enabled || !current.autoExecute) {
+          agentState.lastSelfActions = {
+            at: now,
+            autoExecute: false,
+            actions: parsed.selfActions.map((action) => ({
+              action: action.action,
+              ...(action.target ? { target: action.target } : {}),
+              ok: false,
+              at: now,
+              reason: action.reason,
+              detail: current.enabled
+                ? '自动执行已关闭，只记录自主管理提案'
+                : '自主演化已关闭，只记录自主管理提案'
+            }))
+          }
+        } else {
+          try {
+            const execute =
+              this.deps.executeSelfManagementActions ?? executeSelfManagementActions
+            const actions = await execute(agentId, parsed.selfActions)
+            agentState.lastSelfActions = { at: now, autoExecute: true, actions }
+            for (const action of actions) {
+              if (!action.ok) {
+                this.log(
+                  `[知了] 自主管理动作未完成：${action.action} ${action.target ?? ''} ${action.detail ?? ''}`
+                )
+              }
+            }
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err)
+            agentState.lastSelfActions = {
+              at: now,
+              autoExecute: true,
+              actions: parsed.selfActions.map((action) => ({
+                action: action.action,
+                ...(action.target ? { target: action.target } : {}),
+                ok: false,
+                at: now,
+                reason: action.reason,
+                detail: `自主管理动作执行失败：${message}`
+              }))
+            }
+            this.log('[知了] 自主管理动作执行失败', err)
+          }
+        }
+      }
 
       // 自动执行只针对第 4–6 层代码类演化，并且必须重新读取设置，防止反思期间被关闭。
       if (parsed?.evolution && result.evolution && result.evolution.rung >= 4) {

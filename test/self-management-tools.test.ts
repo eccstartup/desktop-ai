@@ -11,7 +11,9 @@ import {
 import { KERNEL_TOOL_NAMES } from '../src/main/agent/tools/kernel-tools'
 import {
   closeDesktopExtensions,
-  desktopExtensionSummaries
+  desktopExtensionSummaries,
+  installDesktopExtension,
+  uninstallDesktopExtension
 } from '../src/main/extensions/service'
 import { getMainAgent } from '../src/main/agents/identity-registry'
 import {
@@ -21,18 +23,27 @@ import {
   uninstallCapabilityPluginForAgent
 } from '../src/main/capability/plugin-actions'
 import {
+  installCapability,
   listCapabilityInstallations,
   uninstallCapability
 } from '../src/main/capability/installations'
 import { mcpManager } from '../src/main/mcp/manager'
+import {
+  executeSelfManagementActions,
+  readSelfManagementFacts
+} from '../src/main/self/self-management'
 
 const testData = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-self-management-'))
 process.env['ZHILIAO_TEST_USER_DATA'] = testData
 
 const dirs: string[] = []
 
-function makeExtensionSource(root: string): string {
-  const id = 'ext:self-management-hello'
+function makeExtensionSource(
+  root: string,
+  options: { id?: string; origin?: 'generated' | 'local' } = {}
+): string {
+  const id = options.id ?? 'ext:self-management-hello'
+  const origin = options.origin ?? 'generated'
   const contract = {
     contractVersion: 1,
     adapterInterfaceVersion: 1,
@@ -44,7 +55,7 @@ function makeExtensionSource(root: string): string {
       description: '对话管理测试',
       provider: 'test',
       packageId: id,
-      origin: 'generated',
+      origin,
       version: '1.0.0'
     },
     provides: ['hello'],
@@ -130,9 +141,13 @@ function context(agentId: string) {
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
   for (const record of listCapabilityInstallations()) uninstallCapability(record.id, { purgeData: true })
   mcpManager.saveServers({})
+  const agentId = getMainAgent().id
+  for (const item of desktopExtensionSummaries(agentId)) {
+    await uninstallDesktopExtension(agentId, item.id)
+  }
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -245,4 +260,91 @@ describe('self-management tools in chat', () => {
     expect(missing.ok).toBe(false)
     expect(missing.error).toBeTruthy()
   })
+
+  it('lets autonomous reflection only manage extensions and capability plugins it owns', async () => {
+    const agentId = getMainAgent().id
+    const generatedSource = makeExtensionSource(path.join(testData, 'generated-source'), {
+      id: 'ext:self-generated'
+    })
+    const userSource = makeExtensionSource(path.join(testData, 'user-source'), {
+      id: 'ext:self-user',
+      origin: 'local'
+    })
+    expect((await installDesktopExtension(agentId, generatedSource, { approve: true })).ok).toBe(true)
+    expect((await installDesktopExtension(agentId, userSource, { approve: true })).ok).toBe(true)
+
+    const agentRoot = makeCapabilityPlugin()
+    const agentPreview = previewCapabilityPluginForAgent(agentRoot)
+    expect(
+      installCapabilityPluginForAgent({
+        sourcePath: agentRoot,
+        expectedHash: agentPreview.contentHash!
+      }).ok
+    ).toBe(true)
+    const userRoot = makeCapabilityPlugin()
+    const userPreview = previewCapabilityPluginForAgent(userRoot)
+    expect(installCapability(userRoot).ok).toBe(true)
+
+    const facts = await readSelfManagementFacts(agentId)
+    expect(facts.extensions.find((item) => item.id === 'ext:self-generated')?.generated).toBe(true)
+    expect(facts.extensions.find((item) => item.id === 'ext:self-user')?.generated).toBe(false)
+    expect(
+      facts.capabilityPlugins.find((item) => item.name === agentPreview.name)?.installedBy
+    ).toBe('agent')
+    expect(
+      facts.capabilityPlugins.find((item) => item.name === userPreview.name)?.installedBy
+    ).toBe('user')
+
+    // 不能代替用户重新启用。
+    const enableAttempt = await executeSelfManagementActions(agentId, [
+      {
+        action: 'set_extension_enabled',
+        target: 'ext:self-generated',
+        enabled: true,
+        reason: '想重新打开'
+      }
+    ])
+    expect(enableAttempt[0]?.ok).toBe(false)
+    expect(enableAttempt[0]?.detail).toContain('不能代替用户')
+
+    // 可以停用 / 卸载自己生成的扩展，但不能碰用户安装的扩展。
+    const actions = await executeSelfManagementActions(agentId, [
+      {
+        action: 'set_extension_enabled',
+        target: 'ext:self-generated',
+        enabled: false,
+        reason: '工具持续失败'
+      },
+      {
+        action: 'uninstall_extension',
+        target: 'ext:self-user',
+        reason: '尝试卸载用户扩展'
+      },
+      {
+        action: 'uninstall_extension',
+        target: 'ext:self-generated',
+        reason: '不再需要，准备重写'
+      },
+      {
+        action: 'set_capability_plugin_enabled',
+        target: agentPreview.name!,
+        enabled: false,
+        reason: '已停用的能力包'
+      },
+      {
+        action: 'uninstall_capability_plugin',
+        target: userPreview.name!,
+        reason: '尝试卸载用户能力包'
+      }
+    ])
+    expect(actions.find((item) => item.target === 'ext:self-generated' && item.action === 'set_extension_enabled')?.ok).toBe(true)
+    expect(actions.find((item) => item.target === 'ext:self-user')?.ok).toBe(false)
+    expect(actions.find((item) => item.target === 'ext:self-user')?.detail).toContain('只能自主卸载')
+    expect(actions.find((item) => item.target === 'ext:self-generated' && item.action === 'uninstall_extension')?.ok).toBe(true)
+    expect(actions.find((item) => item.target === agentPreview.name)?.ok).toBe(true)
+    expect(actions.find((item) => item.target === userPreview.name)?.ok).toBe(false)
+    expect(actions.find((item) => item.target === userPreview.name)?.detail).toContain('只能自主卸载')
+    expect(desktopExtensionSummaries(agentId).some((item) => item.id === 'ext:self-generated')).toBe(false)
+    expect(desktopExtensionSummaries(agentId).some((item) => item.id === 'ext:self-user')).toBe(true)
+  }, 30000)
 })

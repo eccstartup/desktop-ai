@@ -147,7 +147,7 @@
 - **写插件 / 安装插件**：`grow_extension` 根据描述让知了自己编写可执行扩展并安装，在预授权范围内启用；缺权限 / 凭据时停在等待授权。已有本地扩展目录时先用 `preview_extension` 预览，再用 `install_extension` 安装。
 - **启停 / 卸载插件**：`list_extensions` / `list_capability_plugins` 先确认对象，再用 `enable_extension` / `disable_extension` / `uninstall_extension` 或 `set_capability_plugin_enabled` / `uninstall_capability_plugin`；安装第三方代码、启停与卸载都会再次请求确认。卸载默认保留扩展数据。
 
-这些工具只对桌面 `chat` / `code` 任务开放，不从 IM、自动化、关注任务或对等消息触发；知了在自主演化任务里也可以调用同一套工具。完全由它自己发起的内核更新 / 扩展获取仍受「自动执行」「自动更新」开关、模型预算与宿主预授权约束，默认关闭；对自身重启、卸载扩展等操作不会绕过确认与权限边界。
+这些工具只对桌面 `chat` / `code` 任务开放，不从 IM、自动化、关注任务或对等消息触发；知了在自主演化任务里也可以调用同一套工具。完全由它自己发起的内核更新 / 扩展获取仍受「自动执行」「自动更新」开关、模型预算与宿主预授权约束，默认关闭。开启「自动执行代码类演化」后，空闲反思还可以自行重启，或停用 / 卸载**由知了自己生成的可执行扩展和自己安装的能力包**；不会代替你重新启用任何东西，也不会处理你安装的扩展 / 能力包，每次结果都会记录在反思状态里。
 
 动作集（参考 Selenium）：
 
@@ -358,7 +358,7 @@
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `3f600e0`，记录在 `vendor/zhiliao-core.snapshot.json`，内核架构见 [ARCHITECTURE.md](vendor/zhiliao-core/docs/ARCHITECTURE.md)）。更新快照运行 `npm run sync:core`：默认读取同级 `../zhiliao-core`（不存在时克隆到 `.cache/zhiliao-core`），用 `git archive` 导出 `origin/main` 并替换 `vendor/zhiliao-core`，同步版本号后构建并运行内核测试；可用 `ZHILIAO_CORE_DIR` 指定仓库路径，`--ref <分支|标签|提交>` 指定版本，`--no-fetch` 离线使用本地引用，`--no-test` 跳过内核测试。`npm run check:core` 只校验快照与记录提交逐文件一致，不改文件。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `08559db`，记录在 `vendor/zhiliao-core.snapshot.json`，内核架构见 [ARCHITECTURE.md](vendor/zhiliao-core/docs/ARCHITECTURE.md)）。更新快照运行 `npm run sync:core`：默认读取同级 `../zhiliao-core`（不存在时克隆到 `.cache/zhiliao-core`），用 `git archive` 导出 `origin/main` 并替换 `vendor/zhiliao-core`，同步版本号后构建并运行内核测试；可用 `ZHILIAO_CORE_DIR` 指定仓库路径，`--ref <分支|标签|提交>` 指定版本，`--no-fetch` 离线使用本地引用，`--no-test` 跳过内核测试。`npm run check:core` 只校验快照与记录提交逐文件一致，不改文件。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
