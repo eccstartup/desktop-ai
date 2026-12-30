@@ -379,6 +379,11 @@ const api: ZhiliaoApi = {
   codeAsk: (input) => ipcRenderer.invoke('code:ask', input),
   codeStopTask: (taskId) => ipcRenderer.invoke('code:stopTask', taskId),
   codePickRoot: () => ipcRenderer.invoke('code:pickRoot'),
+  codeProjects: () => ipcRenderer.invoke('code:projects'),
+  codeOpenProject: (root) => ipcRenderer.invoke('code:openProject', root),
+  codeForgetProject: (root) => ipcRenderer.invoke('code:forgetProject', root),
+  codePinProject: (root, pinned) => ipcRenderer.invoke('code:pinProject', root, pinned),
+  codeRevealProject: (root) => ipcRenderer.invoke('code:revealProject', root),
   pickFolder: () => ipcRenderer.invoke('dialog:chooseFolder'),
   overlay: {
     ready: () => ipcRenderer.invoke('overlay:ready'),

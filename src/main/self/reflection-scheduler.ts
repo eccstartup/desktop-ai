@@ -13,6 +13,8 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { agentRuntime } from '../agent/runtime'
 import { listAgents } from '../agents/identity-registry'
 import { getSettings, readDataJson, writeDataJson } from '../store'
@@ -122,6 +124,8 @@ export interface ProposalExecutionContext {
 export interface ProposalExecutionResult {
   ok: boolean
   taskId?: string
+  /** 自动演化任务实际运行的工作树；收尾时用它提交候选改动。 */
+  root?: string
   reason?: string
 }
 
@@ -155,6 +159,10 @@ export interface ReflectionAgentState {
     reason?: string
     taskId?: string
     evolutionId?: string
+    title?: string
+    root?: string
+    /** 已经根据任务结果完成 / 失败标记的时间，避免重复收尾。 */
+    settledAt?: number
   }
 }
 
@@ -197,6 +205,14 @@ export interface ReflectionSchedulerDeps {
       at: number
       trigger?: string
     }
+  ) => void
+  /**
+   * 反思中提出的“需要用户回答的问题”的投递入口；默认写入知了的收件箱。
+   * 测试或其它宿主可以注入自己的实现。
+   */
+  publishQuestion?: (
+    agentId: string,
+    question: { question: string; why: string; at: number }
   ) => void
   readState?: () => unknown
   writeState?: (state: ReflectionSchedulerState) => void
@@ -350,6 +366,11 @@ function normalizeAgentState(raw: unknown): ReflectionAgentState {
         ...(optionalString(e['taskId'], 200) ? { taskId: optionalString(e['taskId'], 200) } : {}),
         ...(optionalString(e['evolutionId'], 200)
           ? { evolutionId: optionalString(e['evolutionId'], 200) }
+          : {}),
+        ...(optionalString(e['title'], 200) ? { title: optionalString(e['title'], 200) } : {}),
+        ...(optionalString(e['root'], 600) ? { root: optionalString(e['root'], 600) } : {}),
+        ...(optionalNumber(e['settledAt']) !== undefined
+          ? { settledAt: optionalNumber(e['settledAt']) }
           : {})
       }
     }
@@ -928,7 +949,8 @@ function buildEvolutionGoal(proposal: EvolutionProposal): string {
     `验收标准：\n${proposal.acceptanceCriteria.map((item) => `- ${item}`).join('\n')}`,
     ...(proposal.cost ? [`代价：${proposal.cost}`] : []),
     ...(proposal.risk ? [`风险：${proposal.risk}`] : []),
-    '约束：只在宿主提供的隔离工作树中改动和验证；不要直接修改用户当前工作区；不要安装、发布或覆盖用户版本；权限、预算与确认规则始终有效。完成后报告改动文件、验证结果与剩余风险。'
+    '约束：只在宿主提供的隔离工作树中改动和验证；不要直接修改用户当前工作区；不要安装、发布或覆盖用户版本；权限、预算与确认规则始终有效。完成后报告改动文件、验证结果与剩余风险。',
+    '收尾要求：调用 finish 完成声明时必须附带可机检的 checks（例如实际运行相关测试 / 类型检查 / 构建的 command），由宿主在工作树中核对；没有可验证的 checks 不会被当作演化成功，也不会自动提交。'
   ]
   return lines.join('\n')
 }
@@ -972,7 +994,7 @@ async function defaultExecuteProposal(
   }
   const started = await runtime.startTask(goal, options)
   if (started.error) return { ok: false, reason: started.error }
-  return { ok: true, taskId: started.taskId }
+  return { ok: true, taskId: started.taskId, root: workspace.root }
 }
 
 /**
@@ -1056,10 +1078,139 @@ export class SelfReflectionScheduler {
     if (!type.startsWith('agent:')) return
     // 任务启动 / 轮次 / 消息 / 完成 / 用户停止都是真实活动。
     this.lastActivityAt = this.now()
+    if (type === 'agent:done') {
+      // 自动演化任务结束时由宿主验证结果并推进演化生命周期，不依赖下一次反思。
+      void this.settleEvolutionExecution(event)
+    }
     if (type === 'agent:stopped') {
       // 用户主动停止任务时，不让正在进行的自主反思继续消耗或落盘。
       this.activeAbort?.abort()
     }
+  }
+
+  /**
+   * 自动演化任务的宿主收尾：
+   * - 只有任务完成且运行时验收为 verified 才提交候选分支并标记成功；
+   * - 未验证、失败、停止或提交失败都记录失败原因，保留工作树现场；
+   * - 只处理调度器自己记录的 taskId，不接受模型自述。
+   */
+  private async settleEvolutionExecution(event: Record<string, unknown>): Promise<void> {
+    const taskId = typeof event['taskId'] === 'string' ? event['taskId'] : ''
+    if (!taskId) return
+    const now = this.now()
+    const schedulerState = this.loadState(now)
+    let found:
+      | { agentId: string; execution: NonNullable<ReflectionAgentState['lastExecution']> }
+      | undefined
+    for (const [agentId, agentState] of Object.entries(schedulerState.agents)) {
+      const execution = agentState.lastExecution
+      if (
+        execution &&
+        execution.taskId === taskId &&
+        execution.evolutionId &&
+        execution.settledAt === undefined
+      ) {
+        found = { agentId, execution }
+        break
+      }
+    }
+    if (!found) return
+    const { agentId, execution } = found
+    const evolutionId = execution.evolutionId
+    if (!evolutionId) return
+    const status = typeof event['status'] === 'string' ? event['status'] : ''
+    const rawVerification = event['verification']
+    const verification =
+      rawVerification && typeof rawVerification === 'object' && !Array.isArray(rawVerification)
+        ? (rawVerification as Record<string, unknown>)
+        : undefined
+    const verificationStatus =
+      typeof verification?.['status'] === 'string' ? verification['status'] : 'unknown'
+    const verificationSummary =
+      typeof verification?.['summary'] === 'string' ? verification['summary'].slice(0, 400) : ''
+    const verified = status === 'done' && verificationStatus === 'verified'
+
+    let candidate:
+      | { commit: string; branch?: string; worktree?: string; expectedChange?: string }
+      | undefined
+    let failureReason: string | undefined
+    if (verified) {
+      try {
+        if (!execution.root) throw new Error('缺少演化工作树位置，无法确认并提交候选改动')
+        const committed = this.commitEvolutionCandidate(
+          execution.root,
+          execution.title ?? evolutionId
+        )
+        candidate = {
+          commit: committed.commit,
+          ...(committed.branch ? { branch: committed.branch } : {}),
+          worktree: execution.root,
+          ...(execution.title ? { expectedChange: execution.title } : {})
+        }
+      } catch (err) {
+        failureReason = `宿主提交候选失败：${err instanceof Error ? err.message : String(err)}`
+      }
+    } else {
+      const summary = typeof event['summary'] === 'string' ? event['summary'].slice(0, 300) : ''
+      failureReason =
+        status === 'done'
+          ? `任务完成但没有可机检的验收结果（verification=${verificationStatus}）：本次改动不提交`
+          : `演化任务未成功完成（${status || 'unknown'}）${summary ? `：${summary}` : ''}`
+    }
+
+    try {
+      const manager = new EvolutionManager({
+        store: this.stateStore(agentId),
+        clock: () => this.now()
+      })
+      if (candidate) {
+        manager.completeEvolution(evolutionId, {
+          ok: true,
+          verification: `宿主验证通过${verificationSummary ? `：${verificationSummary}` : ''}`,
+          candidate
+        })
+      } else {
+        manager.completeEvolution(evolutionId, {
+          ok: false,
+          failureReason: failureReason ?? '演化结果未通过宿主验证'
+        })
+      }
+      execution.settledAt = now
+      if (!candidate && failureReason) execution.reason = failureReason
+      this.saveState(schedulerState)
+    } catch (err) {
+      this.log('[知了] 收尾自动演化任务失败', err)
+    }
+  }
+
+  /** 只在已验证的演化工作树里提交改动；不推送、不覆盖用户当前工作区。 */
+  private commitEvolutionCandidate(
+    root: string,
+    title: string
+  ): { commit: string; branch?: string } {
+    if (!fs.existsSync(path.join(root, '.git'))) {
+      throw new Error(`演化工作树没有 .git：${root}`)
+    }
+    const git = (args: string[]): string =>
+      execFileSync('git', ['-C', root, ...args], {
+        encoding: 'utf8',
+        timeout: 20_000,
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+    const gitDir = git(['rev-parse', '--absolute-git-dir'])
+    const commonDir = git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    if (!gitDir || !commonDir || gitDir === commonDir) {
+      throw new Error('候选目录不是独立工作树，拒绝自动提交')
+    }
+    const status = git(['status', '--porcelain'])
+    if (!status) throw new Error('工作树没有任何改动，不能作为候选版本')
+    git(['add', '-A'])
+    git(['commit', '-m', `zhiliao: 自主演化 ${title}`.slice(0, 200)])
+    const commit = git(['rev-parse', 'HEAD'])
+    const branch = git(['branch', '--show-current'])
+    if (!commit) throw new Error('提交后无法读取候选提交')
+    return { commit, ...(branch ? { branch } : {}) }
   }
 
   private readSettings(): SelfEvolutionSettings {
@@ -1150,6 +1301,46 @@ export class SelfReflectionScheduler {
       else recordDesktopSelfReflection(agentId, input)
     } catch (err) {
       this.log('[知了] 写入反思记录失败', err)
+    }
+  }
+
+  /** 把“需要用户回答的问题”投递到收件箱，而不是只留在调度状态里。 */
+  private publishQuestion(
+    agentId: string,
+    ask: { question: string; why: string },
+    at: number
+  ): void {
+    try {
+      if (this.deps.publishQuestion) {
+        this.deps.publishQuestion(agentId, { ...ask, at })
+        return
+      }
+      const digest = crypto
+        .createHash('sha1')
+        .update(`${agentId}\n${ask.question}`)
+        .digest('hex')
+        .slice(0, 16)
+      void import('../proactive/inbox-feed')
+        .then(({ pushInboxMessage }) => {
+          const pushed = pushInboxMessage({
+            title: '知了想问你一个问题',
+            summary: ask.question,
+            reason: ask.why,
+            source: 'self-reflection',
+            sourceName: '知了 · 自我反思',
+            priority: 'normal',
+            dedupeKey: `self-reflection-question:${agentId}:${digest}`,
+            agentId
+          })
+          if (!pushed.ok) {
+            this.log('[知了] 反思提问写入收件箱失败', pushed.error)
+          }
+        })
+        .catch((err) => {
+          this.log('[知了] 反思提问写入收件箱失败', err)
+        })
+    } catch (err) {
+      this.log('[知了] 反思提问写入收件箱失败', err)
     }
   }
 
@@ -1430,7 +1621,17 @@ export class SelfReflectionScheduler {
       agentState.lastOutcome = result.outcome?.kind
       agentState.lastSummary = summary
       agentState.lastTrigger = trigger.kind
-      if (parsed?.askUser) agentState.lastQuestion = parsed.askUser.question
+      if (parsed?.askUser) {
+        agentState.lastQuestion = parsed.askUser.question
+        this.publishQuestion(
+          agentId,
+          {
+            question: parsed.askUser.question,
+            why: parsed.askUser.why || '模型无法从现有事实判断'
+          },
+          now
+        )
+      }
       // 自我认识更新作为待核对的记录保存，不在没有验证时改写能力事实。
       this.recordSelfReflection(agentId, {
         summary,
@@ -1497,7 +1698,9 @@ export class SelfReflectionScheduler {
                 at: now,
                 ok: true,
                 ...(execution.taskId ? { taskId: execution.taskId } : {}),
-                evolutionId: result.evolution.id
+                evolutionId: result.evolution.id,
+                title: result.evolution.title,
+                ...(execution.root ? { root: execution.root } : {})
               }
             } else {
               agentState.lastExecution = {

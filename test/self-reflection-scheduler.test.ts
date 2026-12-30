@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { getMainAgent } from '../src/main/agents/identity-registry'
 import { ensureDesktopSelfState, desktopSelfStore } from '../src/main/self/desktop-self'
@@ -10,6 +11,8 @@ import {
   type ReflectionSchedulerState
 } from '../src/main/self/reflection-scheduler'
 import { dataPath, readDataJson } from '../src/main/store'
+import { setRepoTrusted } from '../src/main/code/trust'
+import { createEvolutionWorktree, removeEvolutionWorktree } from '../src/main/code/worktree'
 import type { SelfEvolutionSettings } from '../src/shared/types'
 
 // 这个测试文件使用独立的用户数据目录，避免污染真实的自我状态与预算文件。
@@ -21,6 +24,20 @@ const agentId = getMainAgent().id
 const baseTime = new Date(2026, 0, 15, 10, 0, 0).getTime()
 const IDLE_MS = 30 * 60_000
 let now = baseTime
+
+function makeRepo(): string {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-reflection-evolution-'))
+  fs.writeFileSync(path.join(repo, 'app.js'), 'export const answer = 1\n')
+  const git = (args: string[]): void => {
+    execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' })
+  }
+  git(['init', '-q'])
+  git(['config', 'user.email', 'test@example.com'])
+  git(['config', 'user.name', 'Test'])
+  git(['add', '-A'])
+  git(['commit', '-q', '-m', 'init'])
+  return fs.realpathSync(repo)
+}
 
 function settings(overrides: Partial<SelfEvolutionSettings> = {}): SelfEvolutionSettings {
   return {
@@ -157,6 +174,40 @@ describe('self reflection scheduler', () => {
     expect(persisted?.agents[agentId]?.lastSummary).toContain('演化目标')
     expect(persisted?.modelCallsToday).toBe(1)
     expect(persisted?.agents[agentId]?.lastError).toBeUndefined()
+  })
+
+  it('反思中需要用户回答的问题会冒泡到收件箱投递入口', async () => {
+    const published: Array<{ agentId: string; question: string; why: string }> = []
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings(),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () =>
+        JSON.stringify({
+          summary: '需要确认是否保留历史演化分支',
+          askUser: {
+            question: '自动演化产生的候选分支要保留多久？',
+            why: '事实里没有用户的分支保留偏好'
+          }
+        }),
+      publishQuestion: (id, question) => {
+        published.push({ agentId: id, question: question.question, why: question.why })
+      },
+      log: () => undefined
+    })
+    now += IDLE_MS + 60_000
+    const result = await scheduler.tick()
+    expect(result.modelCalls).toBe(1)
+    expect(published).toEqual([
+      {
+        agentId,
+        question: '自动演化产生的候选分支要保留多久？',
+        why: '事实里没有用户的分支保留偏好'
+      }
+    ])
+    expect(readReflectionState()?.agents[agentId]?.lastQuestion).toBe('自动演化产生的候选分支要保留多久？')
   })
 
   it('每日模型调用预算用尽时不再调用模型，并按本地日期重置', async () => {
@@ -336,6 +387,123 @@ describe('self reflection scheduler', () => {
     const persisted = readReflectionState()
     expect(persisted?.agents[agentId]?.lastExecution?.ok).toBe(true)
     expect(persisted?.agents[agentId]?.lastExecution?.taskId).toBe('task-evolution')
+  })
+
+  it('自动演化任务只有宿主验证通过才提交候选并完成演化', async () => {
+    const repo = makeRepo()
+    setRepoTrusted(repo, true, 'test')
+    const created = await createEvolutionWorktree(repo, 'zhiliao')
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    fs.writeFileSync(path.join(created.worktree.root, 'app.js'), 'export const answer = 2\n')
+    let listener: ((event: Record<string, unknown>) => void) | undefined
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ autoExecute: true, minIntervalMinutes: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: (cb) => {
+        listener = cb
+        return () => undefined
+      },
+      callModel: async () => evolutionJson(4, '改进归档脚本'),
+      executeProposal: async () => ({
+        ok: true,
+        taskId: 'task-evolution-verified',
+        root: created.worktree.root
+      }),
+      log: () => undefined
+    })
+    try {
+      scheduler.start()
+      now += IDLE_MS + 60_000
+      await scheduler.tick()
+      expect(listener).toBeTruthy()
+      listener?.({
+        type: 'agent:done',
+        taskId: 'task-evolution-verified',
+        status: 'done',
+        verification: { status: 'verified', summary: '测试通过' },
+        summary: '完成'
+      })
+
+      const read = desktopSelfStore(agentId).read()
+      expect(read.ok).toBe(true)
+      if (!read.ok) return
+      const evolution = read.state.evolutions[0]
+      expect(evolution?.status).toBe('succeeded')
+      expect(evolution?.candidate?.commit).toMatch(/^[a-f0-9]{40}$/)
+      expect(evolution?.candidate?.branch).toMatch(/^zhiliao\/evolution-/)
+      expect(evolution?.candidate?.worktree).toBe(created.worktree.root)
+      expect(evolution?.verification).toContain('宿主验证通过')
+      const subject = execFileSync(
+        'git',
+        ['-C', created.worktree.root, 'log', '-1', '--pretty=%s'],
+        { encoding: 'utf8' }
+      ).trim()
+      expect(subject).toContain('自主演化 改进归档脚本')
+      expect(readReflectionState()?.agents[agentId]?.lastExecution?.settledAt).toBe(now)
+    } finally {
+      scheduler.stop()
+      await removeEvolutionWorktree(created.worktree.root)
+      setRepoTrusted(repo, false)
+      fs.rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('自动演化任务没有可机检验收时不提交改动，并记录失败原因保留现场', async () => {
+    const repo = makeRepo()
+    setRepoTrusted(repo, true, 'test')
+    const created = await createEvolutionWorktree(repo, 'zhiliao')
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    fs.writeFileSync(path.join(created.worktree.root, 'app.js'), 'export const answer = 3\n')
+    let listener: ((event: Record<string, unknown>) => void) | undefined
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ autoExecute: true, minIntervalMinutes: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: (cb) => {
+        listener = cb
+        return () => undefined
+      },
+      callModel: async () => evolutionJson(4, '整理测试辅助函数'),
+      executeProposal: async () => ({
+        ok: true,
+        taskId: 'task-evolution-unverified',
+        root: created.worktree.root
+      }),
+      log: () => undefined
+    })
+    try {
+      scheduler.start()
+      now += IDLE_MS + 60_000
+      await scheduler.tick()
+      listener?.({
+        type: 'agent:done',
+        taskId: 'task-evolution-unverified',
+        status: 'done',
+        verification: { status: 'unverified' },
+        summary: '没有可验证的完成条件'
+      })
+
+      const read = desktopSelfStore(agentId).read()
+      expect(read.ok).toBe(true)
+      if (!read.ok) return
+      const evolution = read.state.evolutions[0]
+      expect(evolution?.status).not.toBe('succeeded')
+      expect(evolution?.failureReasons.join(' ')).toContain('verification=unverified')
+      const dirty = execFileSync('git', ['-C', created.worktree.root, 'status', '--porcelain'], {
+        encoding: 'utf8'
+      }).trim()
+      expect(dirty).toContain('app.js')
+    } finally {
+      scheduler.stop()
+      await removeEvolutionWorktree(created.worktree.root)
+      setRepoTrusted(repo, false)
+      fs.rmSync(repo, { recursive: true, force: true })
+    }
   })
 
   it('即使开启自动执行，能力/记忆类提案也只记录目标不执行', async () => {

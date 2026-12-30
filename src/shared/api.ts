@@ -76,6 +76,7 @@ import type {
   CodeGitActionResult,
   CodeOpenInput,
   CodePrepareInput,
+  CodeProjectsView,
   CodeReadinessView,
   CodeRunInput,
   CodeRunView,
@@ -700,6 +701,11 @@ export interface ZhiliaoApi {
   codeAsk(input: CodeAskInput): Promise<{ ok: boolean; taskId?: string; sessionId?: string; error?: string }>
   codeStopTask(taskId: string): Promise<{ ok: boolean; error?: string }>
   codePickRoot(): Promise<{ canceled?: boolean; root?: string; error?: string }>
+  codeProjects(): Promise<CodeProjectsView>
+  codeOpenProject(root: string): Promise<{ ok: boolean; root?: string; error?: string }>
+  codeForgetProject(root: string): Promise<{ ok: boolean; error?: string }>
+  codePinProject(root: string, pinned: boolean): Promise<{ ok: boolean; error?: string }>
+  codeRevealProject(root: string): Promise<{ ok: boolean; error?: string }>
 
   overlay: {
     ready(): Promise<OverlaySource | null>

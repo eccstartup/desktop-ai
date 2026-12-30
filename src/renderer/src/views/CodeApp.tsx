@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { AppEvent } from '../../../shared/api'
 import type {
   CodeFileStatus,
   CodeGitActionResult,
   CodeIntentMode,
   CodeOpenInput,
+  CodeProjectSummary,
   CodeRunView,
   CodeSessionView,
-  CodeStateView
+  CodeStateView,
+  TrustedRepoRecord
 } from '../../../shared/code'
 import { CodeBlocker } from '../components/code/CodeBlocker'
 import { CodeBottomPanel } from '../components/code/CodeBottomPanel'
@@ -15,6 +18,8 @@ import { CodeChat } from '../components/code/CodeChat'
 import { CodeEditor, type EditorTab } from '../components/code/CodeEditor'
 import { CodeFileTree } from '../components/code/CodeFileTree'
 import { CodeGitPanel, type GitActionPayload } from '../components/code/CodeGitPanel'
+import { CodeProjectManager } from '../components/code/CodeProjectManager'
+import { CodeQuickOpen } from '../components/code/CodeQuickOpen'
 import { CodeTopBar } from '../components/code/CodeTopBar'
 import {
   basename,
@@ -54,6 +59,27 @@ export function CodeApp() {
   const [chatCollapsed, setChatCollapsed] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null)
+  const [projects, setProjects] = useState<CodeProjectSummary[]>([])
+  const [trustedRepos, setTrustedRepos] = useState<TrustedRepoRecord[]>([])
+  const [projectsLoading, setProjectsLoading] = useState(false)
+  const [projectManagerOpen, setProjectManagerOpen] = useState(false)
+  const [managerBusy, setManagerBusy] = useState<string | null>(null)
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [explorerCollapsed, setExplorerCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('zhiliao.code.explorerCollapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [treeWidth, setTreeWidth] = useState(() => {
+    try {
+      const stored = Number(window.localStorage.getItem('zhiliao.code.treeWidth'))
+      return stored >= 200 && stored <= 440 ? stored : 264
+    } catch {
+      return 264
+    }
+  })
 
   const rootRef = useRef(root)
   rootRef.current = root
@@ -76,6 +102,9 @@ export function CodeApp() {
   const refreshTimerRef = useRef<number | null>(null)
   const syncPendingRef = useRef(false)
   const noticeTimerRef = useRef<number | null>(null)
+  const treeWidthRef = useRef(treeWidth)
+  treeWidthRef.current = treeWidth
+  const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null)
 
   const notify = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setNotice({ text, kind })
@@ -85,6 +114,28 @@ export function CodeApp() {
       kind === 'error' ? 6500 : 3500
     )
   }, [])
+
+  const loadProjects = useCallback(async () => {
+    setProjectsLoading(true)
+    try {
+      const view = await window.zhiliao.codeProjects()
+      if (view.ok) {
+        setProjects(view.projects)
+        setTrustedRepos(view.trustedRepos)
+      } else if (view.error) {
+        notify(`读取项目列表失败：${view.error}`, 'error')
+      }
+    } catch (err) {
+      notify(`读取项目列表失败：${errorText(err)}`, 'error')
+    } finally {
+      setProjectsLoading(false)
+    }
+  }, [notify])
+
+  const openProjectManager = useCallback(() => {
+    setProjectManagerOpen(true)
+    void loadProjects()
+  }, [loadProjects])
 
   const applyRun = useCallback((run: CodeRunView) => {
     setState((prev) => (prev ? { ...prev, runs: upsertRun(prev.runs, run) } : prev))
@@ -327,9 +378,12 @@ export function CodeApp() {
           scheduleRefresh(false)
           return
         case 'code:state-changed':
-        case 'code:trust-changed':
         case 'code:readiness-changed':
           scheduleRefresh(true)
+          return
+        case 'code:trust-changed':
+          scheduleRefresh(true)
+          void loadProjects()
           return
         default:
           // code:task-started / code:task-event 等：刷新会话与运行状态，不动文件
@@ -337,7 +391,7 @@ export function CodeApp() {
       }
     })
     return off
-  }, [adoptRoot, applyRun, scheduleRefresh])
+  }, [adoptRoot, applyRun, loadProjects, scheduleRefresh])
 
   // 初次加载：先取打开参数，再读状态。
   useEffect(() => {
@@ -388,6 +442,10 @@ export function CodeApp() {
       alive = false
     }
   }, [])
+
+  useEffect(() => {
+    void loadProjects()
+  }, [loadProjects])
 
   // 有命令在运行时轮询真实运行记录，拿到流式 stdout/stderr（事件里的 run 也会实时更新）。
   const hasRunningRun = useMemo(
@@ -707,17 +765,14 @@ export function CodeApp() {
     }
   }, [loadState, notify])
 
-  const setTrust = useCallback(
-    async (trusted: boolean) => {
-      const targetRoot = rootRef.current
-      if (!targetRoot) return
-      setBusyAction('trust')
-      try {
-        const res = await window.zhiliao.codeTrust(targetRoot, trusted)
-        if (!res.ok) {
-          notify(res.error ?? '信任设置失败', 'error')
-          return
-        }
+  const applyTrust = useCallback(
+    async (targetRoot: string, trusted: boolean) => {
+      const res = await window.zhiliao.codeTrust(targetRoot, trusted)
+      if (!res.ok) {
+        notify(res.error ?? '信任设置失败', 'error')
+        return
+      }
+      if (targetRoot === rootRef.current) {
         if (res.state) setState(res.state)
         if (trusted) {
           const prep = await window.zhiliao.codePrepare({
@@ -736,13 +791,123 @@ export function CodeApp() {
           }
         }
         await loadState(true, { root: targetRoot })
+      }
+      void loadProjects()
+    },
+    [loadProjects, loadState, notify]
+  )
+
+  const setTrust = useCallback(
+    async (trusted: boolean) => {
+      const targetRoot = rootRef.current
+      if (!targetRoot) return
+      setBusyAction('trust')
+      try {
+        await applyTrust(targetRoot, trusted)
       } catch (err) {
         notify(errorText(err), 'error')
       } finally {
         setBusyAction(null)
       }
     },
-    [loadState, notify]
+    [applyTrust, notify]
+  )
+
+  const setProjectTrust = useCallback(
+    async (targetRoot: string, trusted: boolean) => {
+      setManagerBusy(`trust:${targetRoot}`)
+      try {
+        await applyTrust(targetRoot, trusted)
+      } catch (err) {
+        notify(errorText(err), 'error')
+      } finally {
+        setManagerBusy(null)
+      }
+    },
+    [applyTrust, notify]
+  )
+
+  const activateProject = useCallback(
+    async (nextRoot: string) => {
+      adoptRoot(nextRoot, {})
+      try {
+        // 用户在代码窗口里显式选择 / 打开项目，属于开工意图：授权并先做一次就绪检查。
+        const prep = await window.zhiliao.codePrepare({
+          root: nextRoot,
+          mode: 'user',
+          authorized: true,
+          agentId: agentIdRef.current
+        })
+        if (!prep.ok && prep.error) notify(prep.error, 'error')
+      } catch {
+        /* 就绪检查失败会在 codeState 的结果/阻断卡片里体现 */
+      }
+      await loadState(true, { root: nextRoot, sessionId: undefined })
+      void loadProjects()
+    },
+    [adoptRoot, loadProjects, loadState, notify]
+  )
+
+  const openRecentProject = useCallback(
+    async (targetRoot: string) => {
+      setManagerBusy(`project:${targetRoot}`)
+      try {
+        const res = await window.zhiliao.codeOpenProject(targetRoot)
+        if (!res.ok || !res.root) {
+          notify(res.error ?? '无法打开这个项目', 'error')
+          void loadProjects()
+          return
+        }
+        await activateProject(res.root)
+        setProjectManagerOpen(false)
+      } catch (err) {
+        notify(errorText(err), 'error')
+      } finally {
+        setManagerBusy(null)
+      }
+    },
+    [activateProject, loadProjects, notify]
+  )
+
+  const forgetProject = useCallback(
+    async (targetRoot: string) => {
+      setManagerBusy(`project:${targetRoot}`)
+      try {
+        const res = await window.zhiliao.codeForgetProject(targetRoot)
+        if (!res.ok) notify(res.error ?? '移除项目失败', 'error')
+        await loadProjects()
+      } catch (err) {
+        notify(errorText(err), 'error')
+      } finally {
+        setManagerBusy(null)
+      }
+    },
+    [loadProjects, notify]
+  )
+
+  const pinProject = useCallback(
+    async (targetRoot: string, pinned: boolean) => {
+      try {
+        const res = await window.zhiliao.codePinProject(targetRoot, pinned)
+        if (!res.ok) notify(res.error ?? '固定项目失败', 'error')
+        await loadProjects()
+      } catch (err) {
+        notify(errorText(err), 'error')
+      }
+    },
+    [loadProjects, notify]
+  )
+
+  const revealProject = useCallback(
+    async (targetRoot: string) => {
+      try {
+        const res = await window.zhiliao.codeRevealProject(targetRoot)
+        if (!res.ok) notify(res.error ?? '无法打开项目目录', 'error')
+      } catch (err) {
+        notify(errorText(err), 'error')
+      }
+    },
+    [notify]
   )
 
   const pickRoot = useCallback(async () => {
@@ -756,26 +921,14 @@ export function CodeApp() {
       }
       const nextRoot = res.root?.trim()
       if (!nextRoot) return
-      adoptRoot(nextRoot, {})
-      try {
-        // 用户在代码窗口里显式选择项目，属于开工意图：授权并先做一次就绪检查。
-        const prep = await window.zhiliao.codePrepare({
-          root: nextRoot,
-          mode: 'user',
-          authorized: true,
-          agentId: agentIdRef.current
-        })
-        if (!prep.ok && prep.error) notify(prep.error, 'error')
-      } catch {
-        /* 就绪检查失败会在 codeState 的结果/阻断卡片里体现 */
-      }
-      await loadState(true, { root: nextRoot, sessionId: undefined })
+      await activateProject(nextRoot)
+      setProjectManagerOpen(false)
     } catch (err) {
       notify(errorText(err), 'error')
     } finally {
       setBusyAction(null)
     }
-  }, [adoptRoot, loadState, notify])
+  }, [activateProject, notify])
 
   /* ------------------------------ 派生状态与渲染 ------------------------------ */
 
@@ -830,8 +983,81 @@ export function CodeApp() {
       gitStatus.conflicted.length
     : 0
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'zhiliao.code.explorerCollapsed',
+        explorerCollapsed ? '1' : '0'
+      )
+    } catch {
+      /* 本地存储不可用时只保留本次会话状态 */
+    }
+  }, [explorerCollapsed])
+
+  // 编辑器快捷键：⌘P 快速打开、⌘B 显示 / 隐藏资源管理器。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const mod = event.metaKey || event.ctrlKey
+      if (!mod || event.altKey || event.shiftKey) return
+      const key = event.key.toLowerCase()
+      if (key === 'p') {
+        if (!root || showBlocker) return
+        event.preventDefault()
+        setQuickOpen(true)
+        return
+      }
+      if (key === 'b') {
+        event.preventDefault()
+        setExplorerCollapsed((value) => !value)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [root, showBlocker])
+
+  const persistTreeWidth = useCallback((width: number) => {
+    try {
+      window.localStorage.setItem('zhiliao.code.treeWidth', String(width))
+    } catch {
+      /* 本地存储不可用时只保留本次会话宽度 */
+    }
+  }, [])
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    resizeRef.current = { startX: event.clientX, startWidth: treeWidthRef.current }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!resizeRef.current) return
+    const next = Math.min(
+      440,
+      Math.max(200, resizeRef.current.startWidth + event.clientX - resizeRef.current.startX)
+    )
+    treeWidthRef.current = next
+    setTreeWidth(next)
+  }
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!resizeRef.current) return
+    resizeRef.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针捕获已释放 */
+    }
+    persistTreeWidth(treeWidthRef.current)
+  }
+
+  const resetTreeWidth = (): void => {
+    treeWidthRef.current = 264
+    setTreeWidth(264)
+    persistTreeWidth(264)
+  }
+
   return (
-    <div className="code-app">
+    <div className="code-app" style={{ '--code-tree-width': `${treeWidth}px` } as CSSProperties}>
       <CodeTopBar
         root={root}
         project={project}
@@ -839,10 +1065,15 @@ export function CodeApp() {
         busyAction={busyAction}
         agentRunning={agentRunning}
         chatCollapsed={chatCollapsed}
+        explorerCollapsed={explorerCollapsed}
         onToggleChat={() => setChatCollapsed((value) => !value)}
+        onToggleExplorer={() => setExplorerCollapsed((value) => !value)}
         onRecheck={() => void recheck()}
         onTrust={(nextTrusted) => void setTrust(nextTrusted)}
-        onPickRoot={() => void pickRoot()}
+        onManageProjects={openProjectManager}
+        onQuickOpen={() => {
+          if (root && !showBlocker) setQuickOpen(true)
+        }}
       />
 
       {notice && (
@@ -857,14 +1088,32 @@ export function CodeApp() {
       )}
 
       <div className="code-body">
-        <CodeFileTree
-          root={root}
-          tree={state?.tree}
-          activePath={activePath}
-          loading={loading}
-          disabled={showBlocker}
-          onOpen={(path) => void openFile(path)}
-        />
+        {!explorerCollapsed && (
+          <>
+            <CodeFileTree
+              root={root}
+              tree={state?.tree}
+              activePath={activePath}
+              loading={loading}
+              disabled={showBlocker}
+              onOpen={(path) => void openFile(path)}
+              onRefresh={refreshNow}
+              onManageProjects={openProjectManager}
+            />
+            <div
+              className="code-tree-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整资源管理器宽度"
+              title="拖动调整宽度，双击恢复默认"
+              onPointerDown={startResize}
+              onPointerMove={moveResize}
+              onPointerUp={endResize}
+              onPointerCancel={endResize}
+              onDoubleClick={resetTreeWidth}
+            />
+          </>
+        )}
 
         <div className="code-main">
           <div className="code-workspace">
@@ -980,6 +1229,30 @@ export function CodeApp() {
           />
         </div>
       </div>
+
+      <CodeProjectManager
+        open={projectManagerOpen}
+        loading={projectsLoading}
+        projects={projects}
+        trustedRepos={trustedRepos}
+        currentRoot={root}
+        busy={managerBusy ?? (busyAction === 'pick' ? 'pick' : null)}
+        onClose={() => setProjectManagerOpen(false)}
+        onRefresh={() => void loadProjects()}
+        onOpenProject={(targetRoot) => void openRecentProject(targetRoot)}
+        onOpenOther={() => void pickRoot()}
+        onForget={(targetRoot) => void forgetProject(targetRoot)}
+        onPin={(targetRoot, pinned) => void pinProject(targetRoot, pinned)}
+        onReveal={(targetRoot) => void revealProject(targetRoot)}
+        onTrust={(targetRoot, trusted) => void setProjectTrust(targetRoot, trusted)}
+      />
+
+      <CodeQuickOpen
+        open={quickOpen}
+        files={state?.tree?.entries ?? []}
+        onOpen={(path) => void openFile(path)}
+        onClose={() => setQuickOpen(false)}
+      />
     </div>
   )
 }

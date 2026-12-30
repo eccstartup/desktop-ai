@@ -6,6 +6,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { codeWorkspace } from '../src/main/code/service'
 import { isRepoOrWorktreeTrusted, isRepoTrusted, listTrustedRepos, setRepoTrusted } from '../src/main/code/trust'
 import { createEvolutionWorktree, removeEvolutionWorktree } from '../src/main/code/worktree'
+import {
+  forgetCodeProject,
+  listCodeProjectsView,
+  rememberCodeProject,
+  setCodeProjectPinned,
+  setCurrentCodeProject
+} from '../src/main/code/projects'
 import { applyCodeModePlan } from '../src/main/code/mode'
 import { identityMirrorToPng } from '../src/main/self/identity-image'
 import { agentRuntime } from '../src/main/agent/runtime'
@@ -49,6 +56,9 @@ function makeRepo(): string {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-code-repo-'))
   fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { test: 'node -e "process.exit(0)"' } }))
   fs.writeFileSync(path.join(repo, 'app.js'), 'export const answer = 1\n')
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.cache/\n')
+  fs.mkdirSync(path.join(repo, 'src', 'deep'), { recursive: true })
+  fs.writeFileSync(path.join(repo, 'src', 'deep', 'feature.js'), 'export const feature = true\n')
   const git = (args: string[]): void => {
     execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' })
   }
@@ -131,6 +141,18 @@ describe('desktop code workspace service', () => {
     const tree = await codeWorkspace.tree(repo)
     const node = tree.entries.find((entry) => entry.path === 'app.js')
     expect(node?.status).toBe('modified')
+    // Git 忽略的缓存目录不进入文件树，也不占用文件树名额。
+    fs.mkdirSync(path.join(repo, '.cache', 'dotnet'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.cache', 'dotnet', 'cache.bin'), 'ignored')
+    fs.writeFileSync(path.join(repo, 'src', 'deep', 'new-file.js'), 'export const fresh = true\n')
+    const visibleTree = await codeWorkspace.tree(repo)
+    expect(visibleTree.truncated).toBe(false)
+    expect(visibleTree.entries.some((entry) => entry.path.startsWith('.cache'))).toBe(false)
+    const srcDir = visibleTree.entries.find((entry) => entry.path === 'src')
+    expect(srcDir?.kind).toBe('directory')
+    expect(srcDir?.changedCount).toBe(1)
+    expect(visibleTree.entries.find((entry) => entry.path === 'src/deep')).toBeTruthy()
+    expect(visibleTree.entries.find((entry) => entry.path === 'src/deep/new-file.js')?.status).toBe('untracked')
 
     const diff = await codeWorkspace.diff({ root: repo, path: 'app.js', scope: 'all' })
     expect(diff.ok).toBe(true)
@@ -159,6 +181,35 @@ describe('desktop code workspace service', () => {
     const runs = codeWorkspace.listRuns(repo)
     expect(runs.filter((r) => r.source === 'user').length).toBeGreaterThan(0)
     expect(runs.filter((r) => r.source === 'agent').length).toBeGreaterThan(0)
+  })
+
+  it('remembers, pins, forgets projects and resolves the current code project', () => {
+    const second = makeRepo()
+    try {
+      expect(setCurrentCodeProject(repo)).toBe(repo)
+      expect(codeWorkspace.resolveRoot()).toBe(repo)
+
+      rememberCodeProject(second)
+      setCodeProjectPinned(second, true)
+      let view = listCodeProjectsView()
+      expect(view.currentRoot).toBe(repo)
+      expect(view.projects.find((item) => item.root === second)?.pinned).toBe(true)
+      // 固定项目排在最近打开的项目前面。
+      expect(view.projects[0]?.root).toBe(second)
+
+      expect(setCurrentCodeProject(second)).toBe(second)
+      expect(codeWorkspace.resolveRoot()).toBe(second)
+      expect(listCodeProjectsView().projects.find((item) => item.root === second)?.isCurrent).toBe(true)
+
+      expect(forgetCodeProject(second)).toBe(true)
+      view = listCodeProjectsView()
+      expect(view.projects.some((item) => item.root === second)).toBe(false)
+      expect(view.currentRoot).toBe(repo)
+      expect(codeWorkspace.resolveRoot()).toBe(repo)
+      expect(() => setCurrentCodeProject(path.join(second, 'missing'))).toThrow('项目目录不存在')
+    } finally {
+      fs.rmSync(second, { recursive: true, force: true })
+    }
   })
 
   it('keeps only the kernel code toolset in code mode and respects read-only profiles', () => {

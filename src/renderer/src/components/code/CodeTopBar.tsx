@@ -1,6 +1,13 @@
 import type { CodeProjectInfo, CodeReadinessView } from '../../../../shared/code'
 import { RefreshIcon } from '../Icons'
-import { CodeIcon, PanelRightIcon } from './CodeIcons'
+import {
+  ChevronIcon,
+  CodeIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  ProjectIcon,
+  SearchIcon
+} from './CodeIcons'
 import { READINESS_LABEL, basename } from './helpers'
 
 interface Props {
@@ -10,10 +17,13 @@ interface Props {
   busyAction: string | null
   agentRunning?: boolean
   chatCollapsed: boolean
+  explorerCollapsed: boolean
   onToggleChat: () => void
+  onToggleExplorer: () => void
   onRecheck: () => void
   onTrust: (trusted: boolean) => void
-  onPickRoot: () => void
+  onManageProjects: () => void
+  onQuickOpen: () => void
 }
 
 export function CodeTopBar({
@@ -23,10 +33,13 @@ export function CodeTopBar({
   busyAction,
   agentRunning,
   chatCollapsed,
+  explorerCollapsed,
   onToggleChat,
+  onToggleExplorer,
   onRecheck,
   onTrust,
-  onPickRoot
+  onManageProjects,
+  onQuickOpen
 }: Props) {
   const trusted = project?.trusted ?? readiness?.workspace.trusted ?? false
   const name = project?.name || (root ? basename(root) : '代码工作台')
@@ -39,7 +52,12 @@ export function CodeTopBar({
 
   return (
     <header className="code-topbar">
-      <div className="code-topbar-brand">
+      <button
+        type="button"
+        className="code-topbar-brand"
+        onClick={onManageProjects}
+        title={root ? `项目管理 · ${root}` : '选择或管理项目'}
+      >
         <span className="code-topbar-mark">
           <CodeIcon size={15} />
         </span>
@@ -47,7 +65,8 @@ export function CodeTopBar({
           <strong title={root ?? name}>{name}</strong>
           <span title={root}>{root ?? '还没有打开项目'}</span>
         </div>
-      </div>
+        <ChevronIcon size={12} className="code-topbar-chevron" />
+      </button>
 
       {branch && (
         <span className="code-chip code-chip--branch" title="当前分支">
@@ -94,6 +113,15 @@ export function CodeTopBar({
 
       <div className="code-topbar-actions">
         <button
+          className="code-icon-btn"
+          onClick={onQuickOpen}
+          disabled={!root}
+          title="快速打开文件（⌘P）"
+          aria-label="快速打开文件"
+        >
+          <SearchIcon size={14} />
+        </button>
+        <button
           className="code-btn code-btn--sm"
           onClick={onRecheck}
           disabled={!root || busyAction === 'recheck'}
@@ -114,11 +142,19 @@ export function CodeTopBar({
         )}
         <button
           className="code-btn code-btn--sm"
-          onClick={onPickRoot}
-          disabled={busyAction === 'pick'}
-          title="切换项目"
+          onClick={onManageProjects}
+          title="项目管理：最近项目、固定项目和受信任仓库"
         >
-          {busyAction === 'pick' ? '选择中…' : '切换项目'}
+          <ProjectIcon size={13} />
+          项目管理
+        </button>
+        <button
+          className="code-icon-btn"
+          onClick={onToggleExplorer}
+          title={explorerCollapsed ? '显示资源管理器（⌘B）' : '隐藏资源管理器（⌘B）'}
+          aria-label={explorerCollapsed ? '显示资源管理器' : '隐藏资源管理器'}
+        >
+          <PanelLeftIcon />
         </button>
         <button
           className="code-icon-btn"

@@ -3,7 +3,8 @@ import type {
   CodeGitView,
   CodeReadinessState,
   CodeRunView,
-  CodeStateView
+  CodeStateView,
+  CodeTreeEntry
 } from '../../../../shared/code'
 
 /** 读取状态 badge 的中文标签。 */
@@ -275,4 +276,97 @@ export function parseUnifiedDiff(text: string): DiffLine[] {
 /** diff 是否有实际增删行（仅文件头不算）。 */
 export function diffHasChanges(lines: DiffLine[]): boolean {
   return lines.some((line) => line.kind === 'add' || line.kind === 'del')
+}
+
+/* ------------------------------ 文件树折叠与过滤 ------------------------------ */
+
+/** 一个相对路径的所有祖先目录（从顶层向下，不含自身）。 */
+export function treeAncestors(path: string): string[] {
+  const parts = path.split('/')
+  const out: string[] = []
+  for (let i = 0; i < parts.length - 1; i++) out.push(parts.slice(0, i + 1).join('/'))
+  return out
+}
+
+/** 是否落在某个折叠目录下面（扁平条目列表按祖先折叠）。 */
+export function hasCollapsedAncestor(path: string, collapsed: Set<string>): boolean {
+  return treeAncestors(path).some((ancestor) => collapsed.has(ancestor))
+}
+
+/**
+ * 计算当前可见的文件树行。过滤时忽略折叠状态，只展示匹配的文件；
+ * 普通浏览时隐藏折叠目录的子孙。目录本身始终保留，方便展开。
+ */
+export function visibleTreeEntries(
+  entries: CodeTreeEntry[],
+  collapsed: Set<string>,
+  query = ''
+): CodeTreeEntry[] {
+  const keyword = query.trim().toLowerCase()
+  if (keyword) {
+    return entries.filter(
+      (entry) =>
+        entry.kind === 'file' &&
+        (entry.path.toLowerCase().includes(keyword) || entry.name.toLowerCase().includes(keyword))
+    )
+  }
+  return entries.filter((entry) => !hasCollapsedAncestor(entry.path, collapsed))
+}
+
+/** 树里所有目录路径（展开全部用）。 */
+export function treeDirectoryPaths(entries: CodeTreeEntry[]): string[] {
+  return entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.path)
+}
+
+/** 项目管理里的“最近打开”时间。 */
+export function relativeTime(at: number, now = Date.now()): string {
+  if (!Number.isFinite(at) || at <= 0) return ''
+  const diff = Math.max(0, now - at)
+  const minute = 60_000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < minute) return '刚刚'
+  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`
+  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
+  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`
+  return new Date(at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+
+/** 快速打开（⌘P）的候选文件：按文件名优先、路径兜底排序，跳过已删除文件。 */
+export function quickOpenMatches(
+  entries: CodeTreeEntry[],
+  query: string,
+  limit = 80
+): CodeTreeEntry[] {
+  const candidates = entries.filter((entry) => entry.kind === 'file' && entry.status !== 'deleted')
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return candidates.slice(0, limit)
+  const joined = tokens.join(' ')
+  const ranked: Array<{ entry: CodeTreeEntry; score: number }> = []
+  for (const entry of candidates) {
+    const name = entry.name.toLowerCase()
+    const path = entry.path.toLowerCase()
+    if (!tokens.every((token) => path.includes(token))) continue
+    const stem = name.replace(/\.[^.]+$/, '')
+    const nameTokens = tokens.filter((token) => name.includes(token))
+    const score =
+      name === joined || stem === joined
+        ? -1
+        : nameTokens.length > 0 && name.startsWith(nameTokens[0])
+          ? 0
+          : tokens.every((token) => name.includes(token))
+            ? 1
+            : nameTokens.length > 0
+              ? 2
+              : 3
+    ranked.push({ entry, score })
+  }
+  ranked.sort(
+    (a, b) =>
+      a.score - b.score ||
+      a.entry.name.length - b.entry.name.length ||
+      a.entry.name.localeCompare(b.entry.name) ||
+      a.entry.path.localeCompare(b.entry.path)
+  )
+  return ranked.slice(0, limit).map((item) => item.entry)
 }

@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CloseIcon } from '../Icons'
 import { LockIcon } from './CodeIcons'
+import {
+  CodeEditorSurface,
+  languageLabel,
+  type CodeEditorSurfaceHandle,
+  type EditorCursor
+} from './CodeEditorSurface'
 import { diffHasChanges, parseUnifiedDiff } from './helpers'
 
 export interface EditorDiffState {
@@ -83,21 +89,17 @@ export function CodeEditor({
   onRefreshDiff
 }: Props) {
   const active = tabs.find((tab) => tab.path === activePath) ?? tabs[0]
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const gutterRef = useRef<HTMLDivElement>(null)
+  const surfaceRef = useRef<CodeEditorSurfaceHandle>(null)
+  const [cursor, setCursor] = useState<EditorCursor | null>(null)
 
   const content = active?.content ?? ''
-  const lineNumbers = useMemo(() => {
-    const count = content.split('\n').length
-    return Array.from({ length: count }, (_, index) => index + 1)
-  }, [content])
+  const lineCount = useMemo(() => content.split('\n').length, [content])
 
   const view = active?.view ?? 'edit'
 
   useEffect(() => {
-    // 切换文件/视图后从顶部开始显示，并同步行号滚动条。
-    if (textareaRef.current) textareaRef.current.scrollTop = 0
-    if (gutterRef.current) gutterRef.current.scrollTop = 0
+    // 切换文件或视图后，旧的选区信息不再适用。
+    setCursor(null)
   }, [activePath, view])
 
   if (!active) {
@@ -119,41 +121,6 @@ export function CodeEditor({
     : active.conflict
       ? '磁盘已被修改，请先重新载入'
       : '保存（⌘S）'
-
-  const handleScroll = (el: HTMLTextAreaElement): void => {
-    const gutter = gutterRef.current
-    if (gutter) gutter.scrollTop = el.scrollTop
-  }
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault()
-      if (!saveBlocked) onSave(active.path)
-      return
-    }
-    if (
-      event.key === 'Tab' &&
-      allowsEditing &&
-      !event.shiftKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey
-    ) {
-      event.preventDefault()
-      const el = event.currentTarget
-      const start = el.selectionStart
-      const end = el.selectionEnd
-      const next = active.content.slice(0, start) + '  ' + active.content.slice(end)
-      onChange(active.path, next)
-      window.requestAnimationFrame(() => {
-        const ta = textareaRef.current
-        if (ta) {
-          ta.selectionStart = start + 2
-          ta.selectionEnd = start + 2
-        }
-      })
-    }
-  }
 
   return (
     <div className="code-editor">
@@ -195,6 +162,26 @@ export function CodeEditor({
         </span>
         {dirty && <span className="code-dirty-badge">未保存</span>}
         <span className="code-editor-toolbar-spacer" />
+        {!isDiff && (
+          <>
+            <button
+              type="button"
+              className="code-btn code-btn--sm"
+              onClick={() => surfaceRef.current?.openSearch()}
+              title="查找 / 替换（⌘F）"
+            >
+              查找
+            </button>
+            <button
+              type="button"
+              className="code-btn code-btn--sm"
+              onClick={() => surfaceRef.current?.openGotoLine()}
+              title="转到行（⌘⌥G）"
+            >
+              转到行
+            </button>
+          </>
+        )}
         {isDiff && (
           <button
             type="button"
@@ -286,33 +273,27 @@ export function CodeEditor({
         <DiffPane diff={active.diff} />
       ) : (
         <div className={`code-editor-body${allowsEditing ? '' : ' is-readonly'}`}>
-          <div className="code-editor-gutter" ref={gutterRef} aria-hidden="true">
-            {lineNumbers.map((line) => (
-              <div className="code-editor-line-no" key={line}>
-                {line}
-              </div>
-            ))}
-          </div>
-          <textarea
-            key={active.path}
-            ref={textareaRef}
-            className={`code-editor-textarea${allowsEditing ? '' : ' is-readonly'}`}
-            value={active.content}
+          <CodeEditorSurface
+            ref={surfaceRef}
+            path={active.path}
+            content={active.content}
             readOnly={!allowsEditing}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            wrap="off"
-            aria-label={`编辑 ${active.path}`}
-            onChange={(event) => onChange(active.path, event.target.value)}
-            onScroll={(event) => handleScroll(event.currentTarget)}
-            onKeyDown={handleKeyDown}
+            onChange={onChange}
+            onSave={onSave}
+            onCursor={setCursor}
           />
         </div>
       )}
 
       <div className="code-editor-status">
-        <span>{lineNumbers.length} 行</span>
+        <span className="code-editor-language">{languageLabel(active.path)}</span>
+        <span>{lineCount} 行</span>
+        {!isDiff && cursor && (
+          <span>
+            行 {cursor.line}，列 {cursor.column}
+            {cursor.selected > 0 ? `（已选 ${cursor.selected}）` : ''}
+          </span>
+        )}
         <span>{content.length} 字符</span>
         {active.sha256 && <span title="磁盘上该内容的 sha256">sha256 {active.sha256.slice(0, 8)}</span>}
         <span className="code-editor-status-spacer" />

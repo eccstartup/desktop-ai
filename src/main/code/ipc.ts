@@ -5,7 +5,7 @@
  * 发送代码任务前必须通过就绪检查，不把「窗口打开」当成已授权。
  */
 
-import { dialog } from 'electron'
+import { dialog, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { agentRuntime } from '../agent/runtime'
 import { emitAll } from '../windows'
@@ -23,6 +23,12 @@ import type {
 } from '../../shared/code'
 import { codeWorkspace } from './service'
 import { setRepoTrusted } from './trust'
+import {
+  forgetCodeProject,
+  listCodeProjectsView,
+  setCodeProjectPinned,
+  setCurrentCodeProject
+} from './projects'
 
 type Handler = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) => void
 
@@ -71,6 +77,7 @@ export function registerCodeIpc(handle: Handler): void {
       try {
         const root = codeWorkspace.resolveRoot(next.root)
         next.root = root
+        setCurrentCodeProject(root)
         codeWorkspace.authorize(root, next.mode ?? 'user')
         await codeWorkspace.assess(root, {
           mode: next.mode ?? 'user',
@@ -88,6 +95,55 @@ export function registerCodeIpc(handle: Handler): void {
 
   handle('code:state', async (_event, root?: string, sessionId?: string) => {
     return codeWorkspace.state(root, sessionId)
+  })
+
+  handle('code:projects', async () => {
+    try {
+      return { ok: true, ...listCodeProjectsView() }
+    } catch (err) {
+      return {
+        ok: false,
+        projects: [],
+        trustedRepos: [],
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  })
+
+  handle('code:openProject', async (_event, root: string) => {
+    try {
+      const resolved = setCurrentCodeProject(codeWorkspace.resolveRoot(root))
+      await codeWorkspace.assess(resolved)
+      return { ok: true, root: resolved }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  handle('code:forgetProject', async (_event, root: string) => {
+    try {
+      return { ok: forgetCodeProject(root) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  handle('code:pinProject', async (_event, root: string, pinned: boolean) => {
+    try {
+      return { ok: setCodeProjectPinned(root, pinned === true) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  handle('code:revealProject', async (_event, root: string) => {
+    try {
+      const resolved = codeWorkspace.resolveRoot(root)
+      const error = await shell.openPath(resolved)
+      return error ? { ok: false, error } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   })
 
   handle('code:trust', async (_event, root: string, trusted: boolean) => {
@@ -180,6 +236,7 @@ export function registerCodeIpc(handle: Handler): void {
   handle('code:ask', async (event, input: CodeAskInput) => {
     try {
       const root = codeWorkspace.resolveRoot(input.root)
+      setCurrentCodeProject(root)
       const goal = (input.goal ?? '').trim()
       if (!goal) return { ok: false, error: '请输入想改的代码或想了解的内容' }
       const agentId = input.agentId || getAgentOrMain(undefined).id
@@ -252,6 +309,7 @@ export function registerCodeIpc(handle: Handler): void {
       })
       if (result.canceled || !result.filePaths.length) return { canceled: true }
       const root = codeWorkspace.resolveRoot(result.filePaths[0])
+      setCurrentCodeProject(root)
       return { root }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) }

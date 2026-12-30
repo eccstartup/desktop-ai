@@ -8,6 +8,7 @@
  */
 
 import crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, readDataJson, writeDataJson } from '../store'
@@ -42,10 +43,26 @@ import type {
 } from '../../shared/code'
 import { isRepoOrWorktreeTrusted, listTrustedRepos, trustedRecord, trustedRootFor } from './trust'
 import { performGitAction, readGitDiff, readGitStatus, readGitView } from './git'
+import { currentCodeProject } from './projects'
 
 const MAX_TREE_FILES = 4000
 const MAX_RUNS = 80
 const SESSION_FILE = 'code-sessions.json'
+/** 没有 Git 时文件树的默认忽略目录；Git 仓库改用 Git 自己的忽略规则。 */
+const TREE_IGNORE_DIRS = [
+  '.git',
+  'node_modules',
+  '.cache',
+  'out',
+  'dist',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'coverage'
+]
 
 interface Authorization {
   mode: CodeIntentMode
@@ -134,11 +151,16 @@ export class DesktopCodeWorkspaceService {
     }
   }
 
-  /** 解析项目根目录：显式参数 → 设置里的项目根 → 主身份工作区。 */
+  /** 解析项目根目录：显式参数 → 代码工作台当前项目 → 设置里的项目根 → 主身份工作区。 */
   resolveRoot(root?: string): string {
     const explicit = typeof root === 'string' && root.trim() ? root.trim() : ''
+    const fromProjects = explicit ? undefined : currentCodeProject()
     const fromSettings = getSettings().project.root
-    const candidate = explicit || fromSettings || resolveAgentEnvironment(getAgentOrMain(undefined).id).workspaceRoot
+    const candidate =
+      explicit ||
+      fromProjects ||
+      fromSettings ||
+      resolveAgentEnvironment(getAgentOrMain(undefined).id).workspaceRoot
     if (!candidate) throw new Error('还没有指定项目目录')
     const resolved = path.resolve(candidate)
     let real: string
@@ -189,7 +211,12 @@ export class DesktopCodeWorkspaceService {
 
   private hostFor(
     root: string,
-    options: { authorized?: boolean; mode?: CodeIntentMode; agentId?: string } = {}
+    options: {
+      authorized?: boolean
+      mode?: CodeIntentMode
+      agentId?: string
+      ignoreDirs?: string[]
+    } = {}
   ): CodeWorkspaceHost {
     const trusted = isRepoOrWorktreeTrusted(root)
     const permitted =
@@ -200,7 +227,8 @@ export class DesktopCodeWorkspaceService {
       root,
       trusted,
       permission: permitted,
-      networkAllowed: getSettings().web.enabled
+      networkAllowed: getSettings().web.enabled,
+      ...(options.ignoreDirs ? { ignoreDirs: options.ignoreDirs } : {})
     })
     return this.observeHost(base, root)
   }
@@ -404,8 +432,21 @@ export class DesktopCodeWorkspaceService {
 
   async tree(rootInput: string): Promise<CodeTreeView> {
     const root = this.resolveRoot(rootInput)
-    const host = this.hostFor(root)
-    const files = await host.listFiles({ maxFiles: MAX_TREE_FILES })
+    let files: string[]
+    if (fs.existsSync(path.join(root, '.git'))) {
+      try {
+        files = this.gitVisibleFiles(root)
+      } catch {
+        const host = this.hostFor(root, { ignoreDirs: TREE_IGNORE_DIRS })
+        files = await host.listFiles({ maxFiles: MAX_TREE_FILES + 1 })
+      }
+    } else {
+      const host = this.hostFor(root, { ignoreDirs: TREE_IGNORE_DIRS })
+      files = await host.listFiles({ maxFiles: MAX_TREE_FILES + 1 })
+    }
+    files = [...new Set(files.filter((file) => file && !file.endsWith('/.DS_Store')))]
+    const truncated = files.length > MAX_TREE_FILES
+    if (truncated) files = files.slice(0, MAX_TREE_FILES)
     const status = await readGitStatus(root)
     const fileStatus = new Map<string, CodeTreeEntry['status']>()
     for (const item of [...status.staged, ...status.unstaged, ...status.untracked, ...status.conflicted]) {
@@ -416,6 +457,7 @@ export class DesktopCodeWorkspaceService {
       path: string
       dir: boolean
       status?: CodeTreeEntry['status']
+      changedCount?: number
       children: Map<string, Node>
     }
     const rootNode: Node = { name: '', path: '', dir: true, children: new Map() }
@@ -441,6 +483,31 @@ export class DesktopCodeWorkspaceService {
       const final = current
       final.status = fileStatus.get(file)
     }
+    // 目录聚合子孙状态：折叠的目录也能提示“里面还有改动”。
+    const precedence: Array<NonNullable<CodeTreeEntry['status']>> = [
+      'conflict',
+      'deleted',
+      'modified',
+      'renamed',
+      'added',
+      'untracked',
+      'copied'
+    ]
+    const aggregate = (node: Node): { count: number; status?: CodeTreeEntry['status'] } => {
+      if (!node.dir) return { count: node.status ? 1 : 0, ...(node.status ? { status: node.status } : {}) }
+      let count = 0
+      const seen = new Set<NonNullable<CodeTreeEntry['status']>>()
+      for (const child of node.children.values()) {
+        const result = aggregate(child)
+        count += result.count
+        if (result.status) seen.add(result.status)
+      }
+      const status = precedence.find((item) => seen.has(item))
+      node.changedCount = count
+      node.status = status
+      return { count, ...(status ? { status } : {}) }
+    }
+    aggregate(rootNode)
     const entries: CodeTreeEntry[] = []
     const walk = (node: Node, depth: number): void => {
       const sorted = [...node.children.values()].sort((a, b) => {
@@ -453,13 +520,35 @@ export class DesktopCodeWorkspaceService {
           name: item.name,
           kind: item.dir ? 'directory' : 'file',
           depth,
-          ...(item.status ? { status: item.status } : {})
+          ...(item.status ? { status: item.status } : {}),
+          ...(item.dir && (item.changedCount ?? 0) > 0 ? { changedCount: item.changedCount } : {})
         })
         if (item.dir) walk(item, depth + 1)
       }
     }
     walk(rootNode, 0)
-    return { root, entries, truncated: files.length >= MAX_TREE_FILES }
+    return { root, entries, truncated }
+  }
+
+  /**
+   * Git 仓库的文件树按 Git 的可见文件集生成（已跟踪 + 未忽略的新文件），
+   * 避免 `.cache`、构建产物等被忽略目录挤占 MAX_TREE_FILES 名额。
+   */
+  private gitVisibleFiles(root: string): string[] {
+    const out = execFileSync(
+      'git',
+      ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+      {
+        encoding: 'utf8',
+        timeout: 8000,
+        maxBuffer: 32 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore']
+      }
+    )
+    return out
+      .split('\0')
+      .map((file) => file.trim())
+      .filter((file) => file && file !== '.DS_Store' && !file.endsWith('/.DS_Store'))
   }
 
   async read(rootInput: string, filePath: string): Promise<CodeFileView> {

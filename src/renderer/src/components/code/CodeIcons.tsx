@@ -33,6 +33,68 @@ export function FolderIcon({ size = 15, className }: IconProps) {
   )
 }
 
+export function FolderOpenIcon({ size = 15, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M3.5 18V7.5a2 2 0 0 1 2-2h3l1.8 2h7.2a2 2 0 0 1 2 2V11" />
+      <path d="M3.5 18l2.2-5.2a2 2 0 0 1 1.8-1.3h12.3a1 1 0 0 1 .9 1.4L18.4 18a2 2 0 0 1-1.8 1.2H5.5a2 2 0 0 1-2-.5z" />
+    </svg>
+  )
+}
+
+export function ChevronIcon({
+  size = 13,
+  className,
+  expanded
+}: IconProps & { expanded?: boolean }) {
+  return (
+    <svg
+      {...base(size)}
+      className={className}
+      style={{ transform: expanded ? 'rotate(90deg)' : undefined, transition: 'transform 0.12s' }}
+    >
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  )
+}
+
+export function SearchIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4 4" />
+    </svg>
+  )
+}
+
+export function ExpandAllIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="m7 8 5-4 5 4" />
+      <path d="m7 16 5 4 5-4" />
+    </svg>
+  )
+}
+
+export function CollapseAllIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="m7 4 5 4 5-4" />
+      <path d="m7 20 5-4 5 4" />
+    </svg>
+  )
+}
+
+export function ProjectIcon({ size = 15, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M4 7.5a2 2 0 0 1 2-2h4l1.6 1.8H18a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+      <path d="M8 12h8" />
+      <path d="M12 8.5v7" />
+    </svg>
+  )
+}
+
 export function FileIcon({ size = 15, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>
@@ -47,6 +109,15 @@ export function PanelRightIcon({ size = 16, className }: IconProps) {
     <svg {...base(size)} className={className}>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
       <path d="M14.5 4.5v15" />
+    </svg>
+  )
+}
+
+export function PanelLeftIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <path d="M9.5 4.5v15" />
     </svg>
   )
 }

@@ -66,6 +66,8 @@ export interface CodeTreeEntry {
   depth: number
   status?: CodeFileStatus
   ignored?: boolean
+  /** 目录下有多少个带 Git 状态的文件；界面用它提示未展开目录里也有改动。 */
+  changedCount?: number
 }
 
 export interface CodeTreeView {
@@ -197,6 +199,29 @@ export interface CodeStateView {
   session?: CodeSessionView
   /** 信任登记表（绝对路径），供界面管理与提示。 */
   trustedRepos: Array<{ path: string; trustedAt: number; trustedBy?: string }>
+  error?: string
+}
+
+/** 项目管理里的一条最近项目记录。 */
+export interface CodeProjectSummary {
+  root: string
+  name: string
+  lastOpenedAt: number
+  pinned: boolean
+  trusted: boolean
+  /** 目录当前是否还在磁盘上。 */
+  exists: boolean
+  isCurrent: boolean
+}
+
+export interface CodeProjectRegistryView {
+  currentRoot?: string
+  projects: CodeProjectSummary[]
+  trustedRepos: TrustedRepoRecord[]
+}
+
+export interface CodeProjectsView extends CodeProjectRegistryView {
+  ok: boolean
   error?: string
 }
 
