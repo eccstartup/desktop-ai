@@ -50,7 +50,13 @@ import type {
   MissionView
 } from '../../shared/mission'
 import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeDataJsonDurable, writeDataJsonFast, writeSecretMap } from '../store'
-import { emitAll, emitCodeWindow, notifySkillsChanged, showCodeWindow } from '../windows'
+import {
+  emitAll,
+  emitCodeWindow,
+  isTaskResultAttended,
+  notifySkillsChanged,
+  showCodeWindow
+} from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
 import { isJevReady, judgeRound, type RoundJudgement } from '../judge'
 import { ToolRegistry, type ToolContext } from './tools/registry'
@@ -219,7 +225,7 @@ import {
   type PeerAwarenessThread
 } from './runtime-peer-awareness'
 import { scriptManager } from '../processes'
-import { showSpeechBubble as showSpeechBubbleWindow } from '../speech'
+import { showThreadSpeechBubble } from '../speech'
 import { showScreenText as showScreenTextWindow } from '../screenText'
 import type { TaskCapabilityContext, TaskCapabilityPlan } from '../../shared/capability'
 import { buildRuntimeCapabilityCatalog } from '../capability/inventory'
@@ -247,6 +253,9 @@ function memoryPrincipalFor(state: LiveTask): MemoryPrincipal {
     stagedWrites: source === 'subagent'
   })
 }
+
+/** 没有任务契约时，至少跑满 60 秒才按长任务完成处理。 */
+const LONG_TASK_NOTIFY_MS = 60_000
 
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
@@ -3877,19 +3886,6 @@ export class AgentRuntime {
         this.persist(state.task)
         return { ok: true, content: `已记录尝试：${what}（${outcome}）` }
       },
-      showSpeechBubble: async (args) => {
-        const result = showSpeechBubbleWindow(
-          state.task.agentId,
-          String(args['text'] ?? ''),
-          state.task.originDesktopKey
-        )
-        if (!result.ok) return { ok: false, content: '', error: result.error ?? '说话气泡显示失败' }
-        return {
-          ok: true,
-          content:
-            '说话气泡已经出现在用户桌面；会一直留到用户点击（点击会展开这个身份的对话面板）。'
-        }
-      },
       showScreenText: async (args) => {
         const text = String(args['text'] ?? '')
         const durationMs =
@@ -5590,6 +5586,8 @@ export class AgentRuntime {
       return { ok: false, content: '', error: appended.error ?? '追加消息失败' }
     }
     thread = appended.thread
+    // 智能体之间说话时，把这句话同步显示在发言者头顶；用户消息不弹。
+    showThreadSpeechBubble(thread)
     const primaryTarget = targets[0]
     const originDesktopKey =
       input.originDesktopKey ?? thread.originDesktopKey ?? input.callerState?.task.originDesktopKey ?? targetDesktopKey()
@@ -6508,8 +6506,9 @@ export class AgentRuntime {
     const previousSender = [...thread.messages]
       .reverse()
       .find((message) => message.from !== state.task.agentId && message.from !== 'system')?.from
+    let speechThread: PeerThread | null = null
     if (status === 'done') {
-      appendPeerMessage(thread.id, {
+      const appended = appendPeerMessage(thread.id, {
         from: state.task.agentId,
         text: summary || '（目标已完成，但返回为空）',
         kind: 'response',
@@ -6517,6 +6516,7 @@ export class AgentRuntime {
           ? { recipients: [previousSender] }
           : {})
       })
+      if (appended.thread) speechThread = appended.thread
     } else {
       appendPeerMessage(thread.id, {
         from: 'system',
@@ -6566,6 +6566,7 @@ export class AgentRuntime {
       ...(shouldDeliver ? { deliverResult: false } : {})
     })
     if (updated) this.emit({ type: 'peer:thread', thread: updated })
+    if (speechThread) showThreadSpeechBubble(speechThread)
     if (shouldDeliver) {
       this.deliverAsyncPeerResult(updated ?? thread, status, summary, state.task.id)
     }
@@ -6890,7 +6891,7 @@ ${text}`
       from: fromId,
       to: to === 'parent' ? (target.opts.subagentId ?? target.task.id) : to,
       kind,
-      preview: text.slice(0, 120),
+      preview: text.slice(0, 500),
       ts: Date.now()
     })
     return { ok: true, content: `消息已发给 ${to}` }
@@ -9645,6 +9646,33 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意
     const agent = getAgentOrMain(state.task.agentId)
     const goal = state.task.goal.replace(/\s+/g, ' ').trim().slice(0, 60) || '未命名任务'
     const statusLabel = status === 'done' ? '完成' : '失败'
+    // 长任务（有契约，或已跑了足够久）完成时，如果结果所在的界面没有被用户盯着，
+    // 再发一条系统通知；普通短任务和用户正在看的任务仍然只安静写入收件箱。
+    const longTask =
+      Boolean(state.task.brief) || Date.now() - state.task.createdAt >= LONG_TASK_NOTIFY_MS
+    if (
+      longTask &&
+      !isTaskResultAttended({
+        agentId: state.task.agentId,
+        originDesktopKey: state.task.originDesktopKey,
+        originSurface: state.task.originSurface
+      })
+    ) {
+      notificationManager.notify({
+        title: `任务${statusLabel}：${goal}`,
+        summary: summary.slice(0, 2000),
+        reason: `长任务「${agent.name}」已经${statusLabel}，你还没有看到结果，结果也已写入收件箱。`,
+        source: 'chat',
+        sourceName: agent.name,
+        kind: 'system',
+        taskId: state.task.id,
+        agentId: state.task.agentId,
+        dedupeKey: `task-completion-shared:${state.task.id}`,
+        // 这是用户主动发起的任务，不是主动打扰；不受安静时段限制。
+        quietHours: { from: '00:00', to: '00:00' }
+      })
+      return
+    }
     pushInboxMessage({
       title: `任务${statusLabel}：${goal}`,
       summary: summary.slice(0, 2000),

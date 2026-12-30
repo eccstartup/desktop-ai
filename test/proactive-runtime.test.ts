@@ -270,7 +270,7 @@ describe('proactive runtime attention', () => {
           resolve({ status: String(evt['status']) })
         })
       })
-      const start = await agentRuntime.startTask('自动投递测试任务', {
+      const start = await agentRuntime.startTask('今天天气怎么样？', {
         source: 'chat',
         background: true,
         allowTools: ['finish'],
@@ -292,6 +292,53 @@ describe('proactive runtime attention', () => {
         sourceName: '知了'
       })
       expect(note?.summary).toContain('自动投递的结果')
+    } finally {
+      offDone?.()
+      globalThis.fetch = originalFetch
+      if (taskId) await agentRuntime.stopTask(taskId).catch(() => undefined)
+      notificationManager.clear()
+    }
+  })
+
+  it('sends an unattended long chat task completion as a system notification', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    notificationManager.clear()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      sse([toolCall('call_finish', 'finish', '{"summary":"长任务的结果"}')])) as typeof fetch
+    let offDone: (() => void) | null = null
+    let taskId = ''
+    try {
+      const doneEvent = new Promise<{ status: string }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('runtime timeout')), 8000)
+        offDone = agentRuntime.onEvent((evt) => {
+          if (evt['type'] !== 'agent:done') return
+          clearTimeout(timer)
+          resolve({ status: String(evt['status']) })
+        })
+      })
+      const start = await agentRuntime.startTask('整理一份长任务报告', {
+        source: 'chat',
+        background: true,
+        allowTools: ['finish'],
+        noMemory: true,
+        taskBrief: { title: '长任务报告' }
+      })
+      expect(start.error).toBeUndefined()
+      taskId = start.taskId
+      await expect(doneEvent).resolves.toEqual({ status: 'done' })
+
+      const note = notificationManager
+        .list(100)
+        .find((n) => n.taskId === start.taskId && n.title.startsWith('任务完成'))
+      expect(note).toMatchObject({
+        source: 'chat',
+        sourceName: '知了',
+        kind: 'system',
+        status: 'new'
+      })
+      expect(note?.queuedReason).toBeUndefined()
+      expect(note?.summary).toContain('长任务的结果')
     } finally {
       offDone?.()
       globalThis.fetch = originalFetch

@@ -111,7 +111,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     id: 'appearance/greeting',
     group: 'appearance',
     label: '招呼卡与说话气泡',
-    description: '左上 / 右上角的小弹窗：启动问候、新消息提示、能力建议与智能体说话气泡。',
+    description: '左上 / 右上角的新内容提示卡（每日简报、外部新闻、邮箱消息）、能力建议与智能体之间的说话气泡。',
     aliases: [
       '招呼',
       '打招呼',

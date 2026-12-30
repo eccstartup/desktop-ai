@@ -1,40 +1,45 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import type { PeerThread } from '../src/shared/agents'
 import { MAX_SPEECH_BUBBLE_CHARS, normalizeSpeechBubbleText } from '../src/shared/speech'
 import { registerExtraTools } from '../src/main/agent/runtime-extra-tools'
 import { ToolRegistry } from '../src/main/agent/tools/registry'
 import { presenceManager } from '../src/main/agents/presence'
-import { agentRuntime } from '../src/main/agent/runtime'
 import {
   listSpeechBubbles,
   pruneSpeechBubbles,
   resetSpeechBubblesForTest,
-  showSpeechBubble
+  showSpeechBubble,
+  showThreadSpeechBubble
 } from '../src/main/speech'
+import { createPet } from '../src/main/windows'
 
-function sse(events: unknown[]): Response {
-  const enc = new TextEncoder()
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const e of events) controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`))
-      controller.enqueue(enc.encode('data: [DONE]\n\n'))
-      controller.close()
-    }
-  })
-  return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
-}
-
-function toolCall(name: string, args: unknown, id: string): Response {
-  return sse([
-    {
-      choices: [
-        {
-          delta: {
-            tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }]
-          }
-        }
-      ]
-    }
-  ])
+function makeThread(text = '小工说：测试已经修好了。'): PeerThread {
+  return {
+    id: 'th_speech',
+    conversationId: 'direct:zhiliao,xiagong',
+    conversationKind: 'direct',
+    participantAgentIds: ['zhiliao', 'xiagong'],
+    title: '知了 ↔ 小工',
+    sessionIndex: 1,
+    callerAgentId: 'zhiliao',
+    targetAgentId: 'xiagong',
+    originDesktopKey: 'single',
+    delivery: 'insert',
+    kind: 'message',
+    status: 'done',
+    createdAt: 1,
+    updatedAt: 1,
+    messages: [
+      {
+        id: 'pm_speech',
+        from: 'zhiliao',
+        text,
+        kind: 'message',
+        recipients: ['xiagong'],
+        ts: 1
+      }
+    ]
+  } as PeerThread
 }
 
 describe('speech bubble text', () => {
@@ -52,60 +57,46 @@ describe('speech bubble text', () => {
   })
 })
 
-describe('speech bubble tool', () => {
-  it('is available to direct chat tasks and forwards the text to the hook', async () => {
-    const registry = new ToolRegistry()
-    registerExtraTools(registry, 'chat')
-    expect(registry.has('speech_bubble')).toBe(true)
-    let shown = ''
-    const result = await registry.execute(
-      'speech_bubble',
-      { text: '我先看一下，马上回来。' },
-      {
-        taskId: 'task_speech',
-        goal: '看看桌面',
-        signal: new AbortController().signal,
-        source: 'chat',
-        hooks: {
-          showSpeechBubble: async (input: { text: string }) => {
-            shown = input.text
-            return { ok: true, content: '已显示' }
-          }
-        }
-      },
-      'call_speech'
-    )
-    expect(result.ok).toBe(true)
-    expect(shown).toBe('我先看一下，马上回来。')
-  })
-
-  it('is not registered for background or peer-internal tasks', () => {
-    const watch = new ToolRegistry()
-    registerExtraTools(watch, 'watch')
-    expect(watch.has('speech_bubble')).toBe(false)
-    const peer = new ToolRegistry()
-    registerExtraTools(peer, 'peer')
-    expect(peer.has('speech_bubble')).toBe(false)
+describe('speech bubble role', () => {
+  it('is not exposed as an agent tool for talking to the user', () => {
+    for (const source of ['chat', 'watch', 'peer'] as const) {
+      const registry = new ToolRegistry()
+      registerExtraTools(registry, source)
+      expect(registry.has('speech_bubble')).toBe(false)
+    }
   })
 })
 
-describe('speech bubble window state', () => {
+describe('speech bubble placement state', () => {
   afterEach(() => {
     resetSpeechBubblesForTest()
     presenceManager.setMode('single')
     presenceManager.setSingleVisible(true)
   })
 
-  it('keeps one latest bubble per agent and removes it when the agent is hidden', () => {
+  function visiblePet(): void {
     presenceManager.setMode('single')
     presenceManager.setSingleVisible(true)
-    expect(showSpeechBubble('zhiliao', '第一句。').ok).toBe(true)
+    createPet('zhiliao', 'single')
+  }
+
+  it('anchors an agent-to-agent message to the speaker and keeps its conversation link', () => {
+    visiblePet()
+    expect(showThreadSpeechBubble(makeThread())).toBe(true)
     expect(listSpeechBubbles()).toHaveLength(1)
     expect(listSpeechBubbles()[0]).toMatchObject({
       agentId: 'zhiliao',
-      agentName: '知了',
-      text: '第一句。'
+      text: '小工说：测试已经修好了。',
+      threadId: 'th_speech'
     })
+    expect(listSpeechBubbles()[0].recipientNames).toHaveLength(1)
+    expect(typeof listSpeechBubbles()[0].tailX).toBe('number')
+  })
+
+  it('keeps one latest bubble per agent and removes it when the agent is hidden', () => {
+    visiblePet()
+    expect(showSpeechBubble('zhiliao', '第一句。').ok).toBe(true)
+    expect(listSpeechBubbles()).toHaveLength(1)
     expect(showSpeechBubble('zhiliao', '替换成第二句。').ok).toBe(true)
     expect(listSpeechBubbles()).toHaveLength(1)
     expect(listSpeechBubbles()[0].text).toBe('替换成第二句。')
@@ -114,29 +105,5 @@ describe('speech bubble window state', () => {
     pruneSpeechBubbles()
     expect(listSpeechBubbles()).toHaveLength(0)
     expect(showSpeechBubble('zhiliao', '现在不能显示').ok).toBe(false)
-  })
-
-  it('can be called by a real chat Runtime task and shows the quote', async () => {
-    presenceManager.setMode('single')
-    presenceManager.setSingleVisible(true)
-    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
-    const originalFetch = globalThis.fetch
-    let call = 0
-    globalThis.fetch = (async () => {
-      call += 1
-      if (call === 1) return toolCall('speech_bubble', { text: '我先去看看，马上回来。' }, 'speech_1')
-      return toolCall('finish', { summary: '看完了。' }, 'finish_1')
-    }) as typeof fetch
-    try {
-      const result = await agentRuntime.runVoiceTask('看看情况', {
-        observe: false,
-        timeoutMs: 5_000
-      })
-      expect(result.ok).toBe(true)
-      expect(listSpeechBubbles()).toHaveLength(1)
-      expect(listSpeechBubbles()[0].text).toBe('我先去看看，马上回来。')
-    } finally {
-      globalThis.fetch = originalFetch
-    }
   })
 })

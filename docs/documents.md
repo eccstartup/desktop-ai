@@ -16,7 +16,7 @@
 | 层 | 作用 | 入口 |
 | --- | --- | --- |
 | 解析器 | 把不同格式变成统一的结构化块、正文、目录与元数据 | `src/main/documents/*` |
-| 阅读器 | 用户查看 Markdown、Office、PDF 与插件格式 | 托盘「文稿阅读器…」、设置 → 能力与连接 → 文稿阅读器 |
+| 阅读器 | 用户查看 Markdown、Office、PDF 与插件格式 | 设置 → 能力与连接 → 文稿阅读器 |
 | 操作工具 | 智能体读取、编辑、创建、校验文稿 | `document_read` / `document_view_pages` / `document_edit` / `document_create` / `document_providers` |
 | 扩展 | 能力包声明新格式，把读 / 改 / 建委托给它自己的 MCP 工具 | `plugin.json` → `extensions["com.eccstartup.zhiliao"].documents` |
 
@@ -87,7 +87,7 @@
 
 独立窗口，不跟随聊天气泡关闭：
 
-- 入口：托盘「文稿阅读器…」；设置 → 能力与连接 → 文稿阅读器 → 「打开阅读器」。
+- 入口：设置 → 能力与连接 → 文稿阅读器 → 「打开阅读器」。
 - 顶栏「打开…」调用原生文件选择器；「重新读取」重新解析磁盘内容。
 - PDF 用 PDF.js 在渲染进程逐页画到 canvas，支持上一页 / 下一页、页码跳转和缩放，也可切换「文字」视图。
 - DOCX / XLSX / PPTX / PDF（文字模式）/ 能力包格式使用同一套块结构：标题、段落、列表、表格、代码、引用、图片、备注；按页 / 幻灯片 / 工作表分隔。

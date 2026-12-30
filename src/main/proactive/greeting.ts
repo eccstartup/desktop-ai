@@ -1,6 +1,7 @@
 import type { CapabilitySuggestion } from '../../shared/capabilities'
 import { MAIN_AGENT_ID } from '../../shared/agents'
 import { isLegacyAgentInbox } from '../../shared/inbox'
+import type { AppNotification } from '../../shared/agent'
 import type {
   GreetingAction,
   GreetingContent,
@@ -42,6 +43,22 @@ export function timeGreeting(now = new Date()): string {
   if (hour < 18) return '下午好'
   if (hour < 23) return '晚上好'
   return '夜深了'
+}
+
+/**
+ * 招呼卡只承接「新内容」：每日简报、外部投喂的新闻 / 邮件，以及关注任务发现的新事项。
+ * 任务完成、待你确认、承诺候选和内部智能体消息走各自的通知 / 消息中心，不借这张卡当入口。
+ */
+export function isNewContentNotification(n: AppNotification): boolean {
+  if (n.observed || n.status === 'candidate') return false
+  if (n.kind === 'budget' || n.kind === 'task' || n.kind === 'ask' || n.kind === 'commitment') {
+    return false
+  }
+  if (n.source === 'chat' || n.source === 'peer' || n.source === 'mission' || n.source === 'subagent') {
+    return false
+  }
+  if (n.source === 'digest' || Boolean(n.briefingId)) return true
+  return n.kind === 'feed' || n.kind === 'watch'
 }
 
 export function buildGreetingContent(input: {
@@ -108,34 +125,22 @@ const NEW_INFO_MIN_GAP_MS = 20_000
 export class GreetingManager {
   private started = false
   private offNotification: (() => void) | null = null
-  private startupTimer: NodeJS.Timeout | null = null
   private hideTimer: NodeJS.Timeout | null = null
   private lastShownAt = 0
 
   start(): void {
     if (this.started) return
     this.started = true
-    const settings = getSettings()
     this.offNotification = notificationManager.onNotification((n, queued) => {
       if (queued) return
       if (isLegacyAgentInbox(n)) return
-      if (n.observed || n.status === 'candidate') return
-      if (n.kind === 'budget') return
+      if (!isNewContentNotification(n)) return
       this.show('new-info')
     })
-    if (settings.greeting.enabled && settings.greeting.onStartup) {
-      this.startupTimer = setTimeout(() => {
-        this.startupTimer = null
-        if (getSettings().greeting.enabled && getSettings().greeting.onStartup) this.show('startup')
-      }, 1400)
-      this.startupTimer.unref?.()
-    }
   }
 
   stop(): void {
     this.started = false
-    if (this.startupTimer) clearTimeout(this.startupTimer)
-    this.startupTimer = null
     this.offNotification?.()
     this.offNotification = null
     this.dismiss()
@@ -154,7 +159,6 @@ export class GreetingManager {
     const settings = getSettings().greeting
     // 「打个招呼」「弹一下」是用户明确点的，即使自动招呼卡关着也照样显示。
     if (reason !== 'manual' && !settings.enabled) return false
-    if (reason === 'startup' && !settings.onStartup) return false
     if (reason === 'new-info' && !settings.onNewInfo) return false
     const visible = isGreetingVisible()
     if (reason === 'new-info') {

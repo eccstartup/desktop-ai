@@ -175,6 +175,8 @@ export function StageApp() {
   const selectedNode = selected ? nodeById.get(selected) : null
 
   const recentMessages = messages.filter((m) => now - m.ts < 6000)
+  const speechByNode = new Map<string, StageMessage>()
+  for (const message of recentMessages) speechByNode.set(message.from, message)
 
   return (
     <div className="stage" data-anim={settings.showAnimations ? 'on' : 'off'}>
@@ -242,7 +244,11 @@ export function StageApp() {
             if (e.key === 'Enter') setSelected((cur) => (cur === n.subagentId ? null : n.subagentId))
           }}
         >
-          <div className="stage-bubble">{n.label ?? (n.state === 'spawning' ? '来了…' : '工作中…')}</div>
+          {speechByNode.get(n.subagentId) ? (
+            <div className="stage-speech">{speechByNode.get(n.subagentId)?.preview}</div>
+          ) : (
+            <div className="stage-bubble">{n.label ?? (n.state === 'spawning' ? '来了…' : '工作中…')}</div>
+          )}
           <PetAvatar avatar={n.avatar} size={nodeSize} animate={settings.showAnimations} />
           <div className="stage-name">
             {avatarLabel(n.avatar)} · {n.title.slice(0, 8)}

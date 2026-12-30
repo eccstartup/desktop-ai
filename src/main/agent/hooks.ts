@@ -55,8 +55,6 @@ export interface RuntimeHooks {
   recordDecision?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   recordAttempt?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>
-  /** 在桌面角落弹出一条这个身份的说话气泡；用户点击后展开完整对话 */
-  showSpeechBubble?(input: { text: string }): Promise<{ ok: boolean; content: string; error?: string }>
   /** 在屏幕中央用大字显示一条屏幕文字回答；传空 text 可清除 */
   showScreenText?(input: {
     text: string

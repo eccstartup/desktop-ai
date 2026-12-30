@@ -9,7 +9,7 @@ import type {
 import { appendJsonl, readDataJson, readJsonl, writeDataJson, writeJsonl } from '../store'
 import { isLegacyAgentInbox } from '../../shared/inbox'
 import { getSettings } from '../store'
-import { emitAll, openBriefing, showChat } from '../windows'
+import { emitAll, openBriefing, openInbox, showChat } from '../windows'
 import { refreshTray } from '../tray'
 
 interface ProactiveState {
@@ -241,6 +241,12 @@ export class NotificationManager {
         const target = n.url ?? n.actions?.find((a) => a.kind === 'open')?.url
         if (target && /^https?:\/\//i.test(target)) {
           void shell.openExternal(target)
+        } else if (n.taskId) {
+          try {
+            openInbox()
+          } catch {
+            /* 窗口未就绪 */
+          }
         } else if (n.kind === 'ask') {
           try {
             showChat('panel')

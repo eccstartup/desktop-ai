@@ -1,6 +1,4 @@
 /** 智能体在桌面角落弹出的一两句「说话气泡」。 */
-export type SpeechBubbleSide = 'top-left' | 'top-right'
-
 export interface SpeechBubbleContent {
   agentId: string
   agentName: string
@@ -8,7 +6,12 @@ export interface SpeechBubbleContent {
   agentColor: string
   text: string
   createdAt: number
-  side: SpeechBubbleSide
+  /** 气泡尾巴相对窗口左边的位置，窗口贴边时仍指向发言的智能体。 */
+  tailX?: number
+  /** 这条话属于哪个智能体会话，点击后直接打开它。 */
+  threadId?: string
+  /** 这条话是给谁说的；不填时仍是说给用户。 */
+  recipientNames?: string[]
 }
 
 /** 一句话的长度上限；长回答应该在对话窗口里，不是贴在桌面上的气泡里。 */

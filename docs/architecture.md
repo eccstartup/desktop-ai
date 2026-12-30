@@ -415,7 +415,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **为什么用 tick 而不是每任务 `setTimeout`**：长定时器在睡眠、重启后会丢失或提前触发。现在只持久化 `nextRunAt`，启动/每 15 秒检查一次；错过的计划只补跑一次，并在上下文里告诉模型不要重复提醒过期事项。
 - **为什么先观察**：模型推断出来的主动工作默认 `observe`，`notify_user` 只写候选、不打扰；用户明确要求时才用 `notify`。`act` 可以在允许工具范围内动手，但 write / exec / network / ui 每次都要走运行时确认；确认实现是 `AgentStartOptions.requireConfirm`，在 `ensureConfirm` 中与全局确认策略取并集。
 - **为什么要有反馈**：用户对提醒的「有用 / 没用」会写回任务的 `stats` 与 `learned`。连续 3 次没用自动暂停任务并产生系统提示；重新启用时下一次运行的 `contextNote` 会提醒模型提高门槛。反馈还会学习置信度门槛、提醒小时窗、星期约束与每日上限，并在运行时叠加到规则和任务配置上。反馈不是评分系统，是降低注意力的手段。
-- **收件箱口径与来源**：知了只有一个用户收件箱，不再按智能体拆分；旧版 `recipient: agent:<id>` 记录在读取时由 `isLegacyAgentInbox` 隐藏。`src/shared/inbox.ts` 的 `inboxBuckets` / `inboxPendingCount` 是唯一分组与计数入口（等你回答 / 提醒 / 待确认承诺 / 稍后 / 观察候选 / 已处理）。每日简报指针提醒不计入收件箱；待确认承诺只在承诺区显示一次（对应的 `kind: commitment` 提醒不重复出现）；稍后提醒不算待处理。`InboxView`、面板徽标、设置页、托盘共用同一个计数。`sourceName` 是给人看的来源名，`kind: feed` 表示外部投递（活动完成 / 新闻 / 邮件 / 订阅 / 插件 / 智能体补充消息），不弹系统通知、不占每日提醒额度、不受安静时段影响。`inbox-feed.ts` 启动仅 127.0.0.1 的 HTTP 接口（`POST /v1/inbox`、`GET /v1/health`），`to` 只能省略或写 `shared`，Bearer 令牌持久化在 `inbox-feed.json`；合法消息经 `notificationManager.notify` 写进收件箱。`inbox-access.ts` 把当前接口地址 / 令牌提供给 stdio MCP、Skill 脚本和插件 hooks 的环境变量。智能体只有内置 `inbox_send` 写入接口，没有读取用户收件箱的工具。对话任务结束（完成 / 失败）时，宿主自动把结果写入收件箱（同一 taskId 去重，不依赖模型调用工具）；被停止的对话任务不写，后台任务沿用各自原有的通知规则。智能体之间的消息中心交互（`call_agent` / `handoff_task` / 会话消息）只留在消息中心，不经过收件箱。完整说明见 [收件箱文档](inbox.md)。
+- **收件箱口径与来源**：知了只有一个用户收件箱，不再按智能体拆分；旧版 `recipient: agent:<id>` 记录在读取时由 `isLegacyAgentInbox` 隐藏。`src/shared/inbox.ts` 的 `inboxBuckets` / `inboxPendingCount` 是唯一分组与计数入口（等你回答 / 提醒 / 待确认承诺 / 稍后 / 观察候选 / 已处理）。每日简报指针提醒不计入收件箱；待确认承诺只在承诺区显示一次（对应的 `kind: commitment` 提醒不重复出现）；稍后提醒不算待处理。`InboxView`、面板徽标、设置页、托盘共用同一个计数。`sourceName` 是给人看的来源名，`kind: feed` 表示外部投递（活动完成 / 新闻 / 邮件 / 订阅 / 插件 / 智能体补充消息），不弹系统通知、不占每日提醒额度、不受安静时段影响。`inbox-feed.ts` 启动仅 127.0.0.1 的 HTTP 接口（`POST /v1/inbox`、`GET /v1/health`），`to` 只能省略或写 `shared`，Bearer 令牌持久化在 `inbox-feed.json`；合法消息经 `notificationManager.notify` 写进收件箱。`inbox-access.ts` 把当前接口地址 / 令牌提供给 stdio MCP、Skill 脚本和插件 hooks 的环境变量。智能体只有内置 `inbox_send` 写入接口，没有读取用户收件箱的工具。对话任务结束（完成 / 失败）时，宿主自动把结果写入收件箱（同一 taskId 去重，不依赖模型调用工具）；有契约或已达到长任务门槛、且用户没有盯着结果所在的对话 / 消息窗口时，改为写一条 `kind: system` 通知并弹系统通知（仍进入收件箱）；被停止的对话任务不写，后台任务沿用各自原有的通知规则。智能体之间的消息中心交互（`call_agent` / `handoff_task` / 会话消息）只留在消息中心，不经过收件箱。完整说明见 [收件箱文档](inbox.md)。
 - **`notify_user` 的新字段**：`question`（需要决定时一次问一件）、`evidence`（依据）、`confidence`（0~1）、`actions`（最多 4 个，`open` 只接受 http(s) 链接，`act` 表示「让他去做」）。它们都保存在通知记录里，界面按需展示；普通提醒会自动补一个 `act` 动作。
 - **每日预算**：`Watch.maxPerDay` 传入任务选项，`NotificationManager.notify` 只统计该任务当天真正立即送达、未进入摘要队列的提醒；全局 `proactive.dailyLimit`（默认 20）同样只统计立即送达。任一超出后写入摘要队列而不是丢弃；观察候选、提问、确认、系统提示、承诺候选和每日简报本身不占额度。
 - **对话内创建**：`manage_watch` 工具只在 chat / IM / notification 来源注册，后台关注任务不能递归创建关注任务。从对话推断的关注默认 `observe`，用户明确要求提醒时才传 `notify`；主动规则的 `autoAccept` 可以把匹配来源的推断关注 / 承诺自动接受。
@@ -454,7 +454,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **真正能停**：`stopTask` 会先结束该任务的脚本；`⌥⇧Esc`（可在设置 → 外观与交互 → 快捷键更换）会停止当前桌面的任务、结束 / 杀掉所有运行中的脚本（不含仅被暂停的任务）、停止朗读并结束语音通话；托盘还有「停止全部工作（所有桌面）」。
 - **进程组与安全**：POSIX 上子进程以独立进程组启动，先 `SIGTERM` 再 `SIGKILL`；Windows 通过 `taskkill /T /F`。应用退出前会等待脚本结束（`before-quit` 拦截），不留孤儿进程组；脚本记录不持久化，退出后不恢复。
 - **运行列表**：宠物左上角徽标、面板输入框旁的「脚本 N」、面板内 `ScriptsView`、托盘子菜单和 IPC / `list_scripts` / `stop_script` 看到同一份状态。`outputTail` 与循环次数实时刷新。
-- **招呼卡**：`GreetingManager` 在启动、新提醒到达和手动预览时显示 `GreetingContent`；内容来自当前未读提醒 / 简报 / 运行脚本计数与动态生成的「现在可以做什么」建议。安静时段和面板正在打开时不会因新信息弹出；能力建议点一下只预填输入框，不自动执行。
+- **招呼卡**：`GreetingManager` 只在每日简报、外部新闻 / 邮箱消息和关注任务新发现到达时显示 `GreetingContent`，手动预览仅供设置里试用；任务完成、待确认、启动问候和智能体内部消息都不触发。内容来自当前未读提醒 / 简报 / 运行脚本计数与动态生成的「现在可以做什么」建议。安静时段和面板正在打开时不会因新信息弹出；能力建议点一下只预填输入框，不自动执行。
 - **桌面术语**：`src/shared/desktop-glossary.ts` 是唯一词典（统一叫法、英文名、用户别名、意图、操作方法、易混淆点）。系统提示固定注入「口语 → 系统部件」口径和按任务匹配的相关术语，并注册 `lookup_desktop_term` 按需查询；内置 Skill `macos-desktop-terms` 把这套方法暴露在 Skills 里。
 - **能力发现**：`src/main/capabilities.ts` 读取当前配置（Skills / MCP / 关注任务 / 自动化 / 资料 / 多智能体）生成具体可执行建议，供招呼卡和对话空态使用；系统提示也要求模型在用户不知道做什么时给出 2–3 个具体建议，而不是泛泛罗列。
 
@@ -467,22 +467,22 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **实时感知**：`RuntimePeerAwareness` 数据源从 `presenceManager`、live tasks 与 peer sessions 汇总：每个可见对等身份的单前宠物桌面、忙碌 / 空闲 / 等用户、允许公开的当前目标，以及与这个身份有关的活动会话（群聊按参与者识别；未读回复带最近内容；其他身份之间的会话不互相暴露）。`refreshPeerAwareness` 在任务第一轮和之后每轮模型请求前比较签名，变化时注入一条 system「对等智能体实时状态」；压缩后会重新注入。`list_peer_agents` 返回同样的 `busy` / `activity` / `currentGoal`（`shareWork` 或全局 `allowWorkAccess` 关闭时不返回目标）。
 - 仅 `chat` / `peer` 来源、全局协作开启、多智能体模式且该任务允许对等工具时注入；不会把私有 context、记忆或环境写给别的身份。
 
-### 说话气泡（speech_bubble）
+### 说话气泡（智能体对话）
 
-- **工具入口**：`registerExtraTools` 只给 `source=chat` 的任务注册 `speech_bubble({ text })`（`risk: safe`、免确认）。它调用 Runtime hook，再到 `src/main/speech.ts` 的 `showSpeechBubble`；内容由 `normalizeSpeechBubbleText` 压成一行、最多 120 字，同身份重复说话只更新最新一条。
-- **窗口**：每个「身份 + 桌面」一个透明小窗，出现在左上 / 右上角（同侧有招呼卡时自动放到对侧，避免重叠）；同一桌面的多个气泡纵向排开，底部溢出换列。窗口 `showInactive`，尺寸 392×172（只比卡片略大）；CSS 里用手写风字体、纸色、描边和尾巴做成英语课本式的对话气泡。气泡一直留到用户点击，不自动消失。
-- **点击展开**：气泡按钮走 `speech:open` → `openSpeechBubbleForSender` 销毁气泡窗口（其它气泡重新排位），再 `showChatFor(同 identity/桌面 context, 'panel')` 打开并聚焦该身份的完整对话面板；气泡挂载后 `speech:state` 拉当前内容，兼容 did-finish-load 与订阅的竞态。
+- **触发**：只用于智能体之间的交流。`sendPeerConversationInternal` 在追加智能体发出的消息后、`updatePeerThreadFromTask` 在追加目标智能体的回复后调用 `showThreadSpeechBubble`；用户消息和 `system` 消息不触发。子代理发给父代理的消息由舞台在发送者节点头顶短暂显示。`speech_bubble` 不再注册为面向用户的 Agent 工具。
+- **窗口**：每个「身份 + 桌面」一个透明小窗，以 `getPet` 返回的宠物窗口为锚点，贴在发言者头顶居中显示，尺寸 392×172；`tailX` 让窗口贴屏幕边时气泡尾巴仍指向发言者。宠物移动时由 `onFloatingChange` 重新定位。窗口 `showInactive`，CSS 保留手写风字体、纸色、描边和尾巴。同身份只保留最新一条，一直留到用户点击。
+- **点击展开**：点击走 `speech:open` → `openSpeechBubbleForSender` 销毁气泡；消息带有 `threadId` 时打开消息中心的对应会话，没有会话时才 `showChatFor(同 identity/桌面 context, 'panel')` 展开发言者的完整对话面板。气泡挂载后 `speech:state` 拉当前内容，兼容 did-finish-load 与订阅的竞态。
 - **清理**：`onAgentStateChange` 触发 `pruneSpeechBubbles`（身份隐藏 / 模式切换）；`registerCaptureHider` 注册截图前隐藏，防止 agent 观察屏幕时看到自己的气泡。窗口关闭时从 `bubbles` / `bySender` 双表移除。
+- **手动预览**：设置 → 外观与交互 → 招呼卡与说话气泡 →「智能体说话气泡」仍可点「弹一下」；它同样贴在当前身份头顶，不提供桌面角落的入口。
 
 ### 屏幕文字（screen_text）
 
 - **是什么**：屏幕中央的大字回答（不是角落里的说话气泡）。`src/shared/screenText.ts` 负责归一化：保留换行、去掉 Markdown 装饰、最多 320 字（尽量在标点 / 换行处截断）；默认按字数停留 6–30 秒，`durationMs: 0` 表示留到被替换或清除。`screenTextReplies` 设置（默认开）控制自动显示。
 - **工具入口**：`registerExtraTools` 只给 `source=chat` 注册 `screen_text({ text, durationMs? })`（`risk: safe`、免确认）。Runtime hook 到 `src/main/screenText.ts` 的 `showScreenText(agentId, text, desktopKey, ...)`；`text: ""` 清除当前桌面这一条。智能体在任务中随时可以主动告诉用户结论。
-- **自动回答（只在没有语音输出时）**：`finalize` 在 `source=chat`、状态 done / failed、`!state.opts.suppressScreenText` 且 `screenTextReplies` 设置开启时，把 summary 显示到 `uiDesktopKey ?? originDesktopKey` 对应桌面的屏幕中央；普通流式聊天的 `chat:done` 在 `ChatApp` 里用 `parsed.text ?? full` 调 `screenTextShow`，但 `hasVoiceOutput`（正在通话朗读或 `fromVoice && autoRead && ttsEnabled`）为 true 时不显示。`runVoiceTask` 和普通语音 `agentStart` 都传 `suppressScreenText: true`，所以朗读 / 实时语音的答案不再自动重复成屏幕文字。`GreetingManager.show` 仍能把「问候 + 标题」用 25.5 秒屏幕文字显示；但默认 `greeting.enabled=false`、`greeting.onStartup=false`，启动不再自动弹招呼卡（手动「让知了打个招呼」走 `show('manual')`，仍可显示）。
+- **自动回答（只在没有语音输出时）**：`finalize` 在 `source=chat`、状态 done / failed、`!state.opts.suppressScreenText` 且 `screenTextReplies` 设置开启时，把 summary 显示到 `uiDesktopKey ?? originDesktopKey` 对应桌面的屏幕中央；普通流式聊天的 `chat:done` 在 `ChatApp` 里用 `parsed.text ?? full` 调 `screenTextShow`，但 `hasVoiceOutput`（正在通话朗读或 `fromVoice && autoRead && ttsEnabled`）为 true 时不显示。`runVoiceTask` 和普通语音 `agentStart` 都传 `suppressScreenText: true`，所以朗读 / 实时语音的答案不再自动重复成屏幕文字。`GreetingManager.show` 仍能把「问候 + 标题」用 25.5 秒屏幕文字显示；但招呼卡只在新内容到达时自动触发，启动不再自动弹。
 - **窗口**：每个桌面一个铺满 workArea 的透明 `panel` 窗（单智能体 / 所有桌面一致时是 `single`），`focusable: false`、`setIgnoreMouseEvents(true, { forward: true })`、`showInactive()`，所以不抢焦点也不挡鼠标；Render 路由是 `#/screen-text`（`ScreenTextApp`），CSS 用黑底白字的大圆角卡片，多智能体模式在文字上方标出身份。同一桌面新文字替换旧文字并重新计时，不堆叠。
 - **生命周期**：`screen-text:show` / `screen-text:state` 推拉当前内容；`screen-text:show` IPC 供渲染端在无语音的回答完成时主动显示，以及设置里的「显示一下」预览。`pruneScreenTexts` 随 `onAgentStateChange` 清掉隐藏身份 / 模式切换后的文字；`registerCaptureHider` 截图前隐藏它（避免 agent 观察时看到自己）；计时器到点销毁窗口。
-- **入口**：托盘菜单（也就是菜单栏知了头像 / 右键宠物）新增「让知了打个招呼」，同时把「打开面板 / 对话气泡」改成「显示 / 收起完整对话窗口 / 打开对话气泡」，并保留 `⌥Z`；`GreetingManager.show('manual')` 对用户主动调用绕过 `greeting.enabled`（手动预览在关闭自动招呼卡时也可用）；设置里的「屏幕文字回答」旁有「显示一下」预览按钮。这样屏幕文字、招呼卡和对话窗都有明确入口，不必猜。
-- **说话气泡的手动入口**：`speech:show` IPC（preload `speechShow`）用 `showSpeechBubble(senderAgentId, 示例文字, desktopKey)` 弹出当前身份的说话气泡；托盘菜单同样有「在桌角显示说话气泡」，设置 → 外观与交互 → 招呼卡与说话气泡 →「角落说话气泡」有「弹一下」。不传文字时用 `SPEECH_PREVIEW_TEXT`（我在这儿。点一下这个气泡，就能打开我们的对话。）。智能体在任务中调用 `speech_bubble` 的路径不变。
+- **入口**：托盘菜单只保留直接动作和内容入口；`⌥Z` 仍能开关完整对话窗，设置和对话窗口内部仍能打开消息中心、协作任务、文稿阅读器。`GreetingManager.show('manual')` 仍可给设置预览使用。设置里的「屏幕文字回答」旁有「显示一下」预览按钮。
 - **和数据验证的区分**：`finish` 的 checks 里也有个 `screen_text` 验证类型，那是核对屏幕上的文字，和这个工具无关。
 
 ---

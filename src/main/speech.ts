@@ -1,28 +1,34 @@
 import { BrowserWindow, screen } from 'electron'
-import { isSynchronizedVisibility, type WindowContext } from '../shared/agents'
+import {
+  isSynchronizedVisibility,
+  type PeerThread,
+  type WindowContext
+} from '../shared/agents'
 import {
   normalizeSpeechBubbleText,
-  type SpeechBubbleContent,
-  type SpeechBubbleSide
+  type SpeechBubbleContent
 } from '../shared/speech'
-import { activeDesktopKeys, displayForDesktopKey } from './agents/desktop'
+import { activeDesktopKeys } from './agents/desktop'
 import { getAgentOrMain } from './agents/identity-registry'
 import { presenceManager } from './agents/presence'
 import { disableWindowAnimations } from './agents/space-window'
-import { getSettings } from './store'
 import { hardenWebContents } from './security'
+import { getSettings } from './store'
 import { clamp, preloadPath, rendererUrl } from './util'
 import {
   applyWindowSpacePolicy,
+  getPet,
+  onFloatingChange,
   registerCaptureHider,
-  showChatFor
+  showChatFor,
+  showMessagesWindow
 } from './windows'
 
 /** 说话气泡的窗口尺寸；CSS 的 .speech-window 按这个尺寸排版。 */
 export const SPEECH_BUBBLE_WIDTH = 392
 export const SPEECH_BUBBLE_HEIGHT = 172
-const GAP = 10
-const MARGIN = 16
+const MARGIN = 8
+const TAIL_INSET = 34
 
 interface SpeechWindow {
   key: string
@@ -31,6 +37,11 @@ interface SpeechWindow {
   win?: BrowserWindow
   senderId?: number
   loaded: boolean
+}
+
+interface SpeechBubbleOptions {
+  threadId?: string
+  recipientNames?: string[]
 }
 
 const bubbles = new Map<string, SpeechWindow>()
@@ -49,13 +60,6 @@ function prefs(): Electron.WebPreferences {
     nodeIntegration: false,
     spellcheck: false
   }
-}
-
-/** 左上 / 右上；招呼卡在同一侧时放到另一侧，避免两个弹窗互相盖住。 */
-function speechSide(): SpeechBubbleSide {
-  const greeting = getSettings().greeting
-  if (!greeting.enabled) return 'top-right'
-  return greeting.position === 'top-right' ? 'top-left' : 'top-right'
 }
 
 /** 给屏幕类浮层（说话气泡 / 屏幕文字）找一个当前可见的身份桌面上下文。 */
@@ -79,6 +83,42 @@ export function overlayContextForAgent(
     : null
 }
 
+function petForEntry(entry: SpeechWindow): BrowserWindow | null {
+  return getPet({
+    role: 'pet',
+    mode: entry.context.mode,
+    agentId: entry.content.agentId,
+    desktopKey: entry.context.desktopKey ?? 'single'
+  })
+}
+
+/** 气泡贴在发言者头顶；窗口靠近屏幕边缘时只移动窗，不把尾巴移离发言者。 */
+function positionOverPet(entry: SpeechWindow): boolean {
+  const win = entry.win
+  const pet = petForEntry(entry)
+  if (!win || win.isDestroyed() || !pet || pet.isDestroyed()) return false
+  const pb = pet.getBounds()
+  const display = screen.getDisplayMatching(pb)
+  const wa = display.workArea
+  const x = clamp(
+    Math.round(pb.x + pb.width / 2 - SPEECH_BUBBLE_WIDTH / 2),
+    wa.x + MARGIN,
+    Math.max(wa.x + MARGIN, wa.x + wa.width - SPEECH_BUBBLE_WIDTH - MARGIN)
+  )
+  const y = clamp(
+    Math.round(pb.y - SPEECH_BUBBLE_HEIGHT - 2),
+    wa.y + MARGIN,
+    Math.max(wa.y + MARGIN, wa.y + wa.height - SPEECH_BUBBLE_HEIGHT - MARGIN)
+  )
+  entry.content.tailX = clamp(
+    Math.round(pb.x + pb.width / 2 - x),
+    TAIL_INSET,
+    SPEECH_BUBBLE_WIDTH - TAIL_INSET
+  )
+  win.setBounds({ x, y, width: SPEECH_BUBBLE_WIDTH, height: SPEECH_BUBBLE_HEIGHT })
+  return true
+}
+
 function sendState(entry: SpeechWindow): void {
   if (!entry.win || entry.win.isDestroyed() || !entry.loaded) return
   try {
@@ -91,59 +131,29 @@ function sendState(entry: SpeechWindow): void {
 function showWindow(entry: SpeechWindow): void {
   const win = entry.win
   if (!win || win.isDestroyed() || captureHides > 0) return
+  if (!positionOverPet(entry)) return
   if (!win.isVisible()) win.showInactive()
   applyWindowSpacePolicy(win, entry.context.desktopKey ?? 'single')
+  sendState(entry)
 }
 
-function layoutSpeechGroup(desktopKey: string): void {
-  const group = [...bubbles.values()]
-    .filter((entry) => (entry.context.desktopKey ?? 'single') === desktopKey)
-    .sort((a, b) => a.content.createdAt - b.content.createdAt)
-  if (!group.length) return
-  const display =
-    desktopKey === 'single'
-      ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-      : displayForDesktopKey(desktopKey) ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+function createSpeechWindow(entry: SpeechWindow, pet: BrowserWindow): void {
+  const pb = pet.getBounds()
+  const display = screen.getDisplayMatching(pb)
   const wa = display.workArea
-  const side = group[0].content.side
-  const orbInset = side === 'top-right' ? getSettings().orbSize + 16 : 0
-  let column = 0
-  let y = wa.y + 12
-  for (const entry of group) {
-    if (y + SPEECH_BUBBLE_HEIGHT + MARGIN > wa.y + wa.height) {
-      column += 1
-      y = wa.y + 12
-    }
-    const x =
-      side === 'top-left'
-        ? wa.x + MARGIN + column * (SPEECH_BUBBLE_WIDTH + GAP)
-        : wa.x + wa.width - MARGIN - orbInset - SPEECH_BUBBLE_WIDTH - column * (SPEECH_BUBBLE_WIDTH + GAP)
-    if (!entry.win || entry.win.isDestroyed()) continue
-    entry.win.setBounds({
-      x: clamp(x, wa.x + 8, Math.max(wa.x + 8, wa.x + wa.width - SPEECH_BUBBLE_WIDTH - 8)),
-      y,
-      width: SPEECH_BUBBLE_WIDTH,
-      height: SPEECH_BUBBLE_HEIGHT
-    })
-    y += SPEECH_BUBBLE_HEIGHT + GAP
-  }
-}
-
-function createSpeechWindow(entry: SpeechWindow): void {
-  const display =
-    (entry.context.desktopKey ?? 'single') === 'single'
-      ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-      : displayForDesktopKey(entry.context.desktopKey ?? '') ??
-        screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const wa = display.workArea
-  const side = entry.content.side
-  const x =
-    side === 'top-left'
-      ? wa.x + MARGIN
-      : wa.x + wa.width - MARGIN - getSettings().orbSize - 16 - SPEECH_BUBBLE_WIDTH
+  const x = clamp(
+    Math.round(pb.x + pb.width / 2 - SPEECH_BUBBLE_WIDTH / 2),
+    wa.x + MARGIN,
+    Math.max(wa.x + MARGIN, wa.x + wa.width - SPEECH_BUBBLE_WIDTH - MARGIN)
+  )
+  const y = clamp(
+    Math.round(pb.y - SPEECH_BUBBLE_HEIGHT - 2),
+    wa.y + MARGIN,
+    Math.max(wa.y + MARGIN, wa.y + wa.height - SPEECH_BUBBLE_HEIGHT - MARGIN)
+  )
   const win = new BrowserWindow({
     x,
-    y: wa.y + 12,
+    y,
     width: SPEECH_BUBBLE_WIDTH,
     height: SPEECH_BUBBLE_HEIGHT,
     show: false,
@@ -182,27 +192,30 @@ function createSpeechWindow(entry: SpeechWindow): void {
     if (entry.senderId !== undefined) bySender.delete(entry.senderId)
     if (bubbles.get(entry.key) === entry) bubbles.delete(entry.key)
   })
+  if (!positionOverPet(entry)) {
+    win.destroy()
+    return
+  }
   void win.loadURL(rendererUrl('/speech'))
 }
 
 function removeSpeechWindow(entry: SpeechWindow): void {
-  const key = entry.key
-  if (bubbles.get(key) === entry) bubbles.delete(key)
+  if (bubbles.get(entry.key) === entry) bubbles.delete(entry.key)
   if (!entry.win || entry.win.isDestroyed()) return
   const id = entry.win.webContents.id
   bySender.delete(id)
   entry.win.destroy()
-  layoutSpeechGroup(entry.context.desktopKey ?? 'single')
 }
 
 /**
- * 给一个智能体弹出一条说话气泡。同一身份、同一桌面上只保留最新一条；
- * 一直留到用户点击（点击后会打开这个身份的完整对话框并移除气泡）。
+ * 给一个智能体弹出一条说话气泡。同一身份、同一桌面上只保留最新一条，
+ * 显示在发言智能体头顶；一直留到用户点击（点击后会打开对应会话并移除气泡）。
  */
 export function showSpeechBubble(
   agentId: string,
   rawText: string,
-  originDesktopKey?: string
+  originDesktopKey?: string,
+  options: SpeechBubbleOptions = {}
 ): { ok: boolean; error?: string } {
   const text = normalizeSpeechBubbleText(rawText)
   if (!text) return { ok: false, error: '说话气泡的内容不能为空' }
@@ -220,28 +233,56 @@ export function showSpeechBubble(
     agentColor: agent.color,
     text,
     createdAt: Date.now(),
-    side: current?.content.side ?? speechSide()
+    ...(options.threadId ? { threadId: options.threadId } : {}),
+    ...(options.recipientNames?.length ? { recipientNames: options.recipientNames } : {})
   }
-  if (current && current.win && !current.win.isDestroyed()) {
-    current.content = content
-    current.context = context
-    sendState(current)
+  const entry: SpeechWindow = current ?? {
+    key,
+    content,
+    context,
+    loaded: false
+  }
+  entry.context = context
+  entry.content = content
+  const pet = petForEntry(entry)
+  if (!pet) {
+    if (current) removeSpeechWindow(current)
+    return { ok: false, error: '发言的智能体当前没有显示在桌面上' }
+  }
+  if (current?.win && !current.win.isDestroyed()) {
+    positionOverPet(current)
+    showWindow(current)
   } else {
-    const entry: SpeechWindow = {
-      key,
-      content,
-      context,
-      loaded: false
-    }
+    if (current) bubbles.delete(key)
     bubbles.set(key, entry)
-    createSpeechWindow(entry)
+    createSpeechWindow(entry, pet)
+    if (!entry.win) {
+      return { ok: false, error: '说话气泡窗口创建失败' }
+    }
   }
-  const entry = bubbles.get(key)
-  if (entry) {
-    layoutSpeechGroup(context.desktopKey ?? 'single')
-    showWindow(entry)
-  }
+  const shown = bubbles.get(key)
+  if (shown) showWindow(shown)
   return { ok: true }
+}
+
+/** 智能体对话里出现新发言时，在发言者头顶显示气泡。 */
+export function showThreadSpeechBubble(thread: PeerThread): boolean {
+  const message = thread.messages.at(-1)
+  if (!message || message.from === 'user' || message.from === 'system') return false
+  const recipientIds = message.recipients?.length
+    ? message.recipients
+    : thread.participantAgentIds.filter((id) => id !== message.from)
+  const recipientNames = [
+    ...new Set(
+      recipientIds
+        .filter((id) => id !== 'user' && id !== 'system' && id !== message.from)
+        .map((id) => getAgentOrMain(id).name)
+    )
+  ]
+  return showSpeechBubble(message.from, message.text, thread.originDesktopKey, {
+    threadId: thread.id,
+    ...(recipientNames.length ? { recipientNames } : {})
+  }).ok
 }
 
 export function speechBubbleForSender(senderId: number): SpeechBubbleContent | null {
@@ -253,13 +294,18 @@ export function listSpeechBubbles(): SpeechBubbleContent[] {
   return [...bubbles.values()].map((entry) => entry.content)
 }
 
-/** 点击说话气泡：收起气泡并展开这个智能体的完整对话面板。 */
+/** 点击说话气泡：收起气泡并打开对应的智能体会话；没有会话时展开发言者的完整对话面板。 */
 export function openSpeechBubbleForSender(senderId: number): { ok: boolean; error?: string } {
   const entry = bySender.get(senderId)
   if (!entry) return { ok: false, error: '这条说话气泡已经不存在' }
   const context = entry.context
   const agentId = entry.content.agentId
+  const threadId = entry.content.threadId
   removeSpeechWindow(entry)
+  if (threadId) {
+    showMessagesWindow({ threadId }, true)
+    return { ok: true }
+  }
   if (!presenceManager.isAgentActive(agentId)) {
     return { ok: false, error: '这个身份当前已隐藏，无法展开对话' }
   }
@@ -269,7 +315,6 @@ export function openSpeechBubbleForSender(senderId: number): { ok: boolean; erro
 
 /** 身份隐藏、模式切换后：不在当前桌面的说话气泡一起收起。 */
 export function pruneSpeechBubbles(): void {
-  const affected = new Set<string>()
   for (const entry of [...bubbles.values()]) {
     const agentId = entry.content.agentId
     const desktopKey = entry.context.desktopKey ?? 'single'
@@ -278,12 +323,8 @@ export function pruneSpeechBubbles(): void {
       entry.context.mode === mode &&
       presenceManager.isAgentActive(agentId) &&
       (isSynchronizedVisibility(mode) || presenceManager.isVisibleOn(agentId, desktopKey))
-    if (!stillVisible) {
-      affected.add(desktopKey)
-      removeSpeechWindow(entry)
-    }
+    if (!stillVisible) removeSpeechWindow(entry)
   }
-  for (const key of affected) layoutSpeechGroup(key)
 }
 
 function hideSpeechBubblesForCapture(): () => void {
@@ -299,6 +340,12 @@ function hideSpeechBubblesForCapture(): () => void {
     }
   }
 }
+
+onFloatingChange(() => {
+  for (const entry of bubbles.values()) {
+    if (entry.win && !entry.win.isDestroyed()) positionOverPet(entry)
+  }
+})
 
 registerCaptureHider(hideSpeechBubblesForCapture)
 

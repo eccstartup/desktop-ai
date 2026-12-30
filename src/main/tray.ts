@@ -1,17 +1,10 @@
 import { app, dialog, Menu, Tray } from 'electron'
-import { getStats } from './store'
 import { askFromScreen, askFromSelection, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import {
-  openAbout,
   openBriefing,
   openInbox,
   openScripts,
-  openSettings,
-  showChat,
-  showMessagesWindow,
-  showMissionsWindow,
-  showDocumentWindow,
-  togglePanel
+  openSettings
 } from './windows'
 import { notificationManager } from './proactive/notify'
 import { briefingManager, localDateKey } from './proactive/briefings'
@@ -40,22 +33,12 @@ import {
 } from './agents/coordinator'
 import { scriptManager } from './processes'
 import { effectiveStopShortcut } from './shortcuts'
-import { greetingManager } from './proactive/greeting'
-import { showSpeechBubble } from './speech'
-import { SPEECH_PREVIEW_TEXT } from '../shared/speech'
 import { partitionAgentMenu } from '../shared/agent-menu'
-import { messengerUnreadCount } from './agents/messenger'
-import { listMissions, missionTotals } from './missions/store'
 
 let tray: Tray | null = null
 let refreshTimer: NodeJS.Timeout | null = null
 
-function money(usd: number): string {
-  return `¥${(usd * 7.2).toFixed(usd * 7.2 < 1 ? 3 : 2)}`
-}
-
 function buildMenu(): Menu {
-  const stats = getStats()
   // 面板徽标、设置页和托盘用同一份“待处理”口径：观察候选 / 稍后提醒 / 每日简报不催办
   const pendingInbox = inboxPendingCount(
     notificationManager.list(1000),
@@ -71,19 +54,6 @@ function buildMenu(): Menu {
   const mode = presenceManager.mode
   const nameOf = (id: string): string => identities.find((a) => a.id === id)?.name ?? id
   const runningScripts = scriptManager.listRunning()
-  const messengerUnread = messengerUnreadCount()
-  const missionStats = missionTotals(listMissions())
-  const missionLabel =
-    missionStats.total === 0
-      ? '协作任务'
-      : `协作任务 · ${missionStats.active} 个未结束${
-          missionStats.waitingUser ? ` · ${missionStats.waitingUser} 个待处理` : ''
-        }`
-  const showSpeechPreview = (): void => {
-    const agentId = presenceManager.currentAgent(desktopKey) ?? MAIN_AGENT_ID
-    showSpeechBubble(agentId, SPEECH_PREVIEW_TEXT, desktopKey)
-  }
-
   const confirmSwitchMode = async (targetMode: AgentUsageMode): Promise<void> => {
     const preview = previewModeSwitch(targetMode)
     const stopped = preview.result?.stoppedAgentIds ?? []
@@ -243,28 +213,15 @@ function buildMenu(): Menu {
       click: () => void stopAllWork()
     },
     { type: 'separator' },
-    { label: '显示 / 收起完整对话窗口', accelerator: 'Alt+Z', click: () => togglePanel() },
-    {
-      label: messengerUnread ? `消息 · ${messengerUnread} 条未读` : '消息',
-      click: () => showMessagesWindow()
-    },
-    { label: missionLabel, click: () => showMissionsWindow() },
-    { label: '文稿阅读器…', click: () => showDocumentWindow() },
-    { label: '打开对话气泡', click: () => showChat('bubble') },
-    { label: '在桌角显示说话气泡', click: showSpeechPreview },
-    { label: '让知了打个招呼', click: () => greetingManager.show('manual') },
-    { type: 'separator' },
     { label: '划词提问', accelerator: 'Alt+Space', click: () => void askFromSelection() },
     { label: '框选提问', accelerator: 'Alt+Shift+Space', click: () => void askFromScreen() },
     { label: '截取整个屏幕（挂到输入框）', accelerator: 'Alt+A', click: () => triggerLookAtScreen() },
     { label: '语音通话', accelerator: 'Alt+V', click: () => toggleVoice() },
     { label: 'Skydive · 边做边说（语音自动化）', click: () => toggleSkydive() },
     { type: 'separator' },
-    { label: `今天花了 ${money(stats.today.costUsd)} · ${stats.today.count} 次`, enabled: false },
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
     { label: `收件箱 · ${pendingInbox} 条待处理`, click: () => openInbox() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
-    { label: '关于知了', click: () => openAbout() },
     { type: 'separator' },
     { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }
   ])

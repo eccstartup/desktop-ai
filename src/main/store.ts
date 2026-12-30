@@ -140,7 +140,6 @@ const DEFAULTS: Settings = {
   greeting: {
     enabled: false,
     position: 'top-right',
-    onStartup: false,
     onNewInfo: true,
     showSuggestions: true
   },

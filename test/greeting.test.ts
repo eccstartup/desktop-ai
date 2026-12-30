@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { CAPABILITY_SUGGESTIONS } from '../src/shared/capabilities'
-import { buildGreetingContent, timeGreeting } from '../src/main/proactive/greeting'
+import {
+  buildGreetingContent,
+  isNewContentNotification,
+  timeGreeting
+} from '../src/main/proactive/greeting'
 import { getSettings } from '../src/main/store'
 
 const suggestion = CAPABILITY_SUGGESTIONS[1]
@@ -8,7 +12,6 @@ const suggestion = CAPABILITY_SUGGESTIONS[1]
 describe('desktop greeting card', () => {
   it('keeps automatic greeting cards off by default', () => {
     expect(getSettings().greeting.enabled).toBe(false)
-    expect(getSettings().greeting.onStartup).toBe(false)
   })
 
   it('greets by local time of day', () => {
@@ -21,7 +24,7 @@ describe('desktop greeting card', () => {
 
   it('offers actionable suggestions when there is nothing new', () => {
     const content = buildGreetingContent({
-      reason: 'startup',
+      reason: 'new-info',
       now: new Date(2026, 11, 21, 15, 0),
       snapshot: {
         unreadNotifications: 0,
@@ -71,5 +74,24 @@ describe('desktop greeting card', () => {
     })
     expect(content.title).toBe('今天想让我做点什么？')
     expect(content.counts).toEqual({ inbox: 0, briefings: 0, scripts: 0 })
+  })
+
+  it('only treats incoming content, briefings and watch findings as greeting triggers', () => {
+    const base = {
+      id: 'n1',
+      ts: 1,
+      title: '新内容',
+      read: false,
+      status: 'new' as const
+    }
+    expect(isNewContentNotification({ ...base, kind: 'feed', source: 'inbox-api' })).toBe(true)
+    expect(isNewContentNotification({ ...base, kind: 'watch', source: 'watch' })).toBe(true)
+    expect(
+      isNewContentNotification({ ...base, kind: 'system', source: 'digest', briefingId: 'b1' })
+    ).toBe(true)
+    expect(isNewContentNotification({ ...base, kind: 'task', source: 'chat' })).toBe(false)
+    expect(isNewContentNotification({ ...base, kind: 'feed', source: 'chat' })).toBe(false)
+    expect(isNewContentNotification({ ...base, kind: 'ask', source: 'watch' })).toBe(false)
+    expect(isNewContentNotification({ ...base, kind: 'system', source: 'system' })).toBe(false)
   })
 })

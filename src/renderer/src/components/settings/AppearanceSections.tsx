@@ -127,7 +127,7 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
       <div className="row">
         <div className="row-main">
           <div className="row-label">启用招呼卡</div>
-          <div className="row-desc">在左上 / 右上角弹出小卡片，打招呼、提示新消息，点一下就能问我</div>
+          <div className="row-desc">简报、外部新闻或邮箱消息到达时，在角落提示一次；不用于任务完成和智能体内部消息</div>
         </div>
         <Toggle value={g.enabled} onChange={(v) => void patch({ greeting: { ...g, enabled: v } })} />
       </div>
@@ -149,15 +149,8 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
       </div>
       <div className="row">
         <div className="row-main">
-          <div className="row-label">启动时打招呼</div>
-          <div className="row-desc">知了启动后，按当前时间问好</div>
-        </div>
-        <Toggle value={g.onStartup} onChange={(v) => void patch({ greeting: { ...g, onStartup: v } })} />
-      </div>
-      <div className="row">
-        <div className="row-main">
           <div className="row-label">新消息时轻提示</div>
-          <div className="row-desc">有新提醒 / 简报时弹一次招呼卡；安静时段和正在看面板时不会打扰</div>
+          <div className="row-desc">有新简报、外部新闻 / 邮箱消息时弹一次；安静时段和正在看面板时不会打扰</div>
         </div>
         <Toggle value={g.onNewInfo} onChange={(v) => void patch({ greeting: { ...g, onNewInfo: v } })} />
       </div>
@@ -182,9 +175,9 @@ export function GreetingCardSettings({ settings, patch }: BaseProps) {
       </div>
       <div className="row row--flat">
         <div className="row-main">
-          <div className="row-label">角落说话气泡</div>
+          <div className="row-label">智能体说话气泡</div>
           <div className="row-desc">
-            智能体主动说一两句时在桌角弹出；留到点击后打开完整对话。这里可以手动试一条
+            智能体互相交流时，把发言显示在发言者头顶；点击气泡打开对应的会话。这里可以手动试一条
           </div>
         </div>
         <button className="btn btn--ghost btn--sm" onClick={() => void window.zhiliao.speechShow()}>

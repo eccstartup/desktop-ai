@@ -662,6 +662,37 @@ export function getChat(context?: WindowContext | null): BrowserWindow | null {
   return first && !first.isDestroyed() ? first : null
 }
 
+/**
+ * 任务完成时，结果所在的界面是否正被用户看着。
+ * 只认「可见且获得焦点」：窗口藏在后台、用户切到别的应用、或结果只在收件箱里，都属于还没看到。
+ */
+export function isTaskResultAttended(task: {
+  agentId: string
+  originDesktopKey?: string
+  originSurface?: 'chat' | 'messages'
+}): boolean {
+  if (task.originSurface === 'messages') {
+    return Boolean(
+      messagesWin &&
+        !messagesWin.isDestroyed() &&
+        messagesWin.isVisible() &&
+        (messagesWin as unknown as { isFocused?: () => boolean }).isFocused?.()
+    )
+  }
+  const win = getChat({
+    role: 'chat',
+    mode: presenceManager.mode,
+    agentId: task.agentId,
+    desktopKey: task.originDesktopKey ?? targetDesktopKey()
+  })
+  return Boolean(
+    win &&
+      !win.isDestroyed() &&
+      win.isVisible() &&
+      (win as unknown as { isFocused?: () => boolean }).isFocused?.()
+  )
+}
+
 export function isChatVisible(context?: WindowContext | null): boolean {
   if (context?.agentId) {
     const key = windowKey(context.agentId, windowDesktopFor(context))
@@ -770,7 +801,7 @@ function shouldShowPet(ctx: WindowContext, desktopKey: string, agentId: string):
   return presenceManager.isVisibleOn(agentId, key)
 }
 
-function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_DESKTOP): BrowserWindow {
+export function createPet(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE_DESKTOP): BrowserWindow {
   const key = windowKey(agentId, desktopKey)
   const existing = petWindows.get(key)
   if (existing && !existing.isDestroyed()) return existing

@@ -2711,6 +2711,24 @@ html[data-view='stage'], html[data-view='stage'] body, html[data-view='stage'] #
   border: 1px solid rgba(var(--fg-rgb), 0.14);
   pointer-events: none;
 }
+.stage-speech {
+  position: absolute;
+  bottom: 100%;
+  margin-bottom: 6px;
+  width: max-content;
+  max-width: 240px;
+  padding: 7px 11px;
+  border-radius: 14px 14px 14px 5px;
+  color: var(--stage-fg);
+  background: var(--stage-bubble-bg);
+  border: 1.5px solid rgba(var(--fg-rgb), 0.28);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .stage-node--failed .stage-bubble {
   background: var(--stage-fail-bg);
   color: var(--stage-fail-fg);
@@ -5028,15 +5046,8 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   padding: 6px 6px 14px;
   display: flex;
   align-items: flex-start;
+  justify-content: center;
   pointer-events: none;
-}
-
-.speech-window--top-left {
-  justify-content: flex-start;
-}
-
-.speech-window--top-right {
-  justify-content: flex-end;
 }
 
 .speech-bubble {
@@ -5050,7 +5061,7 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   gap: 3px;
   padding: 10px 14px 12px;
   border: 1.5px solid #3a332a;
-  border-radius: 20px 20px 20px 8px;
+  border-radius: 20px;
   background: linear-gradient(180deg, #fffdf6, #fff7e8);
   color: var(--speech-ink);
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.28), 3px 3px 0 rgba(58, 51, 42, 0.12);
@@ -5061,10 +5072,6 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   pointer-events: auto;
   -webkit-app-region: no-drag;
   animation: speech-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-}
-
-.speech-window--top-right .speech-bubble {
-  border-radius: 20px 20px 8px 20px;
 }
 
 .speech-bubble:hover {
@@ -5081,20 +5088,13 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   content: '';
   position: absolute;
   bottom: -9px;
+  left: var(--speech-tail-x, 50%);
   width: 16px;
   height: 16px;
   background: #fff7e8;
   border-right: 1.5px solid #3a332a;
   border-bottom: 1.5px solid #3a332a;
-  transform: rotate(45deg);
-}
-
-.speech-window--top-right .speech-bubble::after {
-  right: 36px;
-}
-
-.speech-window--top-left .speech-bubble::after {
-  left: 36px;
+  transform: translateX(-50%) rotate(45deg);
 }
 
 .speech-head {

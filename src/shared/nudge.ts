@@ -1,6 +1,6 @@
 import type { CapabilitySuggestion } from './capabilities'
 
-export type GreetingReason = 'startup' | 'new-info' | 'manual'
+export type GreetingReason = 'new-info' | 'manual'
 
 export type GreetingActionKind = 'inbox' | 'briefing' | 'chat' | 'scripts' | 'prefill'
 
