@@ -232,9 +232,22 @@ export interface ExecutableExtensionView {
   disabledTools?: string[]
   /** 已安装版本的可选图标（受限大小的 data URL）。 */
   icon?: string
-  /** 本地更新策略：manual 手动，local-source 检查已记录的本地来源目录。 */
-  updatePolicy?: 'manual' | 'local-source'
-  updateAvailable?: { version: string; sourcePath?: string }
+  /** 发布签名状态：已签名的本地安装按记录中的公钥核对是否仍受信任。 */
+  signature: {
+    status: 'unsigned' | 'verified' | 'untrusted' | 'invalid'
+    keyId?: string
+    publisher?: string
+    reason?: string
+  }
+  /** 更新策略：manual 手动，local-source 本地目录源，remote 远程签名源。 */
+  updatePolicy?: 'manual' | 'local-source' | 'remote'
+  updateAvailable?: {
+    version: string
+    sourcePath?: string
+    source: 'local-source' | 'remote'
+  }
+  /** 已配置的远程发布清单地址与最近一次检查结果（不包含下载文件内容）。 */
+  remoteSource?: { url: string; checkedAt?: number; error?: string }
 }
 
 export interface ExecutableExtensionGrowthRecordView {
@@ -331,6 +344,12 @@ export interface ExecutableExtensionPreviewView {
   checks: string[]
   errors: string[]
   warnings: string[]
+  signature: {
+    status: 'unsigned' | 'verified' | 'untrusted' | 'invalid'
+    keyId?: string
+    publisher?: string
+    reason?: string
+  }
 }
 
 export interface ExecutableExtensionActionView {
@@ -807,6 +826,38 @@ export interface ZhiliaoApi {
     id: string,
     policy: 'manual' | 'local-source'
   ): Promise<{ ok: boolean; error?: string }>
+  /** 配置 / 清除远程签名发布清单地址；空字符串清除并回到手动策略。 */
+  extensionsSetRemoteSource(
+    agentId: string | undefined,
+    id: string,
+    url: string
+  ): Promise<{ ok: boolean; error?: string; url?: string }>
+  /** 检查远程源；只验签并比较版本，不下载或安装文件。 */
+  extensionsCheckUpdate(
+    agentId: string | undefined,
+    id: string
+  ): Promise<{
+    ok: boolean
+    updateAvailable?: { version: string; source: 'remote'; sourcePath: string }
+    error?: string
+    checkedAt: number
+  }>
+  /** 下载、重新验签并按原启停状态应用更新；不自动批准新增权限。 */
+  extensionsApplyUpdate(
+    agentId: string | undefined,
+    id: string
+  ): Promise<{ ok: boolean; reason?: string; code?: string; version?: string }>
+  /** 已导入的扩展发布公钥（只含公开信息）。 */
+  extensionsTrustKeys(): Promise<
+    Array<{ keyId: string; publicKey: string; publisher?: string; addedAt: number }>
+  >
+  extensionsImportTrustKey(): Promise<{
+    ok: boolean
+    canceled?: boolean
+    error?: string
+    key?: { keyId: string; publicKey: string; publisher?: string; addedAt: number }
+  }>
+  extensionsRemoveTrustKey(keyId: string): Promise<{ ok: boolean; error?: string }>
   extensionsDisable(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsRollback(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsUninstall(agentId: string | undefined, id: string): Promise<{ ok: boolean; reason?: string }>

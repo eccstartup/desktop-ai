@@ -277,6 +277,16 @@ const api: ZhiliaoApi = {
     ipcRenderer.invoke('extensions:reinstall', agentId, id),
   extensionsSetUpdatePolicy: (agentId, id, policy) =>
     ipcRenderer.invoke('extensions:set-update-policy', agentId, id, policy),
+  extensionsSetRemoteSource: (agentId, id, url) =>
+    ipcRenderer.invoke('extensions:set-remote-source', agentId, id, url),
+  extensionsCheckUpdate: (agentId, id) =>
+    ipcRenderer.invoke('extensions:check-update', agentId, id),
+  extensionsApplyUpdate: (agentId, id) =>
+    ipcRenderer.invoke('extensions:apply-update', agentId, id),
+  extensionsTrustKeys: () => ipcRenderer.invoke('extensions:trust-keys'),
+  extensionsImportTrustKey: () => ipcRenderer.invoke('extensions:import-trust-key'),
+  extensionsRemoveTrustKey: (keyId) =>
+    ipcRenderer.invoke('extensions:remove-trust-key', keyId),
   extensionsDisable: (agentId, id) => ipcRenderer.invoke('extensions:disable', agentId, id),
   extensionsRollback: (agentId, id) => ipcRenderer.invoke('extensions:rollback', agentId, id),
   extensionsUninstall: (agentId, id) => ipcRenderer.invoke('extensions:uninstall', agentId, id),

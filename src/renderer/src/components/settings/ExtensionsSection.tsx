@@ -43,6 +43,13 @@ const EVOLUTION_STATUS_LABEL: Record<string, string> = {
   rejected: '已拒绝'
 }
 
+const SIGNATURE_LABEL: Record<string, string> = {
+  unsigned: '未签名（本地目录安装）',
+  verified: '已签名并受信任',
+  untrusted: '签名公钥不受信任',
+  invalid: '签名无效'
+}
+
 function permissionText(scope: { kind: string; scope: string; access: string }): string {
   return `${scope.kind}:${scope.scope}（${scope.access}）`
 }
@@ -65,8 +72,21 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
   const [goal, setGoal] = useState('')
   const [growing, setGrowing] = useState(false)
   const [credentialDrafts, setCredentialDrafts] = useState<Record<string, string>>({})
+  const [remoteDrafts, setRemoteDrafts] = useState<Record<string, string>>({})
+  const [updateBusyId, setUpdateBusyId] = useState('')
+  const [trustKeys, setTrustKeys] = useState<
+    Array<{ keyId: string; publicKey: string; publisher?: string; addedAt: number }>
+  >([])
+
+  const loadTrustKeys = useCallback(() => {
+    void window.zhiliao
+      .extensionsTrustKeys()
+      .then((list) => setTrustKeys(list))
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
+    loadTrustKeys()
     void window.zhiliao
       .agentsList()
       .then((list) => {
@@ -75,7 +95,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
         setAgentId((current) => current || mapped.find((agent) => agent.kind === 'main')?.id || mapped[0]?.id || '')
       })
       .catch(() => undefined)
-  }, [])
+  }, [loadTrustKeys])
 
   const refresh = useCallback(() => {
     if (!agentId) return
@@ -112,6 +132,13 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
         `标识：${preview.id ?? ''}`,
         `工具：${preview.tools.join('、') || '无'}`,
         `需要权限：${preview.requiredPermissions.map(permissionText).join('、') || '无'}`,
+        `发布签名：${
+          preview.signature
+            ? `${SIGNATURE_LABEL[preview.signature.status] ?? preview.signature.status}${
+                preview.signature.keyId ? `（${preview.signature.keyId}）` : ''
+              }`
+            : '未检查'
+        }`,
         ...(preview.credentials.length ? [`需要凭据名称：${preview.credentials.join('、')}（安装后在扩展条目里录入，值由宿主加密保存）`] : []),
         ...(preview.checks.length ? [`隔离验证用例：${preview.checks.join('、')}`] : []),
         ...(preview.warnings.length ? [`注意：${preview.warnings.join('；')}`] : []),
@@ -278,7 +305,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
     refresh()
   }
   const toggleUpdatePolicy = async (item: ExecutableExtensionView): Promise<void> => {
-    const next = item.updatePolicy === 'local-source' ? 'manual' : 'local-source'
+    const next = item.updatePolicy === 'manual' ? 'local-source' : 'manual'
     const res = await window.zhiliao.extensionsSetUpdatePolicy(agentId, item.id, next)
     if (!res.ok) {
       onNote(res.error ?? '更新策略保存失败')
@@ -289,6 +316,99 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
         ? `「${item.name ?? item.id}」更新策略改为：本地目录源（只检查记录的本地来源目录，不联网）`
         : `「${item.name ?? item.id}」更新策略改为：手动`
     )
+    refresh()
+  }
+  const saveRemoteSource = async (item: ExecutableExtensionView): Promise<void> => {
+    const url = remoteDrafts[item.id] ?? item.remoteSource?.url ?? ''
+    if (!url.trim() && item.remoteSource) {
+      if (!window.confirm(`清除「${item.name ?? item.id}」的远程更新源，并把更新策略改为手动？`)) {
+        return
+      }
+    }
+    const res = await window.zhiliao.extensionsSetRemoteSource(agentId, item.id, url.trim())
+    if (!res.ok) {
+      onNote(res.error ?? '远程更新源保存失败')
+      return
+    }
+    setRemoteDrafts((current) => {
+      const nextDrafts = { ...current }
+      delete nextDrafts[item.id]
+      return nextDrafts
+    })
+    onNote(
+      res.url
+        ? `「${item.name ?? item.id}」已配置远程签名更新源（手动应用更新）`
+        : `已清除「${item.name ?? item.id}」的远程更新源`
+    )
+    refresh()
+  }
+  const checkRemoteUpdate = async (item: ExecutableExtensionView): Promise<void> => {
+    if (updateBusyId) return
+    setUpdateBusyId(item.id)
+    try {
+      const res = await window.zhiliao.extensionsCheckUpdate(agentId, item.id)
+      if (!res.ok) {
+        onNote(`检查更新未完成：${res.error ?? '未知原因'}`)
+      } else if (res.updateAvailable) {
+        onNote(`发现受信任签名的远程版本 v${res.updateAvailable.version}，等待你确认更新`)
+      } else {
+        onNote('远程源没有比当前版本更高的受信任签名版本')
+      }
+      refresh()
+    } finally {
+      setUpdateBusyId('')
+    }
+  }
+  const applyUpdate = async (item: ExecutableExtensionView): Promise<void> => {
+    if (updateBusyId) return
+    const remote = item.updatePolicy === 'remote'
+    const version = item.updateAvailable?.version
+    if (
+      !window.confirm(
+        remote
+          ? `从远程签名源更新「${item.name ?? item.id}」${version ? `到 v${version}` : ''}？\n\n会重新验证发布签名和文件哈希；保留原启停状态，新增权限仍需你批准。`
+          : `从记录的本地来源重装 / 更新「${item.name ?? item.id}」${version ? `到 v${version}` : ''}？\n\n会重新验证扩展与发布签名，保留原启停状态，新增权限仍需你批准。`
+      )
+    ) {
+      return
+    }
+    setUpdateBusyId(item.id)
+    try {
+      const res = await window.zhiliao.extensionsApplyUpdate(agentId, item.id)
+      onNote(
+        res.ok
+          ? `已更新「${item.name ?? item.id}」${res.version ? `到 v${res.version}` : ''}`
+          : res.version
+            ? `已安装 v${res.version}，但未能启用：${res.reason ?? '需要补充权限或凭据'}`
+            : `更新未完成：${res.reason ?? '未知原因'}`
+      )
+      refresh()
+    } finally {
+      setUpdateBusyId('')
+    }
+  }
+  const importTrustKey = async (): Promise<void> => {
+    const res = await window.zhiliao.extensionsImportTrustKey()
+    if (res.canceled) return
+    if (!res.ok) {
+      onNote(res.error ?? '发布公钥导入失败')
+      return
+    }
+    onNote(`已导入发布公钥 ${res.key?.keyId ?? ''}${res.key?.publisher ? `（${res.key.publisher}）` : ''}`)
+    loadTrustKeys()
+    refresh()
+  }
+  const removeTrustKey = async (key: { keyId: string; publisher?: string }): Promise<void> => {
+    if (
+      !window.confirm(
+        `移除发布公钥 ${key.keyId}${key.publisher ? `（${key.publisher}）` : ''}？依赖它的签名更新会被拒绝。`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.extensionsRemoveTrustKey(key.keyId)
+    onNote(res.ok ? '已移除发布公钥' : res.error ?? '公钥移除失败')
+    loadTrustKeys()
     refresh()
   }
 
@@ -336,6 +456,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
             扩展在自己的 Node 子进程和受限权限环境中运行；预授权范围来自该身份的权限档案与工作区
             （当前只包括工作区读写范围）。联网、命令、界面、其他路径与凭据不在预授权内，启用时会停下来让你明确决定。
             启用后它们就是普通工具，仍受身份工具范围、风险确认与任务能力计划的约束。
+            带 release.json 的扩展还会校验发布者 Ed25519 签名；远程更新必须由下方受信任公钥签发，下载后再次核对文件哈希。
           </div>
         </div>
         <select value={agentId} onChange={(event) => setAgentId(event.target.value)} className="btn btn--ghost btn--sm">
@@ -348,6 +469,34 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
         <button className="btn btn--ghost btn--sm" disabled={busy || !agentId} onClick={() => void pickAndInstall()}>
           安装扩展目录…
         </button>
+      </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">扩展发布公钥（{trustKeys.length}）</div>
+          <div className="row-desc">
+            只导入公开发布公钥（不是私钥）。导入后可验证签名扩展；远程更新只接受受信任钥匙签发的版本，移除公钥后对应更新会被拒绝。
+            {trustKeys.length === 0 ? ' 尚未导入任何发布公钥。' : ''}
+          </div>
+          {trustKeys.map((key) => (
+            <div key={key.keyId} className="row-desc">
+              {key.keyId}
+              {key.publisher ? ` · ${key.publisher}` : ''} · 导入于 {new Date(key.addedAt).toLocaleString()}
+            </div>
+          ))}
+        </div>
+        <button className="btn btn--ghost btn--sm" onClick={() => void importTrustKey()}>
+          导入发布公钥…
+        </button>
+        {trustKeys.map((key) => (
+          <button
+            key={key.keyId}
+            className="btn btn--ghost btn--sm"
+            onClick={() => void removeTrustKey(key)}
+            title={`移除 ${key.keyId}`}
+          >
+            移除 {key.keyId.slice(0, 8)}
+          </button>
+        ))}
       </div>
       <div className="row">
         <div className="row-main">
@@ -508,9 +657,34 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
               : []),
             ...(item.installedVersions.length ? [`版本：${item.installedVersions.join(' / ')}`] : []),
             `来源：${item.generated ? '知了生成' : '本地目录安装'}`,
-            `更新策略：${item.updatePolicy === 'local-source' ? '本地目录源（不联网）' : '手动'}`,
-            ...(item.updateAvailable ? [`发现本地来源有更新版本 v${item.updateAvailable.version}`] : []),
-            '发布签名：未校验（仅信任用户选择的本地目录，暂无发布签名 / 远程自动更新源）',
+            `发布签名：${SIGNATURE_LABEL[item.signature?.status ?? 'unsigned'] ?? item.signature?.status}${
+              item.signature?.keyId ? ` · ${item.signature.keyId}` : ''
+            }${item.signature?.publisher ? ` · ${item.signature.publisher}` : ''}${
+              item.signature?.reason ? ` · ${item.signature.reason}` : ''
+            }`,
+            `更新策略：${
+              item.updatePolicy === 'remote'
+                ? '远程签名源（手动应用）'
+                : item.updatePolicy === 'local-source'
+                  ? '本地目录源（不联网）'
+                  : '手动'
+            }`,
+            ...(item.remoteSource
+              ? [
+                  `远程源：${item.remoteSource.url}`,
+                  ...(item.remoteSource.checkedAt
+                    ? [`最近检查 ${new Date(item.remoteSource.checkedAt).toLocaleString()}`]
+                    : []),
+                  ...(item.remoteSource.error ? [`检查失败：${item.remoteSource.error}`] : [])
+                ]
+              : []),
+            ...(item.updateAvailable
+              ? [
+                  `发现${
+                    item.updateAvailable.source === 'remote' ? '远程签名源' : '本地来源'
+                  }有更新版本 v${item.updateAvailable.version}`
+                ]
+              : []),
             ...(item.healthReason ? [item.healthReason] : [])
           ]
             .filter(Boolean)
@@ -612,16 +786,50 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
                 </button>
               )}
               {item.updateAvailable && (
-                <button className="btn btn--ghost btn--sm" onClick={() => void reinstall(item)}>
-                  更新到 v{item.updateAvailable.version}
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={updateBusyId === item.id}
+                  onClick={() => void applyUpdate(item)}
+                >
+                  {updateBusyId === item.id
+                    ? '更新中…'
+                    : `更新到 v${item.updateAvailable.version}`}
                 </button>
               )}
               <button className="btn btn--ghost btn--sm" onClick={() => void reinstall(item)}>
                 重装 / 修复
               </button>
               <button className="btn btn--ghost btn--sm" onClick={() => void toggleUpdatePolicy(item)}>
-                更新策略：{item.updatePolicy === 'local-source' ? '本地目录源' : '手动'}
+                更新策略：
+                {item.updatePolicy === 'remote'
+                  ? '远程签名源'
+                  : item.updatePolicy === 'local-source'
+                    ? '本地目录源'
+                    : '手动'}
               </button>
+              <input
+                className="input"
+                placeholder="远程签名发布清单地址（https://…/release.json）"
+                value={remoteDrafts[item.id] ?? item.remoteSource?.url ?? ''}
+                onChange={(event) =>
+                  setRemoteDrafts((current) => ({
+                    ...current,
+                    [item.id]: event.target.value
+                  }))
+                }
+              />
+              <button className="btn btn--ghost btn--sm" onClick={() => void saveRemoteSource(item)}>
+                保存远程源
+              </button>
+              {item.remoteSource && item.updatePolicy === 'remote' && (
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={updateBusyId === item.id}
+                  onClick={() => void checkRemoteUpdate(item)}
+                >
+                  {updateBusyId === item.id ? '检查中…' : '检查更新'}
+                </button>
+              )}
               <button className="btn btn--ghost btn--sm" onClick={() => void clearData(item)}>
                 清理数据
               </button>

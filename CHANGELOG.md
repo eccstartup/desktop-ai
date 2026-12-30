@@ -8,8 +8,9 @@
 - **凭据安全录入**：桌面用 Electron safeStorage 加密保存密文，按身份 + 扩展 id + 凭据名隔离；设置页支持录入 / 轮换 / 清除，值只在授权调用时注入受限子进程，不回显到界面 / 日志 / 自我状态 / 提示词。
 - **独立运行时客户端 API**：`zhiliao-core service` 默认提供只绑定 `127.0.0.1` 的 bearer-token 认证 API（状态、分页事件、受控 stop），token 文件 0600，不新开任意执行入口；断开 / 重连不影响服务。
 - **P1**：扩展协作取消 / 有界进度 / 部分结果；批准后真实环境集成验证与未自动验证行为记录；设置页立即反思一次（仍受预算 / 间隔 / 运行中任务约束）；扩展获取独立的每日模型调用 / token / 费用上限与逐次 usage 记录；文件事件源唤醒独立服务；按工具启停、扩展图标、扩展数据清理、来源 / 签名说明、重装 / 修复与本地来源更新策略。
+- **扩展发布签名与远程签名更新源**：扩展可带 `release.json`，列出全部文件的大小 / sha256 并由发布者 Ed25519 私钥签名；设置页支持导入 / 移除发布公钥，本地安装与远程更新都必须通过受信任签名校验，已签名版本不能被未签名版本覆盖。远程源只接受 HTTPS（本机回环可用 HTTP）、不跟随重定向且要求文件同源，先验签清单再下载、逐文件复核哈希后进入原有隔离安装路径；启动与设置页可检查更新，确认后按原启停状态应用，不自动安装或批准新增权限。新增 `scripts/sign-extension.mjs` 发布者签名工具与 [发布签名文档](docs/extension-release-signing.md)。
 - **修正打包**：`scripts/build-kernel.mjs` 纳入打包流程并校验 Resources/kernel；`scripts/package.sh` 在本地已有 Electron zip 时离线打包，避免打包阶段联网失败。
-- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 通过，`npm test` 140 个文件 / 689 项通过、3 项按环境跳过（`input-source.test.ts` 并发偶发失败单独复跑通过）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/kernel-self-update.md](docs/kernel-self-update.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
+- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 与 `npm run build` 通过，`npm test` 141 个文件 / 694 项通过、3 项按环境跳过（含扩展发布签名 / 远程更新 5 项）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/kernel-self-update.md](docs/kernel-self-update.md) 与 [docs/extension-release-signing.md](docs/extension-release-signing.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
 
 ## 0.19.0（权限粒度、自我更新与待授权卸载）
 

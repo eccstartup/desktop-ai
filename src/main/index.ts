@@ -43,7 +43,11 @@ import { recoverDesktopUpdate } from './self/update-handoff'
 import { runDesktopStartupSelfCheck } from './self/startup-check'
 import { startSupervisorBridge, stopSupervisorBridge } from './self/supervisor-bridge'
 import { selfReflectionScheduler } from './self/reflection-scheduler'
-import { closeDesktopExtensions, initializeDesktopExtensions } from './extensions/service'
+import {
+  closeDesktopExtensions,
+  initializeDesktopExtensions,
+  refreshDesktopExtensionUpdates
+} from './extensions/service'
 import { kernelManager } from './kernel/manager'
 
 app.setName('知了')
@@ -140,6 +144,14 @@ if (!locked) {
     // 可执行扩展：启动时恢复各身份启用的扩展，任务开始时作为普通工具挂载。
     void initializeDesktopExtensions().catch((err) => {
       console.warn('[知了] 可执行扩展初始化失败：', err)
+    }).then(() =>
+      refreshDesktopExtensionUpdates().then((result) => {
+        if (result.errors.length) {
+          console.warn('[知了] 远程扩展更新检查：', result.errors.join('；'))
+        }
+      })
+    ).catch((err) => {
+      console.warn('[知了] 远程扩展更新检查失败：', err)
     })
     // 空闲时由宿主自动发起有边界的模型反思；设置关闭时不调用模型。
     selfReflectionScheduler.start()

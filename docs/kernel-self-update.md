@@ -81,7 +81,7 @@
 - **协作取消与进度**：扩展 runner 支持 `cancel` 消息、`context.signal` 与 `context.progress()`；宿主先发协作取消，经有界宽限后仍强制回收子进程；每次调用最多转发 200 条进度，字段受限；`partial` 部分结果经 `ToolResult.partial` 转发；超时 / 取消仍保留原有失败状态。
 - **立即反思**：设置页「立即反思一次」走 `SelfReflectionScheduler.triggerNow()`，不等待空闲阈值、也不要求自动反思开关打开，但仍受最短间隔、每日模型调用预算、运行中任务检查与模型 / 权限配置约束，并计入同一份反思记录与计数。
 - **扩展获取成本**：`selfEvolution.acquisitionMaxCallsPerDay`（默认 12）、`acquisitionMaxTokensPerDay`（默认 500000）、`acquisitionMaxCostUsdPerDay`（默认 2）单独约束第 4 层作者模型调用；`growth-budget.json` 按本地日期累计 token / 费用，获取历史显示逐次尝试成本、停止原因与建议退避。
-- **按工具启停、图标与状态修复**：扩展清单支持可选 `icon`（png / svg / webp / jpeg，宿主只从已安装版本读取、限制 64KB 并转为 data URL 显示）；扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源，只检查记录的本地来源目录，不联网）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。
+- **按工具启停、图标与状态修复**：扩展清单支持可选 `icon`（png / svg / webp / jpeg，宿主只从已安装版本读取、限制 64KB 并转为 data URL 显示）；扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源 / 远程签名源）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。发布签名与远程签名更新源的信任边界、`release.json` 格式、签名脚本与远程源限制见 [扩展发布签名与远程更新源](extension-release-signing.md)。
 - **事件源唤醒**：`StandaloneRuntime` 支持 `eventSources.watchPaths` / `debounceMs`（CLI 用 `ZHILIAO_WATCH_PATHS` 配置逗号分隔路径），文件变化只提前唤醒正常 tick，仍受同一权限、预算和单执行者约束。
 
 ## 8. 实际验证记录

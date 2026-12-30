@@ -214,7 +214,13 @@ import {
   installDesktopExtension,
   previewDesktopExtension,
   rollbackDesktopExtension,
-  uninstallDesktopExtension
+  uninstallDesktopExtension,
+  setDesktopExtensionRemoteSource,
+  checkDesktopExtensionRemoteUpdate,
+  applyDesktopExtensionRemoteUpdate,
+  desktopExtensionTrustKeys,
+  importDesktopExtensionTrustKey,
+  removeDesktopExtensionTrustKey
 } from './extensions/service'
 import {
   abandonPendingExtensionGrowth,
@@ -1776,6 +1782,81 @@ export function registerIpc(): void {
       return result
     }
   )
+  handle(
+    'extensions:set-remote-source',
+    async (_e, agentId: string | undefined, id: string, url: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = await setDesktopExtensionRemoteSource(
+        normalized,
+        String(id ?? ''),
+        String(url ?? '')
+      )
+      if (result.ok) emitAll({ type: 'extensions:changed' })
+      return result
+    }
+  )
+  handle(
+    'extensions:check-update',
+    async (_e, agentId: string | undefined, id: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = await checkDesktopExtensionRemoteUpdate(normalized, String(id ?? ''))
+      emitAll({ type: 'extensions:changed' })
+      return result
+    }
+  )
+  handle(
+    'extensions:apply-update',
+    async (_e, agentId: string | undefined, id: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const extensionId = String(id ?? '')
+      const summary = desktopExtensionSummaries(normalized).find((item) => item.id === extensionId)
+      if (!summary) return { ok: false, reason: '没有这个扩展' }
+      const result =
+        summary.updatePolicy === 'remote'
+          ? await applyDesktopExtensionRemoteUpdate(normalized, extensionId)
+          : await reinstallDesktopExtension(normalized, extensionId)
+      if (result.ok || ('installed' in result && result.installed === true)) {
+        emitAll({ type: 'extensions:changed' })
+        agentRuntime.notifyCapabilityChanged('extension-updated')
+      } else {
+        await reconcileDesktopGrowth(normalized, extensionId)
+        emitAll({ type: 'extensions:changed' })
+      }
+      return result
+    }
+  )
+  handle('extensions:trust-keys', () => desktopExtensionTrustKeys())
+  handle('extensions:import-trust-key', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      title: '选择扩展发布公钥（Ed25519 公钥 JSON 或 PEM）',
+      filters: [{ name: '扩展发布公钥', extensions: ['json', 'pem'] }]
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true }
+    try {
+      const stat = fs.statSync(picked.filePaths[0])
+      if (!stat.isFile() || stat.size > 1024 * 1024) {
+        return { ok: false, error: '公钥文件必须是 1MB 以内的普通文件' }
+      }
+      const text = fs.readFileSync(picked.filePaths[0], 'utf8')
+      const input = text.trimStart().startsWith('-----BEGIN')
+        ? text
+        : (JSON.parse(text) as unknown)
+      const result = importDesktopExtensionTrustKey(input)
+      if (result.ok) emitAll({ type: 'extensions:changed' })
+      return result
+    } catch (err) {
+      return {
+        ok: false,
+        error: `读取发布公钥失败：${err instanceof Error ? err.message : String(err)}`
+      }
+    }
+  })
+  handle('extensions:remove-trust-key', (_e, keyId: string) => {
+    const result = removeDesktopExtensionTrustKey(String(keyId ?? ''))
+    if (result.ok) emitAll({ type: 'extensions:changed' })
+    return result
+  })
   handle('extensions:clear-data', async (_e, agentId: string | undefined, id: string) => {
     const normalized = normalizeExtensionAgentId(agentId)
     const result = await clearDesktopExtensionData(normalized, String(id ?? ''))

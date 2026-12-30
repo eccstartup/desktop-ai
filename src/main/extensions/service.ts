@@ -36,12 +36,34 @@ import {
 } from './credentials'
 import { disabledToolsFor, readDisabledTools, writeDisabledTools } from './tool-policy'
 import {
+  clearExtensionSource,
+  forgetExtensionManagement,
+  getExtensionReleaseRecord,
+  getExtensionRemoteSource,
   getExtensionSource,
   getExtensionUpdatePolicy,
+  recordExtensionRemoteCheck,
+  recordExtensionRelease,
   recordExtensionSource,
+  setExtensionRemoteSource,
   setExtensionUpdatePolicy,
+  type ExtensionReleaseRecord,
   type ExtensionUpdatePolicy
 } from './management'
+import {
+  getExtensionReleaseTrustKey,
+  listExtensionReleaseTrustKeys,
+  removeExtensionReleaseTrustKey,
+  addExtensionReleaseTrustKey,
+  verifyExtensionReleaseDirectory,
+  type ExtensionReleaseVerification,
+  type ExtensionReleaseTrustKey
+} from './release'
+import {
+  downloadExtensionRemoteRelease,
+  fetchExtensionRemoteRelease,
+  validateExtensionRemoteReleaseUrl
+} from './remote'
 
 interface RuntimeEntry {
   runtime: ExtensionRuntime
@@ -157,6 +179,91 @@ function compareVersionStrings(a: string, b: string): number {
     if (diff) return diff
   }
   return 0
+}
+
+function releaseRecordOf(verification: ExtensionReleaseVerification): ExtensionReleaseRecord | undefined {
+  if (verification.status !== 'verified' || !verification.keyId) return undefined
+  return {
+    keyId: verification.keyId,
+    ...(verification.publisher ? { publisher: verification.publisher } : {})
+  }
+}
+
+function installedSignedReleaseOf(
+  verification: ExtensionReleaseVerification
+): ExtensionReleaseRecord | undefined {
+  if (!verification.release) return undefined
+  if (verification.status !== 'verified' && verification.status !== 'untrusted') return undefined
+  return {
+    keyId: verification.release.signature.keyId,
+    ...(verification.release.publisher
+      ? { publisher: verification.release.publisher }
+      : {})
+  }
+}
+
+function signatureViewForVerification(verification: ExtensionReleaseVerification): {
+  status: ExtensionReleaseVerification['status']
+  keyId?: string
+  publisher?: string
+  reason?: string
+} {
+  return {
+    status: verification.status,
+    ...(verification.keyId ? { keyId: verification.keyId } : {}),
+    ...(verification.publisher ? { publisher: verification.publisher } : {}),
+    ...(verification.errors.length ? { reason: verification.errors.join('；') } : {})
+  }
+}
+
+function signatureViewForRecord(
+  agentId: string,
+  extensionId: string
+): {
+  status: 'unsigned' | 'verified' | 'untrusted'
+  keyId?: string
+  publisher?: string
+  reason?: string
+} {
+  const record = getExtensionReleaseRecord(agentId, extensionId)
+  if (!record) return { status: 'unsigned' }
+  const trust = getExtensionReleaseTrustKey(record.keyId)
+  return {
+    status: trust ? 'verified' : 'untrusted',
+    keyId: record.keyId,
+    ...(record.publisher ?? trust?.publisher
+      ? { publisher: record.publisher ?? trust?.publisher }
+      : {}),
+    ...(trust ? {} : { reason: `发布签名公钥不再受信任：${record.keyId}` })
+  }
+}
+
+/** 安装 / 重装前的统一发布校验：签名无效或公钥未知都不进入安装路径。 */
+function verifyCandidateRelease(
+  sourceDirectory: string,
+  existing: ExtensionReleaseRecord | undefined,
+  options: { requireSigned?: boolean } = {}
+): { ok: true; release?: ExtensionReleaseRecord } | { ok: false; reason: string } {
+  const verification = verifyExtensionReleaseDirectory(sourceDirectory)
+  if (verification.status === 'invalid') {
+    return { ok: false, reason: verification.errors.join('；') || '扩展发布签名校验失败' }
+  }
+  if (verification.status === 'untrusted') {
+    return {
+      ok: false,
+      reason:
+        verification.errors.join('；') ||
+        `发布签名公钥未受信任：${verification.keyId ?? '未知钥匙'}`
+    }
+  }
+  if (verification.status === 'unsigned') {
+    if (options.requireSigned) return { ok: false, reason: '远程更新必须提供受信任的发布签名' }
+    if (existing) {
+      return { ok: false, reason: '当前版本已带发布签名，不能用未签名版本覆盖；请先为更新签名' }
+    }
+    return { ok: true }
+  }
+  return { ok: true, release: releaseRecordOf(verification) }
 }
 
 function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPolicy; workspaceRoot: string } {
@@ -387,7 +494,19 @@ function extensionIconDataUrl(
 
 export function desktopExtensionSummaries(
   agentIdInput?: string
-): Array<ExtensionSummary & { credentials: Array<{ name: string; configured: boolean; updatedAt?: number }> }> {
+): Array<
+  ExtensionSummary & {
+    credentials: Array<{ name: string; configured: boolean; updatedAt?: number }>
+    signature: ReturnType<typeof signatureViewForRecord>
+    updatePolicy: ExtensionUpdatePolicy
+    updateAvailable?: {
+      version: string
+      sourcePath?: string
+      source: 'local-source' | 'remote'
+    }
+    remoteSource?: { url: string; checkedAt?: number; error?: string }
+  }
+> {
   const agentId = normalizeExtensionAgentId(agentIdInput)
   const entry = runtimes.get(agentId)
   if (!entry) return []
@@ -397,6 +516,7 @@ export function desktopExtensionSummaries(
   return entry.runtime.list().map((item) => {
     const manifest = manifests.get(item.id)
     const names = manifest ? [...new Set(collectExtensionPermissions(manifest).credentials)] : []
+    const currentVersion = item.activeVersion ?? item.version ?? item.installedVersions.at(-1) ?? '0'
     const icon = extensionIconDataUrl(
       agentId,
       item.id,
@@ -404,7 +524,9 @@ export function desktopExtensionSummaries(
       manifest?.icon
     )
     const updatePolicy = getExtensionUpdatePolicy(agentId, item.id)
-    let updateAvailable: { version: string; sourcePath?: string } | undefined
+    let updateAvailable:
+      | { version: string; sourcePath?: string; source: 'local-source' | 'remote' }
+      | undefined
     if (updatePolicy === 'local-source') {
       const source = getExtensionSource(agentId, item.id)
       if (source) {
@@ -413,19 +535,48 @@ export function desktopExtensionSummaries(
           candidate.ok &&
           candidate.manifest &&
           candidate.manifest.id === item.id &&
-          compareVersionStrings(candidate.manifest.version, item.activeVersion ?? item.version ?? '0') > 0
+          compareVersionStrings(candidate.manifest.version, currentVersion) > 0
         ) {
-          updateAvailable = { version: candidate.manifest.version, sourcePath: source }
+          updateAvailable = {
+            version: candidate.manifest.version,
+            sourcePath: source,
+            source: 'local-source'
+          }
+        }
+      }
+    } else if (updatePolicy === 'remote') {
+      const remote = getExtensionRemoteSource(agentId, item.id)
+      if (
+        remote?.available &&
+        remote.available.releaseUrl === remote.url &&
+        compareVersionStrings(remote.available.version, currentVersion) > 0 &&
+        getExtensionReleaseTrustKey(remote.available.keyId)
+      ) {
+        updateAvailable = {
+          version: remote.available.version,
+          source: 'remote',
+          sourcePath: remote.url
         }
       }
     }
+    const remote = getExtensionRemoteSource(agentId, item.id)
     return {
       ...item,
       credentials: listExtensionCredentialStatus(agentId, item.id, names),
       disabledTools: disabledToolsFor(agentId, item.id),
       ...(icon ? { icon } : {}),
+      signature: signatureViewForRecord(agentId, item.id),
       updatePolicy,
-      ...(updateAvailable ? { updateAvailable } : {})
+      ...(updateAvailable ? { updateAvailable } : {}),
+      ...(remote
+        ? {
+            remoteSource: {
+              url: remote.url,
+              ...(remote.checkedAt ? { checkedAt: remote.checkedAt } : {}),
+              ...(remote.lastError ? { error: remote.lastError } : {})
+            }
+          }
+        : {})
     }
   })
 }
@@ -473,8 +624,77 @@ export async function setDesktopExtensionUpdatePolicy(
   if (!entry.runtime.list().some((item) => item.id === extensionId)) {
     return { ok: false, error: '没有这个扩展' }
   }
-  setExtensionUpdatePolicy(agentId, extensionId, policy === 'local-source' ? 'local-source' : 'manual')
+  if (policy === 'remote' && !getExtensionRemoteSource(agentId, extensionId)) {
+    return { ok: false, error: '先配置远程更新源，再启用远程更新策略' }
+  }
+  setExtensionUpdatePolicy(
+    agentId,
+    extensionId,
+    policy === 'local-source' || policy === 'remote' ? policy : 'manual'
+  )
   return { ok: true }
+}
+
+interface DesktopExtensionInstallOutcome {
+  ok: boolean
+  reason?: string
+  code?: string
+  version?: string
+  installed?: boolean
+}
+
+async function installExtensionFromVerifiedSource(
+  agentId: string,
+  entry: RuntimeEntry,
+  sourceDirectory: string,
+  options: {
+    wasEnabled: boolean
+    requireSigned?: boolean
+    recordLocalSource: boolean
+  }
+): Promise<DesktopExtensionInstallOutcome> {
+  const manifestRead = readExtensionManifest(sourceDirectory)
+  if (!manifestRead.ok || !manifestRead.manifest) {
+    return { ok: false, reason: manifestRead.errors.join('；') || '扩展清单无效' }
+  }
+  const extensionId = manifestRead.manifest.id
+  const existingRelease = getExtensionReleaseRecord(agentId, extensionId)
+  const checked = verifyCandidateRelease(sourceDirectory, existingRelease, {
+    requireSigned: options.requireSigned
+  })
+  if (!checked.ok) return { ok: false, reason: checked.reason }
+  const installed = await entry.runtime.installFromDirectory(sourceDirectory, {
+    activate: false,
+    approve: false
+  })
+  if (!installed.ok) {
+    return {
+      ok: false,
+      installed: false,
+      reason: installed.errors.join('；') || '扩展安装校验失败',
+      ...(installed.stage ? { code: installed.stage } : {})
+    }
+  }
+  if (options.recordLocalSource) {
+    recordExtensionSource(agentId, extensionId, sourceDirectory)
+  }
+  recordExtensionRelease(agentId, extensionId, checked.release)
+  if (options.wasEnabled) {
+    const activation = await entry.runtime.activate(extensionId, {
+      version: installed.version,
+      approve: false
+    })
+    if (!activation.ok) {
+      return {
+        ok: false,
+        installed: true,
+        version: installed.version,
+        code: activation.code,
+        reason: activation.reason ?? '扩展已安装但未能启用，可能需要补充权限或凭据'
+      }
+    }
+  }
+  return { ok: true, installed: true, version: installed.version }
 }
 
 /**
@@ -512,34 +732,221 @@ export async function reinstallDesktopExtension(
       reason: '找不到可重装的来源目录（记录的本地来源或已安装版本目录不可用），请重新选择扩展目录安装'
     }
   }
-  const wasEnabled = summary.enabled === true
-  const installed = await entry.runtime.installFromDirectory(source, {
-    activate: false,
-    approve: false
+  // 重装保持原启停状态；之前已启用的扩展按既有授权重新启用，不自动批准新增权限。
+  return installExtensionFromVerifiedSource(agentId, entry, source, {
+    wasEnabled: summary.enabled === true,
+    recordLocalSource: true
   })
-  if (!installed.ok) {
-    return {
-      ok: false,
-      reason: installed.errors.join('；') || '扩展重装校验失败',
-      ...(installed.stage ? { code: installed.stage } : {})
-    }
+}
+
+function currentExtensionVersion(entry: RuntimeEntry, extensionId: string): string | undefined {
+  const summary = entry.runtime.list().find((item) => item.id === extensionId)
+  return summary?.activeVersion ?? summary?.version ?? summary?.installedVersions.at(-1)
+}
+
+export function desktopExtensionTrustKeys(): ExtensionReleaseTrustKey[] {
+  return listExtensionReleaseTrustKeys()
+}
+
+export function importDesktopExtensionTrustKey(
+  input: unknown
+): { ok: boolean; error?: string; key?: ExtensionReleaseTrustKey } {
+  if (typeof input === 'string') {
+    return addExtensionReleaseTrustKey({ publicKey: input })
   }
-  recordExtensionSource(agentId, extensionId, source)
-  // 重装保持原来的启停状态；之前已启用的扩展按既有授权重新启用，不自动批准新增权限。
-  if (wasEnabled) {
-    const activation = await entry.runtime.activate(extensionId, {
-      version: installed.version,
-      approve: false
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, error: '公钥文件必须是 JSON 对象或 PEM 字符串' }
+  }
+  const raw = input as Record<string, unknown>
+  if ('privateKey' in raw) return { ok: false, error: '只能导入发布公钥，不能导入私钥' }
+  if (typeof raw['publicKey'] !== 'string') {
+    return { ok: false, error: '公钥文件需要 publicKey 字段' }
+  }
+  return addExtensionReleaseTrustKey({
+    publicKey: raw['publicKey'],
+    ...(typeof raw['publisher'] === 'string' ? { publisher: raw['publisher'] } : {})
+  })
+}
+
+export function removeDesktopExtensionTrustKey(keyId: string): { ok: boolean; error?: string } {
+  return removeExtensionReleaseTrustKey(keyId)
+}
+
+/** 配置 / 清除远程签名更新源；空字符串表示清除。 */
+export async function setDesktopExtensionRemoteSource(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  rawUrl: string
+): Promise<{ ok: boolean; error?: string; url?: string }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  if (!entry.runtime.list().some((item) => item.id === extensionId)) {
+    return { ok: false, error: '没有这个扩展' }
+  }
+  const trimmed = rawUrl.trim()
+  if (!trimmed) {
+    setExtensionRemoteSource(agentId, extensionId, undefined)
+    return { ok: true }
+  }
+  const validated = validateExtensionRemoteReleaseUrl(trimmed)
+  if (!validated.ok) return { ok: false, error: validated.error }
+  setExtensionRemoteSource(agentId, extensionId, validated.url.toString())
+  return { ok: true, url: validated.url.toString() }
+}
+
+/** 检查一个远程源；只获取签名清单并缓存候选版本，不下载扩展文件、不安装。 */
+export async function checkDesktopExtensionRemoteUpdate(
+  agentIdInput: string | undefined,
+  extensionId: string
+): Promise<{
+  ok: boolean
+  updateAvailable?: { version: string; source: 'remote'; sourcePath: string }
+  error?: string
+  checkedAt: number
+}> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const checkedAt = Date.now()
+  const source = getExtensionRemoteSource(agentId, extensionId)
+  if (!source) return { ok: false, error: '还没有配置远程更新源', checkedAt }
+  if (!entry.runtime.list().some((item) => item.id === extensionId)) {
+    return { ok: false, error: '没有这个扩展', checkedAt }
+  }
+  const fetched = await fetchExtensionRemoteRelease(source.url)
+  if (!fetched.ok) {
+    recordExtensionRemoteCheck(agentId, extensionId, { error: fetched.error, checkedAt })
+    return { ok: false, error: fetched.error, checkedAt }
+  }
+  const { candidate } = fetched
+  if (candidate.release.id !== extensionId) {
+    const error = `远程更新源声明的扩展 id 不一致：${candidate.release.id}`
+    recordExtensionRemoteCheck(agentId, extensionId, { error, checkedAt })
+    return { ok: false, error, checkedAt }
+  }
+  const current = currentExtensionVersion(entry, extensionId) ?? '0'
+  const available =
+    compareVersionStrings(candidate.release.version, current) > 0
+      ? {
+          version: candidate.release.version,
+          releaseUrl: source.url,
+          keyId: candidate.keyId,
+          ...(candidate.publisher ? { publisher: candidate.publisher } : {}),
+          checkedAt
+        }
+      : undefined
+  recordExtensionRemoteCheck(agentId, extensionId, {
+    ...(available ? { available } : {}),
+    checkedAt
+  })
+  return {
+    ok: true,
+    checkedAt,
+    ...(available
+      ? {
+          updateAvailable: {
+            version: available.version,
+            source: 'remote' as const,
+            sourcePath: source.url
+          }
+        }
+      : {})
+  }
+}
+
+/** 下载、重新验签并按原启停状态安装远程更新；新增权限仍需用户批准。 */
+export async function applyDesktopExtensionRemoteUpdate(
+  agentIdInput: string | undefined,
+  extensionId: string
+): Promise<DesktopExtensionInstallOutcome> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const source = getExtensionRemoteSource(agentId, extensionId)
+  if (!source) return { ok: false, reason: '还没有配置远程更新源' }
+  const summary = entry.runtime.list().find((item) => item.id === extensionId)
+  if (!summary) return { ok: false, reason: '没有这个扩展' }
+  const fetched = await fetchExtensionRemoteRelease(source.url)
+  if (!fetched.ok) {
+    recordExtensionRemoteCheck(agentId, extensionId, { error: fetched.error })
+    return { ok: false, reason: fetched.error }
+  }
+  const { candidate } = fetched
+  if (candidate.release.id !== extensionId) {
+    const reason = `远程更新源声明的扩展 id 不一致：${candidate.release.id}`
+    recordExtensionRemoteCheck(agentId, extensionId, { error: reason })
+    return { ok: false, reason }
+  }
+  const current = currentExtensionVersion(entry, extensionId) ?? '0'
+  if (compareVersionStrings(candidate.release.version, current) <= 0) {
+    recordExtensionRemoteCheck(agentId, extensionId, { checkedAt: Date.now() })
+    return { ok: false, reason: `远程版本 v${candidate.release.version} 没有高于当前版本 v${current}` }
+  }
+  const tmpRoot = dataPath('extensions', agentId, 'tmp')
+  fs.mkdirSync(tmpRoot, { recursive: true, mode: 0o700 })
+  const temp = fs.mkdtempSync(path.join(tmpRoot, 'remote-'))
+  try {
+    const downloaded = await downloadExtensionRemoteRelease(candidate, temp)
+    if (!downloaded.ok) {
+      recordExtensionRemoteCheck(agentId, extensionId, { error: downloaded.error })
+      return { ok: false, reason: downloaded.error ?? '远程扩展下载失败' }
+    }
+    const verification = verifyExtensionReleaseDirectory(temp)
+    if (verification.status !== 'verified') {
+      const reason = verification.errors.join('；') || '下载内容未通过发布签名校验'
+      recordExtensionRemoteCheck(agentId, extensionId, { error: reason })
+      return { ok: false, reason }
+    }
+    const result = await installExtensionFromVerifiedSource(agentId, entry, temp, {
+      wasEnabled: summary.enabled === true,
+      requireSigned: true,
+      recordLocalSource: false
     })
-    if (!activation.ok) {
-      return {
-        ok: false,
-        code: activation.code,
-        reason: activation.reason ?? '扩展已重装但未能启用，可能需要补充权限或凭据'
-      }
+    if (result.installed) {
+      // 远程版本生效后不再保留可能过时的本地来源，避免手动切回本地策略时重装旧版本。
+      clearExtensionSource(agentId, extensionId)
+      recordExtensionRemoteCheck(agentId, extensionId, { checkedAt: Date.now() })
+    } else if (!result.ok) {
+      recordExtensionRemoteCheck(agentId, extensionId, {
+        error: result.reason ?? '远程扩展安装失败'
+      })
+    }
+    return result
+  } finally {
+    try {
+      fs.rmSync(temp, { recursive: true, force: true })
+    } catch {
+      /* ignore */
     }
   }
-  return { ok: true, version: installed.version }
+}
+
+/** 启动 / 手动刷新时检查所有已配置的远程源；失败只记录，不影响本地扩展。 */
+export async function refreshDesktopExtensionUpdates(): Promise<{
+  checked: number
+  errors: string[]
+}> {
+  let checked = 0
+  const errors: string[] = []
+  for (const agent of listAgents()) {
+    try {
+      const entry = await ensureEntry(agent.id)
+      const remoteIds = entry.runtime
+        .list()
+        .filter(
+          (item) =>
+            getExtensionUpdatePolicy(agent.id, item.id) === 'remote' &&
+            Boolean(getExtensionRemoteSource(agent.id, item.id))
+        )
+        .map((item) => item.id)
+      for (const id of remoteIds) {
+        const result = await checkDesktopExtensionRemoteUpdate(agent.id, id)
+        checked += 1
+        if (!result.ok && result.error) errors.push(`${id}：${result.error}`)
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err))
+    }
+  }
+  return { checked, errors }
 }
 
 export interface DesktopExtensionPreview {
@@ -555,11 +962,14 @@ export interface DesktopExtensionPreview {
   checks: string[]
   errors: string[]
   warnings: string[]
+  signature: ReturnType<typeof signatureViewForVerification>
 }
 
 /** 安装前只读预览：清单、工具、权限与验证用例；不运行候选代码。 */
 export function previewDesktopExtension(sourceDirectory: string): DesktopExtensionPreview {
   const read = readExtensionManifest(sourceDirectory)
+  const releaseVerification = verifyExtensionReleaseDirectory(sourceDirectory)
+  const signature = signatureViewForVerification(releaseVerification)
   if (!read.ok || !read.manifest) {
     return {
       ok: false,
@@ -567,6 +977,7 @@ export function previewDesktopExtension(sourceDirectory: string): DesktopExtensi
       requiredPermissions: [],
       credentials: [],
       checks: [],
+      signature,
       errors: read.errors.length ? read.errors : ['扩展清单无效'],
       warnings: read.warnings
     }
@@ -574,8 +985,10 @@ export function previewDesktopExtension(sourceDirectory: string): DesktopExtensi
   const manifest: ExtensionManifest = read.manifest
   const permissions = collectExtensionPermissions(manifest)
   const required = requiredExtensionPermissions(manifest)
+  const signatureErrors =
+    releaseVerification.status === 'invalid' ? releaseVerification.errors : []
   return {
-    ok: true,
+    ok: releaseVerification.status !== 'invalid',
     id: manifest.id,
     name: manifest.name,
     version: manifest.version,
@@ -591,8 +1004,9 @@ export function previewDesktopExtension(sourceDirectory: string): DesktopExtensi
     })),
     credentials: permissions.credentials,
     checks: (manifest.checks ?? []).map((check) => check.name),
-    errors: [],
-    warnings: read.warnings
+    signature,
+    errors: signatureErrors,
+    warnings: [...read.warnings, ...releaseVerification.warnings]
   }
 }
 
@@ -601,13 +1015,32 @@ export async function installDesktopExtension(
   sourceDirectory: string,
   options: { approve?: boolean; activate?: boolean } = {}
 ): Promise<ExtensionInstallResult> {
-  const entry = await ensureEntry(agentIdInput)
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const manifest = readExtensionManifest(sourceDirectory)
+  if (!manifest.ok || !manifest.manifest) {
+    return {
+      ok: false,
+      stage: 'manifest',
+      errors: manifest.errors.length ? manifest.errors : ['扩展清单无效']
+    }
+  }
+  const checked = verifyCandidateRelease(
+    sourceDirectory,
+    entry.runtime.list().some((item) => item.id === manifest.manifest?.id)
+      ? getExtensionReleaseRecord(agentId, manifest.manifest.id)
+      : undefined
+  )
+  if (!checked.ok) {
+    return { ok: false, stage: 'manifest', errors: [checked.reason] }
+  }
   const result = await entry.runtime.installFromDirectory(sourceDirectory, {
     activate: options.activate !== false,
     approve: options.approve === true
   })
   if (result.ok) {
-    recordExtensionSource(normalizeExtensionAgentId(agentIdInput), result.id, sourceDirectory)
+    recordExtensionSource(agentId, result.id, sourceDirectory)
+    recordExtensionRelease(agentId, result.id, checked.release)
   }
   return result
 }
@@ -635,7 +1068,11 @@ export async function uninstallDesktopExtension(
   options: { keepData?: boolean } = {}
 ): Promise<ExtensionUninstallResult> {
   const entry = await ensureEntry(agentIdInput)
-  return entry.runtime.uninstall(extensionId, options)
+  const result = await entry.runtime.uninstall(extensionId, options)
+  if (result.ok) {
+    forgetExtensionManagement(normalizeExtensionAgentId(agentIdInput), extensionId)
+  }
+  return result
 }
 
 export async function rollbackDesktopExtension(
@@ -643,8 +1080,25 @@ export async function rollbackDesktopExtension(
   extensionId: string,
   version?: string
 ): Promise<ExtensionActivationResult> {
-  const entry = await ensureEntry(agentIdInput)
-  return entry.runtime.rollback(extensionId, version)
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const result = await entry.runtime.rollback(extensionId, version)
+  if (result.ok) {
+    const active = result.record.activeVersion
+    if (active) {
+      const installed = path.join(
+        dataPath('extensions', agentId, 'installed'),
+        extensionId.replace(/:/g, '__'),
+        active
+      )
+      recordExtensionRelease(
+        agentId,
+        extensionId,
+        installedSignedReleaseOf(verifyExtensionReleaseDirectory(installed))
+      )
+    }
+  }
+  return result
 }
 
 /** 退出应用时关闭所有扩展子进程；不改变启用状态，下次启动重新挂载。 */
