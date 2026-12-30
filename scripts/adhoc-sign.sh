@@ -11,13 +11,13 @@ if [ -z "${APP}" ]; then
 fi
 
 SOURCE_KC="$PWD/.signing/zhiliao-sign.keychain"
-STAGE_KC="$PWD/.cache/sign/zhiliao-sign.keychain"
+STAGE_KC="$HOME/Library/Keychains/zhiliao-local-signing-${UID}.keychain-db"
 IDENTITY="Zhiliao Local Signing"
 
 if [ -f "$SOURCE_KC" ]; then
-  # codesign 只在用户的钥匙串搜索列表里找身份。部分系统上 security list-keychains -s
-  # 会静默不生效，所以这里使用缓存路径复制一份，并确保该路径在搜索列表里（本机已有
-  # 缓存的搜索项时也能直接命中的）；这段缓存钥匙串在签名完成后立即清理。
+  # codesign 只在用户的钥匙串搜索列表里找身份。macOS 26 上 security list-keychains -s
+  # 会静默忽略 Keychains 目录之外的自定义路径（例如项目 .cache/sign），所以这里把项目
+  # 钥匙串复制到标准目录的临时路径，并确保它进入搜索列表；签名完成后立即清理。
   ORIG="$(security list-keychains -d user | tr -d '"')"
   cleanup_signing_keychain() {
     security list-keychains -d user -s $ORIG >/dev/null 2>&1 || true
@@ -26,6 +26,7 @@ if [ -f "$SOURCE_KC" ]; then
   trap cleanup_signing_keychain EXIT
 
   mkdir -p "$(dirname "$STAGE_KC")"
+  rm -f "$STAGE_KC"
   cp "$SOURCE_KC" "$STAGE_KC"
   chmod 600 "$STAGE_KC"
 

@@ -372,7 +372,7 @@ interface MemoryPrincipal {
 
 ## 八、签名
 
-`scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。部分系统上 `security list-keychains -s` 会静默不生效，所以签名前把项目钥匙串复制到 `.cache/sign/` 临时路径，锁定后通过 macOS 密码框请开发者输入密码，密码不写进脚本、日志或仓库；签名后校验 `Authority=Zhiliao Local Signing` 并清理临时副本、恢复搜索列表，项目钥匙串存在但解锁或签名失败时中止打包。
+`scripts/adhoc-sign.sh` 优先用项目里 `.signing/` 的自签名身份（`Zhiliao Local Signing`），没有则退回 ad-hoc。macOS 26 上 `security list-keychains -s` 会静默忽略 `~/Library/Keychains` 之外的自定义路径（例如 `.cache/sign`），所以签名前把项目钥匙串复制到 `~/Library/Keychains/zhiliao-local-signing-<uid>.keychain-db` 临时路径，锁定后通过 macOS 密码框请开发者输入密码，密码不写进脚本、日志或仓库；签名后校验 `Authority=Zhiliao Local Signing` 并清理临时副本、恢复搜索列表，项目钥匙串存在但解锁或签名失败时中止打包。
 
 自签名的好处：**身份跨构建不变**，macOS 的权限授权不会因为重新打包而失效。`.signing/` 已在 gitignore 里，绝不能提交。
 

@@ -334,11 +334,11 @@
 菜单栏当前宠物头像 →「退出知了」；或者设置 → 权限与数据 → 数据。
 
 **权限老是掉？**
-用 `npm run pack` 自带的稳定签名身份（`.signing/zhiliao-sign.keychain`，`Zhiliao Local Signing`）签名后，同一台机器上的更新不再需要重复授权；只有首次授权或替换应用身份时才需要。脚本不保存钥匙串密码：签名时把项目钥匙串复制到缓存路径，锁定后弹出 macOS 密码框，由你输入密码解锁后再签名，结束后清理副本并恢复搜索列表。
+用 `npm run pack` 自带的稳定签名身份（`.signing/zhiliao-sign.keychain`，`Zhiliao Local Signing`）签名后，同一台机器上的更新不再需要重复授权；只有首次授权或替换应用身份时才需要。脚本不保存钥匙串密码：签名时把项目钥匙串复制到用户 `~/Library/Keychains` 下的临时路径，锁定后弹出 macOS 密码框，由你输入密码解锁后再签名，结束后清理副本并恢复搜索列表。
 
 ## 开发
 
-知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `aef30e1`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
+知了使用 [zhiliao-core](vendor/zhiliao-core/README.md) 的源码快照（独立仓库版本 `fe8fa37`）。更新时从独立仓库用 `git archive` 导出对应提交，替换 `vendor/zhiliao-core` 下的快照。桌面端从 `src/main/agent/desktop-pack.ts` 加载工具，再应用 MCP 和用户配置。主进程构建分别输出内核、桌面工具和内置技能。
 
 ```bash
 npm install
