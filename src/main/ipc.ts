@@ -209,10 +209,18 @@ import {
   uninstallDesktopExtension
 } from './extensions/service'
 import {
+  abandonPendingExtensionGrowth,
   growDesktopExtension,
   listDesktopExtensionGrowth,
   reconcileDesktopGrowth
 } from './extensions/growth'
+import {
+  abandonEvolutionCandidate,
+  listEvolutionCandidates,
+  mergeEvolutionCandidate,
+  reviewEvolutionCandidate,
+  selfUpdateFromCandidate
+} from './self/self-update'
 import { presenceManager } from './agents/presence'
 import { resolveAgentEnvironment } from './agents/identity-registry'
 import { targetDesktopKey } from './agents/desktop'
@@ -1714,6 +1722,7 @@ export function registerIpc(): void {
   handle('extensions:uninstall', async (_e, agentId: string | undefined, id: string) => {
     const result = await uninstallDesktopExtension(agentId, String(id ?? ''))
     if (result.ok) {
+      await abandonPendingExtensionGrowth(agentId, result.id)
       emitAll({ type: 'extensions:changed' })
       agentRuntime.notifyCapabilityChanged('extension-uninstalled')
     }
@@ -1738,6 +1747,32 @@ export function registerIpc(): void {
       emitAll({ type: 'extensions:changed' })
       return result
     }
+  )
+  handle('evolution:candidates', (_e, agentId?: string) =>
+    listEvolutionCandidates(typeof agentId === 'string' && agentId ? agentId : undefined)
+  )
+  handle('evolution:candidate', (_e, agentId: string, evolutionId: string) =>
+    reviewEvolutionCandidate(String(agentId ?? ''), String(evolutionId ?? ''))
+  )
+  handle('evolution:merge', async (_e, agentId: string, evolutionId: string) => {
+    const result = await mergeEvolutionCandidate(String(agentId ?? ''), String(evolutionId ?? ''))
+    return result
+  })
+  handle('evolution:abandon', async (_e, agentId: string, evolutionId: string) => {
+    const result = await abandonEvolutionCandidate(String(agentId ?? ''), String(evolutionId ?? ''))
+    return result
+  })
+  handle(
+    'evolution:selfUpdate',
+    async (
+      _e,
+      agentId: string,
+      evolutionId: string,
+      options?: { approveProtected?: unknown }
+    ) =>
+      selfUpdateFromCandidate(String(agentId ?? ''), String(evolutionId ?? ''), {
+        approveProtected: options?.approveProtected === true
+      })
   )
 
   handle('contextBundle:previewExport', (_e, selection) => previewContextSelectionExport(selection))

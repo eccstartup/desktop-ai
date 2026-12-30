@@ -1,4 +1,9 @@
+import { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '../../../../shared/types'
+import type {
+  EvolutionCandidateDetail,
+  EvolutionCandidateSummary
+} from '../../../../shared/api'
 import { Num, Toggle } from './controls'
 
 interface EvolutionProps {
@@ -11,10 +16,113 @@ interface EvolutionProps {
  * 自主演化设置：空闲时由知了自己评估是否需要反思。
  * 自动执行代码类演化默认关闭；开启也必须经过受信任仓库 + 独立工作树的就绪检查。
  */
-export function EvolutionSettings({ settings, patch }: EvolutionProps) {
+export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
   const evolution = settings.selfEvolution
+  const [candidates, setCandidates] = useState<EvolutionCandidateSummary[]>([])
+  const [detail, setDetail] = useState<EvolutionCandidateDetail | null>(null)
+  const [busy, setBusy] = useState('')
   const setEvolution = (patchValue: Partial<Settings['selfEvolution']>): void => {
     void patch({ selfEvolution: { ...evolution, ...patchValue } })
+  }
+  const refreshCandidates = useCallback(() => {
+    void window.zhiliao
+      .evolutionCandidates()
+      .then((snapshot) => setCandidates(snapshot.candidates))
+      .catch(() => undefined)
+  }, [])
+  useEffect(() => {
+    refreshCandidates()
+    return window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'agent:done') refreshCandidates()
+    })
+  }, [refreshCandidates])
+  const review = async (candidate: EvolutionCandidateSummary): Promise<void> => {
+    try {
+      const result = await window.zhiliao.evolutionCandidateDetail(
+        candidate.agentId,
+        candidate.evolutionId
+      )
+      if ('ok' in result && result.ok === false) {
+        onNote(result.error)
+        return
+      }
+      setDetail(result as EvolutionCandidateDetail)
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    }
+  }
+  const merge = async (candidate: EvolutionCandidateSummary): Promise<void> => {
+    if (busy) return
+    if (
+      !window.confirm(
+        `把候选「${candidate.title}」合并到主工作区？合并前请确认主工作区没有未提交改动；不会推送或发布。`
+      )
+    ) {
+      return
+    }
+    setBusy(candidate.evolutionId)
+    try {
+      const result = await window.zhiliao.evolutionMerge(candidate.agentId, candidate.evolutionId)
+      onNote(
+        result.ok
+          ? result.merged
+            ? `已合并候选${result.mergeCommit ? `：${result.mergeCommit.slice(0, 12)}` : ''}`
+            : '候选已合并'
+          : result.error ?? '合并失败'
+      )
+      refreshCandidates()
+      if (result.ok) setDetail(null)
+    } finally {
+      setBusy('')
+    }
+  }
+  const abandon = async (candidate: EvolutionCandidateSummary): Promise<void> => {
+    if (busy) return
+    if (
+      !window.confirm(
+        `放弃候选「${candidate.title}」？宿主创建的独立工作树和分支会被清理，已合并的候选不能从这里放弃。`
+      )
+    ) {
+      return
+    }
+    setBusy(candidate.evolutionId)
+    try {
+      const result = await window.zhiliao.evolutionAbandon(
+        candidate.agentId,
+        candidate.evolutionId
+      )
+      onNote(result.ok ? '已放弃候选' : result.error ?? '放弃失败')
+      refreshCandidates()
+      if (result.ok) setDetail(null)
+    } finally {
+      setBusy('')
+    }
+  }
+  const selfUpdate = async (candidate: EvolutionCandidateSummary): Promise<void> => {
+    if (busy) return
+    const security = candidate.protectedFiles.length > 0
+    const message = security
+      ? `候选修改了签名 / 构建 / 权限边界文件：\n${candidate.protectedFiles.join('\n')}\n\n这些改动通常需要人工审查。仍要用自签名构建并交给独立更新器吗？`
+      : `合并候选「${candidate.title}」，提升版本号，运行类型检查与自签名构建，并交给独立更新器安装？构建可能弹出项目钥匙串密码框。`
+    if (!window.confirm(message)) return
+    setBusy(candidate.evolutionId)
+    try {
+      const result = await window.zhiliao.evolutionSelfUpdate(
+        candidate.agentId,
+        candidate.evolutionId,
+        security ? { approveProtected: true } : undefined
+      )
+      onNote(
+        result.ok
+          ? `已构建 v${result.version ?? ''} 并交给独立更新器${result.restarting ? '，知了即将退出以完成更新' : ''}`
+          : `自我更新停在 ${result.stage ?? '未知阶段'}：${result.reason ?? '未知原因'}${
+              result.dmgPath ? `（安装包：${result.dmgPath}）` : ''
+            }`
+      )
+      refreshCandidates()
+    } finally {
+      setBusy('')
+    }
   }
   const clampInt = (value: number, min: number, max: number, fallback: number): number => {
     if (!Number.isFinite(value)) return fallback
@@ -110,6 +218,117 @@ export function EvolutionSettings({ settings, patch }: EvolutionProps) {
             label="自动执行代码类演化"
           />
         </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">允许知了完成自我更新</div>
+            <div className="row-desc">
+              默认关闭。开启后，第 5–6 层候选在任务验证通过并提交后会由宿主继续合并、
+              提升版本号、运行类型检查与本地自签名构建，再交给独立更新器 / 版本监督者安装；
+              构建只使用宿主固定的命令白名单，不会推送或发布。修改签名、构建、权限边界文件的候选
+              不会自动应用，仍需人工审查。构建会使用仓库现有的本地自签名身份，可能弹出钥匙串密码框。
+            </div>
+          </div>
+          <Toggle
+            value={evolution.autoUpdate}
+            onChange={(value) => setEvolution({ autoUpdate: value })}
+            disabled={!evolution.autoExecute}
+            label="允许知了完成自我更新"
+          />
+        </div>
+      </section>
+      <section className="sec">
+        <h2>自我更新候选</h2>
+        <div className="row-desc">
+          第 5–6 层代码演化的验证候选：在这里查看差异与验证结果，再决定合并、放弃，
+          或由宿主用本地固定自签名构建并交给独立更新器。候选不会自动推送到远端。
+        </div>
+        {candidates.length === 0 ? (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-desc">还没有待审查的代码演化候选。</div>
+            </div>
+          </div>
+        ) : (
+          candidates.slice(0, 12).map((candidate) => (
+            <div className="row" key={`${candidate.agentId}:${candidate.evolutionId}`}>
+              <div className="row-main">
+                <div className="row-label">
+                  {candidate.title} · 第 {candidate.rung} 层 ·{' '}
+                  {candidate.merged ? '已合并' : candidate.status}
+                  {candidate.selfRepo ? ' · 知了源码' : ''}
+                </div>
+                <div className="row-desc">
+                  {[
+                    `${candidate.files.length} 个文件，+${candidate.additions}/-${candidate.deletions}`,
+                    candidate.commit.slice(0, 12),
+                    ...(candidate.branch ? [candidate.branch] : []),
+                    ...(candidate.verification ? [`验证：${candidate.verification}`] : []),
+                    ...(candidate.mergeCommit
+                      ? [`合并提交：${candidate.mergeCommit.slice(0, 12)}`]
+                      : []),
+                    ...(candidate.protectedFiles.length
+                      ? [`安全边界文件（需人工确认）：${candidate.protectedFiles.join('、')}`]
+                      : []),
+                    ...(candidate.reason ? [candidate.reason] : [])
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => void review(candidate)}
+                >
+                  查看差异
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={Boolean(busy) || candidate.merged || !candidate.mergeable}
+                  onClick={() => void merge(candidate)}
+                >
+                  合并
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={Boolean(busy) || candidate.merged}
+                  onClick={() => void abandon(candidate)}
+                >
+                  放弃
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={Boolean(busy) || !candidate.selfRepo}
+                  onClick={() => void selfUpdate(candidate)}
+                >
+                  构建并更新
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+        {detail && (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">候选差异：{detail.title}</div>
+              <div className="row-desc">
+                {detail.files.join('、')}
+                {detail.patchTruncated ? '（差异过长，仅显示前 200000 字）' : ''}
+              </div>
+              <pre
+                style={{
+                  maxHeight: 360,
+                  overflow: 'auto',
+                  fontSize: 11,
+                  whiteSpace: 'pre-wrap',
+                  margin: 0
+                }}
+              >
+                {detail.patch || '（没有可显示的差异）'}
+              </pre>
+            </div>
+          </div>
+        )}
       </section>
       <section className="sec">
         <h2>记录在哪里</h2>

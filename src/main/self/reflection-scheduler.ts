@@ -84,7 +84,8 @@ const FALLBACK_SETTINGS: SelfEvolutionSettings = {
   idleMinutes: 30,
   minIntervalMinutes: 60,
   maxReflectionsPerDay: 6,
-  autoExecute: false
+  autoExecute: false,
+  autoUpdate: false
 }
 
 export interface ReflectionModelInput {
@@ -338,7 +339,8 @@ function sanitizeSettings(raw: SelfEvolutionSettings | undefined): SelfEvolution
     maxReflectionsPerDay: Math.round(
       number(raw.maxReflectionsPerDay, FALLBACK_SETTINGS.maxReflectionsPerDay, 0, 200)
     ),
-    autoExecute: raw.autoExecute === true
+    autoExecute: raw.autoExecute === true,
+    autoUpdate: raw.autoUpdate === true
   }
 }
 
@@ -1196,6 +1198,13 @@ export class SelfReflectionScheduler {
       execution.settledAt = now
       if (!candidate && failureReason) execution.reason = failureReason
       this.saveState(schedulerState)
+      if (candidate) {
+        // 用户显式开启「自动完成自我更新」时，宿主才继续合并 / 自签名构建 / 更新；
+        // 默认只留下候选，等用户在设置页审查。失败只记宿主记录，不影响演化结果。
+        void import('./self-update')
+          .then((module) => module.maybeAutoSelfUpdate(agentId, evolutionId))
+          .catch((err) => this.log('[知了] 自动自我更新失败', err))
+      }
     } catch (err) {
       this.log('[知了] 收尾自动演化任务失败', err)
     }

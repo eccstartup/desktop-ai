@@ -307,6 +307,70 @@ export interface ExecutableExtensionActionView {
   version?: string
 }
 
+/* ---------------- 自我更新候选（第 5–6 层代码演化） ---------------- */
+
+export interface EvolutionCandidateSummary {
+  agentId: string
+  evolutionId: string
+  title: string
+  rung: number
+  status: string
+  updatedAt: number
+  commit: string
+  branch?: string
+  worktree?: string
+  repoRoot?: string
+  verification?: string
+  expectedChange?: string
+  acceptanceCriteria: string[]
+  files: string[]
+  additions: number
+  deletions: number
+  /** 改动涉及签名 / 构建 / 权限边界文件，自动自我更新不会应用。 */
+  protectedFiles: string[]
+  merged: boolean
+  mergedAt?: number
+  mergeCommit?: string
+  /** 候选所在仓库是不是知了自己的源码仓库。 */
+  selfRepo: boolean
+  mergeable: boolean
+  reason?: string
+}
+
+export interface EvolutionCandidateDetail extends EvolutionCandidateSummary {
+  patch: string
+  patchTruncated: boolean
+}
+
+export interface EvolutionCandidateSnapshot {
+  candidates: EvolutionCandidateSummary[]
+}
+
+export interface EvolutionMergeResult {
+  ok: boolean
+  merged?: boolean
+  mergeCommit?: string
+  error?: string
+}
+
+export interface EvolutionAbandonResult {
+  ok: boolean
+  error?: string
+}
+
+export interface SelfUpdateResult {
+  ok: boolean
+  stage?: 'merge' | 'validate' | 'version' | 'verify' | 'build' | 'install'
+  version?: string
+  mergeCommit?: string
+  dmgPath?: string
+  logFile?: string
+  reason?: string
+  /** 已交给独立更新器，应用即将为更新退出。 */
+  restarting?: boolean
+  protectedFiles?: string[]
+}
+
 export interface ZhiliaoApi {
   onEvent(cb: (event: AppEvent) => void): () => void
   chat(payload: AskPayload): Promise<{ ok: boolean; error?: string }>
@@ -673,6 +737,24 @@ export interface ZhiliaoApi {
     agentId: string | undefined,
     request: { evolutionId?: string; goal?: string }
   ): Promise<ExecutableExtensionGrowthResultView>
+  evolutionCandidates(agentId?: string): Promise<EvolutionCandidateSnapshot>
+  evolutionCandidateDetail(
+    agentId: string,
+    evolutionId: string
+  ): Promise<EvolutionCandidateDetail | { ok: false; error: string }>
+  evolutionMerge(
+    agentId: string,
+    evolutionId: string
+  ): Promise<EvolutionMergeResult>
+  evolutionAbandon(
+    agentId: string,
+    evolutionId: string
+  ): Promise<EvolutionAbandonResult>
+  evolutionSelfUpdate(
+    agentId: string,
+    evolutionId: string,
+    options?: { approveProtected?: boolean }
+  ): Promise<SelfUpdateResult>
   contextBundlePreviewExport(selection: ContextBundleExportSelection): Promise<ContextBundleExportPreviewView>
   contextBundlePickArtifacts(): Promise<{ ok: boolean; canceled?: boolean; files: string[] }>
   contextBundleExport(

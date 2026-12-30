@@ -46,6 +46,7 @@ function settings(overrides: Partial<SelfEvolutionSettings> = {}): SelfEvolution
     minIntervalMinutes: 60,
     maxReflectionsPerDay: 6,
     autoExecute: false,
+    autoUpdate: false,
     ...overrides
   }
 }

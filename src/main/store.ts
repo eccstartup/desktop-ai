@@ -149,7 +149,8 @@ const DEFAULTS: Settings = {
     idleMinutes: 30,
     minIntervalMinutes: 60,
     maxReflectionsPerDay: 6,
-    autoExecute: false
+    autoExecute: false,
+    autoUpdate: false
   }
 }
 

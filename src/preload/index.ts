@@ -264,6 +264,15 @@ const api: ZhiliaoApi = {
   extensionsUninstall: (agentId, id) => ipcRenderer.invoke('extensions:uninstall', agentId, id),
   extensionsGrowth: (agentId) => ipcRenderer.invoke('extensions:growth', agentId),
   extensionsGrow: (agentId, request) => ipcRenderer.invoke('extensions:grow', agentId, request),
+  evolutionCandidates: (agentId) => ipcRenderer.invoke('evolution:candidates', agentId),
+  evolutionCandidateDetail: (agentId, evolutionId) =>
+    ipcRenderer.invoke('evolution:candidate', agentId, evolutionId),
+  evolutionMerge: (agentId, evolutionId) =>
+    ipcRenderer.invoke('evolution:merge', agentId, evolutionId),
+  evolutionAbandon: (agentId, evolutionId) =>
+    ipcRenderer.invoke('evolution:abandon', agentId, evolutionId),
+  evolutionSelfUpdate: (agentId, evolutionId, options) =>
+    ipcRenderer.invoke('evolution:selfUpdate', agentId, evolutionId, options),
   contextBundlePreviewExport: (selection) =>
     ipcRenderer.invoke('contextBundle:previewExport', selection),
   contextBundlePickArtifacts: () => ipcRenderer.invoke('contextBundle:pickArtifacts'),

@@ -11,6 +11,7 @@
  * - 扩展当前真实状态（含已停用 / 崩溃 / 待授权）通过能力目录进入自我模型。
  */
 
+import fs from 'node:fs'
 import type { ToolRegistry } from '../agent/tools/registry'
 import type { HandPermissionScope } from '../../../vendor/zhiliao-core/src/extensions/types'
 import type { CapabilityDescriptor } from '../../../vendor/zhiliao-core/src/capability/types'
@@ -36,6 +37,99 @@ interface RuntimeEntry {
 
 const runtimes = new Map<string, RuntimeEntry>()
 
+/**
+ * 桌面宿主对可执行扩展的可选权限放宽（data/extension-policy.json）。
+ *
+ * 默认策略只预授权工作区读写；宿主可以在用户数据目录写一份受校验的配置，
+ * 显式预授权命令或网络范围，并用内核新增的 commandAllowlist / networkPolicy
+ * 把它收窄到具体命令前缀、域名或代理。文件损坏或格式未知时忽略，不会扩大授权。
+ */
+interface DesktopExtensionPolicyOverride {
+  formatVersion: 1
+  preauthorize?: { command?: boolean; network?: boolean }
+  commandAllowlist?: string[]
+  networkPolicy?: { domains?: string[]; proxy?: string }
+  allowUnenforcedPermissions?: boolean
+}
+
+function readDesktopExtensionPolicyOverride(): DesktopExtensionPolicyOverride | undefined {
+  const file = dataPath('extension-policy.json')
+  if (!fs.existsSync(file)) return undefined
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('必须是对象')
+    }
+    if (raw['formatVersion'] !== 1) throw new Error('formatVersion 必须为 1')
+    const override: DesktopExtensionPolicyOverride = { formatVersion: 1 }
+    const pre = raw['preauthorize']
+    if (pre !== undefined) {
+      if (!pre || typeof pre !== 'object' || Array.isArray(pre)) {
+        throw new Error('preauthorize 必须是对象')
+      }
+      const p = pre as Record<string, unknown>
+      override.preauthorize = { command: p['command'] === true, network: p['network'] === true }
+    }
+    if (raw['commandAllowlist'] !== undefined) {
+      if (!Array.isArray(raw['commandAllowlist'])) {
+        throw new Error('commandAllowlist 必须是数组')
+      }
+      override.commandAllowlist = [
+        ...new Set(
+          raw['commandAllowlist']
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        )
+      ]
+    }
+    if (raw['networkPolicy'] !== undefined) {
+      const net = raw['networkPolicy']
+      if (!net || typeof net !== 'object' || Array.isArray(net)) {
+        throw new Error('networkPolicy 必须是对象')
+      }
+      const n = net as Record<string, unknown>
+      const policy: { domains?: string[]; proxy?: string } = {}
+      if (n['domains'] !== undefined) {
+        if (!Array.isArray(n['domains'])) throw new Error('networkPolicy.domains 必须是数组')
+        policy.domains = [
+          ...new Set(
+            n['domains']
+              .filter((item): item is string => typeof item === 'string')
+              .map((item) => item.trim().toLowerCase())
+              .filter(Boolean)
+          )
+        ]
+      }
+      if (n['proxy'] !== undefined) {
+        if (typeof n['proxy'] !== 'string' || !n['proxy'].trim()) {
+          throw new Error('networkPolicy.proxy 必须是代理 URL')
+        }
+        const parsed = new URL(n['proxy'].trim())
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('networkPolicy.proxy 只支持 http / https 代理')
+        }
+        policy.proxy = n['proxy'].trim()
+      }
+      if (policy.domains === undefined && policy.proxy === undefined) {
+        throw new Error('networkPolicy 至少需要 domains 或 proxy')
+      }
+      override.networkPolicy = policy
+    }
+    if (raw['allowUnenforcedPermissions'] !== undefined) {
+      override.allowUnenforcedPermissions = raw['allowUnenforcedPermissions'] === true
+    }
+    return override
+  } catch (err) {
+    console.warn(
+      `[知了] 忽略无效的扩展权限配置 extension-policy.json：${
+        err instanceof Error ? err.message : String(err)
+      }`
+    )
+    return undefined
+  }
+}
+
 /** 统一把缺省或未知身份归到主身份，避免扩展状态写到空目录。 */
 export function normalizeExtensionAgentId(agentId?: string | null): string {
   return getAgentOrMain(agentId ?? undefined).id
@@ -45,6 +139,7 @@ function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPoli
   const env = resolveAgentEnvironment(agentId)
   const allowRisks = env.permissionProfile.allowRisks
   const canWrite = !allowRisks || allowRisks.includes('write') || allowRisks.includes('exec')
+  const override = readDesktopExtensionPolicyOverride()
   const scopes: HandPermissionScope[] = [
     {
       kind: 'filesystem',
@@ -72,15 +167,52 @@ function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPoli
       description: '扩展自己的数据目录'
     }
   ]
+  if (override?.preauthorize?.command) {
+    scopes.push({
+      kind: 'command',
+      scope: '*',
+      access: 'execute',
+      required: false,
+      description: `宿主 extension-policy.json 预授权：${
+        override.commandAllowlist?.join('、') || '全部命令（未配置白名单）'
+      }`
+    })
+  }
+  if (override?.preauthorize?.network) {
+    scopes.push({
+      kind: 'network',
+      scope: '*',
+      access: 'connect',
+      required: false,
+      description: `宿主 extension-policy.json 预授权：${
+        override.networkPolicy?.proxy ?? override.networkPolicy?.domains?.join('、') ?? '全部网络'
+      }`
+    })
+  }
   return {
     workspaceRoot: env.workspaceRoot,
     policy: {
       enabled: true,
       // 执行扩展代码不是默认自动行为；新增 / 启用扩展需要用户明确同意。
       autoActivate: false,
-      scopes
+      scopes,
+      ...(override?.commandAllowlist !== undefined
+        ? { commandAllowlist: [...override.commandAllowlist] }
+        : {}),
+      ...(override?.networkPolicy ? { networkPolicy: { ...override.networkPolicy } } : {}),
+      ...(override?.allowUnenforcedPermissions === true
+        ? { allowUnenforcedPermissions: true }
+        : {})
     }
   }
+}
+
+/** 供测试 / 诊断读取桌面宿主当前会交给扩展运行时的权限策略。 */
+export function desktopExtensionPolicyFor(agentIdInput?: string): {
+  policy: ExtensionPermissionPolicy
+  workspaceRoot: string
+} {
+  return permissionPolicyFor(normalizeExtensionAgentId(agentIdInput))
 }
 
 function createEntry(agentId: string): RuntimeEntry {

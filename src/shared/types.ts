@@ -193,6 +193,11 @@ export interface SelfEvolutionSettings {
   maxReflectionsPerDay: number
   /** 是否自动执行第 4–6 层代码类演化；默认关闭，且必须使用受信任仓库的独立工作树 */
   autoExecute: boolean
+  /**
+   * 验证通过后是否由宿主自动合并候选、提升版本、自签名构建并交给独立更新器。
+   * 默认关闭；只作用于知了自身仓库，且不会应用签名 / 构建 / 权限边界文件改动。
+   */
+  autoUpdate: boolean
 }
 
 export interface PetNetSettings {

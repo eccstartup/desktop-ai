@@ -488,3 +488,56 @@ export async function reconcileDesktopGrowth(
   if (completed.length) await notifyExtensionGrowthChanged()
   return completed
 }
+
+/**
+ * 卸载待授权 / 待配置的扩展时，把还挂在它上面的第 4 层演化目标明确放弃。
+ *
+ * 否则演化目标会一直记录已安装的扩展 id，界面上的「获取能力」按钮停在
+ * 「等待授权」且无法操作。这里不自动重新获取：用户仍可以在之后重新提出目标。
+ */
+export async function abandonPendingExtensionGrowth(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  reason = '扩展已卸载，放弃等待授权'
+): Promise<string[]> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const store = desktopSelfStore(agentId)
+  if (!store.exists()) return []
+  const read = store.read()
+  if (!read.ok) return []
+  const manager = new EvolutionManager({ store })
+  const abandoned: string[] = []
+  for (const evolution of read.state.evolutions) {
+    if (evolution.pendingApproval?.extensionId !== extensionId) continue
+    try {
+      manager.abandonEvolution(evolution.id, reason)
+      abandoned.push(evolution.id)
+    } catch {
+      /* 已结束或状态不可写时不影响卸载 */
+    }
+  }
+  if (abandoned.length) {
+    const records = readGrowthRecords(agentId)
+    let changed = false
+    const next = records.map((record) => {
+      if (
+        record.status !== 'needs-approval' ||
+        record.extensionId !== extensionId ||
+        !record.evolutionId ||
+        !abandoned.includes(record.evolutionId)
+      ) {
+        return record
+      }
+      changed = true
+      return {
+        ...record,
+        status: 'failed' as const,
+        finishedAt: Date.now(),
+        reason
+      }
+    })
+    if (changed) writeGrowthRecords(agentId, next)
+    await notifyExtensionGrowthChanged()
+  }
+  return abandoned
+}
