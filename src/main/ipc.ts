@@ -208,6 +208,8 @@ import {
   reloadDesktopExtensionRuntime,
   setDesktopExtensionToolEnabled,
   clearDesktopExtensionData,
+  reinstallDesktopExtension,
+  setDesktopExtensionUpdatePolicy,
   disableDesktopExtension,
   installDesktopExtension,
   previewDesktopExtension,
@@ -1750,6 +1752,28 @@ export function registerIpc(): void {
         reason: result.reason,
         ...(result.missing ? { missing: result.missing } : {})
       }
+    }
+  )
+  handle('extensions:reinstall', async (_e, agentId: string | undefined, id: string) => {
+    const normalized = normalizeExtensionAgentId(agentId)
+    const result = await reinstallDesktopExtension(normalized, String(id ?? ''))
+    if (result.ok) {
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-reinstalled')
+    }
+    return result
+  })
+  handle(
+    'extensions:set-update-policy',
+    async (_e, agentId: string | undefined, id: string, policy: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = await setDesktopExtensionUpdatePolicy(
+        normalized,
+        String(id ?? ''),
+        policy === 'local-source' ? 'local-source' : 'manual'
+      )
+      if (result.ok) emitAll({ type: 'extensions:changed' })
+      return result
     }
   )
   handle('extensions:clear-data', async (_e, agentId: string | undefined, id: string) => {

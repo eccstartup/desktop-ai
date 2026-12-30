@@ -35,6 +35,13 @@ import {
   listExtensionCredentialStatus
 } from './credentials'
 import { disabledToolsFor, readDisabledTools, writeDisabledTools } from './tool-policy'
+import {
+  getExtensionSource,
+  getExtensionUpdatePolicy,
+  recordExtensionSource,
+  setExtensionUpdatePolicy,
+  type ExtensionUpdatePolicy
+} from './management'
 
 interface RuntimeEntry {
   runtime: ExtensionRuntime
@@ -140,6 +147,16 @@ function readDesktopExtensionPolicyOverride(): DesktopExtensionPolicyOverride | 
 /** 统一把缺省或未知身份归到主身份，避免扩展状态写到空目录。 */
 export function normalizeExtensionAgentId(agentId?: string | null): string {
   return getAgentOrMain(agentId ?? undefined).id
+}
+
+function compareVersionStrings(a: string, b: string): number {
+  const pa = a.replace(/^v/, '').split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : 0))
+  const pb = b.replace(/^v/, '').split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : 0))
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (diff) return diff
+  }
+  return 0
 }
 
 function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPolicy; workspaceRoot: string } {
@@ -347,10 +364,28 @@ export function desktopExtensionSummaries(
   return entry.runtime.list().map((item) => {
     const manifest = manifests.get(item.id)
     const names = manifest ? [...new Set(collectExtensionPermissions(manifest).credentials)] : []
+    const updatePolicy = getExtensionUpdatePolicy(agentId, item.id)
+    let updateAvailable: { version: string; sourcePath?: string } | undefined
+    if (updatePolicy === 'local-source') {
+      const source = getExtensionSource(agentId, item.id)
+      if (source) {
+        const candidate = readExtensionManifest(source)
+        if (
+          candidate.ok &&
+          candidate.manifest &&
+          candidate.manifest.id === item.id &&
+          compareVersionStrings(candidate.manifest.version, item.activeVersion ?? item.version ?? '0') > 0
+        ) {
+          updateAvailable = { version: candidate.manifest.version, sourcePath: source }
+        }
+      }
+    }
     return {
       ...item,
       credentials: listExtensionCredentialStatus(agentId, item.id, names),
-      disabledTools: disabledToolsFor(agentId, item.id)
+      disabledTools: disabledToolsFor(agentId, item.id),
+      updatePolicy,
+      ...(updateAvailable ? { updateAvailable } : {})
     }
   })
 }
@@ -376,6 +411,95 @@ export async function setDesktopExtensionToolEnabled(
   writeDisabledTools(agentId, disabled)
   await reloadDesktopExtensionRuntime(agentId)
   return { ok: true }
+}
+
+/** 记录扩展来源目录，供重装 / 本地目录源更新策略使用。 */
+export function recordDesktopExtensionSource(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  sourceDirectory: string
+): void {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  recordExtensionSource(agentId, extensionId, sourceDirectory)
+}
+
+export async function setDesktopExtensionUpdatePolicy(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  policy: ExtensionUpdatePolicy
+): Promise<{ ok: boolean; error?: string }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  if (!entry.runtime.list().some((item) => item.id === extensionId)) {
+    return { ok: false, error: '没有这个扩展' }
+  }
+  setExtensionUpdatePolicy(agentId, extensionId, policy === 'local-source' ? 'local-source' : 'manual')
+  return { ok: true }
+}
+
+/**
+ * 从已记录的本地来源目录或已安装版本目录重新验证、安装并尝试激活。
+ * 仍走 installFromDirectory 的统一校验与权限边界，不自动批准新增权限。
+ */
+export async function reinstallDesktopExtension(
+  agentIdInput: string | undefined,
+  extensionId: string
+): Promise<{ ok: boolean; reason?: string; code?: string; version?: string }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const summary = entry.runtime.list().find((item) => item.id === extensionId)
+  if (!summary) return { ok: false, reason: '没有这个扩展' }
+  const recorded = getExtensionSource(agentId, extensionId)
+  const version = summary.activeVersion ?? summary.installedVersions.at(-1)
+  const installedDir = version
+    ? path.join(dataPath('extensions', agentId, 'installed'), extensionId.replace(/:/g, '__'), version)
+    : undefined
+  const candidates = [recorded, installedDir].filter(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  )
+  let source: string | undefined
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue
+    const manifest = readExtensionManifest(candidate)
+    if (manifest.ok && manifest.manifest?.id === extensionId) {
+      source = candidate
+      break
+    }
+  }
+  if (!source) {
+    return {
+      ok: false,
+      reason: '找不到可重装的来源目录（记录的本地来源或已安装版本目录不可用），请重新选择扩展目录安装'
+    }
+  }
+  const wasEnabled = summary.enabled === true
+  const installed = await entry.runtime.installFromDirectory(source, {
+    activate: false,
+    approve: false
+  })
+  if (!installed.ok) {
+    return {
+      ok: false,
+      reason: installed.errors.join('；') || '扩展重装校验失败',
+      ...(installed.stage ? { code: installed.stage } : {})
+    }
+  }
+  recordExtensionSource(agentId, extensionId, source)
+  // 重装保持原来的启停状态；之前已启用的扩展按既有授权重新启用，不自动批准新增权限。
+  if (wasEnabled) {
+    const activation = await entry.runtime.activate(extensionId, {
+      version: installed.version,
+      approve: false
+    })
+    if (!activation.ok) {
+      return {
+        ok: false,
+        code: activation.code,
+        reason: activation.reason ?? '扩展已重装但未能启用，可能需要补充权限或凭据'
+      }
+    }
+  }
+  return { ok: true, version: installed.version }
 }
 
 export interface DesktopExtensionPreview {
@@ -438,10 +562,14 @@ export async function installDesktopExtension(
   options: { approve?: boolean; activate?: boolean } = {}
 ): Promise<ExtensionInstallResult> {
   const entry = await ensureEntry(agentIdInput)
-  return entry.runtime.installFromDirectory(sourceDirectory, {
+  const result = await entry.runtime.installFromDirectory(sourceDirectory, {
     activate: options.activate !== false,
     approve: options.approve === true
   })
+  if (result.ok) {
+    recordExtensionSource(normalizeExtensionAgentId(agentIdInput), result.id, sourceDirectory)
+  }
+  return result
 }
 
 export async function activateDesktopExtension(

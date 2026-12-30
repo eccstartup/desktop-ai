@@ -273,6 +273,10 @@ const api: ZhiliaoApi = {
     ipcRenderer.invoke('extensions:set-tool-enabled', agentId, id, tool, enabled),
   extensionsClearData: (agentId, id) =>
     ipcRenderer.invoke('extensions:clear-data', agentId, id),
+  extensionsReinstall: (agentId, id) =>
+    ipcRenderer.invoke('extensions:reinstall', agentId, id),
+  extensionsSetUpdatePolicy: (agentId, id, policy) =>
+    ipcRenderer.invoke('extensions:set-update-policy', agentId, id, policy),
   extensionsDisable: (agentId, id) => ipcRenderer.invoke('extensions:disable', agentId, id),
   extensionsRollback: (agentId, id) => ipcRenderer.invoke('extensions:rollback', agentId, id),
   extensionsUninstall: (agentId, id) => ipcRenderer.invoke('extensions:uninstall', agentId, id),

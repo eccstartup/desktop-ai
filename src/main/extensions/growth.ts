@@ -34,7 +34,12 @@ import {
 } from '../../../vendor/zhiliao-core/src/runtime/index'
 import type { HandPermissionScope } from '../../../vendor/zhiliao-core/src/extensions/types'
 import type { Model as CoreModel } from '../../../vendor/zhiliao-core/src/session'
-import { desktopExtensionRuntime, ensureDesktopExtensions, normalizeExtensionAgentId } from './service'
+import {
+  desktopExtensionRuntime,
+  ensureDesktopExtensions,
+  normalizeExtensionAgentId,
+  recordDesktopExtensionSource
+} from './service'
 import {
   beginGrowthModelCall,
   finishGrowthModelCall,
@@ -415,6 +420,7 @@ async function runDesktopGrowth(
     })
     const modelUsage = growthModelUsageForRecord(agentId, recordId)
     if (result.ok) {
+      recordDesktopExtensionSource(agentId, result.extensionId, result.candidateDirectory)
       upsertGrowthRecord(agentId, {
         ...record,
         ...modelUsage,

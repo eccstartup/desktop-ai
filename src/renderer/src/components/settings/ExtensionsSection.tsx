@@ -261,6 +261,37 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
     refresh()
   }
 
+  const reinstall = async (item: ExecutableExtensionView): Promise<void> => {
+    if (
+      !window.confirm(
+        `从记录的本地来源目录或已安装版本重新验证、安装并尝试启用「${item.name ?? item.id}」？新增权限仍需你批准。`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.extensionsReinstall(agentId, item.id)
+    onNote(
+      res.ok
+        ? `已重装并启用「${item.name ?? item.id}」${res.version ? ` v${res.version}` : ''}`
+        : `重装未完成：${res.reason ?? '未知原因'}`
+    )
+    refresh()
+  }
+  const toggleUpdatePolicy = async (item: ExecutableExtensionView): Promise<void> => {
+    const next = item.updatePolicy === 'local-source' ? 'manual' : 'local-source'
+    const res = await window.zhiliao.extensionsSetUpdatePolicy(agentId, item.id, next)
+    if (!res.ok) {
+      onNote(res.error ?? '更新策略保存失败')
+      return
+    }
+    onNote(
+      next === 'local-source'
+        ? `「${item.name ?? item.id}」更新策略改为：本地目录源（只检查记录的本地来源目录，不联网）`
+        : `「${item.name ?? item.id}」更新策略改为：手动`
+    )
+    refresh()
+  }
+
   const disable = async (item: ExecutableExtensionView): Promise<void> => {
     const res = await window.zhiliao.extensionsDisable(agentId, item.id)
     if (!res.ok) onNote(res.reason ?? '停用失败')
@@ -477,7 +508,9 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
               : []),
             ...(item.installedVersions.length ? [`版本：${item.installedVersions.join(' / ')}`] : []),
             `来源：${item.generated ? '知了生成' : '本地目录安装'}`,
-            '发布签名：未校验（仅信任用户选择的本地目录，暂无发布签名 / 自动更新源）',
+            `更新策略：${item.updatePolicy === 'local-source' ? '本地目录源（不联网）' : '手动'}`,
+            ...(item.updateAvailable ? [`发现本地来源有更新版本 v${item.updateAvailable.version}`] : []),
+            '发布签名：未校验（仅信任用户选择的本地目录，暂无发布签名 / 远程自动更新源）',
             ...(item.healthReason ? [item.healthReason] : [])
           ]
             .filter(Boolean)
@@ -571,6 +604,17 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
                   回滚
                 </button>
               )}
+              {item.updateAvailable && (
+                <button className="btn btn--ghost btn--sm" onClick={() => void reinstall(item)}>
+                  更新到 v{item.updateAvailable.version}
+                </button>
+              )}
+              <button className="btn btn--ghost btn--sm" onClick={() => void reinstall(item)}>
+                重装 / 修复
+              </button>
+              <button className="btn btn--ghost btn--sm" onClick={() => void toggleUpdatePolicy(item)}>
+                更新策略：{item.updatePolicy === 'local-source' ? '本地目录源' : '手动'}
+              </button>
               <button className="btn btn--ghost btn--sm" onClick={() => void clearData(item)}>
                 清理数据
               </button>

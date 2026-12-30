@@ -12,7 +12,9 @@ import {
   activateDesktopExtension,
   attachDesktopExtensions,
   installDesktopExtension,
+  reinstallDesktopExtension,
   setDesktopExtensionToolEnabled,
+  setDesktopExtensionUpdatePolicy,
   uninstallDesktopExtension
 } from '../src/main/extensions/service'
 import { buildRuntimeCapabilityCatalog } from '../src/main/capability/inventory'
@@ -303,6 +305,36 @@ describe('desktop executable extensions', () => {
       desktopExtensionSummaries(agentId).find((item) => item.id === 'ext:desktop-hello')?.disabledTools
     ).toEqual([])
     await uninstallDesktopExtension(agentId, 'ext:desktop-hello')
+  })
+
+  it('reinstalls from the recorded local source and exposes local-source update policy', async () => {
+    const agentId = getMainAgent().id
+    const source = makeExtensionSource(path.join(testData, 'reinstall-source'))
+    const installed = await installDesktopExtension(agentId, source, { approve: true })
+    expect(installed.ok).toBe(true)
+    if (!installed.ok) return
+    expect(installed.activated).toBe(true)
+    const id = 'ext:desktop-hello'
+    // 默认手动策略：来源目录出现新版本也不提示。
+    const manifestFile = path.join(source, 'manifest.json')
+    const nextManifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as { version: string }
+    nextManifest.version = '1.1.0'
+    fs.writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2))
+    expect(
+      desktopExtensionSummaries(agentId).find((item) => item.id === id)?.updateAvailable
+    ).toBeUndefined()
+    const policy = await setDesktopExtensionUpdatePolicy(agentId, id, 'local-source')
+    expect(policy.ok).toBe(true)
+    const summary = desktopExtensionSummaries(agentId).find((item) => item.id === id)
+    expect(summary?.updatePolicy).toBe('local-source')
+    expect(summary?.updateAvailable?.version).toBe('1.1.0')
+    const reinstalled = await reinstallDesktopExtension(agentId, id)
+    expect(reinstalled.ok, reinstalled.reason).toBe(true)
+    expect(reinstalled.version).toBe('1.1.0')
+    const after = desktopExtensionSummaries(agentId).find((item) => item.id === id)
+    expect(after?.activeVersion).toBe('1.1.0')
+    expect(after?.updateAvailable).toBeUndefined()
+    await uninstallDesktopExtension(agentId, id)
   })
 
 })

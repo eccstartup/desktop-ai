@@ -230,6 +230,9 @@ export interface ExecutableExtensionView {
   credentials?: Array<{ name: string; configured: boolean; updatedAt?: number }>
   /** 被按工具停用的工具名（仅投影开关，不改变权限 / 审批）。 */
   disabledTools?: string[]
+  /** 本地更新策略：manual 手动，local-source 检查已记录的本地来源目录。 */
+  updatePolicy?: 'manual' | 'local-source'
+  updateAvailable?: { version: string; sourcePath?: string }
 }
 
 export interface ExecutableExtensionGrowthRecordView {
@@ -791,6 +794,16 @@ export interface ZhiliaoApi {
   extensionsClearData(
     agentId: string | undefined,
     id: string
+  ): Promise<{ ok: boolean; error?: string }>
+  /** 从记录的本地来源 / 已安装版本重新验证、安装并尝试启用。 */
+  extensionsReinstall(
+    agentId: string | undefined,
+    id: string
+  ): Promise<{ ok: boolean; reason?: string; code?: string; version?: string }>
+  extensionsSetUpdatePolicy(
+    agentId: string | undefined,
+    id: string,
+    policy: 'manual' | 'local-source'
   ): Promise<{ ok: boolean; error?: string }>
   extensionsDisable(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsRollback(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
