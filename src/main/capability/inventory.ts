@@ -40,6 +40,7 @@ import { triggerDescriptors } from './providers/triggers'
 import { installedSkillIndex } from './installed-skills'
 import { readInstallRecords } from './records'
 import { importedBundleInstructionDescriptors } from './context-bundles'
+import { desktopExtensionDescriptors, desktopExtensionToolNames } from '../extensions/service'
 
 export interface RuntimeCapabilityCatalogInput {
   registry: ToolRegistry
@@ -123,9 +124,15 @@ export function buildRuntimeCapabilityCatalog(
     // MCP 工具统一由 mcp-available-tools 提供：它会按 Server 当前状态过滤，
     // 并按安装记录补齐 packageId（身份范围 / 来源）。registry 里已注册的 MCP spec
     // 是任务开始时的快照，不能再先进目录（catalog 同 id 只保留第一条）。
-    staticCapabilityProvider('registry-tools', () =>
-      registryToolDescriptors(input.registry.list().filter((spec) => spec.source !== 'mcp'))
-    ),
+    staticCapabilityProvider('registry-tools', () => {
+      const extensionTools = desktopExtensionToolNames(input.agentId)
+      return registryToolDescriptors(
+        input.registry.list().filter((spec) => spec.source !== 'mcp' && !extensionTools.has(spec.name))
+      )
+    }),
+    // 可执行扩展的真实状态（启用 / 停用 / 崩溃 / 待授权）进入同一份能力目录；
+    // 启用中的扩展工具同时由 registry-tools 提供，这里按 id 去重时以先出现者为准。
+    staticCapabilityProvider('executable-extensions', () => desktopExtensionDescriptors(input.agentId)),
     staticCapabilityProvider('mcp-servers', () => mcpServerDescriptors(mcpServers, mcpInstalls)),
     staticCapabilityProvider('mcp-available-tools', () => {
       const currentServers = new Map(mcpServers.map((server) => [server.name, server]))

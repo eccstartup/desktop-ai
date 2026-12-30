@@ -55,6 +55,7 @@ import { streamModel, type ModelMessage, type ModelToolDefinition } from './mode
 import { isJevReady, judgeRound, type RoundJudgement } from '../judge'
 import { ToolRegistry, type ToolContext } from './tools/registry'
 import { registerCodeCapability } from '../../../vendor/zhiliao-core/src/code/index'
+import { attachDesktopExtensions } from '../extensions/service'
 import { codeWorkspace } from '../code/service'
 import { applyCodeModePlan } from '../code/mode'
 import { identityMirrorToPng } from '../self/identity-image'
@@ -939,6 +940,15 @@ export class AgentRuntime {
     if ((source === 'chat' || source === 'im' || source === 'code') && this.foregroundByAgent.has(agentId)) {
       return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
     }
+    // 桌面宿主按统一手脚契约挂载知了 / 用户安装的可执行扩展；它们只是普通工具，
+    // 仍受身份范围、权限档案、风险确认与任务能力计划约束。
+    let extensionDetach: (() => void) | undefined
+    try {
+      const extensionAttachment = await attachDesktopExtensions(agentId, registry)
+      extensionDetach = extensionAttachment.detach
+    } catch (err) {
+      console.warn('[知了] 可执行扩展挂载失败：', err)
+    }
     if (
       !resumeFrom && source === 'chat' && opts.sessionId &&
       /刚才|刚刚|上次|上一(?:轮|个|次)|前面/.test(text) && /技能|skills?/i.test(text)
@@ -1058,6 +1068,7 @@ export class AgentRuntime {
       context,
       screen: null,
       sources: new Map(),
+      ...(extensionDetach ? { extensionDetach } : {}),
       pendingAsks: new Map(),
       pendingConfirms: new Map(),
       budgetWaiters: new Map(),
@@ -9342,6 +9353,12 @@ ${text}`
     state.followUpQueue = []
     state.returnedMessages = returnedMessages.length ? returnedMessages : undefined
     const agentId = state.task.agentId
+    try {
+      state.extensionDetach?.()
+    } catch {
+      /* 扩展解绑失败不影响任务收尾 */
+    }
+    state.extensionDetach = undefined
     recordDesktopTaskEnd(agentId, { taskId: state.task.id, summary, status })
     this.live.delete(state.task.id)
     if (this.foregroundByAgent.get(agentId) === state.task.id) this.foregroundByAgent.delete(agentId)

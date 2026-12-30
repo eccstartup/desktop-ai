@@ -175,6 +175,7 @@ export type AppEvent =
   | { type: 'memory:changed' }
   | { type: 'skills:changed' }
   | { type: 'capability:changed' }
+  | { type: 'extensions:changed' }
   | { type: 'meeting:changed' }
   | { type: 'skills:candidates'; candidates?: unknown[] }
   | { type: 'stage:state'; subagents?: unknown[]; messages?: unknown[]; petPosition?: { x: number; y: number }; settings?: unknown; anchor?: StageAnchor }
@@ -196,6 +197,58 @@ export interface InboxFeedInfo {
   url: string
   token: string
   port: number
+}
+
+export interface ExtensionPermissionInfo {
+  kind: string
+  scope: string
+  access: string
+  required: boolean
+  description?: string
+}
+
+export interface ExecutableExtensionView {
+  id: string
+  name?: string
+  version?: string
+  description?: string
+  enabled: boolean
+  status: string
+  activeVersion?: string
+  previousVersion?: string
+  installedVersions: string[]
+  health: string
+  healthReason?: string
+  tools: string[]
+  requires: ExtensionPermissionInfo[]
+  missingPermissions: ExtensionPermissionInfo[]
+  generated: boolean
+  updatedAt: number
+}
+
+export interface ExecutableExtensionPreviewView {
+  ok: boolean
+  id?: string
+  name?: string
+  version?: string
+  description?: string
+  publisher?: string
+  tools: string[]
+  requiredPermissions: ExtensionPermissionInfo[]
+  credentials: string[]
+  checks: string[]
+  errors: string[]
+  warnings: string[]
+}
+
+export interface ExecutableExtensionActionView {
+  ok: boolean
+  code?: string
+  reason?: string
+  missing?: ExtensionPermissionInfo[]
+  errors?: string[]
+  extensionId?: string
+  version?: string
 }
 
 export interface ZhiliaoApi {
@@ -539,6 +592,26 @@ export interface ZhiliaoApi {
   ): Promise<{ ok: boolean; error?: string }>
   capabilityUpgradeInstall(id: string): Promise<CapabilityInstallResult>
   capabilityUninstall(id: string, purgeData?: boolean): Promise<{ ok: boolean; error?: string }>
+  extensionsList(agentId?: string): Promise<ExecutableExtensionView[]>
+  extensionsPreview(agentId?: string): Promise<{
+    ok: boolean
+    canceled?: boolean
+    path?: string
+    preview?: ExecutableExtensionPreviewView
+    error?: string
+  }>
+  extensionsInstall(agentId: string | undefined, path: string): Promise<{
+    ok: boolean
+    extensionId?: string
+    version?: string
+    activated?: boolean
+    errors?: string[]
+    warnings?: string[]
+  }>
+  extensionsEnable(agentId: string | undefined, id: string, approve?: boolean): Promise<ExecutableExtensionActionView>
+  extensionsDisable(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
+  extensionsRollback(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
+  extensionsUninstall(agentId: string | undefined, id: string): Promise<{ ok: boolean; reason?: string }>
   contextBundlePreviewExport(selection: ContextBundleExportSelection): Promise<ContextBundleExportPreviewView>
   contextBundlePickArtifacts(): Promise<{ ok: boolean; canceled?: boolean; files: string[] }>
   contextBundleExport(

@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { ExecutableExtensionView } from '../../../../shared/api'
+
+interface Props {
+  onNote: (text: string) => void
+}
+
+const HEALTH_LABEL: Record<string, string> = {
+  ready: '就绪',
+  'needs-config': '需要配置',
+  'needs-auth': '需要授权',
+  error: '不可用',
+  disabled: '已停用',
+  unknown: '未知'
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  installed: '已安装（未启用）',
+  active: '已启用',
+  disabled: '已停用',
+  failed: '运行失败',
+  quarantined: '已隔离'
+}
+
+function permissionText(scope: { kind: string; scope: string; access: string }): string {
+  return `${scope.kind}:${scope.scope}（${scope.access}）`
+}
+
+/**
+ * 可执行扩展管理（桌面宿主）。
+ *
+ * 列表来自宿主记录的真实状态；安装、启用、停用、回滚、卸载都经过
+ * ExtensionRuntime 的统一校验、隔离验证与权限边界，不是另一套加载入口。
+ */
+export function ExecutableExtensionsSection({ onNote }: Props) {
+  const [agents, setAgents] = useState<Array<{ id: string; name: string; kind: string }>>([])
+  const [agentId, setAgentId] = useState('')
+  const [items, setItems] = useState<ExecutableExtensionView[]>([])
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void window.zhiliao
+      .agentsList()
+      .then((list) => {
+        const mapped = list.map((agent) => ({ id: agent.id, name: agent.name, kind: agent.kind }))
+        setAgents(mapped)
+        setAgentId((current) => current || mapped.find((agent) => agent.kind === 'main')?.id || mapped[0]?.id || '')
+      })
+      .catch(() => undefined)
+  }, [])
+
+  const refresh = useCallback(() => {
+    if (!agentId) return
+    void window.zhiliao
+      .extensionsList(agentId)
+      .then((list) => setItems(list as ExecutableExtensionView[]))
+      .catch(() => undefined)
+  }, [agentId])
+
+  useEffect(() => {
+    refresh()
+    return window.zhiliao.onEvent((evt) => {
+      if (evt.type === 'extensions:changed' || evt.type === 'capability:changed') refresh()
+    })
+  }, [refresh])
+
+  const pickAndInstall = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const picked = await window.zhiliao.extensionsPreview(agentId)
+      if (picked.canceled) return
+      const preview = picked.preview
+      if (!picked.ok || !preview?.ok) {
+        onNote(picked.error ?? preview?.errors.join('；') ?? '无法识别这个扩展目录')
+        return
+      }
+      const lines = [
+        `安装可执行扩展「${preview.name ?? ''}」v${preview.version ?? ''}？`,
+        `标识：${preview.id ?? ''}`,
+        `工具：${preview.tools.join('、') || '无'}`,
+        `需要权限：${preview.requiredPermissions.map(permissionText).join('、') || '无'}`,
+        ...(preview.credentials.length ? [`需要凭据名称：${preview.credentials.join('、')}（值只能由宿主提供）`] : []),
+        ...(preview.checks.length ? [`隔离验证用例：${preview.checks.join('、')}`] : []),
+        ...(preview.warnings.length ? [`注意：${preview.warnings.join('；')}`] : []),
+        '安装后默认停用；启用时若需要预授权之外的权限，会再次请求你的明确同意。扩展运行在独立 Node 子进程和权限受限的环境中。'
+      ]
+      if (!window.confirm(lines.join('\n'))) return
+      const res = await window.zhiliao.extensionsInstall(agentId, picked.path ?? '')
+      if (!res.ok) {
+        onNote(res.errors?.join('；') ?? '安装失败（未通过清单校验或隔离验证）')
+        return
+      }
+      onNote(
+        `已安装「${preview.name ?? res.extensionId ?? ''}」v${res.version ?? ''}${
+          res.activated ? '并已启用' : '，默认停用；请在下面启用'
+        }`
+      )
+      refresh()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const enable = async (item: ExecutableExtensionView, approve = false): Promise<void> => {
+    const res = await window.zhiliao.extensionsEnable(agentId, item.id, approve)
+    if (res.ok) {
+      onNote(`已启用「${item.name ?? item.id}」`)
+      refresh()
+      return
+    }
+    if (res.code === 'needs_approval' || res.code === 'missing_credential') {
+      const missing = (res.missing ?? []).map(permissionText).join('、')
+      const confirmed = window.confirm(
+        res.code === 'missing_credential'
+          ? `扩展「${item.name ?? item.id}」需要这些凭据：${missing || (res.reason ?? '')}。\n宿主没有提供值，扩展保持停用，请先由宿主配置凭据。`
+          : `扩展「${item.name ?? item.id}」请求预授权之外的权限：\n${missing || (res.reason ?? '')}\n\n这些权限只在你的明确同意后授予；扩展仍运行在受限子进程中。允许并启用？`
+      )
+      if (confirmed && res.code === 'needs_approval') {
+        const approved = await window.zhiliao.extensionsEnable(agentId, item.id, true)
+        if (approved.ok) {
+          onNote(`已授权并启用「${item.name ?? item.id}」`)
+          refresh()
+          return
+        }
+        onNote(approved.reason ?? '启用失败')
+      }
+      return
+    }
+    onNote(res.reason ?? '启用失败')
+    refresh()
+  }
+
+  const disable = async (item: ExecutableExtensionView): Promise<void> => {
+    const res = await window.zhiliao.extensionsDisable(agentId, item.id)
+    if (!res.ok) onNote(res.reason ?? '停用失败')
+    else onNote(`已停用「${item.name ?? item.id}」`)
+    refresh()
+  }
+
+  const rollback = async (item: ExecutableExtensionView): Promise<void> => {
+    if (
+      !window.confirm(
+        `撤回「${item.name ?? item.id}」的新版本 v${item.activeVersion ?? ''}${
+          item.previousVersion ? `，回到 v${item.previousVersion}` : ''
+        }？`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.extensionsRollback(agentId, item.id)
+    if (!res.ok) onNote(res.reason ?? '回滚失败')
+    else onNote(`已回滚「${item.name ?? item.id}」到 v${res.version ?? ''}`)
+    refresh()
+  }
+
+  const uninstall = async (item: ExecutableExtensionView): Promise<void> => {
+    if (!window.confirm(`卸载「${item.name ?? item.id}」？受管版本目录会被移除，扩展数据默认保留。`)) {
+      return
+    }
+    const res = await window.zhiliao.extensionsUninstall(agentId, item.id)
+    if (!res.ok) onNote(res.reason ?? '卸载失败')
+    else onNote(`已卸载「${item.name ?? item.id}」`)
+    refresh()
+  }
+
+  return (
+    <section className="sec">
+      <h2>可执行扩展</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">统一手脚契约 · 可执行扩展运行时</div>
+          <div className="row-desc">
+            知了自己编写或人编写的工具扩展走同一个入口：先做结构 / 安全一致性检查和隔离验证，再安装到受管目录。
+            扩展在自己的 Node 子进程和受限权限环境中运行；预授权范围来自该身份的权限档案与工作区
+            （当前只包括工作区读写范围）。联网、命令、界面、其他路径与凭据不在预授权内，启用时会停下来让你明确决定。
+            启用后它们就是普通工具，仍受身份工具范围、风险确认与任务能力计划的约束。
+          </div>
+        </div>
+        <select value={agentId} onChange={(event) => setAgentId(event.target.value)} className="btn btn--ghost btn--sm">
+          {agents.map((agent) => (
+            <option key={agent.id} value={agent.id}>
+              {agent.name}（{agent.id}）
+            </option>
+          ))}
+        </select>
+        <button className="btn btn--ghost btn--sm" disabled={busy || !agentId} onClick={() => void pickAndInstall()}>
+          安装扩展目录…
+        </button>
+      </div>
+      {items.length === 0 ? (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-desc">这个身份还没有安装任何可执行扩展。</div>
+          </div>
+        </div>
+      ) : (
+        items.map((item) => {
+          const detail = [
+            item.description,
+            `工具：${item.tools.join('、') || '无'}`,
+            `需要权限：${item.requires.map(permissionText).join('、') ?? '无'}`,
+            ...(item.missingPermissions.length
+              ? [`尚未授权：${item.missingPermissions.map(permissionText).join('、')}`]
+              : []),
+            ...(item.installedVersions.length ? [`版本：${item.installedVersions.join(' / ')}`] : []),
+            ...(item.generated ? ['来源：知了生成'] : []),
+            ...(item.healthReason ? [item.healthReason] : [])
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          return (
+            <div className="row" key={item.id}>
+              <div className="row-main">
+                <div className="row-label">
+                  {item.name ?? item.id}
+                  {item.version ? ` · v${item.version}` : ''} · {STATUS_LABEL[item.status] ?? item.status} ·{' '}
+                  {HEALTH_LABEL[item.health] ?? item.health}
+                </div>
+                <div className="row-desc">{detail}</div>
+              </div>
+              {item.enabled ? (
+                <button className="btn btn--ghost btn--sm" onClick={() => void disable(item)}>
+                  停用
+                </button>
+              ) : (
+                <button className="btn btn--ghost btn--sm" onClick={() => void enable(item)}>
+                  启用
+                </button>
+              )}
+              {item.previousVersion && item.activeVersion && item.previousVersion !== item.activeVersion && (
+                <button className="btn btn--ghost btn--sm" onClick={() => void rollback(item)}>
+                  回滚
+                </button>
+              )}
+              <button className="btn btn--ghost btn--sm" onClick={() => void uninstall(item)}>
+                卸载
+              </button>
+            </div>
+          )
+        })
+      )}
+    </section>
+  )
+}

@@ -1,0 +1,300 @@
+/**
+ * 桌面宿主的可执行扩展接线。
+ *
+ * 桌面沿用默认最小运行时的同一套扩展运行时（ExtensionRuntime）：
+
+ * - 每个身份独立扩展状态目录 `data/extensions/<agentId>/`；
+ * - 预授权范围来自该身份的权限档案与工作区：默认只包含工作区读写范围，
+ *   网络 / 命令 / 凭据 / 界面不在预授权内，需要用户明确同意；
+ * - 启用的扩展工具只是进入普通 ToolRegistry，之后仍经过身份工具范围、
+ *   权限档案、风险确认与任务能力计划，不新开绕过审批的执行入口；
+ * - 扩展当前真实状态（含已停用 / 崩溃 / 待授权）通过能力目录进入自我模型。
+ */
+
+import type { ToolRegistry } from '../agent/tools/registry'
+import type { HandPermissionScope } from '../../../vendor/zhiliao-core/src/extensions/types'
+import type { CapabilityDescriptor } from '../../../vendor/zhiliao-core/src/capability/types'
+import {
+  ExtensionRuntime,
+  readExtensionManifest,
+  type ExtensionActivationResult,
+  type ExtensionInstallResult,
+  type ExtensionPermissionPolicy,
+  type ExtensionSummary,
+  type ExtensionUninstallResult
+} from '../../../vendor/zhiliao-core/src/runtime/index'
+import type { ExtensionManifest } from '../../../vendor/zhiliao-core/src/extensions/types'
+import { requiredExtensionPermissions, collectExtensionPermissions } from '../../../vendor/zhiliao-core/src/extensions/types'
+import { getAgentOrMain, listAgents, resolveAgentEnvironment } from '../agents/identity-registry'
+import { dataPath } from '../store'
+
+interface RuntimeEntry {
+  runtime: ExtensionRuntime
+  workspaceRoot: string
+  initialized?: Promise<void>
+}
+
+const runtimes = new Map<string, RuntimeEntry>()
+
+/** 统一把缺省或未知身份归到主身份，避免扩展状态写到空目录。 */
+export function normalizeExtensionAgentId(agentId?: string | null): string {
+  return getAgentOrMain(agentId ?? undefined).id
+}
+
+function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPolicy; workspaceRoot: string } {
+  const env = resolveAgentEnvironment(agentId)
+  const allowRisks = env.permissionProfile.allowRisks
+  const canWrite = !allowRisks || allowRisks.includes('write') || allowRisks.includes('exec')
+  const scopes: HandPermissionScope[] = [
+    {
+      kind: 'filesystem',
+      scope: 'workspace',
+      access: 'read',
+      required: false,
+      description: `工作区：${env.workspaceRoot}`
+    },
+    ...(canWrite
+      ? [
+          {
+            kind: 'filesystem' as const,
+            scope: 'workspace',
+            access: 'write' as const,
+            required: false,
+            description: '工作区写入（来自身份权限档案）'
+          }
+        ]
+      : []),
+    {
+      kind: 'resource',
+      scope: 'extension-data',
+      access: 'write',
+      required: false,
+      description: '扩展自己的数据目录'
+    }
+  ]
+  return {
+    workspaceRoot: env.workspaceRoot,
+    policy: {
+      enabled: true,
+      // 执行扩展代码不是默认自动行为；新增 / 启用扩展需要用户明确同意。
+      autoActivate: false,
+      scopes
+    }
+  }
+}
+
+function createEntry(agentId: string): RuntimeEntry {
+  const { policy, workspaceRoot } = permissionPolicyFor(agentId)
+  const runtime = new ExtensionRuntime({
+    root: dataPath('extensions', agentId),
+    workspaceRoot,
+    policy
+  })
+  return { runtime, workspaceRoot }
+}
+
+export function desktopExtensionRuntime(agentIdInput?: string): ExtensionRuntime {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  let entry = runtimes.get(agentId)
+  if (!entry) {
+    entry = createEntry(agentId)
+    runtimes.set(agentId, entry)
+  }
+  return entry.runtime
+}
+
+/**
+ * 绑定 / 刷新某个身份的运行环境。工作区或权限档案变化时重建扩展运行时，
+ * 避免旧策略继续生效（旧运行时会先关闭再重建）。
+ */
+async function ensureEntry(agentIdInput?: string): Promise<RuntimeEntry> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const { policy, workspaceRoot } = permissionPolicyFor(agentId)
+  let entry = runtimes.get(agentId)
+  if (entry && entry.workspaceRoot !== workspaceRoot) {
+    runtimes.delete(agentId)
+    try {
+      await entry.runtime.close()
+    } catch {
+      /* ignore */
+    }
+    entry = undefined
+  }
+  if (!entry) {
+    entry = createEntry(agentId)
+    runtimes.set(agentId, entry)
+  } else {
+    entry.runtime.setPolicy(policy)
+  }
+  if (!entry.initialized) {
+    entry.initialized = entry.runtime.initialize().catch((err) => {
+      console.warn(`[知了] 扩展运行时初始化失败（${agentId}）：`, err)
+    })
+  }
+  await entry.initialized
+  return entry
+}
+
+/** 应用启动时预热主身份（以及已存在的身份）的扩展运行时；失败只记录。 */
+export async function initializeDesktopExtensions(): Promise<void> {
+  for (const agent of listAgents()) {
+    try {
+      await ensureEntry(agent.id)
+    } catch (err) {
+      console.warn(`[知了] 初始化可执行扩展失败（${agent.id}）：`, err)
+    }
+  }
+}
+
+/** 启动时只保证主身份 / 当前身份可用；其余身份按任务首次使用时初始化。 */
+export async function ensureDesktopExtensions(agentId?: string): Promise<void> {
+  await ensureEntry(agentId)
+}
+
+/** 把该身份当前启用的扩展工具并入桌面任务工具表；返回 detach 供任务结束时释放。 */
+export async function attachDesktopExtensions(
+  agentIdInput: string | undefined,
+  registry: ToolRegistry
+): Promise<{ names: string[]; detach: () => void }> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.attach(registry)
+}
+
+/** 供能力目录 / 自我模型读取：包含已停用、崩溃、待授权扩展的真实状态。 */
+export function desktopExtensionDescriptors(agentIdInput?: string): CapabilityDescriptor[] {
+  const ids = agentIdInput ? [normalizeExtensionAgentId(agentIdInput)] : [...runtimes.keys()]
+  const descriptors: CapabilityDescriptor[] = []
+  for (const id of ids) {
+    const entry = runtimes.get(id)
+    if (!entry) continue
+    for (const view of entry.runtime.describe()) {
+      descriptors.push(...view.descriptors)
+    }
+  }
+  return descriptors
+}
+
+/** 当前由可执行扩展提供的工具名；能力目录用它避免与 registry 工具重复登记。 */
+export function desktopExtensionToolNames(agentIdInput?: string): Set<string> {
+  const ids = agentIdInput ? [normalizeExtensionAgentId(agentIdInput)] : [...runtimes.keys()]
+  const names = new Set<string>()
+  for (const id of ids) {
+    const entry = runtimes.get(id)
+    if (!entry) continue
+    for (const item of entry.runtime.toolNames()) names.add(item.name)
+  }
+  return names
+}
+
+export function desktopExtensionSummaries(agentIdInput?: string): ExtensionSummary[] {
+  const entry = runtimes.get(normalizeExtensionAgentId(agentIdInput))
+  return entry ? entry.runtime.list() : []
+}
+
+export interface DesktopExtensionPreview {
+  ok: boolean
+  id?: string
+  name?: string
+  version?: string
+  description?: string
+  publisher?: string
+  tools: string[]
+  requiredPermissions: Array<{ kind: string; scope: string; access: string; required: boolean; description?: string }>
+  credentials: string[]
+  checks: string[]
+  errors: string[]
+  warnings: string[]
+}
+
+/** 安装前只读预览：清单、工具、权限与验证用例；不运行候选代码。 */
+export function previewDesktopExtension(sourceDirectory: string): DesktopExtensionPreview {
+  const read = readExtensionManifest(sourceDirectory)
+  if (!read.ok || !read.manifest) {
+    return {
+      ok: false,
+      tools: [],
+      requiredPermissions: [],
+      credentials: [],
+      checks: [],
+      errors: read.errors.length ? read.errors : ['扩展清单无效'],
+      warnings: read.warnings
+    }
+  }
+  const manifest: ExtensionManifest = read.manifest
+  const permissions = collectExtensionPermissions(manifest)
+  const required = requiredExtensionPermissions(manifest)
+  return {
+    ok: true,
+    id: manifest.id,
+    name: manifest.name,
+    version: manifest.version,
+    description: manifest.description,
+    ...(manifest.publisher ? { publisher: manifest.publisher } : {}),
+    tools: manifest.tools.map((tool) => tool.contract.tool?.name ?? tool.contract.identity.name),
+    requiredPermissions: required.map((scope) => ({
+      kind: scope.kind,
+      scope: scope.scope,
+      access: scope.access,
+      required: scope.required,
+      ...(scope.description ? { description: scope.description } : {})
+    })),
+    credentials: permissions.credentials,
+    checks: (manifest.checks ?? []).map((check) => check.name),
+    errors: [],
+    warnings: read.warnings
+  }
+}
+
+export async function installDesktopExtension(
+  agentIdInput: string | undefined,
+  sourceDirectory: string,
+  options: { approve?: boolean; activate?: boolean } = {}
+): Promise<ExtensionInstallResult> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.installFromDirectory(sourceDirectory, {
+    activate: options.activate !== false,
+    approve: options.approve === true
+  })
+}
+
+export async function activateDesktopExtension(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  options: { approve?: boolean } = {}
+): Promise<ExtensionActivationResult> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.activate(extensionId, { approve: options.approve === true })
+}
+
+export async function disableDesktopExtension(
+  agentIdInput: string | undefined,
+  extensionId: string
+): Promise<{ ok: boolean; reason?: string }> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.disable(extensionId)
+}
+
+export async function uninstallDesktopExtension(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  options: { keepData?: boolean } = {}
+): Promise<ExtensionUninstallResult> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.uninstall(extensionId, options)
+}
+
+export async function rollbackDesktopExtension(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  version?: string
+): Promise<ExtensionActivationResult> {
+  const entry = await ensureEntry(agentIdInput)
+  return entry.runtime.rollback(extensionId, version)
+}
+
+/** 退出应用时关闭所有扩展子进程；不改变启用状态，下次启动重新挂载。 */
+export async function closeDesktopExtensions(): Promise<void> {
+  const entries = [...runtimes.values()]
+  runtimes.clear()
+  await Promise.allSettled(entries.map((entry) => entry.runtime.close()))
+}

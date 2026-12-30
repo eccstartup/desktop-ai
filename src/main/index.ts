@@ -43,6 +43,7 @@ import { recoverDesktopUpdate } from './self/update-handoff'
 import { runDesktopStartupSelfCheck } from './self/startup-check'
 import { startSupervisorBridge, stopSupervisorBridge } from './self/supervisor-bridge'
 import { selfReflectionScheduler } from './self/reflection-scheduler'
+import { closeDesktopExtensions, initializeDesktopExtensions } from './extensions/service'
 
 app.setName('知了')
 let quitCleanupStarted = false
@@ -123,6 +124,10 @@ if (!locked) {
     // 自动启动握手：由外部监督者启动时写启动自检与心跳；没有监督者环境时安全 no-op。
     startSupervisorBridge({
       logger: (message) => console.warn('[知了] 监督者握手：', message)
+    })
+    // 可执行扩展：启动时恢复各身份启用的扩展，任务开始时作为普通工具挂载。
+    void initializeDesktopExtensions().catch((err) => {
+      console.warn('[知了] 可执行扩展初始化失败：', err)
     })
     // 空闲时由宿主自动发起有边界的模型反思；设置关闭时不调用模型。
     selfReflectionScheduler.start()
@@ -254,7 +259,8 @@ if (!locked) {
       scriptManager.shutdown(),
       mcpManager.stopAll(),
       channelManager.stop(),
-      inboxFeedServer.stop()
+      inboxFeedServer.stop(),
+      closeDesktopExtensions()
     ])
     // 最多等 3 秒，任何一个渠道/子进程卡住都不能让「退出」变成关不掉。
     const deadline = new Promise((resolve) => setTimeout(resolve, 3000))

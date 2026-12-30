@@ -30,6 +30,7 @@ import {
 import { ContextBundleSection } from '../components/settings/ContextBundleSection'
 import { DocumentsSettings } from '../components/settings/DocumentSections'
 import { AgentPluginExportSection } from '../components/settings/AgentPluginExportSection'
+import { ExecutableExtensionsSection } from '../components/settings/ExtensionsSection'
 import { MeetingSection } from '../components/settings/MeetingSection'
 import {
   MaterialsSettings,
@@ -255,6 +256,7 @@ export function SettingsApp() {
           <>
             <CapabilityPackSection {...common} />
             <CapabilityInstallSection {...common} />
+            <ExecutableExtensionsSection onNote={flash} />
             <AgentPluginExportSection onNote={flash} />
             <ContextBundleSection onNote={flash} />
             <MeetingSection onNote={flash} />

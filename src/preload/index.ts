@@ -254,6 +254,14 @@ const api: ZhiliaoApi = {
     ipcRenderer.invoke('capability:setHookApproval', installId, hookId, approved),
   capabilityUpgradeInstall: (id) => ipcRenderer.invoke('capability:upgradeInstall', id),
   capabilityUninstall: (id, purgeData) => ipcRenderer.invoke('capability:uninstall', id, purgeData),
+  extensionsList: (agentId) => ipcRenderer.invoke('extensions:list', agentId),
+  extensionsPreview: (agentId) => ipcRenderer.invoke('extensions:preview', agentId),
+  extensionsInstall: (agentId, path) => ipcRenderer.invoke('extensions:install', agentId, path),
+  extensionsEnable: (agentId, id, approve) =>
+    ipcRenderer.invoke('extensions:enable', agentId, id, approve),
+  extensionsDisable: (agentId, id) => ipcRenderer.invoke('extensions:disable', agentId, id),
+  extensionsRollback: (agentId, id) => ipcRenderer.invoke('extensions:rollback', agentId, id),
+  extensionsUninstall: (agentId, id) => ipcRenderer.invoke('extensions:uninstall', agentId, id),
   contextBundlePreviewExport: (selection) =>
     ipcRenderer.invoke('contextBundle:previewExport', selection),
   contextBundlePickArtifacts: () => ipcRenderer.invoke('contextBundle:pickArtifacts'),

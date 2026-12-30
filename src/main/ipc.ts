@@ -199,6 +199,15 @@ import {
   type MessengerOpenTarget
 } from '../shared/agents'
 import { getAgent, listAgents } from './agents/identity-registry'
+import {
+  activateDesktopExtension,
+  desktopExtensionSummaries,
+  disableDesktopExtension,
+  installDesktopExtension,
+  previewDesktopExtension,
+  rollbackDesktopExtension,
+  uninstallDesktopExtension
+} from './extensions/service'
 import { presenceManager } from './agents/presence'
 import { resolveAgentEnvironment } from './agents/identity-registry'
 import { targetDesktopKey } from './agents/desktop'
@@ -1625,6 +1634,82 @@ export function registerIpc(): void {
       agentRuntime.notifyCapabilityChanged('plugin-uninstalled')
     }
     return result
+  })
+
+  /* ---------------- 可执行扩展（统一手脚契约的默认运行时） ---------------- */
+  handle('extensions:list', (_e, agentId?: string) => desktopExtensionSummaries(agentId))
+  handle('extensions:preview', async () => {
+    const picked = await dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      title: '选择可执行扩展目录（包含 manifest.json）'
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true }
+    const preview = previewDesktopExtension(picked.filePaths[0])
+    return {
+      ok: preview.ok,
+      path: picked.filePaths[0],
+      preview,
+      ...(preview.ok ? {} : { error: preview.errors.join('；') })
+    }
+  })
+  handle('extensions:install', async (_e, agentId: string | undefined, sourcePath: string) => {
+    const result = await installDesktopExtension(agentId, String(sourcePath ?? ''), { activate: true })
+    if (result.ok) {
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-installed')
+      return {
+        ok: true,
+        extensionId: result.id,
+        version: result.version,
+        activated: result.activated,
+        warnings: result.warnings
+      }
+    }
+    return { ok: false, errors: result.errors }
+  })
+  handle(
+    'extensions:enable',
+    async (_e, agentId: string | undefined, id: string, approve?: boolean) => {
+      const result = await activateDesktopExtension(agentId, String(id ?? ''), {
+        approve: Boolean(approve)
+      })
+      if (result.ok) {
+        emitAll({ type: 'extensions:changed' })
+        agentRuntime.notifyCapabilityChanged('extension-enabled')
+        return { ok: true, extensionId: result.record.id, version: result.record.activeVersion }
+      }
+      return {
+        ok: false,
+        code: result.code,
+        reason: result.reason,
+        ...(result.missing ? { missing: result.missing } : {})
+      }
+    }
+  )
+  handle('extensions:disable', async (_e, agentId: string | undefined, id: string) => {
+    const result = await disableDesktopExtension(agentId, String(id ?? ''))
+    if (result.ok) {
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-disabled')
+    }
+    return { ok: result.ok, ...(result.reason ? { reason: result.reason } : {}) }
+  })
+  handle('extensions:rollback', async (_e, agentId: string | undefined, id: string) => {
+    const result = await rollbackDesktopExtension(agentId, String(id ?? ''))
+    emitAll({ type: 'extensions:changed' })
+    if (result.ok) {
+      agentRuntime.notifyCapabilityChanged('extension-rolled-back')
+      return { ok: true, extensionId: result.record.id, version: result.record.activeVersion }
+    }
+    return { ok: false, code: result.code, reason: result.reason }
+  })
+  handle('extensions:uninstall', async (_e, agentId: string | undefined, id: string) => {
+    const result = await uninstallDesktopExtension(agentId, String(id ?? ''))
+    if (result.ok) {
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-uninstalled')
+    }
+    return { ok: result.ok, ...(result.ok ? {} : { reason: result.reason }) }
   })
 
   handle('contextBundle:previewExport', (_e, selection) => previewContextSelectionExport(selection))

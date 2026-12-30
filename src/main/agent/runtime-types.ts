@@ -117,6 +117,8 @@ export interface LiveTask {
   acceptancePrompted?: boolean
   /** 模型只输出文本、没有按契约 finish 时的重试次数 */
   finishReminderCount?: number
+  /** 本任务挂载的可执行扩展工具解绑函数；任务结束时调用。 */
+  extensionDetach?: () => void
 }
 
 export interface TaskCompletion {
