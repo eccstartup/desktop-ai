@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import { registerCodeIpc } from '../src/main/code/ipc'
 import { listCodeProjectsView } from '../src/main/code/projects'
 
@@ -29,7 +29,9 @@ describe('code directory picker', () => {
     const fakeWindow = {
       isDestroyed: () => false,
       setAlwaysOnTop: (value: boolean) => calls.push(`alwaysOnTop:${value}`),
-      focus: () => calls.push('focus')
+      show: () => calls.push('show'),
+      focus: () => calls.push('focus'),
+      moveTop: () => calls.push('moveTop')
     }
     const fromWebContents = vi
       .spyOn(BrowserWindow, 'fromWebContents')
@@ -37,18 +39,29 @@ describe('code directory picker', () => {
     const showOpenDialog = vi
       .spyOn(dialog, 'showOpenDialog')
       .mockResolvedValue({ canceled: false, filePaths: [project] } as never)
+    const focusApp = vi.spyOn(app, 'focus')
 
     try {
       const result = await pickRoot!({ sender: {} })
       expect(result).toEqual({ root: project })
-      // 选择框挂在代码窗口上，且代码窗口临时置顶被取消，避免盖住原生对话框。
-      expect(showOpenDialog).toHaveBeenCalledWith(
-        fakeWindow,
-        expect.objectContaining({ properties: ['openDirectory', 'createDirectory'] })
-      )
-      expect(calls).toEqual(['alwaysOnTop:false', 'focus'])
+      // 代码窗口的临时置顶必须取消；macOS 上还要先激活应用，
+      // 且不能把选择框作为非激活面板的 sheet，否则会可见但无法操作。
+      expect(calls).toContain('alwaysOnTop:false')
+      expect(calls).toContain('focus')
+      if (process.platform === 'darwin') {
+        expect(focusApp).toHaveBeenCalledWith({ steal: true })
+        expect(showOpenDialog).toHaveBeenCalledWith(
+          expect.objectContaining({ properties: ['openDirectory', 'createDirectory'] })
+        )
+      } else {
+        expect(showOpenDialog).toHaveBeenCalledWith(
+          fakeWindow,
+          expect.objectContaining({ properties: ['openDirectory', 'createDirectory'] })
+        )
+      }
       expect(listCodeProjectsView().projects.some((item) => item.root === project)).toBe(true)
     } finally {
+      focusApp.mockRestore()
       fromWebContents.mockRestore()
       showOpenDialog.mockRestore()
     }

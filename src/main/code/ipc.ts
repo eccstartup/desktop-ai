@@ -5,7 +5,7 @@
  * 发送代码任务前必须通过就绪检查，不把「窗口打开」当成已授权。
  */
 
-import { BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { agentRuntime } from '../agent/runtime'
 import { emitAll } from '../windows'
@@ -305,14 +305,27 @@ export function registerCodeIpc(handle: Handler): void {
       const parent = BrowserWindow.fromWebContents(event.sender)
       const usableParent = parent && !parent.isDestroyed() ? parent : null
       // 代码窗口打开后会临时浮到同级最前，原生选择框在它下面会被盖住。
-      // 先恢复普通层级，并把选择框挂到代码窗口上（macOS 显示为 sheet），关闭后再交还焦点。
-      if (usableParent) usableParent.setAlwaysOnTop(false)
+      // 代码窗口在 macOS 上是非激活的 NSPanel，把选择框作为它的 sheet 会“可见但不能操作”；
+      // 先恢复普通层级并激活应用，再弹独立的选择框，关闭后把焦点交还代码窗口。
+      if (usableParent) {
+        usableParent.setAlwaysOnTop(false)
+        if (process.platform === 'darwin') {
+          try {
+            app.focus({ steal: true })
+          } catch {
+            /* 激活失败时仍尝试用父窗口把选择框带到前面 */
+          }
+          usableParent.show()
+          usableParent.focus()
+          usableParent.moveTop()
+        }
+      }
       const options: Electron.OpenDialogOptions = {
         properties: ['openDirectory', 'createDirectory'],
         title: '选择要写代码的项目目录',
         defaultPath: settings.project.root || undefined
       }
-      const result = usableParent
+      const result = usableParent && process.platform !== 'darwin'
         ? await dialog.showOpenDialog(usableParent, options)
         : await dialog.showOpenDialog(options)
       if (usableParent && !usableParent.isDestroyed()) usableParent.focus()

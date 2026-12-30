@@ -9925,6 +9925,30 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   border-radius: 10px;
   background: color-mix(in srgb, var(--bg-soft) 60%, transparent);
 }
+.code-trust-item.is-current {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.code-trust-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px 2px 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.code-trust-open:hover:not(:disabled) {
+  background: rgba(var(--fg-rgb), 0.045);
+}
+.code-trust-open:disabled {
+  cursor: default;
+}
 .code-trust-mark {
   flex: none;
   width: 24px;

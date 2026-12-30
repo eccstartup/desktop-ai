@@ -200,7 +200,7 @@ export function CodeProjectManager({
               <span>{trustedRepos.length}</span>
             </div>
             <p className="code-project-hint">
-              仓库的 hooks、构建和测试会执行代码，只有明确登记的仓库才能开启代码任务；登记不代表跳过权限确认。
+              仓库的 hooks、构建和测试会执行代码，只有明确登记的仓库才能开启代码任务；登记不代表跳过权限确认。点击仓库名称或“切换”即可打开为当前项目。
             </p>
             {trustedRepos.length === 0 ? (
               <div className="code-project-empty">还没有登记任何受信任仓库。</div>
@@ -208,21 +208,49 @@ export function CodeProjectManager({
               <ul className="code-trust-list">
                 {trustedRepos.map((repo) => {
                   const name = basename(repo.path)
+                  const current = currentRoot === repo.path
+                  const busyThis = busy === `project:${repo.path}`
                   return (
-                    <li key={repo.path} className="code-trust-item">
-                      <span className="code-trust-mark" aria-hidden="true">
-                        {name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="code-trust-text">
-                        <strong>{name}</strong>
-                        <span className="code-project-path" title={repo.path}>
-                          {repo.path}
+                    <li
+                      key={repo.path}
+                      className={`code-trust-item${current ? ' is-current' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="code-trust-open"
+                        onClick={() => onOpenProject(repo.path)}
+                        disabled={current || busyThis}
+                        title={current ? '当前项目' : `打开并切换到 ${repo.path}`}
+                      >
+                        <span className="code-trust-mark" aria-hidden="true">
+                          {name.slice(0, 1).toUpperCase()}
                         </span>
-                        <span className="code-project-time">
-                          登记于 {new Date(repo.trustedAt).toLocaleDateString('zh-CN')}
+                        <span className="code-trust-text">
+                          <strong>
+                            {name}
+                            {current && <span className="code-project-badge is-current">当前</span>}
+                            {busyThis && <span className="code-project-badge">打开中…</span>}
+                          </strong>
+                          <span className="code-project-path" title={repo.path}>
+                            {repo.path}
+                          </span>
+                          <span className="code-project-time">
+                            登记于 {new Date(repo.trustedAt).toLocaleDateString('zh-CN')}
+                          </span>
                         </span>
-                      </span>
+                      </button>
                       <div className="code-trust-actions">
+                        {!current && (
+                          <button
+                            type="button"
+                            className="code-project-action"
+                            onClick={() => onOpenProject(repo.path)}
+                            disabled={busyThis}
+                            title="切换到这个项目"
+                          >
+                            {busyThis ? '打开中…' : '切换'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="code-project-action"
