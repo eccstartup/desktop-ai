@@ -7,6 +7,9 @@ import { mcpOAuth, type McpOAuthStatus } from './oauth'
 
 export type McpStatus = 'disabled' | 'connecting' | 'ready' | 'error'
 const MAX_MCP_TOOLS = 256
+/** MCP 子进程空闲多久后退出（毫秒）；下次任务用到它的工具时自动重连。 */
+const MCP_IDLE_MS = 5 * 60_000
+const MCP_IDLE_CHECK_MS = 60_000
 
 export interface McpServerState {
   name: string
@@ -31,6 +34,10 @@ interface ServerRuntime {
   lastError?: string
   tools: McpToolInfo[]
   stopWatching?: () => void
+  /** 最近一次被任务使用（连接 / 调用工具）的时间；用于空闲退出。 */
+  lastUsedAt: number
+  /** 进行中的工具调用数；有调用时不能因空闲而断开。 */
+  inFlight: number
 }
 
 const RISKY_WORDS =
@@ -83,6 +90,35 @@ export class McpManager {
   private entries = new Map<string, ToolEntry>()
   private listeners = new Set<() => void>()
   private stopping = false
+  private idleTimer: NodeJS.Timeout | null = null
+
+  /** 只有真正连上过 Server 才启动空闲检查；没有 MCP 时不额外起定时器。 */
+  private ensureIdleTimer(): void {
+    if (this.idleTimer) return
+    this.idleTimer = setInterval(() => {
+      void this.closeIdle()
+    }, MCP_IDLE_CHECK_MS)
+    this.idleTimer.unref?.()
+  }
+
+  private async closeIdle(): Promise<void> {
+    if (this.stopping) return
+    const now = Date.now()
+    for (const rt of this.servers.values()) {
+      if (!rt.client || rt.status !== 'ready' || rt.inFlight > 0) continue
+      if (now - rt.lastUsedAt < MCP_IDLE_MS) continue
+      const client = rt.client
+      // 先改成未连接，避免 onClose 把空闲退出当成断线并自动重连。
+      rt.status = 'disabled'
+      rt.client = null
+      this.emitChange()
+      try {
+        await client.close()
+      } catch {
+        /* Server 可能已经自己退出 */
+      }
+    }
+  }
 
   onChange(cb: () => void): () => void {
     this.listeners.add(cb)
@@ -121,7 +157,9 @@ export class McpManager {
         config: this.resolveConfig(raw, secrets),
         client: null,
         status: 'disabled',
-        tools: []
+        tools: [],
+        lastUsedAt: 0,
+        inFlight: 0
       })
     }
   }
@@ -174,7 +212,7 @@ export class McpManager {
         void prev.client?.close()
         prev.client = null
       }
-      next.set(name, { config, client: null, status: 'disabled', tools: [] })
+      next.set(name, { config, client: null, status: 'disabled', tools: [], lastUsedAt: 0, inFlight: 0 })
     }
     for (const [name, prev] of this.servers) {
       if (next.get(name) === prev) continue
@@ -259,7 +297,10 @@ export class McpManager {
       rt.status = 'disabled'
       throw new Error('MCP Server 未启用')
     }
-    if (rt.status === 'ready' && rt.client && !rt.client.isClosed() && !force) return
+    if (rt.status === 'ready' && rt.client && !rt.client.isClosed() && !force) {
+      rt.lastUsedAt = Date.now()
+      return
+    }
     // 先置为 connecting 再 await：连接尝试本身也要能被 reload 原样保留，
     // 否则连续启用两个插件时，后一次保存会把前一个还在握手的运行时丢掉。
     rt.status = 'connecting'
@@ -315,6 +356,8 @@ export class McpManager {
         rt.tools = tools
         rt.status = 'ready'
         rt.lastError = undefined
+        rt.lastUsedAt = Date.now()
+        this.ensureIdleTimer()
         client.onToolsChanged = () => {
           void client.listTools().then((tools) => {
             rt.tools = tools
@@ -407,6 +450,10 @@ export class McpManager {
   /** 退出前调用：关闭所有 stdio MCP 子进程，并阻止断线重连在退出途中又把它拉起来。 */
   async stopAll(): Promise<void> {
     this.stopping = true
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer)
+      this.idleTimer = null
+    }
     const closing: Promise<void>[] = []
     for (const rt of this.servers.values()) {
       const client = rt.client
@@ -503,6 +550,8 @@ export class McpManager {
         return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
       }
     }
+    if (!rt) return { ok: false, content: '', error: 'MCP Server 已不存在' }
+    rt.inFlight++
     try {
       if (entry.original === '__list_resources') {
         const r = await rt!.client!.listResources()
@@ -531,6 +580,9 @@ export class McpManager {
       return { ok: true, content: content || '(无文本结果)', image }
     } catch (err) {
       return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      rt.inFlight = Math.max(0, rt.inFlight - 1)
+      rt.lastUsedAt = Date.now()
     }
   }
 }

@@ -1,4 +1,4 @@
-import * as lark from '@larksuiteoapi/node-sdk'
+import type * as lark from '@larksuiteoapi/node-sdk'
 import type { InboundMessage, OutboundMessage } from '../../shared/agent'
 import type { ChannelAdapter, ChannelStatus } from './adapter'
 
@@ -55,7 +55,7 @@ export function feishuEventToInbound(
 
 export class FeishuAdapter implements ChannelAdapter {
   id: string
-  private client: lark.Client
+  private client: lark.Client | null = null
   private ws: lark.WSClient | null = null
   private msgCb: ((msg: InboundMessage) => void) | null = null
   private statusCb: ((s: ChannelStatus) => void) | null = null
@@ -63,12 +63,6 @@ export class FeishuAdapter implements ChannelAdapter {
 
   constructor(private opts: FeishuOptions) {
     this.id = opts.channelId
-    this.client = new lark.Client({
-      appId: opts.appId,
-      appSecret: opts.appSecret,
-      appType: lark.AppType.SelfBuild,
-      domain: lark.Domain.Feishu
-    })
   }
 
   onMessage(cb: (msg: InboundMessage) => void): void {
@@ -105,6 +99,14 @@ export class FeishuAdapter implements ChannelAdapter {
     this.running = true
     this.emitStatus('connecting')
     try {
+      // 飞书 SDK 体积大，只在真正连接渠道时加载；未配置 / 未启用渠道时不占内存。
+      const lark = await import('@larksuiteoapi/node-sdk')
+      this.client = new lark.Client({
+        appId: this.opts.appId,
+        appSecret: this.opts.appSecret,
+        appType: lark.AppType.SelfBuild,
+        domain: lark.Domain.Feishu
+      })
       const dispatcher = new lark.EventDispatcher({}).register({
         'im.message.receive_v1': async (data: unknown) => {
           this.handleMessageEvent(data as FeishuMessageEvent)
@@ -152,6 +154,7 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   private async sendText(chatId: string, text: string): Promise<void> {
+    if (!this.client) throw new Error('飞书渠道尚未连接')
     const client = this.client as unknown as {
       im: {
         message: {
@@ -191,6 +194,7 @@ export class FeishuAdapter implements ChannelAdapter {
         }
       ]
     }
+    if (!this.client) throw new Error('飞书渠道尚未连接')
     const client = this.client as unknown as {
       im: {
         message: {

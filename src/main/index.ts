@@ -200,12 +200,9 @@ if (!locked) {
     watchManager.start()
     remoteTakeover.start()
     notificationManager.start()
-    void inboxFeedServer
-      .start()
-      .catch(() => undefined)
-      .finally(() => {
-        void mcpManager.startAll().catch(() => undefined)
-      })
+    // MCP 子进程按需启动：启动时不再拉起；首次任务取工具表时才连接，
+    // 空闲后由 McpManager 自动断开，下次用到工具再重连。
+    void inboxFeedServer.start().catch(() => undefined)
     greetingManager.start()
     void channelManager.start().catch(() => undefined)
     // 启动时已经在的 session 不自动弹窗；之后新建的 session（包括智能体拉的新群聊）

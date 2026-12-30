@@ -29,10 +29,6 @@ import {
   requireRegularFile
 } from './util'
 import { createMarkdownOrText, editMarkdownOrText, readMarkdownFile, readPlainTextFile } from './markdown'
-import { createDocxFile, editDocx, readDocxFile } from './docx'
-import { createPptxFile, editPptx, readPptxFile } from './pptx'
-import { createXlsxFile, editXlsx, readXlsxFile } from './xlsx'
-import { editPdf, readPdfFile } from './pdf'
 import {
   createPluginDocument,
   editPluginDocument,
@@ -309,16 +305,28 @@ export class DocumentService {
             parsed = readPlainTextFile(target, { maxChars: opts.maxChars })
             break
           case 'pdf':
-            parsed = await readPdfFile(target, opts)
+            {
+              const { readPdfFile } = await import('./pdf')
+              parsed = await readPdfFile(target, opts)
+            }
             break
           case 'docx':
-            parsed = readDocxFile(target, { includeImages: opts.includeImages, maxBlocks: opts.maxBlocks })
+            {
+              const { readDocxFile } = await import('./docx')
+              parsed = readDocxFile(target, { includeImages: opts.includeImages, maxBlocks: opts.maxBlocks })
+            }
             break
           case 'xlsx':
-            parsed = await readXlsxFile(target, opts)
+            {
+              const { readXlsxFile } = await import('./xlsx')
+              parsed = await readXlsxFile(target, opts)
+            }
             break
           case 'pptx':
-            parsed = readPptxFile(target, opts)
+            {
+              const { readPptxFile } = await import('./pptx')
+              parsed = readPptxFile(target, opts)
+            }
             break
         }
       } else {
@@ -387,13 +395,25 @@ export class DocumentService {
         case 'text':
           return editMarkdownOrText(normalized, normalizedCtx)
         case 'docx':
-          return editDocx(normalized, normalizedCtx)
+          {
+            const { editDocx } = await import('./docx')
+            return editDocx(normalized, normalizedCtx)
+          }
         case 'pptx':
-          return editPptx(normalized, normalizedCtx)
+          {
+            const { editPptx } = await import('./pptx')
+            return editPptx(normalized, normalizedCtx)
+          }
         case 'xlsx':
-          return await editXlsx(normalized, normalizedCtx)
+          {
+            const { editXlsx } = await import('./xlsx')
+            return await editXlsx(normalized, normalizedCtx)
+          }
         case 'pdf':
-          return await editPdf(normalized, normalizedCtx)
+          {
+            const { editPdf } = await import('./pdf')
+            return await editPdf(normalized, normalizedCtx)
+          }
       }
     } catch (err) {
       return { ok: false, error: errorMessage(err) }
@@ -414,11 +434,20 @@ export class DocumentService {
         case 'text':
           return createMarkdownOrText(normalized)
         case 'docx':
-          return await createDocxFile(normalized)
+          {
+            const { createDocxFile } = await import('./docx')
+            return await createDocxFile(normalized)
+          }
         case 'pptx':
-          return await createPptxFile(normalized)
+          {
+            const { createPptxFile } = await import('./pptx')
+            return await createPptxFile(normalized)
+          }
         case 'xlsx':
-          return await createXlsxFile(normalized)
+          {
+            const { createXlsxFile } = await import('./xlsx')
+            return await createXlsxFile(normalized)
+          }
         default:
           throw new Error(`内置 ${choice.definition.name} 文稿不支持创建`)
       }

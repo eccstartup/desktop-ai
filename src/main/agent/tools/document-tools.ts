@@ -2,7 +2,6 @@ import type { ToolRegistry } from './registry'
 import { backupPath, outsideWorkspace, resolveDir } from './fs-tools'
 import { physicalPath } from '../task-policy'
 import { documentService } from '../../documents'
-import { renderPdfPageImages } from '../../documents/pdf-pages'
 import type {
   DocumentAccessContext,
   DocumentCapability,
@@ -227,6 +226,7 @@ export function registerDocumentTools(registry: ToolRegistry, options: DocumentT
       }
       try {
         const pages = parsePageList(args['pages'])
+        const { renderPdfPageImages } = await import('../../documents/pdf-pages')
         const rendered = await renderPdfPageImages(checked.path, {
           ...(pages ? { pages } : {}),
           maxPages: 4

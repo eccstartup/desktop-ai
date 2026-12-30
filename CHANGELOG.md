@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.19.2（降低常驻内存与后台进程）
+
+- **重型依赖按需加载**：文档处理依赖（ExcelJS、pdf.js、pdf-lib、docx、pptxgenjs）不再随主进程启动加载，首次读取 / 编辑 / 创建对应类型文稿时才加载；PDF 页面图片渲染同样按需加载；飞书 SDK 仅在飞书渠道真正连接时加载，未启用飞书时不再占用这部分内存。
+- **MCP / 插件服务按需启停**：应用启动时不再自动拉起已启用的 MCP Server（包括第三方插件自带的服务），首次任务取工具表时才连接；最后一次使用后空闲 5 分钟自动关闭子进程，下次用到工具时自动重连；有进行中的工具调用时不会因空闲检查被断开，退出应用时仍统一关闭。
+- **测试**：`npm run typecheck`、`npm run build` 通过；`npm test` 142 个文件 / 699 项通过、3 项按环境跳过（`task-fault-worker`、`kernel-real-build`、`long-task-benchmark`）。
+
 ## 0.19.1（自包含内核自更新、扩展发布签名与远程更新源）
 
 - **对话里直接管理自己**：新增可执行扩展管理工具 `list_extensions / preview_extension / install_extension / enable_extension / disable_extension / uninstall_extension / grow_extension`，以及能力包启停 / 卸载工具 `set_capability_plugin_enabled / uninstall_capability_plugin`；在桌面 chat / code 任务里可以直接说「你重启一下」「更新一下某个内核能力」「写个插件安装上去」「卸载某个插件」，自主演化任务也能调用同一套工具。安装第三方代码、启停与卸载都会再次请求确认；缺失权限 / 凭据时停在等待授权，不自动批准；卸载默认保留插件数据；这些工具不从 IM、自动化、关注任务或对等消息开放。
