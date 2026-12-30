@@ -54,6 +54,56 @@ document.addEventListener('visibilitychange', () => {
 })
 wakeMotion()
 
+// 知了是 accessory 应用，窗口是非激活面板：AppKit 不会把 ⌘A / ⌘Z 等编辑快捷键
+// 交给页面里的原生输入框（复制 / 粘贴 / 剪切由主进程补，见 src/main/editing.ts）。
+// 这里补上输入框的全选、撤销、重做和正文选区的复制兜底；contenteditable
+// （代码编辑器）有自己的按键映射，不抢它的全选和撤销。
+const isMac = navigator.platform.toLowerCase().includes('mac')
+
+function isTextControl(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (el instanceof HTMLTextAreaElement) return true
+  if (!(el instanceof HTMLInputElement)) return false
+  return ['', 'text', 'search', 'url', 'tel', 'password'].includes(el.type)
+}
+
+function installEditingShortcuts(): void {
+  if (!isMac) return
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey) return
+      if (!event.metaKey || event.ctrlKey) return
+      const active = document.activeElement
+      const key = event.key.toLowerCase()
+      if (key === 'c' && !event.shiftKey) {
+        const text = isTextControl(active)
+          ? active.value.slice(active.selectionStart ?? 0, active.selectionEnd ?? 0)
+          : (window.getSelection()?.toString() ?? '')
+        if (!text) return
+        event.preventDefault()
+        void window.zhiliao.copy(text)
+        return
+      }
+      if (key === 'a' && !event.shiftKey) {
+        if (active instanceof HTMLElement && active.isContentEditable) return
+        event.preventDefault()
+        document.execCommand('selectAll')
+        return
+      }
+      if (!isTextControl(active)) return
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault()
+        document.execCommand('undo')
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault()
+        document.execCommand('redo')
+      }
+    },
+    true
+  )
+}
+installEditingShortcuts()
+
 function Root() {
   const View =
     view === 'overlay'

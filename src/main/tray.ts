@@ -1,6 +1,7 @@
 import { app, dialog, Menu, Tray } from 'electron'
 import { askFromScreen, askFromSelection, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import {
+  openAbout,
   openBriefing,
   openInbox,
   openScripts,
@@ -222,6 +223,7 @@ function buildMenu(): Menu {
     { label: briefLabel, click: () => openBriefing(unreadBrief?.id) },
     { label: `收件箱 · ${pendingInbox} 条待处理`, click: () => openInbox() },
     { label: '设置…', accelerator: 'Command+,', click: () => openSettings() },
+    { label: '关于知了', click: () => openAbout() },
     { type: 'separator' },
     { label: '退出知了', accelerator: 'Command+Q', click: () => app.quit() }
   ])
