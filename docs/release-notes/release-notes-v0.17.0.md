@@ -20,7 +20,7 @@
 ## 其他
 
 - 页面、能力目录与同步自我模型会反映代码就绪状态（准备中 / 可用 / 被阻断 / 降级及原因）；修复了若干与新能力相关的回归测试断言。
-- 更新了实现记录与计划状态：`docs/self-evolution-implementation.md`、`docs/self-evolution-and-code-workspace-plan.md`、`docs/supervisor.md`。
+- 更新了实现记录与计划状态：`docs/archive/self-evolution-implementation.md`、`docs/archive/self-evolution-and-code-workspace-plan.md`、`docs/supervisor.md`。
 
 ## 验证
 

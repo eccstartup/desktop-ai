@@ -2,7 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-12-26
-- 相关：[统一能力层与 Interoperable Context 架构计划](../archive/interoperable-context-plan.md)、[能力内核改造记录](../capability-kernel.md)
+- 相关：[统一能力层与 Interoperable Context 架构计划](../archive/interoperable-context-plan.md)、[能力内核改造记录](../archive/capability-kernel.md)
 
 ## 背景
 
@@ -77,7 +77,7 @@
 - 事件不包含原始屏幕、AX、音频流或凭证；对 `tool_input` / `tool_result` 做长度上限与敏感信息遮蔽，遵循与导出扫描相同的隐私边界。
 - 导入不带 hooks 的插件不受影响；带 hooks 的包仍可安装（hooks 不生效），只有用户逐项授予后才生效。
 
-详见 [能力内核改造记录 · 第 11 节](../capability-kernel.md)（hooks 受控子集）。
+详见 [能力内核改造记录 · 第 11 节](../archive/capability-kernel.md)（hooks 受控子集）。
 
 ### D6. 暂不做：用户偏好快照的 Memory 可携带
 

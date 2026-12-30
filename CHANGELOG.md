@@ -10,7 +10,7 @@
 - **P1**：扩展协作取消 / 有界进度 / 部分结果；批准后真实环境集成验证与未自动验证行为记录；设置页立即反思一次（仍受预算 / 间隔 / 运行中任务约束）；扩展获取独立的每日模型调用 / token / 费用上限与逐次 usage 记录；文件事件源唤醒独立服务；按工具启停、扩展图标、扩展数据清理、来源 / 签名说明、重装 / 修复与本地来源更新策略。
 - **扩展发布签名与远程签名更新源**：扩展可带 `release.json`，列出全部文件的大小 / sha256 并由发布者 Ed25519 私钥签名；设置页支持导入 / 移除发布公钥，本地安装与远程更新都必须通过受信任签名校验，已签名版本不能被未签名版本覆盖。远程源只接受 HTTPS（本机回环可用 HTTP）、不跟随重定向且要求文件同源，先验签清单再下载、逐文件复核哈希后进入原有隔离安装路径；启动与设置页可检查更新，确认后按原启停状态应用，不自动安装或批准新增权限。新增 `scripts/sign-extension.mjs` 发布者签名工具与 [发布签名文档](docs/extension-release-signing.md)。
 - **修正打包**：`scripts/build-kernel.mjs` 纳入打包流程并校验 Resources/kernel；`scripts/package.sh` 在本地已有 Electron zip 时离线打包，避免打包阶段联网失败。
-- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 与 `npm run build` 通过，`npm test` 141 个文件 / 694 项通过、3 项按环境跳过（含扩展发布签名 / 远程更新 5 项）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/kernel-self-update.md](docs/kernel-self-update.md) 与 [docs/extension-release-signing.md](docs/extension-release-signing.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
+- **测试与实测**：内核 76 项通过；桌面 `npm run typecheck` 与 `npm run build` 通过，`npm test` 141 个文件 / 694 项通过、3 项按环境跳过（含扩展发布签名 / 远程更新 5 项）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/archive/kernel-self-update.md](docs/archive/kernel-self-update.md) 与 [docs/extension-release-signing.md](docs/extension-release-signing.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
 
 ## 0.19.0（权限粒度、自我更新与待授权卸载）
 
@@ -36,7 +36,7 @@
 - **能力自生长闭环**：默认运行时支持空闲模型反思（结构化结果解析、每日预算、最小间隔）→ 第 4 层演化目标 → 获取计划 → 模型 / 宿主作者写出候选 → 通过代码工作区写入 → 隔离验证 → 预授权范围内安装启用 → 刷新自我模型 → 下一任务实际调用；失败带真实原因重试并记录演化结果。
 - **CLI**：`zhiliao-core ext list|describe|verify|install|enable|disable|uninstall|rollback|restart` 手工管理扩展；`extension-policy.json` 保存一次配置的权限边界与 `autoGrow`。
 - **桌面宿主**：每个身份独立扩展目录与进程；启用的扩展作为普通工具进入任务，仍受身份范围、权限档案、风险确认与能力计划约束；停用 / 崩溃 / 待授权状态进入能力目录与自我模型；设置页「能力包」新增「可执行扩展」区，支持安装预览、启用授权确认、停用、回滚和卸载。
-- 实现记录与已知限制见 [docs/core-standalone-and-self-growth-implementation.md](docs/core-standalone-and-self-growth-implementation.md)；新增内核测试 24 项与桌面测试 2 项。
+- 实现记录与已知限制见 [docs/archive/core-standalone-and-self-growth-implementation.md](docs/archive/core-standalone-and-self-growth-implementation.md)；新增内核测试 24 项与桌面测试 2 项。
 
 ## 0.17.2（代码工作台项目切换与目录选择）
 
@@ -118,7 +118,7 @@
 - **子智能体候选**：`source=subagent` 的 `memory_write` 和收尾自动情景记忆写入 `memory_candidates(action='add')`，同任务去重、每身份最多 300 条待确认；设置页采纳或忽略，采纳时仍做敏感检查与近重复合并。整理候选 `proposeConsolidation` 仅生成 `merge` / `forget`，确认后才应用。
 - **版本、导出与轨迹**：更新/合并/恢复前保存 `memory_versions`，可查看并恢复为新的当前版本；删除是硬删除并清理版本/共享/FTS；支持记忆导出/导入；`state_events` 记录检索、读取、写入、共享、候选、整理和上下文规模，不存密钥和已删除正文，导出时附带最近事件。
 - **设置页与多智能体交互**：记忆管理抽屉新增按身份筛选、候选、共享、历史版本、整理建议与导出/导入；`memory_share` 受来源限制且逐次确认；对等提示、现有 `share_context`、会话与协作任务边界保持兼容。
-- 新增 `test/state-environment.test.ts`（10 项）；全量 `npm test`（113 个文件 / 561 个测试）、`npm run typecheck`、`npm run build` 通过。存储设计细节已重写进 [docs/architecture.md](docs/architecture.md) 第七节，方案与最终取舍见 [docs/agent-storage-environment-plan.md](docs/agent-storage-environment-plan.md)。
+- 新增 `test/state-environment.test.ts`（10 项）；全量 `npm test`（113 个文件 / 561 个测试）、`npm run typecheck`、`npm run build` 通过。存储设计细节已重写进 [docs/architecture.md](docs/architecture.md) 第七节，方案与最终取舍见 [docs/archive/agent-storage-environment-plan.md](docs/archive/agent-storage-environment-plan.md)。
 
 ## 0.15.6（协作任务并入消息中心、会话组织与负责人自主组队）
 
@@ -159,7 +159,7 @@
 - **群聊功能完整化**：新增 `PeerGroup` 群聊元数据（群名 / 成员 / 建群者），可以改群名、加人、移人；用户可以从「发起 → 创建群聊」建群，智能体可用 `call_agent` 的多人 `to` 拉群，并传 `newGroup: true` 在同一组成员下拉多个独立群聊。正文 `@名字` 触发对应成员回复；同一 session 可有多个并行任务，全部完成后才归档。多人呼叫的首次确认 / 方向信任改为按每个成员分别检查，全部信任后不再重复弹确认。
 - 目标任务需要确认或向用户提问时，确认卡 / 回答卡直接出现在消息中心的时间线里，且只处理当前 session 的任务。
 - 默认异步：会话消息默认不回等结果，调用者任务可正常收尾；`call_agent` 的 `wait=true` 才同步等待（兼容旧 `async=false`）。输入框发消息不再把窗口留在运行中。
-- 新增 `test/messenger.test.ts`、`test/peer-conversations.test.ts`；`npm test`（108 个文件 / 518 个测试）、`npm run typecheck`、`npm run build` 通过。设计说明见 [docs/agent-conversations-redesign.md](docs/agent-conversations-redesign.md)。
+- 新增 `test/messenger.test.ts`、`test/peer-conversations.test.ts`；`npm test`（108 个文件 / 518 个测试）、`npm run typecheck`、`npm run build` 通过。设计说明见 [docs/archive/agent-conversations-redesign.md](docs/archive/agent-conversations-redesign.md)。
 
 ## 0.15.2（聊天输入框支持 / 指令与 @ 引用，收件箱与简报更好用）
 

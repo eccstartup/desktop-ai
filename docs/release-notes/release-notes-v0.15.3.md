@@ -14,7 +14,7 @@
 
 - `npm test`（108 个文件 / 518 个测试）、`npm run typecheck`、`npm run build` 通过。
 - 本地 macOS arm64 安装验证通过。
-- 设计说明见 `docs/agent-conversations-redesign.md`。
+- 设计说明见 `docs/archive/agent-conversations-redesign.md`。
 
 ## 下载
 

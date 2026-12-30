@@ -13,7 +13,7 @@
 - 知了启动时先拉起收件箱接口，再启动 MCP，确保插件进程启动时接口已就绪。
 - **stdio MCP Server**、Skill 的 `run_skill_script` 脚本和已授权的插件 hooks 会自动拿到 `ZHILIAO_INBOX_URL`（已包含 `/v1/inbox`）与 `ZHILIAO_INBOX_TOKEN`；宿主注入的值优先于 `mcp.json` 里的同名 `env`。streamable-http / sse 远端 MCP Server 不注入这两个变量。
 - 这两个变量只在收件箱接口运行成功时存在，令牌只在内存中保存，进程退出即失效；插件没拿到时应明确报错或跳过，不要写死地址或令牌。
-- 新增 [收件箱文档](docs/inbox.md)，完整说明单一收件箱、写入时机、HTTP 字段与限制、智能体工具和插件接入；README、使用指南、架构说明与能力包开发规范同步更新。
+- 新增 [收件箱文档](../inbox.md)，完整说明单一收件箱、写入时机、HTTP 字段与限制、智能体工具和插件接入；README、使用指南、架构说明与能力包开发规范同步更新。
 
 ## 任务证据可以永久保留
 

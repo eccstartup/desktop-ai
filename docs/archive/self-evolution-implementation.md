@@ -165,7 +165,7 @@
 - 应用侧 `src/main/self/supervisor-bridge.ts`：只在由监督者启动（设置 `ZHILIAO_VERSION_SLOT`）时生效；写启动握手（starting → 启动自检后 healthy / degraded，带 `rollbackRecommended`、版本自身失败 / 外部降级分开）、15 秒心跳、退出时写 stopping 原因。`supervisorInfo()` / `supervisorStatus()` 供界面读取当前 / 稳定 / 候选 / 隔离 / 最近回退原因。
 - 接线：`src/main/index.ts` 启动握手并退出时停止；`update:install` 先写连续自我交接，再在监督者已安装时委托给独立更新器（失败不回退到打开 DMG，避免误导），未安装时保留原手工 DMG 流程；更新设置页显示监督者状态。
 - 自我更新（0.19.0）：`src/main/self/self-update.ts` 把第 5–6 层候选从「只提交到独立工作树」推进到可审查、可合并、可自签名构建并交给独立更新器；设置页「自主演化」提供候选差异 / 验证结果、合并 / 放弃与「允许知了完成自我更新」开关（默认关闭）。宿主只执行固定命令白名单，安全边界文件改动默认拒绝；保留本地固定自签名，不推送、不发布。
-- 限制：当前发布仍是 adhoc / 自签 DMG，正式自动更新需要 Developer ID、公证与 `ZHILIAO_UPDATE_TEAM_ID` / `ZHILIAO_UPDATE_REQUIRE_TEAM_ID=1` / `ZHILIAO_UPDATE_SPCTL_POLICY=require`；LaunchAgent 需用户显式安装，不自动安装；版本槽与当前版本共用 userData，靠单执行者租约和“先停当前再起候选”保证单写者，没有每槽状态副本 / 凭据隔离；手工 DMG 覆盖 `/Applications` 会绕过监督者且不自动迁移 state；活动版本心跳变旧目前不会自动回退（只处理显式版本失败握手或进程退出）。详见 [监督者说明](supervisor.md)。
+- 限制：当前发布仍是 adhoc / 自签 DMG，正式自动更新需要 Developer ID、公证与 `ZHILIAO_UPDATE_TEAM_ID` / `ZHILIAO_UPDATE_REQUIRE_TEAM_ID=1` / `ZHILIAO_UPDATE_SPCTL_POLICY=require`；LaunchAgent 需用户显式安装，不自动安装；版本槽与当前版本共用 userData，靠单执行者租约和“先停当前再起候选”保证单写者，没有每槽状态副本 / 凭据隔离；手工 DMG 覆盖 `/Applications` 会绕过监督者且不自动迁移 state；活动版本心跳变旧目前不会自动回退（只处理显式版本失败握手或进程退出）。详见 [监督者说明](../supervisor.md)。
 
 ### 7. 验证（本轮新增）
 

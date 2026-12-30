@@ -1,6 +1,6 @@
 # 省资源的长任务监督内核方案
 
-> 状态：阶段 1 与阶段 2 的关键部分已实现（2026-12-26）。实现范围与后续缺口见 [长任务监控实现记录](../long-task-monitoring-implementation.md)。  
+> 状态：阶段 1 与阶段 2 的关键部分已实现（2026-12-26）。实现范围与后续缺口见 [长任务监控实现记录](long-task-monitoring-implementation.md)。
 > 日期：2026-12-26。  
 > 范围：长任务执行期间的等待、监控、唤醒和资源预算。本文保留原始设计与分阶段计划，不规定具体模型或生成服务。  
 > 相关：[架构说明](../architecture.md)、[统一能力层与 Interoperable Context 计划](interoperable-context-plan.md)。

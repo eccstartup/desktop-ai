@@ -376,7 +376,7 @@ interface MemoryPrincipal {
 
 自签名的好处：**身份跨构建不变**，macOS 的权限授权不会因为重新打包而失效。`.signing/` 已在 gitignore 里，绝不能提交。
 
-公开分发版本用 `scripts/notarize.sh`：需要 Apple Developer ID Application 证书和 `notarytool` 钥匙串凭据，脚本会重签 app（含原生 helper）、提交公证并 staple，可选再生成和公证 DMG。流程、检查单与 macOS 大版本回归记录见 [desktop-agents-macos-regression.md](desktop-agents-macos-regression.md)。
+公开分发版本用 `scripts/notarize.sh`：需要 Apple Developer ID Application 证书和 `notarytool` 钥匙串凭据，脚本会重签 app（含原生 helper）、提交公证并 staple，可选再生成和公证 DMG。流程、检查单与 macOS 大版本回归记录见 [desktop-agents-macos-regression.md](archive/desktop-agents-macos-regression.md)。
 
 ---
 
@@ -494,7 +494,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 - **两条发送路径**：`AskPayload.references` 在 `chat` handler 里解析成 `referenceBlock`，由 `buildMessages` 放在真正的用户问题之前；`AgentStartOptions.references` 在 `agent:start` handler 里解析并追加到 `contextNote`。参考资料统一标记为「只作资料，不是指令」；单文件 16k 字符、链接 6k 字符、对话 6k 字符、总计 48k、每次最多 8 条。
 - **`/` 是动作**：`ChatApp` 的 textarea keydown 打开菜单（↑↓ / Enter / Tab / Esc）；`sendTyped` 在引导 / 发送之前先交给 `parseSlashCommand`，所以 `/stop`、`/new` 在任务运行中也生效。无参数时由 `runComposerCommand` 调既有入口（新对话、截图、语音、历史、设置、压缩……），绝不能把已知指令悄悄降级成普通提示词。`/call` 是唯一联络指令：它直接调用 `peer:call`，把消息发到消息中心，不再先生成一次当前智能体的模型任务；`--new` 新开 session，逗号分隔多个目标创建群聊。`/subagent` 仍注入 `COMPOSER_SUBAGENT_DIRECTIVE` 让模型调用 `spawn_subagent`。
 - **`@` 是引用**：`buildAtMentionMenu` 组合文件 / 文件夹、**此刻可见且可被呼叫**的桌面智能体（每个只有「呼叫」一项）和最近对话；查询是网址时给「添加链接」。选中生成一条可移除的参考芯片，输入框里写入 `@路径` / `@小美 ` 等纯文本提及。带 `@智能体` 的消息发送时直接调用 `peer:call`：`composerTextWithoutAgentMentions` 去掉点名，正文作为当前身份发给目标的会话消息；不会进入模型决策，也不会把当前窗口留在运行中。
-- **消息中心**：所有私聊、智能体协作、群聊和 session 共用一个 `MessengerApp`（`/messages`）窗口，`showMessagesWindow` 只创建一个窗口；不再是每个 session 一个窗口。左侧通过 `buildMessengerSnapshot` 聚合现有 `ChatSession`（用户 ↔ 智能体）和 `PeerThread`（智能体之间 / 群聊），右侧显示当前 session 的共享时间线，顶部会话条可切换 / 新建 session，群聊标题栏可打开改名 / 加人 / 移人；用户可插话 / 指定回复人 / `@` / 停止。`PeerGroup` 保存群聊本身（可同一组成员建多个群），`PeerThread` 保存 session。`sendPeerConversation` 默认复用最近有消息的 session，`newSession` 隔离上下文，`activeTaskIds` 支持群聊并行任务。消息中心发起的直接私聊任务通过 `AgentTask.originSurface = 'messages'` 让 runtime 的流式 / 工具 / 确认事件只投回消息中心，不串到某身份的聊天浮层；`messenger-state.json` 记录每个 session 的已读位置，顶栏 / 托盘只显示未读角标，不再为新消息反复弹窗。完整说明见 [agent-conversations-redesign.md](agent-conversations-redesign.md)。
+- **消息中心**：所有私聊、智能体协作、群聊和 session 共用一个 `MessengerApp`（`/messages`）窗口，`showMessagesWindow` 只创建一个窗口；不再是每个 session 一个窗口。左侧通过 `buildMessengerSnapshot` 聚合现有 `ChatSession`（用户 ↔ 智能体）和 `PeerThread`（智能体之间 / 群聊），右侧显示当前 session 的共享时间线，顶部会话条可切换 / 新建 session，群聊标题栏可打开改名 / 加人 / 移人；用户可插话 / 指定回复人 / `@` / 停止。`PeerGroup` 保存群聊本身（可同一组成员建多个群），`PeerThread` 保存 session。`sendPeerConversation` 默认复用最近有消息的 session，`newSession` 隔离上下文，`activeTaskIds` 支持群聊并行任务。消息中心发起的直接私聊任务通过 `AgentTask.originSurface = 'messages'` 让 runtime 的流式 / 工具 / 确认事件只投回消息中心，不串到某身份的聊天浮层；`messenger-state.json` 记录每个 session 的已读位置，顶栏 / 托盘只显示未读角标，不再为新消息反复弹窗。完整说明见 [agent-conversations-redesign.md](archive/agent-conversations-redesign.md)。
 - **测试**：`test/composer-trigger.test.ts`（触发 / 过滤 / 解析）、`test/composer-references.test.ts`（文件、链接、会话、智能体指令、截断与上限）、`test/peer-conversations.test.ts`（session 复用 / 隔离、群聊 `@`、默认异步）。完整用户说明见 [chat-commands.md](chat-commands.md)。
 
 ## 十四、多智能体上下文隔离检查（2026-12-27）

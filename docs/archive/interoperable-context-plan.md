@@ -1,6 +1,6 @@
 # 知了统一能力层与 Interoperable Context 架构计划
 
-> 状态：阶段 0–5 已全部落地（含 Context Bundle v1 桌面端接线、运行中撤销审计、按身份启用、安装记录备份与健康诊断；触发器 Provider、导入历史 / 冲突替换 / 一键重新导出、按文档启停导入指令；阶段 5 特权能力宿主 + 会议会话验证 + hooks 受控子集），并补齐 Agent Plugins 1.1.0 标准导出与知识 / 导入成果的 `TaskCapabilityPlan.context` 绑定。实现记录见 [capability-kernel.md](../capability-kernel.md)，阶段 5 细节见 [privileged-capability-host.md](../privileged-capability-host.md)，边界与命名空间决策见 [ADR 0001](../adr/0001-interoperable-context-boundaries.md)。  
+> 状态：阶段 0–5 已全部落地（含 Context Bundle v1 桌面端接线、运行中撤销审计、按身份启用、安装记录备份与健康诊断；触发器 Provider、导入历史 / 冲突替换 / 一键重新导出、按文档启停导入指令；阶段 5 特权能力宿主 + 会议会话验证 + hooks 受控子集），并补齐 Agent Plugins 1.1.0 标准导出与知识 / 导入成果的 `TaskCapabilityPlan.context` 绑定。实现记录见 [capability-kernel.md](capability-kernel.md)，阶段 5 细节见 [privileged-capability-host.md](../privileged-capability-host.md)，边界与命名空间决策见 [ADR 0001](../adr/0001-interoperable-context-boundaries.md)。
 > 日期：2026-12-26  
 > 目标：让知了以后增加能力时不再逐个改主任务循环；让用户能把自己的指令、技能、知识和成果带到其他 AI 工具里，也能从其他工具带回来。
 

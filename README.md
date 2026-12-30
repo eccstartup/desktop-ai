@@ -408,7 +408,7 @@ docs/             使用指南、架构、截图
 - 只在 Apple Silicon + macOS 26 上验证过
 - 部分 Java / 游戏 / Canvas 应用不暴露无障碍树，只能退回坐标点击
 - 多显示器时按「鼠标所在的那块屏」截图；双显示器 / 跨显示器 Space 的多智能体真机验收仍在继续（单显示器多 Space 已验证）
-- 默认本地构建未做 Apple 公证，需要手动绕过 Gatekeeper；公开分发的签名 / 公证流程见 [桌面智能体 macOS 回归记录](docs/desktop-agents-macos-regression.md)
+- 默认本地构建未做 Apple 公证，需要手动绕过 Gatekeeper；公开分发的签名 / 公证流程见 [桌面智能体 macOS 回归记录](docs/archive/desktop-agents-macos-regression.md)
 - 长任务运行期间同一身份仍只跑一个前台任务；退出应用后不会继续执行，下次启动才恢复；真实模型的长任务基准需要自备模型与 Key，仓库只提供固定用例和可重跑入口
 - 主动智能体的「执行」模式目前每个有副作用的动作都要确认；应用触发只识别前台应用变化，暂不区分首次启动；关注任务仍由主身份运行
 - 脚本运行列表只在内存里；退出知了时会结束所有子进程组，下次启动不会恢复上次的循环脚本
@@ -431,7 +431,7 @@ docs/             使用指南、架构、截图
 - [人类控制与能力发现](docs/control-and-capabilities.md)：脚本 / 循环与打断、招呼卡、桌面术语与能力建议
 - [能力包开发规范（给智能体）](docs/capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、安装约束与验收清单
 - [文稿：解析器、阅读器与智能体操作](docs/documents.md)：内置格式、工具、阅读器、能力包文稿提供方契约与已知限制
-- [能力内核改造记录](docs/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
+- [能力内核改造记录](docs/archive/capability-kernel.md) · [特权能力宿主](docs/privileged-capability-host.md) · [边界与命名空间 ADR](docs/adr/0001-interoperable-context-boundaries.md)
 - [更新日志](CHANGELOG.md) · [最新发布说明](https://github.com/eccstartup/desktop-ai/releases/latest)
 
 ## 许可证

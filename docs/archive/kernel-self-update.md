@@ -1,7 +1,7 @@
 # 自包含内核自更新、插件闭环与本地客户端 API
 
-> 对应 [剩余待办](remaining-todos.md) 的 P0 自我更新闭环、P0 凭据与独立运行时 API、P1 进度 / 集成验证 / 手动反思 / 获取预算，以及 P2 的部分扩展管理与事件源能力。
-> 内核侧机制在独立仓库 `zhiliao-core`（当前快照见 [README](../README.md) 与 `vendor/zhiliao-core.snapshot.json`）。
+> 对应 [剩余待办](../remaining-todos.md) 的 P0 自我更新闭环、P0 凭据与独立运行时 API、P1 进度 / 集成验证 / 手动反思 / 获取预算，以及 P2 的部分扩展管理与事件源能力。
+> 内核侧机制在独立仓库 `zhiliao-core`（当前快照见 [README](../../README.md) 与 `vendor/zhiliao-core.snapshot.json`）。
 
 ## 1. 内核与桌面宿主的边界
 
@@ -81,7 +81,7 @@
 - **协作取消与进度**：扩展 runner 支持 `cancel` 消息、`context.signal` 与 `context.progress()`；宿主先发协作取消，经有界宽限后仍强制回收子进程；每次调用最多转发 200 条进度，字段受限；`partial` 部分结果经 `ToolResult.partial` 转发；超时 / 取消仍保留原有失败状态。
 - **立即反思**：设置页「立即反思一次」走 `SelfReflectionScheduler.triggerNow()`，不等待空闲阈值、也不要求自动反思开关打开，但仍受最短间隔、每日模型调用预算、运行中任务检查与模型 / 权限配置约束，并计入同一份反思记录与计数。
 - **扩展获取成本**：`selfEvolution.acquisitionMaxCallsPerDay`（默认 12）、`acquisitionMaxTokensPerDay`（默认 500000）、`acquisitionMaxCostUsdPerDay`（默认 2）单独约束第 4 层作者模型调用；`growth-budget.json` 按本地日期累计 token / 费用，获取历史显示逐次尝试成本、停止原因与建议退避。
-- **按工具启停、图标与状态修复**：扩展清单支持可选 `icon`（png / svg / webp / jpeg，宿主只从已安装版本读取、限制 64KB 并转为 data URL 显示）；扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源 / 远程签名源）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。发布签名与远程签名更新源的信任边界、`release.json` 格式、签名脚本与远程源限制见 [扩展发布签名与远程更新源](extension-release-signing.md)。
+- **按工具启停、图标与状态修复**：扩展清单支持可选 `icon`（png / svg / webp / jpeg，宿主只从已安装版本读取、限制 64KB 并转为 data URL 显示）；扩展条目显示来源 / 签名说明、更新策略（手动 / 本地目录源 / 远程签名源）、支持按工具停用投影（不改权限 / 审批边界）、重装 / 修复（保留原启停状态、不自动批准新增权限）、清理扩展数据、回滚 / 卸载；重装前先重新走统一隔离验证，凭据与生长记录同页展示。发布签名与远程签名更新源的信任边界、`release.json` 格式、签名脚本与远程源限制见 [扩展发布签名与远程更新源](../extension-release-signing.md)。
 - **事件源唤醒**：`StandaloneRuntime` 支持 `eventSources.watchPaths` / `debounceMs`（CLI 用 `ZHILIAO_WATCH_PATHS` 配置逗号分隔路径），文件变化只提前唤醒正常 tick，仍受同一权限、预算和单执行者约束。
 
 ## 8. 实际验证记录
@@ -100,11 +100,11 @@
 - **外部监督者真实接管（临时根目录 / 隔离 userData）**：用 `out/supervisor/supervisor.mjs --root /tmp/zh-supervisor --app <打包应用> --app-user-data-dir /tmp/zh-supervisor-userdata` 启动监督者，确认它登记应用槽、启动打包应用并写出健康握手。随后：
   1. 在隔离 userData 里用打包工具链构建并激活带标记的内核候选；结束应用进程后，监督者重新拉起同一应用槽（新 pid），标记文件出现 `candidate-kernel-loaded`，内核状态自动进入观察期并在 1500ms 后提升为 `current/stable`；监督者应用槽仍为 `external-0.19.0-e6acdef0`、`current=stable`、无候选。
   2. 再激活故意自检失败的内核候选并结束进程；监督者再次拉起同一应用槽，内核状态回退到上一稳定版本 `k-af3a05de360f`，坏候选标记 `failed`，监督者应用槽不变、运行进程健康。
-- 未作为“真实端到端已验证”宣称的内容：完整真实模型驱动下「身份 / 记忆 / 承诺 / 演化目标 / 未完成任务在新版本和回滚后继续」的用户级跑通；真实 LaunchAgent 安装到本机当前应用并由监督者接管整包更新 / 回滚仍按 [supervisor.md](supervisor.md) 由用户在本机执行。
+- 未作为“真实端到端已验证”宣称的内容：完整真实模型驱动下「身份 / 记忆 / 承诺 / 演化目标 / 未完成任务在新版本和回滚后继续」的用户级跑通；真实 LaunchAgent 安装到本机当前应用并由监督者接管整包更新 / 回滚仍按 [supervisor.md](../supervisor.md) 由用户在本机执行。
 
 ## 9. 仍存在的限制
 
 - 本机分发仍是 `Zhiliao Local Signing` 本地自签名，不做 Apple 公证；正式公开分发需要 Developer ID、公证和 TeamIdentifier 校验。
-- 内核版本槽与桌面完整应用版本槽是两条路径：内核 / 插件自更新只写 `userData/kernel` 与 `extensions`；桌面宿主、UI、原生行为仍通过完整应用更新器 / 监督者。手工 DMG 覆盖 `/Applications` 的流程与监督者版本槽仍需按 [supervisor.md](supervisor.md) 统一。
+- 内核版本槽与桌面完整应用版本槽是两条路径：内核 / 插件自更新只写 `userData/kernel` 与 `extensions`；桌面宿主、UI、原生行为仍通过完整应用更新器 / 监督者。手工 DMG 覆盖 `/Applications` 的流程与监督者版本槽仍需按 [supervisor.md](../supervisor.md) 统一。
 - 尚未给内核版本槽建立每槽独立状态副本；内核切换共享 userData，回滚依赖交接、快照和状态格式向前 / 已知字段兼容。正式跨版本状态迁移仍以实际端到端结果为准。
 - 外部监督者的 LaunchAgent 仍未自动安装；本轮的打包应用验证使用隔离 userData，不自动改动本机正在使用的监督者状态。

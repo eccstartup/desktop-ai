@@ -2,7 +2,7 @@
 
 > 状态：已实施（2026-12-28）
 > 范围：知了（zhiliao）多智能体本地存储
-> 设计细节见 [架构说明 · 存储](architecture.md#七存储智能体的环境状态) 和 `test/state-environment.test.ts`
+> 设计细节见 [架构说明 · 存储](../architecture.md#七存储智能体的环境状态) 和 `test/state-environment.test.ts`
 > 核心主张：先定义智能体的环境状态空间和访问契约，再选存储实现。存储是环境的一部分——读写是动作，检索结果是观察，检查点和分支是环境能力。
 
 ## 0. 最终决定
@@ -89,7 +89,7 @@ LiveTask ──memoryPrincipalFor──▶ MemoryPrincipal
 
 - `test/state-environment.test.ts` 覆盖：ref 解析、身份隔离、越权读写/删除、共享跟随更新、撤销/删除失效、子智能体候选、版本恢复、会话隔离与 50 段上限、旧数据迁移与备份、FTS 更新、导出导入、整理候选不直接改数据。
 - 全量测试、Node/渲染进程 TypeScript 检查、生产构建通过（见最终交付说明）。
-- 存储设计、迁移路径、共享/候选/版本/会话与“不做什么”写入 [架构说明](architecture.md)。
+- 存储设计、迁移路径、共享/候选/版本/会话与“不做什么”写入 [架构说明](../architecture.md)。
 
 ## 7. 明确不做 / 后续
 

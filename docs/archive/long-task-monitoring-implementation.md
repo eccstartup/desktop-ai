@@ -1,14 +1,14 @@
 # 长任务监控实现记录
 
 > 日期：2026-12-26。  
-> 对应方案：[省资源的长任务监督内核方案](archive/resource-saving-long-task-monitoring-plan.md)。  
+> 对应方案：[省资源的长任务监督内核方案](resource-saving-long-task-monitoring-plan.md)。
 > 本轮落地阶段 1 及阶段 2 的关键部分；阶段 3 的独立监督决策和阶段 4 的更多提供方适配尚未实现。
 
 ## 已落地
 
 ### 1. 外部操作与等待契约
 
-[`src/shared/operations.ts`](../src/shared/operations.ts) 定义纯数据契约：
+[`src/shared/operations.ts`](../../src/shared/operations.ts) 定义纯数据契约：
 
 - `ExternalOperation`：任务归属、提供方、句柄、状态、进度、完成契约、截止时间、停滞阈值、事实版本和唤醒计数；
 - `OperationObservation`：适配器或回调提交的状态 / 进度 / 结果 / 错误；
@@ -18,7 +18,7 @@
 
 ### 2. 宿主操作监控器
 
-[`src/main/agent/operations/manager.ts`](../src/main/agent/operations/manager.ts) 实现 `OperationManager`，持久化到数据目录的 `operations.json`。
+[`src/main/agent/operations/manager.ts`](../../src/main/agent/operations/manager.ts) 实现 `OperationManager`，持久化到数据目录的 `operations.json`。
 
 - 单调度 tick 每 500ms 检查到期操作；没有到期操作时不调用适配器。
 - 同一操作有进行中的检查时不重复发起；检查失败采用退避，连续 3 次失败才把状态标为 `unknown` 并产生一次待处理唤醒，不伪装成失败。
@@ -35,10 +35,10 @@
 Runtime 新增任务状态 `waiting` 和 `waitingOperationIds`：
 
 - `start_script` 新增 `waitForCompletion`、`expectedDurationMs`、`stallAfterMs`。一次性后台命令设置 `waitForCompletion: true` 后，本轮工具结果写入上下文，任务进入等待，不发起下一次模型请求。
-- 新增 `wait_for_operation` 与 `list_operations`（[operation-tools.ts](../src/main/agent/tools/operation-tools.ts)）。前者可把已有操作重新交给内核等待；后者只读当前任务的操作，不需要模型轮询。
+- 新增 `wait_for_operation` 与 `list_operations`（[operation-tools.ts](../../src/main/agent/tools/operation-tools.ts)）。前者可把已有操作重新交给内核等待；后者只读当前任务的操作，不需要模型轮询。
 - 等待时释放 UI 租约、清空运行时屏幕观察（保留用户上传的图片）、保存检查点，并让出该身份的前台执行位；同一身份的另一个对话可以继续工作。后台任务保留各自的队列位。
 - 宿主只发出 `agent:operation-waiting`、`agent:operation-updated` 事件更新界面。聊天页展示操作标签、状态和进度；更新这些状态不请求模型。
-- 进入等待时执行一次确定性的上下文压缩（[`operation-context.ts`](../src/main/agent/operation-context.ts)）：只保留最近一份系统指令、原任务、仍有效的用户补充（上限 8000 字符，优先最近内容）、`ask_user` 得到的用户明确回答，以及运行时生成的当前状态卡。旧助手文本、旧工具调用与输出、旧屏幕观察和旧操作事件不再发送；用户主动上传的图片保留。状态卡由事实直接拼成，不调用摘要模型。
+- 进入等待时执行一次确定性的上下文压缩（[`operation-context.ts`](../../src/main/agent/operation-context.ts)）：只保留最近一份系统指令、原任务、仍有效的用户补充（上限 8000 字符，优先最近内容）、`ask_user` 得到的用户明确回答，以及运行时生成的当前状态卡。旧助手文本、旧工具调用与输出、旧屏幕观察和旧操作事件不再发送；用户主动上传的图片保留。状态卡由事实直接拼成，不调用摘要模型。
 - 压缩前的完整上下文经脱敏后快照到 `contexts/<taskId>.before-wait.json`，供本地排查；模型下一次请求只使用压缩后的上下文。屏幕快照、同伴感知签名和重复动作检测状态同时重置，避免继续使用旧界面或旧上下文的派生判断。
 - 真正唤醒时，只在压缩后的上下文后补一条由宿主生成的“长操作事件”，包含操作最新事实、结果摘要、输出尾部、完成契约和剩余唤醒次数；不重放历史工具步骤，也不附加旧截图。若是应用重启后从检查点恢复，会使用已经压缩的检查点，在首次模型请求前注入同样的操作摘要，同时不再自动抓屏。
 - 终态 / 停滞 / 截止事件由适配器或调度器产生，经单调版本和已处理标记确认，避免完成时被多次唤醒。
@@ -49,19 +49,19 @@ Runtime 新增任务状态 `waiting` 和 `waitingOperationIds`：
 
 ### 4. 界面事件
 
-`AppEvent` 新增三类运行时事件（[api.ts](../src/shared/api.ts)）：
+`AppEvent` 新增三类运行时事件（[api.ts](../../src/shared/api.ts)）：
 
 - `agent:operation-waiting`：任务休眠，界面显示当前操作；
 - `agent:operation-updated`：仅由宿主进度变化产生，模型不参与；
 - `agent:operation-wake`：操作已触发唤醒，聊天页收起等待状态。
 
-[ChatApp.tsx](../src/renderer/src/views/ChatApp.tsx) 用这些事件显示等待卡片，等待期间不再显示模型“思考中”的省略号，也不把工具时间线视为仍在运行。
+[ChatApp.tsx](../../src/renderer/src/views/ChatApp.tsx) 用这些事件显示等待卡片，等待期间不再显示模型“思考中”的省略号，也不把工具时间线视为仍在运行。
 
 ### 5. 测试
 
-- [`test/operations.test.ts`](../test/operations.test.ts)：终态去重、进度安静、停滞与再次进展、截止、连续检查失败转 `unknown`、重启后恢复待处理终态、重复观察不涨版本。
-- [`test/operation-context.test.ts`](../test/operation-context.test.ts)：系统指令与用户输入保留、旧对话 / 工具输出 / 屏幕观察丢弃、用户上传图片保留、二次压缩仍然保留答案且不重复目标、缺失主提示时补回。
-- [`test/runtime-operations.test.ts`](../test/runtime-operations.test.ts)：等待期间模型调用次数不增加；完成后只唤醒一次；停止等待任务不再次唤醒；模拟重启后从检查点恢复；停滞唤醒后可再次等待；用户 steer 唤醒；暂停后恢复；等待时让出前台槽位并把唤醒排在另一个对话之后；实际唤醒请求不再包含旧对话文本，但保留状态卡、用户回答和操作事件。
+- [`test/operations.test.ts`](../../test/operations.test.ts)：终态去重、进度安静、停滞与再次进展、截止、连续检查失败转 `unknown`、重启后恢复待处理终态、重复观察不涨版本。
+- [`test/operation-context.test.ts`](../../test/operation-context.test.ts)：系统指令与用户输入保留、旧对话 / 工具输出 / 屏幕观察丢弃、用户上传图片保留、二次压缩仍然保留答案且不重复目标、缺失主提示时补回。
+- [`test/runtime-operations.test.ts`](../../test/runtime-operations.test.ts)：等待期间模型调用次数不增加；完成后只唤醒一次；停止等待任务不再次唤醒；模拟重启后从检查点恢复；停滞唤醒后可再次等待；用户 steer 唤醒；暂停后恢复；等待时让出前台槽位并把唤醒排在另一个对话之后；实际唤醒请求不再包含旧对话文本，但保留状态卡、用户回答和操作事件。
 
 验证：
 
