@@ -5,7 +5,7 @@ const h = (ctx: ToolContext): RuntimeHooks => ctx.hooks as unknown as RuntimeHoo
 
 /**
  * 把“安装能力包/插件”开放给桌面对话里的智能体。
- * 只注册在 chat 来源；预览只读，安装固定要求确认，且没有启用/停用/卸载动作。
+ * 只注册在桌面 chat / code 来源；预览只读，安装、启用 / 停用与卸载都固定要求确认。
  */
 export function registerCapabilityPluginTools(registry: ToolRegistry): void {
   registry.register(
@@ -92,6 +92,68 @@ export function registerCapabilityPluginTools(registry: ToolRegistry): void {
         return { ok: false, content: '', error: '当前任务不能查看能力包。' }
       }
       return hook.listCapabilityPlugins()
+    }
+  )
+
+  registry.register(
+    {
+      name: 'set_capability_plugin_enabled',
+      title: '启用或停用能力包',
+      description:
+        '启用或停用一个已安装的 Agent Plugin / Agent Skill。启用会让它的 Skills、MCP Server 与 hooks 对之后的新任务生效；停用只收紧之后的任务，不删除安装文件与数据。会请求用户确认。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          nameOrId: { type: 'string', description: '已安装插件的名称或 id；先用 list_capability_plugins 查看' },
+          enabled: { type: 'boolean', description: 'true 启用，false 停用' }
+        },
+        required: ['nameOrId', 'enabled']
+      },
+      source: 'builtin',
+      risk: 'write',
+      confirm: 'always',
+      maxOutputChars: 4000
+    },
+    async (args, ctx) => {
+      const hook = h(ctx)
+      if (!hook.setCapabilityPluginEnabled) {
+        return { ok: false, content: '', error: '当前任务不能启停能力包。' }
+      }
+      return hook.setCapabilityPluginEnabled({
+        nameOrId: String(args['nameOrId'] ?? ''),
+        enabled: args['enabled'] === true
+      })
+    }
+  )
+
+  registry.register(
+    {
+      name: 'uninstall_capability_plugin',
+      title: '卸载能力包',
+      description:
+        '卸载一个已安装的 Agent Plugin / Agent Skill：移除受管安装副本并清理它写入的 MCP 配置，之后的新任务不再看到它。默认保留插件数据目录；会请求用户确认。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          nameOrId: { type: 'string', description: '已安装插件的名称或 id；先用 list_capability_plugins 查看' },
+          purgeData: { type: 'boolean', description: '是否同时删除插件自己的数据目录（默认 false）' }
+        },
+        required: ['nameOrId']
+      },
+      source: 'builtin',
+      risk: 'write',
+      confirm: 'always',
+      maxOutputChars: 4000
+    },
+    async (args, ctx) => {
+      const hook = h(ctx)
+      if (!hook.uninstallCapabilityPlugin) {
+        return { ok: false, content: '', error: '当前任务不能卸载能力包。' }
+      }
+      return hook.uninstallCapabilityPlugin({
+        nameOrId: String(args['nameOrId'] ?? ''),
+        ...(args['purgeData'] === true ? { purgeData: true } : {})
+      })
     }
   )
 }

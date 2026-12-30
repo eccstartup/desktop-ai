@@ -111,13 +111,20 @@ describe('agent-facing capability plugin install', () => {
     expect(listCapabilityPluginsForAgent().content).toContain(`${changedPreview.name} · v1.0.0 · 已停用`)
   })
 
-  it('registers install tools only for the desktop chat source', () => {
+  it('registers install tools only for the desktop chat and code sources', () => {
     const chat = new ToolRegistry()
     installDesktopTools(chat, {}, 'chat')
     expect(chat.has('preview_capability_plugin')).toBe(true)
     expect(chat.has('install_capability_plugin')).toBe(true)
     expect(chat.getSpec('install_capability_plugin')?.confirm).toBe('always')
     expect(chat.getSpec('install_capability_plugin')?.risk).toBe('write')
+
+    const code = new ToolRegistry()
+    installDesktopTools(code, {}, 'code')
+    expect(code.has('preview_capability_plugin')).toBe(true)
+    expect(code.has('install_capability_plugin')).toBe(true)
+    expect(code.has('set_capability_plugin_enabled')).toBe(true)
+    expect(code.has('uninstall_capability_plugin')).toBe(true)
 
     const watch = new ToolRegistry()
     installDesktopTools(watch, {}, 'watch')

@@ -130,6 +130,25 @@
 
 普通对话默认都由主进程 Agent Runtime 处理，所以不需要额外打开模式就能操作电脑；设置里关闭「启用主进程 Agent 循环」后会回到普通问答。
 
+### 对自己动手：重启、更新内核、写 / 卸载插件
+
+在对话窗口里可以直接对知了自己说：
+
+> 你重启一下
+>
+> 你更新一下某个内核能力
+>
+> 你写个插件安装上去
+>
+> 你卸载某个插件
+
+- **重启**：`kernel_restart` 只重启应用，不改内核版本；由外部监督者管理时在同一应用版本槽上重新拉起。
+- **更新内核**：`kernel_*` 工具在受管内核源码副本里读写、编译、跑测试、签名并登记候选，再受控重启；启动自检失败或观察期崩溃自动回滚上一稳定版本。构建失败会先修复再重试，不会把未验证的修改当成已生效。
+- **写插件 / 安装插件**：`grow_extension` 根据描述让知了自己编写可执行扩展并安装，在预授权范围内启用；缺权限 / 凭据时停在等待授权。已有本地扩展目录时先用 `preview_extension` 预览，再用 `install_extension` 安装。
+- **启停 / 卸载插件**：`list_extensions` / `list_capability_plugins` 先确认对象，再用 `enable_extension` / `disable_extension` / `uninstall_extension` 或 `set_capability_plugin_enabled` / `uninstall_capability_plugin`；安装第三方代码、启停与卸载都会再次请求确认。卸载默认保留扩展数据。
+
+这些工具只对桌面 `chat` / `code` 任务开放，不从 IM、自动化、关注任务或对等消息触发；知了在自主演化任务里也可以调用同一套工具。完全由它自己发起的内核更新 / 扩展获取仍受「自动执行」「自动更新」开关、模型预算与宿主预授权约束，默认关闭；对自身重启、卸载扩展等操作不会绕过确认与权限边界。
+
 动作集（参考 Selenium）：
 
 | 动作 | 说明 |
@@ -226,7 +245,7 @@
 - **能力包**：本地导出 / 导入 Skills + MCP 服务器配置，方便换机或分享；不含 MCP 密钥和 OAuth token，导入的 MCP 默认停用。设置页还可把选中的 Skills + MCP 导出为符合 Agent Plugins 1.1.0 的标准包（`plugin.json` / `skills/` / `mcp.json`）：只写标准字段和可移植占位符，不导出宿主配置、凭证、hooks 或 hook 授权。
 - **能力安装**：设置 → 能力与连接 → 能力包 → 能力安装，从本地目录先预览再安装 Agent Plugin 或 Agent Skill，安装后默认停用；可启用 / 停用 / 重新安装 / 卸载，按身份限定生效范围，查看健康问题，并保留最近 10 份安装记录备份。安装上限 2,000 个文件 / 50 MB / 8 层目录，拒绝符号链接。
 - **可携带上下文包**：同一页的「可携带上下文包」（Context Bundle v1）按资料快照、Skills、项目 AGENTS.md 和成果文件导出，导入目录或 zip 前也先预览；导入的资料成为新的本地快照并保留来源 / 标签 / 许可 / 快照时间，导入的 Skill 默认停用，同名冲突默认跳过、可显式替换。疑似密钥默认拒绝导出，可查看导入历史与一键重新导出。
-- **第三方插件**：可以在设置里从本机目录预览并安装 Agent Plugins，也可以在桌面对话里让知了用 `preview_capability_plugin` → `install_capability_plugin` 安装（必须带预览返回的内容哈希并二次确认）；只接受本地目录，装完仍默认停用，启用、停用、卸载由用户在设置里操作。`hooks.json` 默认不执行，逐项授权后只运行 `SessionStart` / `PostToolUse` 的只读 `additional_context`（独立子进程、最小环境、3 秒超时），其他事件不支持。第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
+- **第三方插件**：可以在设置里从本机目录预览并安装 Agent Plugins，也可以在桌面对话里让知了用 `preview_capability_plugin` → `install_capability_plugin` 安装（必须带预览返回的内容哈希并二次确认）；只接受本地目录，装完仍默认停用。之后可以让知了用 `set_capability_plugin_enabled` 启停（会再次请求确认），或用 `uninstall_capability_plugin` 卸载（默认保留插件数据）。`hooks.json` 默认不执行，逐项授权后只运行 `SessionStart` / `PostToolUse` 的只读 `additional_context`（独立子进程、最小环境、3 秒超时），其他事件不支持。第三方插件源码与说明放在 `plugins/`，不随知了安装包分发。
 - **上下文与项目**：默认达到 200K tokens 自动压缩（保留目标、约束、来源、最近观察，阈值 / 比例可调）；项目根目录通过系统文件夹选择器选择，有项目指令与项目记忆作用域；文件工具进入子目录时会读取「工作区根 → 目标目录」的 AGENTS.md 链并记下来源与哈希。Thinking 深度可选关闭 / 首轮规划 / 每轮，输入框的「深度」按钮还能只对本次任务开启首轮 thinking。
 
 ### 更多能力
@@ -237,6 +256,7 @@
 | 文稿 | 内置 DOCX / XLSX / PPTX / PDF / Markdown / TXT 解析器、独立阅读器（托盘或 设置 → 能力与连接 → 文稿阅读器）和 `document_read / document_view_pages / document_edit / document_create / document_providers` 工具；Word 支持替换文本与追加段落，Excel 支持单元格与工作表操作，PowerPoint 支持替换文本，PDF 支持文字提取、逐页渲染、页面级操作与页面图片识别（`document_view_pages`）。其他格式由能力包声明并提供 MCP 工具，启用后自动接入。详见 [文稿文档](docs/documents.md) |
 | 子代理宠物网 | `spawn_subagent` 派生的子代理会变成桌面上透明舞台里的小猫（15 只不同品种），头顶有实时状态，父子 / 兄弟通信有连线；关掉舞台不影响子代理执行 |
 | 统一能力层 | 每个任务启动时生成一份能力计划，统一列出工具、Skills、项目 AGENTS.md、资料快照、导入成果、触发器与会议会话，并记录来源、授权、排除原因与 revision；运行中停用 / 卸载能力会立即收紧当前任务，新启用的能力只对后续任务生效 |
+| 对自己动手 | 对话里说「重启一下」「更新某个内核能力」「写个插件安装上去」「卸载某个插件」即可；`kernel_*`、`grow_extension`、`*_extension` 与能力包管理工具让知了管理自己的运行与扩展，安装 / 启停 / 卸载都会确认，自主演化任务也可调用同一套工具 |
 | 长任务工作 | 任务契约（交付物、验收、约束、假设与版本）、任务内有限范围授权、宿主验收与只读第二读者、完成报告；`update_task_brief` / `request_task_grant` / `record_decision` / `record_attempt` 等工具和任务卡；关窗继续、等待不超时、安全任务重启续跑；详见 [长任务工作能力](docs/long-task-work.md) |
 | 可恢复任务 | 检查点与事件日志让同一个任务身份可恢复预算、计划与上下文；工具执行前先记意图，崩溃后不盲目重放 UI、写入、网络等副作用，先把结果标为未知再观察；重启后仍在等待回答 / 确认的交互会恢复成原来的界面 |
 | 长操作等待 | `start_script` 可传 `waitForCompletion`，`wait_for_operation` / `list_operations` 查看并等待本地长操作；任务在等待期间休眠、释放界面与前台执行位，只在完成 / 失败 / 取消 / 停滞 / 超时 / 状态未知时唤醒一次，带着最新结果继续。默认最多自动唤醒 4 次，超过后暂停等你恢复 |

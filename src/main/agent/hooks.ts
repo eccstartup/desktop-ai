@@ -117,6 +117,14 @@ export interface RuntimeHooks {
     expectedHash: string
   }): Promise<{ ok: boolean; content: string; error?: string; name?: string }>
   listCapabilityPlugins?(): Promise<{ ok: boolean; content: string; error?: string }>
+  setCapabilityPluginEnabled?(input: {
+    nameOrId: string
+    enabled: boolean
+  }): Promise<{ ok: boolean; content: string; error?: string }>
+  uninstallCapabilityPlugin?(input: {
+    nameOrId: string
+    purgeData?: boolean
+  }): Promise<{ ok: boolean; content: string; error?: string }>
   listPeerAgents?(): Promise<{ ok: boolean; content: string; error?: string }>
   messagePeer?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   requestPeerWork?(args: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>

@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url'
 import {
   installCapability,
   listCapabilityInstallations,
-  previewCapabilityInstall
+  previewCapabilityInstall,
+  setCapabilityInstallEnabled,
+  uninstallCapability
 } from './installations'
 import type {
   CapabilityInstallPreview,
@@ -136,6 +138,7 @@ export function previewCapabilityPluginForAgent(
 function summarizeInstalled(record: CapabilityInstallRecord): string {
   return [
     record.name,
+    `id: ${record.id}`,
     ...(record.version ? [`v${record.version}`] : []),
     record.enabled ? '已启用' : '已停用',
     record.kind === 'agent-plugin' ? 'Agent Plugin' : 'Agent Skill',
@@ -156,6 +159,103 @@ export function listCapabilityPluginsForAgent(): AgentPluginActionResult {
     content: records
       .map((record, index) => `${index + 1}. ${summarizeInstalled(record)}`)
       .join('\n')
+  }
+}
+
+/** 按 id / 名称找一条唯一的能力安装；名称重名时要求模型提供 id，避免卸载错对象。 */
+function findCapabilityRecord(
+  nameOrIdInput: string
+): { ok: true; record: CapabilityInstallRecord } | { ok: false; error: string } {
+  const query = typeof nameOrIdInput === 'string' ? nameOrIdInput.trim() : ''
+  const records = listCapabilityInstallations()
+  if (!records.length) {
+    return { ok: false, error: '还没有安装任何 Agent Plugin 或 Agent Skill。' }
+  }
+  if (!query) {
+    return {
+      ok: false,
+      error: `需要 nameOrId。已安装：${records.map((record) => `${record.name}（${record.id}）`).join('、')}`
+    }
+  }
+  const exact = records.find((record) => record.id === query)
+  if (exact) return { ok: true, record: exact }
+  const byName = records.filter((record) => record.name === query)
+  if (byName.length === 1) return { ok: true, record: byName[0]! }
+  if (byName.length > 1) {
+    return {
+      ok: false,
+      error: `有多个同名安装，请提供 id：${byName.map((record) => record.id).join('、')}`
+    }
+  }
+  const lower = query.toLowerCase()
+  const fuzzy = records.filter((record) => record.name.toLowerCase().includes(lower))
+  if (fuzzy.length === 1) return { ok: true, record: fuzzy[0]! }
+  if (fuzzy.length > 1) {
+    return {
+      ok: false,
+      error: `匹配到多个安装，请提供更完整的名称或 id：${fuzzy
+        .map((record) => `${record.name}（${record.id}）`)
+        .join('、')}`
+    }
+  }
+  return {
+    ok: false,
+    error: `没有找到「${query}」。已安装：${records
+      .map((record) => `${record.name}（${record.id}）`)
+      .join('、')}`
+  }
+}
+
+/**
+ * 卸载一个已安装的能力包 / 插件。默认保留插件数据目录；
+ * 卸载会移除安装副本并清理它写入的 MCP 配置，之后的动态任务不再看到它。
+ */
+export function uninstallCapabilityPluginForAgent(input: {
+  nameOrId: string
+  purgeData?: boolean
+}): AgentPluginActionResult {
+  const found = findCapabilityRecord(input?.nameOrId ?? '')
+  if (!found.ok) return { ok: false, content: '', error: found.error }
+  const result = uninstallCapability(found.record.id, {
+    purgeData: input?.purgeData === true
+  })
+  if (!result.ok) {
+    return { ok: false, content: '', error: result.error ?? '卸载失败' }
+  }
+  return {
+    ok: true,
+    content: `已卸载插件「${found.record.name}」（${found.record.id}）。${
+      input?.purgeData === true ? '它的数据目录也已清理。' : '已保留它的数据目录。'
+    }之后的动态任务不再看到它。`
+  }
+}
+
+/**
+ * 启用 / 停用一个已安装的能力包 / 插件。
+ * 启用会让它的 Skills、MCP Server 与 hooks 对之后的任务生效；工具侧必须再次请求用户确认。
+ */
+export function setCapabilityPluginEnabledForAgent(input: {
+  nameOrId: string
+  enabled: boolean
+}): AgentPluginActionResult {
+  const found = findCapabilityRecord(input?.nameOrId ?? '')
+  if (!found.ok) return { ok: false, content: '', error: found.error }
+  const record = found.record
+  if (record.enabled === input.enabled) {
+    return {
+      ok: true,
+      content: `插件「${record.name}」（${record.id}）已经是${record.enabled ? '已启用' : '已停用'}状态。`
+    }
+  }
+  const result = setCapabilityInstallEnabled(record.id, input.enabled)
+  if (!result.ok) {
+    return { ok: false, content: '', error: result.error ?? '切换启用状态失败' }
+  }
+  return {
+    ok: true,
+    content: input.enabled
+      ? `已启用插件「${record.name}」（${record.id}）。它的 Skills、MCP Server 与 hooks 会对之后的新任务生效。`
+      : `已停用插件「${record.name}」（${record.id}）。之后的动态任务不再看到它；已安装文件与数据保留。`
   }
 }
 

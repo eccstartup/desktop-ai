@@ -70,7 +70,9 @@ import { mcpManager } from '../mcp/manager'
 import {
   installCapabilityPluginForAgent,
   listCapabilityPluginsForAgent,
-  previewCapabilityPluginForAgent
+  previewCapabilityPluginForAgent,
+  setCapabilityPluginEnabledForAgent,
+  uninstallCapabilityPluginForAgent
 } from '../capability/plugin-actions'
 import { formatHookContextNotice, runPluginHooks } from '../capability/hook-runtime'
 import type { McpServerConfig } from '../mcp/client'
@@ -4296,6 +4298,24 @@ export class AgentRuntime {
         return result
       },
       listCapabilityPlugins: async () => listCapabilityPluginsForAgent(),
+      setCapabilityPluginEnabled: async (input) => {
+        const result = setCapabilityPluginEnabledForAgent(input)
+        if (result.ok) {
+          notifySkillsChanged()
+          emitAll({ type: 'capability:changed' })
+          this.notifyCapabilityChanged('plugin-enabled-changed')
+        }
+        return result
+      },
+      uninstallCapabilityPlugin: async (input) => {
+        const result = uninstallCapabilityPluginForAgent(input)
+        if (result.ok) {
+          notifySkillsChanged()
+          emitAll({ type: 'capability:changed' })
+          this.notifyCapabilityChanged('plugin-uninstalled')
+        }
+        return result
+      },
       spawnSubagent:
         (state.opts.source ?? 'chat') === 'subagent'
           ? undefined

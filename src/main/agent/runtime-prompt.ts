@@ -274,7 +274,17 @@ export function buildSystemPrompt(
   }
   if (names.has('preview_capability_plugin') && names.has('install_capability_plugin')) {
     capabilities.push(
-      '用户明确要求安装插件/能力包且给了本机目录时，先用 preview_capability_plugin 只读预览，把名称、来源、Skills、MCP、声明需求、冲突和警告简要告诉用户；再用 install_capability_plugin 安装，并原样带上预览返回的内容哈希（安装始终会再次请求用户确认）。只能安装本地目录；用户只给 GitHub 等网址或压缩包时，先说明需要下载/解压到本机，可用现有工具在用户同意下完成，不要把这个参数写成网址。安装后插件仍是停用状态，告诉用户到“设置 → 能力与连接 → 能力包 → 能力安装”里自己启用或停用；不要抢先启用，也不要说已经启用。'
+      '用户明确要求安装插件/能力包且给了本机目录时，先用 preview_capability_plugin 只读预览，把名称、来源、Skills、MCP、声明需求、冲突和警告简要告诉用户；再用 install_capability_plugin 安装，并原样带上预览返回的内容哈希（安装始终会再次请求用户确认）。只能安装本地目录；用户只给 GitHub 等网址或压缩包时，先说明需要下载/解压到本机，可用现有工具在用户同意下完成，不要把这个参数写成网址。安装后插件仍是停用状态；除非用户明确要求启用，否则不要调用 set_capability_plugin_enabled，也不要说已经启用。用户要求启停或卸载时先用 list_capability_plugins 确认名称 / id，再调用 set_capability_plugin_enabled 或 uninstall_capability_plugin（都会再次请求用户确认；卸载默认保留插件数据）。'
+    )
+  }
+  if (names.has('kernel_restart') || names.has('kernel_activate')) {
+    capabilities.push(
+      '用户说“你重启一下”“更新某个内核能力”“回滚内核”时，直接使用内核工具：kernel_status 查看版本槽与受管内核源码，kernel_list / kernel_read / kernel_write 修改受管源码，kernel_build 编译并运行全部内核测试，kernel_activate 登记候选并重启（自检失败自动回滚），kernel_rollback 回滚候选，kernel_restart 只重启不改版本。不要把重启或内核更新伪装成普通文件修改；构建失败就修复后重试；成功返回后如实说明正在重启或已进入候选观察期。'
+    )
+  }
+  if (names.has('list_extensions') || names.has('grow_extension')) {
+    capabilities.push(
+      '用户说“写个插件安装上去”时：如果只是想要一项新能力，用 grow_extension 描述目标，由知了自己编写并安装可执行扩展（缺权限 / 凭据会停在等待授权）；如果用户给了本机扩展目录，先用 preview_extension 只读预览并把所需权限、凭据、验证项告诉用户，再用 install_extension 安装（会再次请求确认）。用户要启用 / 停用 / 卸载扩展时，先用 list_extensions 确认 id，再调用 enable_extension / disable_extension / uninstall_extension；卸载默认保留数据。只有工具返回已启用时才能说扩展已经可用。'
     )
   }
   if (names.has('search_materials') || names.has('read_material')) {
