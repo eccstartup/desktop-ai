@@ -56,15 +56,54 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 hdiutil verify "$dmg"
 
+# 监督者 / 独立更新器必须随 app Resources 一起发布，并用其中的校验清单自检。
+supervisor_dir="$app/Contents/Resources/supervisor"
+for f in supervisor.mjs updater.mjs manifest.json SHA256SUMS; do
+  if [ ! -f "$supervisor_dir/$f" ]; then
+    echo "发布失败：app Resources 缺少 supervisor/$f" >&2
+    exit 1
+  fi
+done
+(cd "$supervisor_dir" && shasum -a 256 -c SHA256SUMS)
+
+# 同时发布一个可检查、可手工安装的监督者归档；DMG 内也包含同样内容。
+supervisor_tar="dist/zhiliao-${version}-arm64-supervisor.tar.gz"
+tar -czf "$supervisor_tar" -C out/supervisor .
+sums="dist/zhiliao-${version}-arm64.SHA256SUMS"
+(
+  cd dist
+  shasum -a 256 "$(basename "$dmg")" "$(basename "$supervisor_tar")"
+) > "$sums"
+
+# 可选：用已有签名身份对发布校验清单做 CMS（Detached）签名。
+# 本地自签名 / ad-hoc 发布没有 Developer ID 时不会生成签名，脚本会明确提示。
+sums_sig=""
+if [ -n "${ZHILIAO_MANIFEST_SIGN_IDENTITY:-}" ]; then
+  if security cms -S -N "$ZHILIAO_MANIFEST_SIGN_IDENTITY" -i "$sums" -o "${sums}.sig" >/dev/null 2>&1; then
+    sums_sig="${sums}.sig"
+    echo "发布校验清单已签名：${sums_sig}"
+  else
+    rm -f "${sums}.sig"
+    echo "警告：无法用 ${ZHILIAO_MANIFEST_SIGN_IDENTITY} 签名校验清单（仍需保证 DMG 的 Developer ID 签名与公证）" >&2
+  fi
+else
+  echo "提示：未设置 ZHILIAO_MANIFEST_SIGN_IDENTITY，SHA256SUMS 仅作为完整性清单，未做 CMS 签名。" >&2
+fi
+
+release_assets=("$dmg" "$supervisor_tar" "$sums")
+if [ -n "$sums_sig" ]; then
+  release_assets+=("$sums_sig")
+fi
+
 if [ "$release_exists" = 1 ]; then
   # 同版本补发：把标签移到新提交，并覆盖发布说明与同名安装包。
   git tag -f "$tag" "$commit"
   git push --force origin "${commit}:refs/tags/${tag}"
-  gh release upload "$tag" "$dmg" --repo "$repo" --clobber
+  gh release upload "$tag" "${release_assets[@]}" --repo "$repo" --clobber
   gh release edit "$tag" --repo "$repo" --latest \
     --title "知了 ${version} · macOS" --notes-file "$notes"
 else
   git push origin "${commit}:refs/tags/${tag}"
-  gh release create "$tag" "$dmg" --repo "$repo" --verify-tag --latest \
+  gh release create "$tag" "${release_assets[@]}" --repo "$repo" --verify-tag --latest \
     --title "知了 ${version} · macOS" --notes-file "$notes"
 fi

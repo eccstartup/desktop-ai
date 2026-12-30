@@ -1,0 +1,365 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { getMainAgent } from '../src/main/agents/identity-registry'
+import { ensureDesktopSelfState, desktopSelfStore } from '../src/main/self/desktop-self'
+import {
+  REFLECTION_STATE_FILE,
+  SelfReflectionScheduler,
+  type ReflectionSchedulerState
+} from '../src/main/self/reflection-scheduler'
+import { dataPath, readDataJson } from '../src/main/store'
+import type { SelfEvolutionSettings } from '../src/shared/types'
+
+// 这个测试文件使用独立的用户数据目录，避免污染真实的自我状态与预算文件。
+const testData = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiliao-reflection-scheduler-'))
+process.env['ZHILIAO_TEST_USER_DATA'] = testData
+process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+
+const agentId = getMainAgent().id
+const baseTime = new Date(2026, 0, 15, 10, 0, 0).getTime()
+const IDLE_MS = 30 * 60_000
+let now = baseTime
+
+function settings(overrides: Partial<SelfEvolutionSettings> = {}): SelfEvolutionSettings {
+  return {
+    enabled: true,
+    idleMinutes: 30,
+    minIntervalMinutes: 60,
+    maxReflectionsPerDay: 6,
+    autoExecute: false,
+    ...overrides
+  }
+}
+
+function readReflectionState(): ReflectionSchedulerState | undefined {
+  return readDataJson<ReflectionSchedulerState | undefined>(REFLECTION_STATE_FILE, undefined)
+}
+
+function evolutionJson(rung: number, title = '给任务记录增加归档能力'): string {
+  return '```json\n' +
+    JSON.stringify({
+      evolution: {
+        title,
+        reason: '任务记录持续累积，最近检索变慢',
+        rung,
+        expectedEffect: '可以按时间归档并重新检索任务记录',
+        acceptanceCriteria: ['归档后的记录仍可被检索', '归档过程可重复执行'],
+        cost: '一次代码改动',
+        risk: '低，只影响归档脚本'
+      }
+    }) +
+    '\n```'
+}
+
+describe('self reflection scheduler', () => {
+  beforeEach(() => {
+    now = baseTime
+    fs.rmSync(dataPath('self'), { recursive: true, force: true })
+  })
+
+  afterAll(() => {
+    fs.rmSync(testData, { recursive: true, force: true })
+  })
+
+  it('有前台任务时不触发模型', async () => {
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings(),
+      listAgentIds: () => [agentId],
+      listTasks: () => [{ id: 'task-running', status: 'running' }],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return JSON.stringify({ noChange: true })
+      },
+      log: () => undefined
+    })
+    now += 2 * 60 * 60_000
+    const result = await scheduler.tick()
+    expect(calls).toBe(0)
+    expect(result.modelCalls).toBe(0)
+    expect(result.ran).toBe(false)
+  })
+
+  it('空闲不足时不触发，超过阈值后触发一次反思', async () => {
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings(),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async (input) => {
+        calls += 1
+        expect(input.system).toContain('真实事实')
+        expect(input.system).toContain('JSON')
+        expect(input.user).toContain('反思事实')
+        return JSON.stringify({ noChange: true, summary: '当前方式有效' })
+      },
+      log: () => undefined
+    })
+
+    await scheduler.tick()
+    expect(calls).toBe(0)
+
+    now += IDLE_MS + 60_000
+    const result = await scheduler.tick()
+    expect(calls).toBe(1)
+    expect(result.modelCalls).toBe(1)
+    expect(result.reflections[0]?.outcome).toBe('no-change')
+  })
+
+  it('空闲反思会持久化意图、演化目标、自我记录与反思状态', async () => {
+    let calls = 0
+    let executed = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings(),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return evolutionJson(3)
+      },
+      executeProposal: async () => {
+        executed += 1
+        return { ok: true, taskId: 'should-not-run' }
+      },
+      log: () => undefined
+    })
+    now += IDLE_MS + 60_000
+    const result = await scheduler.tick()
+    expect(calls).toBe(1)
+    expect(executed).toBe(0)
+    expect(result.reflections[0]?.outcome).toBe('capability-change')
+    expect(result.reflections[0]?.evolutionId).toBeTruthy()
+
+    const read = desktopSelfStore(agentId).read()
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    const evolutions = read.state.evolutions
+    const intents = read.state.intents
+    expect(evolutions).toHaveLength(1)
+    expect(evolutions[0]?.title).toBe('给任务记录增加归档能力')
+    expect(evolutions[0]?.rung).toBe(3)
+    expect(evolutions[0]?.status).toBe('proposed')
+    expect(intents.some((intent) => intent.title === '给任务记录增加归档能力')).toBe(true)
+    expect(intents.find((intent) => intent.title === '给任务记录增加归档能力')?.status).toBe('accepted')
+    expect(Array.isArray(read.state.extensions['desktopReflections'])).toBe(true)
+
+    const persisted = readReflectionState()
+    expect(persisted?.agents[agentId]?.lastReflectionAt).toBe(now)
+    expect(persisted?.agents[agentId]?.totalReflections).toBe(1)
+    expect(persisted?.agents[agentId]?.lastSummary).toContain('演化目标')
+    expect(persisted?.modelCallsToday).toBe(1)
+    expect(persisted?.agents[agentId]?.lastError).toBeUndefined()
+  })
+
+  it('每日模型调用预算用尽时不再调用模型，并按本地日期重置', async () => {
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ minIntervalMinutes: 1, maxReflectionsPerDay: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return JSON.stringify({ noChange: true })
+      },
+      log: () => undefined
+    })
+
+    now += IDLE_MS + 60_000
+    await scheduler.tick()
+    expect(calls).toBe(1)
+    const firstDay = readReflectionState()?.day
+
+    now += IDLE_MS + 60_000
+    const blocked = await scheduler.tick()
+    expect(calls).toBe(1)
+    expect(blocked.modelCalls).toBe(0)
+    expect(blocked.reason).toContain('预算')
+    expect(readReflectionState()?.modelCallsToday).toBe(1)
+
+    now += 24 * 60 * 60_000
+    await scheduler.tick()
+    expect(calls).toBe(2)
+    const afterReset = readReflectionState()
+    expect(afterReset?.modelCallsToday).toBe(1)
+    expect(afterReset?.day).not.toBe(firstDay)
+  })
+
+  it('模型返回非 JSON 或调用失败只记录 lastError，不影响后续反思', async () => {
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ minIntervalMinutes: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        if (calls === 1) return '这不是 JSON'
+        if (calls === 2) throw new Error('network down')
+        return JSON.stringify({ noChange: true, summary: '服务恢复后确认无需改变' })
+      },
+      log: () => undefined
+    })
+
+    now += IDLE_MS + 60_000
+    const first = await scheduler.tick()
+    expect(first.modelCalls).toBe(1)
+    expect(readReflectionState()?.agents[agentId]?.lastError).toContain('JSON')
+    expect(readReflectionState()?.agents[agentId]?.lastReflectionAt).toBeUndefined()
+    // 外部服务失败不能写成自我失败，也不能污染连续自我。
+    const afterFailure = desktopSelfStore(agentId).read()
+    expect(afterFailure.ok).toBe(true)
+    if (afterFailure.ok) {
+      expect(afterFailure.state.intents).toHaveLength(0)
+      expect(afterFailure.state.evolutions).toHaveLength(0)
+    }
+
+    now += 2 * 60_000
+    await scheduler.tick()
+    expect(calls).toBe(2)
+    expect(readReflectionState()?.agents[agentId]?.lastError).toBe('network down')
+
+    now += 2 * 60_000
+    const recovered = await scheduler.tick()
+    expect(calls).toBe(3)
+    expect(recovered.modelCalls).toBe(1)
+    const persisted = readReflectionState()
+    expect(persisted?.agents[agentId]?.lastReflectionAt).toBe(now)
+    expect(persisted?.agents[agentId]?.totalReflections).toBe(1)
+    expect(persisted?.agents[agentId]?.totalAttempts).toBe(3)
+    // 保留最近一次错误的现场，便于诊断。
+    expect(persisted?.agents[agentId]?.lastError).toBe('network down')
+  })
+
+  it('设置关闭时不触发也不写状态', async () => {
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ enabled: false }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return JSON.stringify({ noChange: true })
+      },
+      log: () => undefined
+    })
+    now += 2 * 60 * 60_000
+    const result = await scheduler.tick()
+    expect(calls).toBe(0)
+    expect(result.reason).toBe('自主演化已关闭')
+    expect(fs.existsSync(dataPath(REFLECTION_STATE_FILE))).toBe(false)
+  })
+
+  it('只有事实触发（刚完成任务）且没有模型触发时跳过模型', async () => {
+    const ensured = ensureDesktopSelfState(agentId)
+    expect(ensured).toBeTruthy()
+    desktopSelfStore(agentId).recordResume({
+      at: now,
+      taskId: 'task-finished',
+      note: '刚完成一个重要任务'
+    })
+    let calls = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings(),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      // 让调度器通过空闲门控，但距上次活动仍很短，因此内核不会产生 idle 模型触发。
+      isIdle: () => true,
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return JSON.stringify({ noChange: true })
+      },
+      log: () => undefined
+    })
+    const result = await scheduler.tick()
+    expect(calls).toBe(0)
+    expect(result.modelCalls).toBe(0)
+    expect(result.ran).toBe(false)
+    expect(result.reason).toContain('不需要模型')
+  })
+
+  it('自动执行开启时第 4 层演化交给执行器并标记为执行中', async () => {
+    let calls = 0
+    let executions = 0
+    let captured: { rung?: number; title?: string; agentId?: string; evolutionId?: string } = {}
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ autoExecute: true, minIntervalMinutes: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return evolutionJson(4, '编写任务归档扩展')
+      },
+      executeProposal: async (proposal, context) => {
+        executions += 1
+        captured = {
+          rung: proposal.rung,
+          title: proposal.title,
+          agentId: context.agentId,
+          evolutionId: proposal.evolutionId
+        }
+        return { ok: true, taskId: 'task-evolution' }
+      },
+      log: () => undefined
+    })
+    now += IDLE_MS + 60_000
+    await scheduler.tick()
+    expect(calls).toBe(1)
+    expect(executions).toBe(1)
+    expect(captured.rung).toBe(4)
+    expect(captured.title).toBe('编写任务归档扩展')
+    expect(captured.agentId).toBe(agentId)
+    expect(captured.evolutionId).toBeTruthy()
+
+    const read = desktopSelfStore(agentId).read()
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    expect(read.state.evolutions[0]?.status).toBe('executing')
+    expect(read.state.evolutions[0]?.attempts).toBe(1)
+    expect(read.state.intents.find((intent) => intent.title === '编写任务归档扩展')?.status).toBe('executing')
+    const persisted = readReflectionState()
+    expect(persisted?.agents[agentId]?.lastExecution?.ok).toBe(true)
+    expect(persisted?.agents[agentId]?.lastExecution?.taskId).toBe('task-evolution')
+  })
+
+  it('即使开启自动执行，能力/记忆类提案也只记录目标不执行', async () => {
+    let executions = 0
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => settings({ autoExecute: true, minIntervalMinutes: 1 }),
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => evolutionJson(3, '记住归档前的检查清单'),
+      executeProposal: async () => {
+        executions += 1
+        return { ok: true, taskId: 'should-not-run' }
+      },
+      log: () => undefined
+    })
+    now += IDLE_MS + 60_000
+    await scheduler.tick()
+    expect(executions).toBe(0)
+    const read = desktopSelfStore(agentId).read()
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    expect(read.state.evolutions[0]?.status).toBe('proposed')
+    expect(read.state.evolutions[0]?.rung).toBe(3)
+  })
+})

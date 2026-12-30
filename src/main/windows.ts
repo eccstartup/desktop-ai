@@ -32,6 +32,7 @@ import type { GreetingContent } from '../shared/nudge'
 import type { ChatResizeEdge } from '../shared/types'
 import { getPeerThread } from './agents/peer'
 import type { MissionOpenTarget } from '../shared/mission'
+import type { CodeOpenInput } from '../shared/code'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -58,7 +59,7 @@ export function applyTheme(): void {
 /** 系统外观切换时刷新原生窗口底色（不重复设置 themeSource） */
 export function syncThemeBackgrounds(): void {
   const background = themeBackground()
-  for (const win of [settingsWin, aboutWin, messagesWin, documentsWin]) {
+  for (const win of [settingsWin, aboutWin, messagesWin, documentsWin, codeWin]) {
     if (win && !win.isDestroyed()) {
       try {
         win.setBackgroundColor(background)
@@ -105,6 +106,10 @@ let pendingMessagesOpen: MessengerOpenTarget | null = null
 let documentsWin: BrowserWindow | null = null
 let documentsLoaded = false
 let pendingDocumentPath: string | null = null
+/** 独立的代码工作台窗口：项目、文件树、编辑器、Git、终端与聊天。 */
+let codeWin: BrowserWindow | null = null
+let codeLoaded = false
+let pendingCodeOpen: CodeOpenInput | null = null
 let quitting = false
 /** 设置窗口还没加载完时暂存的目标，等窗口就绪后发送 / 被渲染进程取走 */
 let pendingSettingsTarget: SettingsTarget | null = null
@@ -365,6 +370,13 @@ export function emitPet(event: Record<string, unknown>, context?: WindowContext 
     if (targetAgentId && keyAgentId !== targetAgentId) continue
     win.webContents.send('app:event', event)
   }
+}
+
+/** 代码工作台任务事件：只发给代码窗口，不串到聊天浮层或消息中心。 */
+export function emitCodeWindow(event: Record<string, unknown>): boolean {
+  if (!codeWin || codeWin.isDestroyed()) return false
+  codeWin.webContents.send('app:event', event)
+  return true
 }
 
 export function emitAll(
@@ -1054,6 +1066,87 @@ export function showDocumentWindow(filePath?: string, focus = true): boolean {
       documentsWin = null
       documentsLoaded = false
       pendingDocumentPath = null
+    }
+  })
+  return true
+}
+
+/** 代码窗口启动 / 复用窗口时取一次待打开参数。 */
+export function consumePendingCodeOpen(): CodeOpenInput | null {
+  const input = pendingCodeOpen
+  pendingCodeOpen = null
+  return input
+}
+
+function presentCodeWindow(win: BrowserWindow, focus: boolean): void {
+  if (win.isDestroyed()) return
+  applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  if (focus) {
+    setChatFloatingForMessages(false)
+    raiseWindowToFront(win)
+  } else if (!win.isVisible()) {
+    win.showInactive()
+    applyWindowSpacePolicy(win, SINGLE_DESKTOP)
+  }
+}
+
+/**
+ * 打开代码工作台窗口。窗口本身不是权限：真正允许编辑由主进程就绪检查
+ * （仓库已信任、权限档案允许、环境可写）决定；这里只负责显示与复用窗口。
+ */
+export function showCodeWindow(input: CodeOpenInput = {}, focus = true): boolean {
+  const next: CodeOpenInput = { ...input, ...(focus ? { focus: true } : { focus: false }) }
+  if (codeWin && !codeWin.isDestroyed()) {
+    if (codeLoaded) {
+      codeWin.webContents.send('app:event', { type: 'code:event', event: { type: 'code:open', input: next } })
+    } else {
+      pendingCodeOpen = next
+    }
+    presentCodeWindow(codeWin, focus)
+    return true
+  }
+  pendingCodeOpen = next
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display?.workArea ?? screen.getPrimaryDisplay().workArea
+  const width = Math.min(1500, Math.max(1040, wa.width - 24))
+  const height = Math.min(940, Math.max(680, wa.height - 24))
+  const win = new BrowserWindow({
+    width,
+    height,
+    x: clamp(Math.round(wa.x + (wa.width - width) / 2), wa.x, wa.x + Math.max(0, wa.width - width)),
+    y: clamp(Math.round(wa.y + (wa.height - height) / 2), wa.y, wa.y + Math.max(0, wa.height - height)),
+    minWidth: Math.min(1000, width),
+    minHeight: Math.min(660, height),
+    show: false,
+    title: '知了 · 代码',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: themeBackground(),
+    ...panelWindowOptions(),
+    webPreferences: baseWebPreferences()
+  })
+  disableWindowAnimations(win)
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(false)
+    pinToAllSpaces(win)
+  }
+  codeWin = win
+  codeLoaded = false
+  void win.loadURL(rendererUrl('/code'))
+  hardenWebContents(win.webContents)
+  win.webContents.once('did-finish-load', () => {
+    codeLoaded = true
+  })
+  win.once('ready-to-show', () => {
+    presentCodeWindow(win, focus)
+    if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'code', 1800)
+  })
+  win.on('closed', () => {
+    forgetContext(win)
+    if (codeWin === win) {
+      codeWin = null
+      codeLoaded = false
+      pendingCodeOpen = null
     }
   })
   return true

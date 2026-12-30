@@ -22,6 +22,9 @@ extraResources:
     to: zhiliao-input-source
   - from: native/bin/zhiliao-space-window.node
     to: zhiliao-space-window.node
+  # 常驻外部进程监督者与独立更新器（node 脚本，由应用内 Electron 以 ELECTRON_RUN_AS_NODE 运行）。
+  - from: out/supervisor
+    to: supervisor
 mac:
   category: public.app-category.productivity
   target:

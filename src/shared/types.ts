@@ -178,6 +178,23 @@ export interface ProactiveSettings {
   }
 }
 
+/**
+ * 自主演化：空闲时由知了自己评估是否需要反思。
+ * 模型失败、预算不足或没有形成改变都不算异常；自动执行代码类演化默认关闭。
+ */
+export interface SelfEvolutionSettings {
+  /** 空闲自动反思总开关 */
+  enabled: boolean
+  /** 距最近一次真实用户活动 / 任务完成超过该分钟数，且没有前台任务时才反思 */
+  idleMinutes: number
+  /** 两次反思尝试之间的最短间隔（分钟）；失败也按此间隔重试 */
+  minIntervalMinutes: number
+  /** 每日模型调用上限（按本地日期重置，失败调用也计入） */
+  maxReflectionsPerDay: number
+  /** 是否自动执行第 4–6 层代码类演化；默认关闭，且必须使用受信任仓库的独立工作树 */
+  autoExecute: boolean
+}
+
 export interface PetNetSettings {
   enabled: boolean
   maxConcurrentReadonly: number
@@ -288,6 +305,7 @@ export interface Settings {
   project: ProjectSettings
   collaboration: CollaborationSettings
   greeting: GreetingSettings
+  selfEvolution: SelfEvolutionSettings
 }
 
 export interface Permissions {

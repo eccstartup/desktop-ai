@@ -88,13 +88,18 @@ describe('IM channel connection lifecycle', () => {
       expect(other).not.toBe(first)
       expect(fresh).toBeTruthy()
       expect(fresh).not.toBe(first)
-      expect(requests[1]?.filter((msg) => msg.role !== 'system')).toEqual([
+      // 身份镜像作为独立的自我感知图片消息进入请求，不属于 IM 对话历史本身。
+      const withoutMirror = (messages: Array<{ role: string; content: unknown }> | undefined): Array<{ role: string; content: unknown }> =>
+        (messages ?? []).filter(
+          (msg) => msg.role !== 'system' && !JSON.stringify(msg.content ?? '').includes('身份镜像·仅供认识自己与同伴')
+        )
+      expect(withoutMirror(requests[1])).toEqual([
         { role: 'user', content: '第一条' },
         { role: 'assistant', content: '回复 1' },
         { role: 'user', content: '接着说' }
       ])
-      expect(requests[2]?.filter((msg) => msg.role !== 'system')).toEqual([{ role: 'user', content: '另一个聊天' }])
-      expect(requests[3]?.filter((msg) => msg.role !== 'system')).toEqual([{ role: 'user', content: '新会话' }])
+      expect(withoutMirror(requests[2])).toEqual([{ role: 'user', content: '另一个聊天' }])
+      expect(withoutMirror(requests[3])).toEqual([{ role: 'user', content: '新会话' }])
     } finally {
       await manager.stop()
       manager.delete(id)

@@ -50,6 +50,8 @@ export interface RuntimeHooks {
   requestTaskGrant?(
     input: Record<string, unknown>
   ): Promise<{ ok: boolean; content: string; error?: string }>
+  /** 模型在对话里提出结构化代码任务请求：宿主确认目录与就绪后打开代码工作台。 */
+  requestCodeWorkspace?(input: Record<string, unknown>): Promise<{ ok: boolean; content: string; error?: string }>
   recordDecision?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   recordAttempt?(input: Record<string, unknown>): { ok: boolean; content: string; error?: string }
   askUser(question: string, options?: string[], allowFreeText?: boolean): Promise<string>

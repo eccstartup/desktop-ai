@@ -4,7 +4,7 @@ import { startForegroundTracker } from './agent'
 import { registerIpc } from './ipc'
 import { agentRuntime } from './agent/runtime'
 import { startShortcuts, unregisterShortcuts } from './shortcuts'
-import { getSettings } from './store'
+import { dataPath, getSettings } from './store'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
 import {
   applyTheme,
@@ -37,9 +37,17 @@ import { pruneScreenTexts } from './screenText'
 import { stopSpeaking } from './tts'
 import { stopRealtimeVoice } from './voiceRealtime'
 import { listPeerThreads } from './agents/peer'
+import { getMainAgent } from './agents/identity-registry'
+import { KernelService } from '../../vendor/zhiliao-core/src/self/service'
+import { recoverDesktopUpdate } from './self/update-handoff'
+import { runDesktopStartupSelfCheck } from './self/startup-check'
+import { startSupervisorBridge, stopSupervisorBridge } from './self/supervisor-bridge'
+import { selfReflectionScheduler } from './self/reflection-scheduler'
 
 app.setName('知了')
 let quitCleanupStarted = false
+let kernelService: KernelService | undefined
+let kernelHeartbeat: NodeJS.Timeout | undefined
 
 function hardenPermissions(): void {
   const ses = session.defaultSession
@@ -76,6 +84,48 @@ if (!locked) {
     }
 
     initializeAgentCoordination()
+    // 更新后的连续自我恢复：只核对未知副作用，不自动重放外部动作。
+    void recoverDesktopUpdate()
+      .then((result) => {
+        if (result.errors.length) {
+          console.warn('[知了] 更新恢复发现问题：', result.errors.join('；'))
+        }
+      })
+      .catch((err) => console.warn('[知了] 更新恢复失败：', err))
+    // 内核服务独立于窗口持有单执行者租约；窗口只是可重连的客户端。
+    try {
+      kernelService = new KernelService({
+        root: dataPath('kernel-service'),
+        identityId: getMainAgent().id,
+        kernelVersion: app.getVersion(),
+        hostType: 'desktop'
+      })
+      const serviceStarted = kernelService.start()
+      if (!serviceStarted.ok) {
+        console.warn('[知了] 内核服务已由其他进程执行：', serviceStarted.reason)
+      } else {
+        const selfCheck = runDesktopStartupSelfCheck()
+        kernelService.heartbeat({
+          lastSelfCheck: { verdict: selfCheck.verdict, detail: selfCheck.detail }
+        })
+        if (selfCheck.verdict !== 'healthy') {
+          console.warn('[知了] 启动自检：', selfCheck.detail)
+        }
+        kernelHeartbeat = setInterval(() => {
+          if (kernelService && !kernelService.heartbeat()) {
+            console.warn('[知了] 内核服务租约丢失；本进程不再写身份状态')
+          }
+        }, 10_000)
+      }
+    } catch (err) {
+      console.warn('[知了] 内核服务启动失败：', err)
+    }
+    // 自动启动握手：由外部监督者启动时写启动自检与心跳；没有监督者环境时安全 no-op。
+    startSupervisorBridge({
+      logger: (message) => console.warn('[知了] 监督者握手：', message)
+    })
+    // 空闲时由宿主自动发起有边界的模型反思；设置关闭时不调用模型。
+    selfReflectionScheduler.start()
     // 协作任务：重启后只恢复可确认的暂停态，不自动重放中断的子任务。
     missionManager.initialize()
     missionManager.onEvent(() => {
@@ -104,7 +154,10 @@ if (!locked) {
       voice: () => toggleVoice(),
       panel: () => togglePanel(),
       screen: () => triggerLookAtScreen(),
-      stop: () => void stopCurrentDesktop(),
+      stop: () => {
+        selfReflectionScheduler.userStopped()
+        void stopCurrentDesktop()
+      },
       menu: () => popupAgentMenu()
     })
     const failed = Object.entries(registered).filter(([, ok]) => !ok)
@@ -177,6 +230,8 @@ if (!locked) {
   })
 
   app.on('before-quit', (e) => {
+    // 退出原因先写给监督者：shutdown（更新路径会在委托安装前显式写 update）。
+    stopSupervisorBridge('shutdown')
     unregisterShortcuts()
     destroyTray()
     automationManager.stop()
@@ -189,6 +244,7 @@ if (!locked) {
     stopSpeaking()
     stopRealtimeVoice()
     missionManager.shutdown()
+    selfReflectionScheduler.stop()
     if (quitCleanupStarted) return
     quitCleanupStarted = true
     // 脚本、MCP stdio 子进程、IM 长连接都不在 Electron 的进程树清理范围内，等它们结束再退出，
@@ -202,6 +258,10 @@ if (!locked) {
     ])
     // 最多等 3 秒，任何一个渠道/子进程卡住都不能让「退出」变成关不掉。
     const deadline = new Promise((resolve) => setTimeout(resolve, 3000))
-    void Promise.race([cleanup, deadline]).finally(() => app.quit())
+    void Promise.race([cleanup, deadline]).finally(() => {
+      if (kernelHeartbeat) clearInterval(kernelHeartbeat)
+      kernelService?.stop('shutdown')
+      app.quit()
+    })
   })
 }

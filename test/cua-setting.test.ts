@@ -170,7 +170,12 @@ describe('使用 CUA 设置', () => {
       expect(names).not.toContain('type')
       expect(names).not.toContain('key')
       expect(bodies[0]).toContain('CUA 桌面操作已关闭')
-      expect(bodies[0]).not.toContain('"type":"image_url"')
+      // CUA 关闭时不能抓屏；唯一允许的图片是独立的身份镜像（自我感知，不是桌面观察）。
+      const imageMessages = (first.messages ?? []).filter(
+        (m) => Array.isArray(m.content) && (m.content as Array<{ type?: string }>).some((p) => p.type === 'image_url')
+      )
+      expect(imageMessages).toHaveLength(1)
+      expect(JSON.stringify(imageMessages[0]?.content)).toContain('身份镜像·仅供认识自己与同伴')
       expect(bodies[1]).toContain('工具 click 不可用或未被允许')
     } finally {
       await runtime.stopAll()

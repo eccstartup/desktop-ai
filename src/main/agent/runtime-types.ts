@@ -15,6 +15,7 @@ import type { ScreenSnapshot } from './hooks'
 import type { ToolRegistry } from './tools/registry'
 import type { MaterialCitationRegistry } from '../materials/citations'
 import type { TaskCapabilityPlan } from '../../shared/capability'
+import type { SelfModel } from '../../../vendor/zhiliao-core/src/self/self-model'
 
 export type Source = AgentStartOptions['source']
 
@@ -51,6 +52,10 @@ export interface LiveTask {
   uiActionLog: string[]
   /** 任务开始时（或显式能力变更后）解析的能力计划；工具与提示都从这里消费。 */
   capabilityPlan: TaskCapabilityPlan
+  /** 由内核根据宿主观察自动生成、并持续刷新 / 持久化的自我模型。 */
+  selfModel?: SelfModel
+  /** 本次任务是否已经把身份镜像作为图片消息放进模型上下文。 */
+  identityMirrorInjected?: boolean
   /** 启动时 MCP availableTools 的快照（含 deferred 工具），供计划解析时建目录。 */
   mcpToolSnapshot?: Array<{ spec: ToolSpec; server: string; original: string }>
   /** 运行中按文件操作目标动态读过的 AGENTS.md 目录链；重算计划时合并去重。 */

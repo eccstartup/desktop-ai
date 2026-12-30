@@ -2,7 +2,7 @@ import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEd
 import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
-import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
+import type { SupervisorStatusView, UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
 import type { ManagedScript } from './scripts'
 import type { ExternalOperation, OperationWakeReason } from './operations'
 import type { CapabilitySuggestion } from './capabilities'
@@ -66,6 +66,24 @@ import type {
   WindowContext
 } from './agents'
 
+import type {
+  CodeAskInput,
+  CodeDiffInput,
+  CodeDiffView,
+  CodeEvent,
+  CodeFileView,
+  CodeGitActionInput,
+  CodeGitActionResult,
+  CodeOpenInput,
+  CodePrepareInput,
+  CodeReadinessView,
+  CodeRunInput,
+  CodeRunView,
+  CodeSaveInput,
+  CodeSaveResult,
+  CodeStateView
+} from './code'
+
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
@@ -95,6 +113,7 @@ export type AppEvent =
   | { type: 'speech:show'; bubble: SpeechBubbleContent }
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
+  | { type: 'code:event'; event: CodeEvent }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
@@ -239,7 +258,9 @@ export interface ZhiliaoApi {
   inboxTakeOpen(): Promise<{ open: boolean }>
   checkForUpdates(): Promise<UpdateCheckResult>
   downloadUpdate(): Promise<UpdateDownloadResult>
-  installUpdate(): Promise<{ ok: boolean; path?: string; error?: string }>
+  installUpdate(): Promise<{ ok: boolean; path?: string; error?: string; delegated?: boolean; message?: string }>
+  /** 外部版本监督者状态：当前 / 上一稳定 / 候选 / 最近回退原因。 */
+  supervisorStatus(): Promise<SupervisorStatusView>
   quit(): Promise<{ ok: boolean }>
   relaunch(): Promise<{ ok: boolean }>
   openExternal(url: string): Promise<{ ok: boolean }>
@@ -664,6 +685,22 @@ export interface ZhiliaoApi {
   stageState(): Promise<{ subagents: unknown[]; messages: unknown[]; petPosition: { x: number; y: number }; settings: unknown; anchor?: StageAnchor }>
   stageSetMouse(interactive: boolean): void
   pickFolder(): Promise<{ ok: boolean; path?: string }>
+  /* ---------------- 代码工作台 ---------------- */
+  codeOpen(input: CodeOpenInput): Promise<{ ok: boolean; error?: string }>
+  codeTakeOpen(): Promise<CodeOpenInput | null>
+  codeState(root?: string, sessionId?: string): Promise<CodeStateView>
+  codeTrust(root: string, trusted: boolean): Promise<{ ok: boolean; state?: CodeStateView; error?: string }>
+  codePrepare(input: CodePrepareInput): Promise<{ ok: boolean; readiness?: CodeReadinessView; error?: string }>
+  codeRead(root: string, path: string): Promise<{ ok: boolean; file?: CodeFileView; error?: string }>
+  codeSave(input: CodeSaveInput): Promise<CodeSaveResult>
+  codeDiff(input: CodeDiffInput): Promise<CodeDiffView>
+  codeGitAction(input: CodeGitActionInput): Promise<CodeGitActionResult>
+  codeRun(input: CodeRunInput): Promise<{ ok: boolean; run?: CodeRunView; error?: string }>
+  codeCancelRun(runId: string): Promise<{ ok: boolean }>
+  codeAsk(input: CodeAskInput): Promise<{ ok: boolean; taskId?: string; sessionId?: string; error?: string }>
+  codeStopTask(taskId: string): Promise<{ ok: boolean; error?: string }>
+  codePickRoot(): Promise<{ canceled?: boolean; root?: string; error?: string }>
+
   overlay: {
     ready(): Promise<OverlaySource | null>
     confirm(result: ShotResult): Promise<{ ok: boolean }>

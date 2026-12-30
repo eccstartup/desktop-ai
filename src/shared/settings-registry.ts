@@ -37,6 +37,7 @@ export type SettingsSectionId =
   | 'proactive/goals'
   | 'proactive/automations'
   | 'proactive/policies'
+  | 'proactive/evolution'
   | 'proactive/metrics'
   | 'knowledge/memory'
   | 'knowledge/materials'
@@ -361,6 +362,31 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     label: '主动规则',
     description: '主动规则列表与编辑。',
     aliases: ['规则', 'policy', '主动规则', '审批', '打扰']
+  },
+  {
+    id: 'proactive/evolution',
+    group: 'proactive',
+    label: '自主演化',
+    description:
+      '空闲时自动反思、每日模型调用预算、最短间隔与是否自动执行代码类演化（默认不自动执行）。',
+    aliases: [
+      '自主演化',
+      '自我演化',
+      '反思',
+      '反思调度',
+      '空闲反思',
+      '演化',
+      'evolution',
+      'reflection',
+      'self',
+      '空闲',
+      '自动执行',
+      '预算',
+      'autoExecute',
+      'idle',
+      '意图',
+      '演化目标'
+    ]
   },
   {
     id: 'proactive/metrics',

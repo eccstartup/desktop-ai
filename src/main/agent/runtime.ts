@@ -50,10 +50,14 @@ import type {
   MissionView
 } from '../../shared/mission'
 import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeDataJsonDurable, writeDataJsonFast, writeSecretMap } from '../store'
-import { emitAll, notifySkillsChanged } from '../windows'
+import { emitAll, emitCodeWindow, notifySkillsChanged, showCodeWindow } from '../windows'
 import { streamModel, type ModelMessage, type ModelToolDefinition } from './model'
 import { isJevReady, judgeRound, type RoundJudgement } from '../judge'
 import { ToolRegistry, type ToolContext } from './tools/registry'
+import { registerCodeCapability } from '../../../vendor/zhiliao-core/src/code/index'
+import { codeWorkspace } from '../code/service'
+import { applyCodeModePlan } from '../code/mode'
+import { identityMirrorToPng } from '../self/identity-image'
 import { registerOperationTools } from './tools/operation-tools'
 import { prepareSkillDraft } from './tools/skill-tools'
 import { rollbackTask } from './tools/fs-tools'
@@ -196,7 +200,7 @@ import {
   upsertPendingInteraction
 } from './runtime-interactions'
 import { callSignature } from './runtime-utils'
-import { buildSystemPrompt, CUA_DISABLED_PROMPT } from './runtime-prompt'
+import { buildSystemPrompt, CODE_MODE_PROMPT, CUA_DISABLED_PROMPT } from './runtime-prompt'
 import { stateCard } from './runtime-state-card'
 import { sanitizeResumeMessages } from './runtime-resume'
 import { pruneScreenObservationContext } from './observation-context'
@@ -223,6 +227,11 @@ import {
   type ToolPolicyContext
 } from '../capability/tool-policy'
 import { operationManager } from './operations/manager'
+import {
+  noteDesktopToolResult,
+  recordDesktopTaskEnd,
+  refreshDesktopSelf
+} from '../self/desktop-self'
 
 /** 运行时唯一能构造 MemoryPrincipal 的地方：身份/任务都来自 LiveTask，不接受模型参数。 */
 function memoryPrincipalFor(state: LiveTask): MemoryPrincipal {
@@ -245,6 +254,8 @@ export class AgentRuntime {
       agentId: string
       originDesktopKey: string
       chat: boolean
+      /** 代码工作台任务：事件只投给代码窗口。 */
+      code?: boolean
       threadId?: string
       /** 消息中心发起的 chat 任务：事件只回消息中心，不串到身份浮层。 */
       messages?: boolean
@@ -431,7 +442,8 @@ export class AgentRuntime {
         ? { ...withOwner, threadId: owner.threadId }
         : withOwner
     try {
-      emitAll(payload, owner?.chat ? owner : null)
+      if (owner?.code) emitCodeWindow(payload)
+      else emitAll(payload, owner?.chat ? owner : null)
     } catch {
       /* window not ready */
     }
@@ -706,6 +718,23 @@ export class AgentRuntime {
     const agent = getAgentOrMain(requestedAgentId)
     const agentId = agent.id
     const env = resolveAgentEnvironment(agentId)
+    const codeModeBinding = resumeFrom?.codeWorkspace ?? opts.codeWorkspace
+    if (codeModeBinding) {
+      opts = { ...opts, codeWorkspace: codeModeBinding }
+      try {
+        const readiness = await codeWorkspace.assess(codeModeBinding.root, {
+          mode: codeModeBinding.mode ?? 'user',
+          goal: text,
+          authorized: codeModeBinding.authorized === true,
+          agentId
+        })
+        if (!readiness.allowsEditing) {
+          return { taskId: '', error: `代码环境尚未就绪：${readiness.reason ?? readiness.state}` }
+        }
+      } catch (err) {
+        return { taskId: '', error: `代码工作区不可用：${err instanceof Error ? err.message : String(err)}` }
+      }
+    }
     if (!presenceManager.isAgentActive(agentId)) {
       return { taskId: '', error: `「${agent.name}」当前在所有桌面都隐藏，不能开始工作` }
     }
@@ -719,7 +748,7 @@ export class AgentRuntime {
     }
     if (
       !resumeFrom &&
-      (source === 'chat' || source === 'im') &&
+      (source === 'chat' || source === 'im' || source === 'code') &&
       this.foregroundByAgent.has(agentId)
     ) {
       return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
@@ -785,6 +814,7 @@ export class AgentRuntime {
           budget,
           source,
           ...(opts.originSurface ? { originSurface: opts.originSurface } : {}),
+          ...(opts.codeWorkspace ? { codeWorkspace: { ...opts.codeWorkspace } } : {}),
           observe: opts.observe !== false,
           ...(opts.allowTools ? { allowTools: [...opts.allowTools] } : {}),
           ...(opts.denyTools ? { denyTools: [...opts.denyTools] } : {}),
@@ -884,10 +914,29 @@ export class AgentRuntime {
       wait: async (taskId, args) => this.handleWaitForOperation(taskId, args),
       list: async (taskId, args) => this.handleListOperations(taskId, args)
     })
+    if (opts.codeWorkspace) {
+      try {
+        const binding = opts.codeWorkspace
+        const host = codeWorkspace.codeHostForTask(binding.root, {
+          authorized: binding.authorized === true,
+          ...(binding.mode ? { mode: binding.mode } : {}),
+          agentId
+        })
+        registerCodeCapability(registry, {
+          host,
+          authorized: binding.authorized === true
+        })
+      } catch (err) {
+        return {
+          taskId: '',
+          error: `代码能力包注册失败：${err instanceof Error ? err.message : String(err)}`
+        }
+      }
+    }
     const mcpToolSnapshot = await this.registerMcpTools(registry, env, opts)
     applyToolsConfig(registry, config)
 
-    if ((source === 'chat' || source === 'im') && this.foregroundByAgent.has(agentId)) {
+    if ((source === 'chat' || source === 'im' || source === 'code') && this.foregroundByAgent.has(agentId)) {
       return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
     }
     if (
@@ -1023,6 +1072,7 @@ export class AgentRuntime {
       artifacts: [],
       images: [],
       pendingContextImages: [],
+      identityMirrorInjected: false,
       lastObservationLines: [],
       pauseRequested: false,
       manualPaused: false,
@@ -1042,10 +1092,12 @@ export class AgentRuntime {
       confirmFailures: new Map()
     }
     this.live.set(taskId, state)
+    refreshDesktopSelf(state)
     this.taskOwners.set(taskId, {
       agentId: task.agentId,
       originDesktopKey: task.originDesktopKey,
       chat: !task.source || task.source === 'chat',
+      ...(task.source === 'code' ? { code: true } : {}),
       ...(task.originSurface === 'messages' ? { messages: true } : {}),
       ...(task.threadId ? { threadId: task.threadId } : {})
     })
@@ -1622,7 +1674,7 @@ export class AgentRuntime {
       ...(input.targetPaths?.length ? { targetPaths: input.targetPaths } : {}),
       ...(input.mcpTools ? { availableMcpTools: input.mcpTools } : {})
     })
-    return resolveRuntimeCapabilityPlan({
+    const plan = resolveRuntimeCapabilityPlan({
       taskId: input.taskId,
       agentId: input.agentId,
       source: input.source,
@@ -1632,6 +1684,12 @@ export class AgentRuntime {
       policy: this.capabilityPolicyContext(input),
       installScopes: this.installScopes(),
       ...(input.frozen ? { frozen: input.frozen } : {})
+    })
+    if (!input.opts.codeWorkspace) return plan
+    return applyCodeModePlan({
+      plan,
+      specs: input.registry.list(),
+      policy: this.capabilityPolicyContext(input)
     })
   }
 
@@ -1683,7 +1741,10 @@ export class AgentRuntime {
       })
       const changed = next.revision !== state.capabilityPlan.revision
       state.capabilityPlan = next
-      if (changed) appendTaskEvent(state.task.id, 'capability_plan', { plan: next, reason })
+      if (changed) {
+        appendTaskEvent(state.task.id, 'capability_plan', { plan: next, reason })
+        refreshDesktopSelf(state)
+      }
     } catch {
       /* 刷新失败时保留上一份确定的计划，不让任务失败 */
     }
@@ -1766,6 +1827,7 @@ export class AgentRuntime {
         revisionAfter: next.revision
       })
       appendTaskEvent(state.task.id, 'capability_plan', { plan: next, reason: `revoked:${reason}` })
+      refreshDesktopSelf(state)
     }
   }
 
@@ -1859,6 +1921,7 @@ export class AgentRuntime {
         }))
       })
       appendTaskEvent(state.task.id, 'capability_plan', { plan: next, reason: 'agents-md' })
+      refreshDesktopSelf(state)
       return added
     } catch {
       return []
@@ -1940,6 +2003,7 @@ export class AgentRuntime {
     let system = ''
     if (fresh) {
       system = buildSystemPrompt(state, this.allowedSpecs(state), !useNative)
+      if (state.opts.codeWorkspace) system = `${system}\n\n${CODE_MODE_PROMPT}`
       state.context.messages.push({ role: 'system', content: system })
       if (state.opts.source === 'im' && state.opts.history?.length) {
         const { agentHistoryTurns, agentHistoryChars } = getConfig().params
@@ -1983,6 +2047,8 @@ export class AgentRuntime {
       // 已逐项授权的外部 hooks：在第一次模型请求前补充带来源的上下文（不扩大权限）。
       await this.applyPluginSessionStartHooks(state)
     }
+    // 身份镜像：作为独立图片消息进入多模态请求（不只是提示里的文字说明）。
+    await this.ensureIdentityMirror(state)
 
     while (!state.abort.signal.aborted && !state.pauseRequested) {
       if (state.task.status !== 'running') break
@@ -2266,6 +2332,12 @@ export class AgentRuntime {
                 error: result.error,
                 artifactId: (result.meta as { artifactId?: string } | undefined)?.artifactId
               })
+              noteDesktopToolResult(state, {
+                name: spec.name,
+                ok: result.ok,
+                ...(result.error ? { error: result.error } : {}),
+                ...(result.meta ? { meta: result.meta as Record<string, unknown> } : {})
+              })
               auditTool({
                 taskId: state.task.id,
                 tool: spec.name,
@@ -2475,6 +2547,12 @@ export class AgentRuntime {
           durationMs: Date.now() - started,
           error: result.error,
           artifactId: (result.meta as { artifactId?: string } | undefined)?.artifactId
+        })
+        noteDesktopToolResult(state, {
+          name: spec.name,
+          ok: result.ok,
+          ...(result.error ? { error: result.error } : {}),
+          ...(result.meta ? { meta: result.meta as Record<string, unknown> } : {})
         })
         auditTool({
           taskId: state.task.id,
@@ -2760,6 +2838,44 @@ export class AgentRuntime {
     } catch {
       /* hooks 失败不影响任务 */
     }
+  }
+
+  /**
+   * 把自我模型里的身份镜像编码成 PNG 图片消息，记录用途与不可点击说明。
+   * 首次进入任务时注入一次；恢复检查点里已经有时不重复。
+   */
+  private async ensureIdentityMirror(state: LiveTask): Promise<void> {
+    if (state.identityMirrorInjected) return
+    const mirror = state.selfModel?.identityMirror
+    if (!mirror?.dataUrl) return
+    const alreadyInContext = state.context.messages.some((message) => {
+      if (!Array.isArray(message.content)) return false
+      return message.content.some(
+        (part) => part.type === 'text' && part.text.includes('（身份镜像·仅供认识自己与同伴）')
+      )
+    })
+    if (alreadyInContext) {
+      state.identityMirrorInjected = true
+      return
+    }
+    const png = await identityMirrorToPng(mirror.dataUrl)
+    // 栅格化失败时不注入图片：文字说明仍在自我上下文里。
+    if (!png) return
+    state.context.messages.push({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: [
+            '（身份镜像·仅供认识自己与同伴，不是界面操作目标）',
+            mirror.label,
+            mirror.note ?? '它由真实身份配置渲染；不提供可点击坐标，桌面截图仍是操作界面的依据。'
+          ].join('\n')
+        },
+        { type: 'image_url', image_url: { url: png.dataUrl, detail: 'high' } }
+      ]
+    })
+    state.identityMirrorInjected = true
   }
 
   private observationContent(text: string, image?: string): string | ModelMessage['content'] {
@@ -3532,6 +3648,47 @@ export class AgentRuntime {
     return manifest
   }
 
+  /**
+   * 模型在对话里请求进入代码工作台：宿主只做真实环境确认并打开窗口，
+   * 不把模型请求当成对任意目录的授权，也不在用户当前任务未结束时另开写入任务。
+   */
+  private async requestCodeWorkspace(
+    state: LiveTask,
+    input: Record<string, unknown>
+  ): Promise<{ ok: boolean; content: string; error?: string }> {
+    if ((state.opts.source ?? 'chat') !== 'chat') {
+      return { ok: false, content: '', error: '只有桌面对话可以请求进入代码工作台' }
+    }
+    if (state.task.codeWorkspace) {
+      return { ok: false, content: '', error: '当前任务已经在代码工作台中' }
+    }
+    const goal = typeof input['goal'] === 'string' ? input['goal'].trim() : ''
+    if (!goal) return { ok: false, content: '', error: '需要说明这次代码改动的目标' }
+    const rootArg = typeof input['root'] === 'string' && input['root'].trim() ? input['root'].trim() : undefined
+    let root: string
+    try {
+      root = codeWorkspace.resolveRoot(rootArg)
+    } catch (err) {
+      return { ok: false, content: '', error: err instanceof Error ? err.message : String(err) }
+    }
+    // 用户在对话里提出改代码目标：记录任务意图；信任和环境仍由就绪检查决定。
+    codeWorkspace.authorize(root, 'user')
+    const readiness = await codeWorkspace.assess(root, { mode: 'user', goal, authorized: true })
+    if (!readiness.allowsEditing) {
+      showCodeWindow({ root, goal, mode: 'user', focus: true }, true)
+      return {
+        ok: false,
+        content: `已打开代码工作台，但当前还不能开工：${readiness.reason ?? readiness.state}。请把阻断项告诉用户，并等待用户在代码工作台确认修复后再改代码。`,
+        error: readiness.reason ?? '代码环境尚未就绪'
+      }
+    }
+    showCodeWindow({ root, goal, mode: 'user' }, false)
+    return {
+      ok: true,
+      content: `代码环境检查通过，已打开代码工作台（项目 ${root}）。请用 finish 告诉用户代码工作台已就绪并列出这次要做的改动；写代码将在代码工作台会话里开始，不要把目标当作已经在当前对话里完成。`
+    }
+  }
+
   private hooksFor(state: LiveTask): RuntimeHooks {
     return {
       ...buildMaterialHooks(state),
@@ -3539,6 +3696,7 @@ export class AgentRuntime {
       ...buildWebHooks(state, (taskId, entry) => this.trace(taskId, entry)),
       observe: (opts) => this.observe(state, opts),
       runAction: (action, args) => this.runAction(state, action, args),
+      requestCodeWorkspace: (input) => this.requestCodeWorkspace(state, input),
       legacyDesktop: (input) => this.legacyDesktop(state, input),
       updatePlan: (steps, explanation) => {
         state.task.plan = planFromInput(steps)
@@ -4419,7 +4577,7 @@ export class AgentRuntime {
   private activateResumedTask(state: LiveTask): void {
     const source = state.opts.source ?? 'chat'
     const isForeground =
-      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission'
+      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission' || source === 'code'
     const agentId = state.task.agentId
     if (!isForeground || !this.foregroundByAgent.has(agentId)) {
       state.task.status = 'running'
@@ -9184,6 +9342,7 @@ ${text}`
     state.followUpQueue = []
     state.returnedMessages = returnedMessages.length ? returnedMessages : undefined
     const agentId = state.task.agentId
+    recordDesktopTaskEnd(agentId, { taskId: state.task.id, summary, status })
     this.live.delete(state.task.id)
     if (this.foregroundByAgent.get(agentId) === state.task.id) this.foregroundByAgent.delete(agentId)
     if (this.backgroundByAgent.get(agentId) === state.task.id) this.backgroundByAgent.delete(agentId)
@@ -9212,7 +9371,7 @@ ${text}`
     const wasBackground =
       source === 'automation' || source === 'watch' || source === 'notification'
     const wasForeground =
-      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission'
+      source === 'chat' || source === 'im' || source === 'peer' || source === 'mission' || source === 'code'
     appendTaskEvent(state.task.id, 'finish', {
       status,
       verification: state.task.verification?.status,

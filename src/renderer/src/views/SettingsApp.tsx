@@ -47,6 +47,7 @@ import {
   RemindersSettings,
   WatchesSettings
 } from '../components/settings/ProactiveSections'
+import { EvolutionSettings } from '../components/settings/EvolutionSettings'
 import { AgentRuntimeSettings, EvidenceSettingsSection } from '../components/settings/RuntimeSections'
 import { SetupSettings } from '../components/settings/SetupSettings'
 import { VoiceModelSettings } from '../components/settings/VoiceModelSettings'
@@ -273,6 +274,8 @@ export function SettingsApp() {
         return <AutomationsSettings {...common} />
       case 'proactive/policies':
         return <PoliciesSettings {...common} />
+      case 'proactive/evolution':
+        return <EvolutionSettings {...common} />
       case 'proactive/metrics':
         return <MetricsSettings {...common} onNavigate={selectSection} />
       case 'knowledge/memory':

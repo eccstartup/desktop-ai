@@ -94,7 +94,9 @@ import {
 } from './windows'
 import { normalizeSettingsTarget } from '../shared/settings-registry'
 import { toggleInputSource } from './input-source'
-import { checkForUpdates, downloadUpdate, openLatestDownloadedUpdate } from './updater'
+import { checkForUpdates, downloadUpdate, installUpdateViaSupervisor, latestDownloadedUpdate, openLatestDownloadedUpdate } from './updater'
+import { prepareDesktopUpdateHandoff } from './self/update-handoff'
+import { stopSupervisorBridge, supervisorStatus } from './self/supervisor-bridge'
 import type { UpdateProgressEvent } from '../shared/update'
 import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
@@ -142,6 +144,7 @@ import {
 import { listCapabilityHookViews, setCapabilityHookApproval } from './capability/hook-runtime'
 import { listAvailableSkillMetas } from './capability/skill-scope'
 import { meetingSessionService } from './host/meeting'
+import { registerCodeIpc } from './code/ipc'
 import { memoryManager } from './memory/manager'
 import { skillManager } from './skills/manager'
 import { acceptCandidate, dismissCandidate, listCandidates } from './skills/candidates'
@@ -2288,7 +2291,48 @@ export function registerIpc(): void {
     }
     return downloadUpdate(onProgress)
   })
-  handle('update:install', () => openLatestDownloadedUpdate())
+  handle('update:install', async () => {
+    // 安装前先保存连续自我交接；重启后由恢复协议核对未知副作用。
+    const pending = latestDownloadedUpdate()
+    if (pending) {
+      const prepared = prepareDesktopUpdateHandoff({
+        ...(pending.version ? { version: pending.version } : {}),
+        reason: '用户要求安装更新',
+        ...(pending.version ? { expectedChange: `升级到 ${pending.version} 并继续原有承诺` } : {})
+      })
+      if (!prepared.ok) {
+        console.warn('[知了] 更新交接未完全写入：', prepared.errors.join('；'))
+      }
+      // 已安装监督者时把安装、签名核验、版本槽与切换交给独立更新器；
+      // 失败时不再回退到打开 DMG，避免用户误以为已经通过监督者安装。
+      if (pending.version) {
+        try {
+          const delegated = await installUpdateViaSupervisor(pending.path, pending.version, pending.digest)
+          if (delegated.delegated) {
+            if (delegated.ok) {
+              stopSupervisorBridge('update')
+              return {
+                ok: true,
+                delegated: true,
+                ...(delegated.message ? { message: delegated.message } : {}),
+                path: pending.path
+              }
+            }
+            return {
+              ok: false,
+              delegated: true,
+              error: delegated.error ?? delegated.reason ?? '独立更新器没有完成安装'
+            }
+          }
+          console.warn('[知了] 未委托监督者安装，沿用打开安装包流程：', delegated.reason ?? '未知原因')
+        } catch (err) {
+          console.warn('[知了] 委托监督者安装失败：', err)
+        }
+      }
+    }
+    return openLatestDownloadedUpdate()
+  })
+  handle('update:supervisor', () => supervisorStatus())
   handle('app:version', () => app.getVersion())
   handle('app:relaunch', () => {
     app.relaunch()
@@ -2372,4 +2416,7 @@ export function registerIpc(): void {
     cancelOverlay()
     return { ok: true }
   })
+
+  /* ------------------ 代码工作台 ------------------ */
+  registerCodeIpc(handle as never)
 }

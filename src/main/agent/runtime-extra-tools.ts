@@ -17,6 +17,35 @@ export function registerExtraTools(
   if (source === 'chat') {
     registry.register(
       {
+        name: 'request_code_workspace',
+        title: '进入代码工作台',
+        description:
+          '用户明确要求修改当前项目的真实代码时，提出一次结构化代码任务请求：宿主会确认项目目录、仓库信任和开工就绪，然后打开代码工作台。只生成一段示例代码、解释代码或做一次性问答不要调用；需要写代码的自主演化改动也不要用它直接改用户当前工作区。',
+        guidance:
+          '只有用户是要改这个真实项目的代码（修 bug、加功能、重构、补测试等）时调用。goal 写清这次要做的具体改动；root 省略时使用当前项目根。调用后按返回的现实状态决定下一步：就绪则告诉用户已打开代码工作台，阻断则说明缺少的信任或环境条件。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            goal: { type: 'string', description: '这次代码改动的具体目标与验收期望' },
+            root: { type: 'string', description: '可选：项目根目录绝对路径；省略使用当前项目' }
+          },
+          required: ['goal']
+        },
+        source: 'builtin',
+        risk: 'safe',
+        confirm: 'never',
+        maxOutputChars: 1200
+      },
+      async (args, ctx) => {
+        const h = ctx.hooks as unknown as RuntimeHooks
+        if (!h.requestCodeWorkspace) {
+          return { ok: false, content: '', error: '当前任务不支持代码工作台' }
+        }
+        return h.requestCodeWorkspace(args as Record<string, unknown>)
+      }
+    )
+    registry.register(
+      {
         name: 'speech_bubble',
         title: '在桌面显示说话气泡',
         description:

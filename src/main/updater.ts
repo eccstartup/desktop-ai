@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import type { UpdateAsset, UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from '../shared/update'
+import { prepareSupervisorInstall, type SupervisorInstallResult } from './self/supervisor-bridge'
 
 const DEFAULT_RELEASE_API = 'https://api.github.com/repos/eccstartup/desktop-ai/releases/latest'
 const FALLBACK_RELEASE_URL = 'https://github.com/eccstartup/desktop-ai/releases/latest'
@@ -217,6 +218,13 @@ export async function downloadUpdate(
   // 已经下载过且大小一致就直接复用
   if (fs.existsSync(target) && (!asset.size || fs.statSync(target).size === asset.size)) {
     onProgress?.({ phase: 'done', name, received: asset.size, total: asset.size, percent: 100 })
+    rememberDownloadedUpdate({
+      path: target,
+      name,
+      size: fs.statSync(target).size,
+      version: result.latestVersion,
+      ...(asset.digest ? { digest: asset.digest } : {})
+    })
     return { ok: true, path: target, name, size: fs.statSync(target).size, version: result.latestVersion }
   }
 
@@ -292,6 +300,13 @@ export async function downloadUpdate(
     return { ok: false, version: result.latestVersion, error: `下载失败：${message}` }
   }
   onProgress?.({ phase: 'done', name, received, total, percent: 100 })
+  rememberDownloadedUpdate({
+    path: target,
+    name,
+    size: fs.statSync(target).size,
+    version: result.latestVersion,
+    ...(asset.digest ? { digest: asset.digest } : {})
+  })
   return {
     ok: true,
     path: target,
@@ -299,6 +314,62 @@ export async function downloadUpdate(
     size: fs.statSync(target).size,
     version: result.latestVersion
   }
+}
+
+interface PendingUpdateInfo {
+  path: string
+  name?: string
+  size?: number
+  version?: string
+  /** GitHub Release 提供的 `sha256:<hex>`（若存在）；交给独立更新器复核。 */
+  digest?: string
+  downloadedAt: number
+}
+
+function pendingUpdateFile(): string {
+  return path.join(preferredDownloadDir(), '.zhiliao-update.json')
+}
+
+function rememberDownloadedUpdate(info: Omit<PendingUpdateInfo, 'downloadedAt'>): void {
+  try {
+    fs.writeFileSync(
+      pendingUpdateFile(),
+      JSON.stringify({ ...info, downloadedAt: Date.now() }, null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    )
+  } catch {
+    /* 标记只用于更新交接，写失败不影响下载结果 */
+  }
+}
+
+/** 最近下载并等待安装的更新包；用于更新交接时记录候选版本。 */
+export function latestDownloadedUpdate():
+  | { path: string; version?: string; name?: string; digest?: string }
+  | undefined {
+  try {
+    const raw = JSON.parse(fs.readFileSync(pendingUpdateFile(), 'utf8')) as Partial<PendingUpdateInfo>
+    if (raw?.path && fs.existsSync(raw.path)) {
+      return {
+        path: raw.path,
+        ...(typeof raw.version === 'string' ? { version: raw.version } : {}),
+        ...(typeof raw.name === 'string' ? { name: raw.name } : {}),
+        ...(typeof raw.digest === 'string' ? { digest: raw.digest } : {})
+      }
+    }
+  } catch {
+    /* 没有标记时回退到目录里最新的安装包 */
+  }
+  const dir = preferredDownloadDir()
+  if (!fs.existsSync(dir)) return undefined
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => /\.(dmg|zip)$/i.test(f) && !f.endsWith('.download'))
+    .map((f) => path.join(dir, f))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+  const latest = files[0]
+  if (!latest) return undefined
+  const match = path.basename(latest).match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/)
+  return { path: latest, ...(match ? { version: match[1] } : {}) }
 }
 
 /** 打开已下载的安装包（DMG 会挂载到 Finder；把知了拖进「应用程序」覆盖后重启）。 */
@@ -313,19 +384,39 @@ export function openDownloadedUpdate(filePath: string): { ok: boolean; error?: s
 
 /** 供测试使用：把安装包打开行为替换为可观测的无副作用实现。 */
 export async function openLatestDownloadedUpdate(): Promise<{ ok: boolean; path?: string; error?: string }> {
-  const dir = preferredDownloadDir()
-  if (!fs.existsSync(dir)) return { ok: false, error: '还没有下载安装包' }
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => /\.(dmg|zip)$/i.test(f) && !f.endsWith('.download'))
-    .map((f) => path.join(dir, f))
-    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-  const latest = files[0]
+  const latest = latestDownloadedUpdate()
   if (!latest) return { ok: false, error: '还没有下载安装包' }
-  const res = openDownloadedUpdate(latest)
-  return res.ok ? { ok: true, path: latest } : { ok: false, error: res.error }
+  const res = openDownloadedUpdate(latest.path)
+  return res.ok ? { ok: true, path: latest.path } : { ok: false, error: res.error }
 }
 
 export async function sha256File(file: string): Promise<string> {
   return fileDigest(file)
+}
+
+/**
+ * 把已下载且校验过的安装包优先交给监督者 / 独立更新器安装到新版本槽。
+ *
+ * - 仅 macOS 且监督者已安装时 delegated=true；若缺少监督者 / 构建产物或平台不支持，
+ *   返回 delegated=false 并记录原因，调用方应继续使用 openLatestDownloadedUpdate
+ *   的原有“打开安装包”流程。
+ * - 已经委托后若独立更新器失败，返回 ok=false（不再回退到打开 DMG，避免混淆），
+ *   调用方应把 error 反馈给用户。
+ */
+export async function installUpdateViaSupervisor(
+  dmgPath: string,
+  version: string,
+  digest?: string
+): Promise<SupervisorInstallResult> {
+  const result = await prepareSupervisorInstall(dmgPath, version, digest, {
+    logger: (message) => console.warn(`[知了] 监督者安装：${message}`)
+  })
+  if (!result.delegated) {
+    console.warn(
+      `[知了] 监督者 / 独立更新器不可用，回退到打开安装包流程：${result.reason ?? result.error ?? '未知原因'}`
+    )
+  } else if (!result.ok) {
+    console.warn(`[知了] 独立更新器委托失败：${result.error ?? '未知错误'}`)
+  }
+  return result
 }

@@ -16,6 +16,8 @@
 - [架构说明](architecture.md)：模块、数据流和设计取舍
 - [自我感知、自演化与代码工作台计划](self-evolution-and-code-workspace-plan.md)：zhiliao-core 的自我模型、手脚统一规范、反思与演化生命周期、持续运行与更新安全、代码能力、Git 推送和身份镜像
 - [core 最小独立运行与能力自生长计划](core-standalone-and-self-growth-plan.md)：下一版本计划，内核从默认最小宿主出发自行生成、测试、挂载可执行能力
+- [自我感知、自演化与代码能力实现记录](self-evolution-implementation.md)：已落地的内核契约 / 自我模型 / 感知 / 连续性 / 反思演化 / 代码能力 / 更新交接、桌面代码工作台与自动反思调度，以及已知限制
+- [外部进程监督者与版本槽更新](supervisor.md)：版本槽安装器、独立更新器、启动握手、观察期激活与回退、LaunchAgent 安装和限制
 - [收件箱](inbox.md)：唯一的用户收件箱、写入接口、智能体工具与插件接入
 - [智能体存储即环境状态](agent-storage-environment-plan.md)：单状态库、主体隔离、共享活链接、子智能体候选与迁移记录
 - [能力包开发规范（给智能体）](capability-authoring.md)：Agent Plugins / Agent Skills 的目录、字段、hooks、文稿提供方声明、安装约束与验收清单

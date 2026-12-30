@@ -1,0 +1,121 @@
+import type { Settings } from '../../../../shared/types'
+import { Num, Toggle } from './controls'
+
+interface EvolutionProps {
+  settings: Settings
+  patch: (p: Partial<Settings>) => Promise<void> | void
+  onNote: (text: string) => void
+}
+
+/**
+ * 自主演化设置：空闲时由知了自己评估是否需要反思。
+ * 自动执行代码类演化默认关闭；开启也必须经过受信任仓库 + 独立工作树的就绪检查。
+ */
+export function EvolutionSettings({ settings, patch }: EvolutionProps) {
+  const evolution = settings.selfEvolution
+  const setEvolution = (patchValue: Partial<Settings['selfEvolution']>): void => {
+    void patch({ selfEvolution: { ...evolution, ...patchValue } })
+  }
+  const clampInt = (value: number, min: number, max: number, fallback: number): number => {
+    if (!Number.isFinite(value)) return fallback
+    return Math.min(max, Math.max(min, Math.round(value)))
+  }
+
+  return (
+    <>
+      <section className="sec">
+        <h2>自主演化</h2>
+        <p className="row-desc">
+          空闲时由知了自己评估是否需要反思；不改变也是正常结果。反思只依据宿主提供的真实事实，
+          不会把外部服务失败记成自我失败；所有改变仍受权限、预算与确认流程约束。
+        </p>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">启用空闲自动反思</div>
+            <div className="row-desc">
+              没有运行 / 等待 / 排队的任务，且空闲超过设定时长后，由模型做一次有边界的反思；
+              产出意图、演化目标或自我认识记录，并受每日模型调用上限约束。
+            </div>
+          </div>
+          <Toggle
+            value={evolution.enabled}
+            onChange={(value) => setEvolution({ enabled: value })}
+            label="启用空闲自动反思"
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">空闲阈值（分钟）</div>
+            <div className="row-desc">
+              距最近一次真实用户活动 / 任务完成超过该时长，且没有前台任务时才会反思。
+            </div>
+          </div>
+          <Num
+            value={evolution.idleMinutes}
+            min={1}
+            max={1440}
+            label="空闲阈值（分钟）"
+            onChange={(value) => setEvolution({ idleMinutes: clampInt(value, 1, 1440, 30) })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">最短间隔（分钟）</div>
+            <div className="row-desc">
+              两次反思尝试之间的最短间隔；模型失败也按此间隔重试，避免反复调用外部服务。
+            </div>
+          </div>
+          <Num
+            value={evolution.minIntervalMinutes}
+            min={1}
+            max={1440}
+            label="最短间隔（分钟）"
+            onChange={(value) =>
+              setEvolution({ minIntervalMinutes: clampInt(value, 1, 1440, 60) })
+            }
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">每日模型调用上限</div>
+            <div className="row-desc">
+              按本地日期重置。用完后只保留触发事实，次日再评估；失败的模型调用也计入，避免无界重试。
+            </div>
+          </div>
+          <Num
+            value={evolution.maxReflectionsPerDay}
+            min={1}
+            max={48}
+            label="每日模型调用上限"
+            onChange={(value) =>
+              setEvolution({ maxReflectionsPerDay: clampInt(value, 1, 48, 6) })
+            }
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">自动执行代码类演化</div>
+            <div className="row-desc">
+              默认关闭。开启后，反思提出的第 4–6 层（编写扩展 / 修改源码 / 发布）演化会在已登记为受信任的
+              仓库里通过后台任务执行，并强制使用独立工作树，不直接改当前工作区。技能 / 记忆类只记录目标，
+              不自动安装；仓库未受信任、独立工作树未就绪或设置为关闭时，也只记录演化目标。
+            </div>
+          </div>
+          <Toggle
+            value={evolution.autoExecute}
+            onChange={(value) => setEvolution({ autoExecute: value })}
+            disabled={!evolution.enabled}
+            label="自动执行代码类演化"
+          />
+        </div>
+      </section>
+      <section className="sec">
+        <h2>记录在哪里</h2>
+        <div className="row-desc">
+          反思摘要、每日调用计数与最近错误保存在 self/reflection-state.json；意图、演化目标与
+          自我认识记录保存在对应身份的连续自我中。模型失败只记录 lastError 并按间隔重试，不会写成自我失败。
+        </div>
+      </section>
+    </>
+  )
+}

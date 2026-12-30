@@ -395,7 +395,9 @@ export interface AgentTask {
   /** 进程中断时仍未回答/确认的交互；重启后恢复原交互界面，不伪造回答 */
   pendingInteractions?: PendingInteraction[]
   /** 任务来源，恢复时沿用（旧任务缺省按 chat 处理） */
-  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'mission' | 'notification'
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'mission' | 'notification' | 'code'
+  /** 代码工作台绑定；恢复任务时沿用，不因重启放宽工具范围。 */
+  codeWorkspace?: CodeWorkspaceBinding
   /** 任务由哪个界面发起：消息中心发起的 chat 任务把流式事件发回消息中心。 */
   originSurface?: 'chat' | 'messages'
   /** 是否允许自动观察/截图 */
@@ -491,9 +493,19 @@ export interface AskRequest {
   allowFreeText?: boolean
 }
 
+/** 代码工作台任务绑定：root 是真实项目目录；mode 区分用户改动与自主演化。 */
+export interface CodeWorkspaceBinding {
+  root: string
+  mode?: 'user' | 'evolution'
+  /** 宿主是否已确认这一次写入 / 执行权限；未确认时代码工具只展示、不可用。 */
+  authorized?: boolean
+}
+
 export interface AgentStartOptions {
   sessionId?: string
-  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'mission' | 'notification'
+  source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'mission' | 'notification' | 'code'
+  /** 代码工作台任务：只暴露内核代码能力包，并绑定到真实项目目录。 */
+  codeWorkspace?: CodeWorkspaceBinding
   /** 仅消息中心的直接私聊使用：把 agent 任务事件发回消息中心，而不是某个身份的聊天浮层。 */
   originSurface?: 'chat' | 'messages'
   /** 任务所属身份；不传用主身份（自动化 / 关注 / IM 仍固定用主身份） */

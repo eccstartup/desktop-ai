@@ -60,6 +60,11 @@ function isRuntimeUserEnvelope(text: string): boolean {
   return RUNTIME_USER_PREFIXES.some((prefix) => text.startsWith(prefix))
 }
 
+/** 身份镜像图片是开局自我感知，不是用户要求或屏幕观察；冷启动压缩后由自我上下文文字说明保留。 */
+function isIdentityMirrorMessage(message: ModelMessage): boolean {
+  return contentText(message).includes('身份镜像·仅供认识自己与同伴')
+}
+
 function messageKey(message: ModelMessage): string {
   return JSON.stringify([
     message.role,
@@ -159,7 +164,7 @@ export function compactOperationContextForWake(
       }
       continue
     }
-    if (message.role !== 'user' || isScreenObservationMessage(message)) continue
+    if (message.role !== 'user' || isScreenObservationMessage(message) || isIdentityMirrorMessage(message)) continue
     const text = contentText(message).trim()
     if (!text) {
       // 纯图片的用户输入也要保留（运行时观察图片已被 isScreenObservationMessage 排除）。

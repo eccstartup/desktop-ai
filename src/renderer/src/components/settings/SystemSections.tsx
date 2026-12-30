@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Permissions, Settings, Stats } from '../../../../shared/types'
 import type { AgentTask, PreferenceRule, ReviewCandidate } from '../../../../shared/agent'
 import type {
+  SupervisorStatusView,
   UpdateCheckResult,
   UpdateDownloadResult,
   UpdateProgressEvent
@@ -655,12 +656,25 @@ export function UpdateSettings({ onNote }: SystemProps) {
   const [downloading, setDownloading] = useState(false)
   const [progress, setProgress] = useState<UpdateProgressEvent | null>(null)
   const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(null)
+  const [supervisor, setSupervisor] = useState<SupervisorStatusView | null>(null)
 
   useEffect(() => {
     void window.zhiliao.appVersion().then(setVersion).catch(() => undefined)
-    return window.zhiliao.onEvent((evt) => {
+    const loadSupervisor = (): void => {
+      void window.zhiliao
+        .supervisorStatus()
+        .then(setSupervisor)
+        .catch(() => undefined)
+    }
+    loadSupervisor()
+    const timer = window.setInterval(loadSupervisor, 10_000)
+    const off = window.zhiliao.onEvent((evt) => {
       if (evt.type === 'update:progress') setProgress(evt.progress)
     })
+    return () => {
+      window.clearInterval(timer)
+      off()
+    }
   }, [])
 
   const check = async (): Promise<UpdateCheckResult> => {
@@ -708,7 +722,11 @@ export function UpdateSettings({ onNote }: SystemProps) {
     if (!info?.ok) return
     const opened = await window.zhiliao.installUpdate()
     if (!opened.ok) {
-      onNote(opened.error ?? '打开安装包失败')
+      onNote(opened.error ?? (opened.delegated ? '独立更新器没有完成安装' : '打开安装包失败'))
+      return
+    }
+    if (opened.delegated) {
+      onNote(opened.message ?? '已交给独立更新器安装；监督者验证并切换版本后会重新启动知了')
       return
     }
     onNote('安装包已打开，把知了拖进「应用程序」覆盖后重启即可')
@@ -731,6 +749,36 @@ export function UpdateSettings({ onNote }: SystemProps) {
   return (
     <section className="sec">
       <h2>软件更新</h2>
+      {supervisor && supervisor.installed ? (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">
+              外部版本监督者
+              <span className="pill">已启用</span>
+            </div>
+            <div className="row-desc">
+              {supervisor.current
+                ? `当前运行版本槽：v${supervisor.current.version}（${supervisor.current.id}）`
+                : '当前版本尚未登记到监督者'}
+              {supervisor.stable
+                ? `；上一稳定版本：v${supervisor.stable.version}`
+                : '；还没有上一稳定版本'}
+              {supervisor.candidate
+                ? `；候选：v${supervisor.candidate.version}（${supervisor.candidate.status ?? '待确认'}）`
+                : '；没有候选更新'}
+              {supervisor.lastRollbackReason
+                ? `；最近回退原因：${supervisor.lastRollbackReason}`
+                : ''}
+              {supervisor.quarantined.length
+                ? `；已隔离候选：${supervisor.quarantined.map((item) => `v${item.version}`).join('、')}`
+                : ''}
+            </div>
+            <div className="row-desc">
+              更新由独立更新器下载、校验签名并安装到单独版本槽；新版本完成启动握手与观察期后由监督者激活，失败时回到上一稳定版本。界面不能决定激活或回滚。
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="row">
         <div className="row-main">
           <div className="row-label">

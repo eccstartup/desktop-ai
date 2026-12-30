@@ -50,7 +50,9 @@ function finish(): Response {
 }
 
 function imageCount(body: string): number {
-  return (body.match(/"type":"image_url"/g) ?? []).length
+  const total = (body.match(/"type":"image_url"/g) ?? []).length
+  // 身份镜像是独立的自我感知图片（每个任务一次），不计入桌面观察截图数量。
+  return total - (body.includes('身份镜像·仅供认识自己与同伴') ? 1 : 0)
 }
 
 const originalFetch = globalThis.fetch

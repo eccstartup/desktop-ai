@@ -73,6 +73,7 @@ import {
   StopIcon,
   MessagesIcon
 } from '../components/Icons'
+import { CodeIcon } from '../components/code/CodeIcons'
 import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
 import { PcmPlayer } from '../lib/pcmPlayer'
@@ -4943,6 +4944,22 @@ export function ChatApp() {
             onClick={() => void lookAtScreen()}
           >
             <EyeIcon />
+          </button>
+          <button
+            className="icon-btn"
+            title="写代码"
+            aria-label="写代码"
+            onClick={() => {
+              const projectRoot = settings?.project?.root?.trim()
+              void window.zhiliao
+                .codeOpen({ root: projectRoot || undefined, userAction: true, focus: true })
+                .then((result) => {
+                  if (!result.ok) showToast(result.error || '打开代码工作台失败', 'error')
+                })
+                .catch((err: unknown) => showToast(String(err), 'error'))
+            }}
+          >
+            <CodeIcon size={17} />
           </button>
           <button className="icon-btn" title="历史对话" onClick={() => void openHistory()}>
             <HistoryIcon />

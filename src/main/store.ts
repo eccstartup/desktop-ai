@@ -143,6 +143,13 @@ const DEFAULTS: Settings = {
     onStartup: false,
     onNewInfo: true,
     showSuggestions: true
+  },
+  selfEvolution: {
+    enabled: true,
+    idleMinutes: 30,
+    minIntervalMinutes: 60,
+    maxReflectionsPerDay: 6,
+    autoExecute: false
   }
 }
 

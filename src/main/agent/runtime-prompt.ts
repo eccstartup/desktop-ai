@@ -14,9 +14,13 @@ import { desktopGlossaryPrompt } from '../../shared/desktop-glossary'
 import { sortSkillsForText } from '../../shared/skill-intent'
 import { buildPreferencePrompt } from './preferences'
 import { isJevReady } from '../judge'
+import { renderDesktopSelfContext } from '../self/desktop-self'
 
 export const CUA_DISABLED_PROMPT =
   '# CUA 桌面操作已关闭\n用户已在设置中关闭「使用 CUA」。当前任务没有 observe、click、press、type、key、scroll、drag 等桌面工具，不能看当前屏幕，也不要返回旧式 actions。仍可使用文件、终端、联网、资料、记忆和对等协作工具；如果任务必须操作界面，直接说明需要用户在「设置 → 智能体与协作 → 运行与工具」重新打开「使用 CUA」。'
+
+export const CODE_MODE_PROMPT =
+  '# 代码工作台模式\n当前任务绑定到一个真实代码工作区，模型只拥有内核代码能力包的一套代码工具（code_workspace、code_list、code_read、code_search、code_apply_patch、code_diff、code_verify），不再提供桌面的 fs_* 与 shell 工具。不要假设可以通过其它入口读写文件或运行命令，也不要在两套补丁规则之间混用。\n- 先用 code_workspace 了解项目、分支、改动、受信任与就绪状态；\n- 读代码用 code_read / code_search，修改用 code_apply_patch（带前像 sha256、可先 dryRun 预览），查看变化用 code_diff，运行验证用 code_verify；\n- 写入与执行仍受宿主权限、仓库信任和开工就绪检查约束；就绪被阻断或降级时先说明原因，不要绕过。'
 
 export const LEGACY_DESKTOP_PROMPT =
   '# 旧版快速桌面模式\n用户选择了旧版快速桌面执行方式。当前任务不直接提供 observe、click、press、type、key、scroll、drag 等 CUA 工具；需要看屏幕或操作界面时，调用 legacy_desktop，把用户真正要达成的完整目标写进 goal。它会用旧版「抓屏 → 批量 actions → 执行 → JEV 判断目标是否完成 / 界面是否加载中」流程操作电脑，JEV 不可用或失败时用无障碍树指纹兜底。文件、终端、联网、记忆和对等协作仍由你直接使用。不要因为当前没有 CUA 工具就说无法操作电脑。'
@@ -207,6 +211,8 @@ export function buildSystemPrompt(
   const goal = state.task.goal
   const parts: string[] = [agentIdentity(state.task.agentId)]
   parts.push(`当前时间：${new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'short' })}`)
+  const selfContext = renderDesktopSelfContext(state)
+  if (selfContext) parts.push(selfContext)
   parts.push(desktopGlossaryPrompt(goal))
   parts.push(
     '# 长期工作基线\n' +
