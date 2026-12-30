@@ -14,6 +14,7 @@
 ## 开发与扩展
 
 - [架构说明](architecture.md)：模块、数据流和设计取舍
+- [内核架构（随源码快照同步）](../vendor/zhiliao-core/docs/ARCHITECTURE.md)：zhiliao-core 的分层、任务生命周期、统一能力层、手脚契约、扩展隔离与数据布局
 - [自我感知、自演化与代码工作台计划](self-evolution-and-code-workspace-plan.md)：zhiliao-core 的自我模型、手脚统一规范、反思与演化生命周期、持续运行与更新安全、代码能力、Git 推送和身份镜像
 - [core 最小独立运行与能力自生长计划](core-standalone-and-self-growth-plan.md)：内核从默认最小宿主出发自行生成、测试、挂载可执行能力
 - [最小独立运行与能力自生长实现记录](core-standalone-and-self-growth-implementation.md)：已落地的扩展声明与获取计划、可执行扩展运行时 / 沙箱 / 长驻服务 / 监督入口、反思到扩展获取闭环与桌面接线
