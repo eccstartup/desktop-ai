@@ -1131,9 +1131,13 @@ export function CodeApp() {
                   stateError={state?.error}
                   loading={loading}
                   busyAction={busyAction}
+                  projects={projects}
+                  busyProject={managerBusy}
                   onPickRoot={() => void pickRoot()}
                   onRecheck={() => void recheck()}
                   onTrust={(nextTrusted) => void setTrust(nextTrusted)}
+                  onOpenProject={(targetRoot) => void openRecentProject(targetRoot)}
+                  onManageProjects={openProjectManager}
                 />
               ) : (
                 <>

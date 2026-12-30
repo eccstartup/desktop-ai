@@ -1,5 +1,6 @@
 import type {
   CodeProjectInfo,
+  CodeProjectSummary,
   CodeReadinessCheckView,
   CodeReadinessView
 } from '../../../../shared/code'
@@ -12,9 +13,13 @@ interface Props {
   stateError?: string
   loading: boolean
   busyAction: string | null
+  projects?: CodeProjectSummary[]
+  busyProject?: string | null
   onPickRoot: () => void
   onRecheck: () => void
   onTrust: (trusted: boolean) => void
+  onOpenProject?: (root: string) => void
+  onManageProjects?: () => void
 }
 
 function CheckRow({ check, tone }: { check: CodeReadinessCheckView; tone: 'bad' | 'warn' | 'ok' }) {
@@ -50,9 +55,13 @@ export function CodeBlocker({
   stateError,
   loading,
   busyAction,
+  projects = [],
+  busyProject = null,
   onPickRoot,
   onRecheck,
-  onTrust
+  onTrust,
+  onOpenProject,
+  onManageProjects
 }: Props) {
   const wrapper = (children: React.ReactNode): React.JSX.Element => (
     <div className="code-blocker-wrap">
@@ -96,6 +105,51 @@ export function CodeBlocker({
             </button>
           )}
         </div>
+        {projects.length > 0 && onOpenProject && (
+          <div className="code-recent">
+            <div className="code-recent-head">
+              <h3>最近项目</h3>
+              {onManageProjects && (
+                <button type="button" className="code-recent-manage" onClick={onManageProjects}>
+                  管理项目
+                </button>
+              )}
+            </div>
+            <ul className="code-recent-list">
+              {projects.slice(0, 6).map((item) => {
+                const busyThis = busyProject === `project:${item.root}`
+                return (
+                  <li key={item.root}>
+                    <button
+                      type="button"
+                      className="code-recent-item"
+                      onClick={() => onOpenProject(item.root)}
+                      disabled={!item.exists || busyThis}
+                      title={item.exists ? `切换到 ${item.root}` : '目录已不存在，请在项目管理中移除'}
+                    >
+                      <span className="code-recent-tile" aria-hidden="true">
+                        {(item.name || '?').slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="code-recent-meta">
+                        <strong>
+                          {item.name}
+                          {item.isCurrent && <span className="code-recent-badge">当前</span>}
+                          {item.pinned && <span className="code-recent-badge">已固定</span>}
+                          {!item.exists && <span className="code-recent-badge is-missing">目录不存在</span>}
+                        </strong>
+                        <span className="code-recent-path">{item.root}</span>
+                      </span>
+                      <span className="code-recent-action">
+                        {!item.exists ? '不可用' : busyThis ? '打开中…' : '切换'}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="code-blocker-hint">直接切换最近打开过的项目；移除项目只清理列表，不会删除磁盘上的文件。</p>
+          </div>
+        )}
       </>
     )
   }

@@ -5,7 +5,7 @@
  * 发送代码任务前必须通过就绪检查，不把「窗口打开」当成已授权。
  */
 
-import { dialog, shell } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { agentRuntime } from '../agent/runtime'
 import { emitAll } from '../windows'
@@ -299,14 +299,23 @@ export function registerCodeIpc(handle: Handler): void {
     }
   })
 
-  handle('code:pickRoot', async () => {
+  handle('code:pickRoot', async (event) => {
     try {
       const settings = getSettings()
-      const result = await dialog.showOpenDialog({
+      const parent = BrowserWindow.fromWebContents(event.sender)
+      const usableParent = parent && !parent.isDestroyed() ? parent : null
+      // 代码窗口打开后会临时浮到同级最前，原生选择框在它下面会被盖住。
+      // 先恢复普通层级，并把选择框挂到代码窗口上（macOS 显示为 sheet），关闭后再交还焦点。
+      if (usableParent) usableParent.setAlwaysOnTop(false)
+      const options: Electron.OpenDialogOptions = {
         properties: ['openDirectory', 'createDirectory'],
         title: '选择要写代码的项目目录',
         defaultPath: settings.project.root || undefined
-      })
+      }
+      const result = usableParent
+        ? await dialog.showOpenDialog(usableParent, options)
+        : await dialog.showOpenDialog(options)
+      if (usableParent && !usableParent.isDestroyed()) usableParent.focus()
       if (result.canceled || !result.filePaths.length) return { canceled: true }
       const root = codeWorkspace.resolveRoot(result.filePaths[0])
       setCurrentCodeProject(root)

@@ -89,6 +89,9 @@ export class BrowserWindow {
   static getFocusedWindow(): BrowserWindow | null {
     return null
   }
+  static fromWebContents(_webContents: unknown): BrowserWindow | null {
+    return null
+  }
   loadURL(): Promise<void> {
     return Promise.resolve()
   }

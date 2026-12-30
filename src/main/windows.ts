@@ -33,6 +33,7 @@ import type { ChatResizeEdge } from '../shared/types'
 import { getPeerThread } from './agents/peer'
 import type { MissionOpenTarget } from '../shared/mission'
 import type { CodeOpenInput } from '../shared/code'
+import { setCurrentCodeProject } from './code/projects'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -1096,6 +1097,15 @@ function presentCodeWindow(win: BrowserWindow, focus: boolean): void {
  */
 export function showCodeWindow(input: CodeOpenInput = {}, focus = true): boolean {
   const next: CodeOpenInput = { ...input, ...(focus ? { focus: true } : { focus: false }) }
+  // 代码窗口是所有打开项目的唯一出口：无论来自对话、任务还是窗口内选择，
+  // 都把真实目录登记为当前项目并写入最近项目，保证之后可以切回来。
+  if (typeof next.root === 'string' && next.root.trim()) {
+    try {
+      next.root = setCurrentCodeProject(next.root)
+    } catch {
+      // 目录已不可用时不阻断窗口打开，由窗口内的阻断卡片说明原因。
+    }
+  }
   if (codeWin && !codeWin.isDestroyed()) {
     if (codeLoaded) {
       codeWin.webContents.send('app:event', { type: 'code:event', event: { type: 'code:open', input: next } })
