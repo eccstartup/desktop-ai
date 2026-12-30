@@ -9,6 +9,7 @@ import { registerMcpConfigTool } from './tools/mcp-config'
 import { registerCapabilityPluginTools } from './tools/capability-tools'
 import { registerMaterialTools } from './tools/material-tools'
 import { registerExtraTools } from './runtime-extra-tools'
+import { registerKernelTools } from './tools/kernel-tools'
 import type { ToolRegistry } from './tools/registry'
 import type { Source } from './runtime-types'
 
@@ -42,5 +43,7 @@ export function installDesktopTools(
   // 装第三方代码只能在桌面对话里由用户明确要求并确认；不从 IM / 自动化 / 对等消息开放。
   if (source === 'chat') registerCapabilityPluginTools(registry)
   registerMaterialTools(registry)
+  // 内核自更新只从桌面对话 / 代码模式开放；不从 IM、自动化或对等消息触发重启。
+  if (source === 'chat' || source === 'code') registerKernelTools(registry)
   registerExtraTools(registry, source, opts)
 }

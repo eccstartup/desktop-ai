@@ -3,7 +3,7 @@
   "productName": "知了",
   "version": "0.19.0",
   "description": "常驻 macOS 桌面、能看懂屏幕并动手执行的多智能体 AI 助手",
-  "main": "./out/main/index.js",
+  "main": "./out/main/bootstrap.js",
   "author": "eccstartup",
   "license": "MIT",
   "scripts": {
@@ -27,7 +27,8 @@
     "benchmark:long-tasks": "ZHILIAO_BENCH=1 vitest run test/long-task-benchmark.test.ts --reporter=verbose",
     "helper": "bash scripts/build-desktop-helper.sh",
     "predev": "bash scripts/build-desktop-helper.sh",
-    "prebuild": "bash scripts/build-desktop-helper.sh"
+    "prebuild": "bash scripts/build-desktop-helper.sh && node scripts/build-kernel.mjs",
+    "build:kernel": "node scripts/build-kernel.mjs"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2",

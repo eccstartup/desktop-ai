@@ -107,10 +107,25 @@ async function main() {
       process.env.ZHILIAO_SERVICE_INTERVAL_MS ?? intervalArg ?? 60_000
     )
     const autoGrow = process.env.ZHILIAO_EXTENSION_GROWTH !== '0' && policy.autoGrow !== false
+    const clientApiPort = Number(process.env.ZHILIAO_CLIENT_API_PORT)
     const service = new StandaloneRuntime({
       home: root,
       model,
       ...(Number.isFinite(intervalMs) && intervalMs > 0 ? { intervalMs } : {}),
+      // 认证本地客户端 API：默认开启；只绑定 127.0.0.1，端点与 token 写在 userData 0600 文件。
+      clientApi: {
+        enabled: process.env.ZHILIAO_CLIENT_API !== '0',
+        ...(Number.isFinite(clientApiPort) && clientApiPort > 0 ? { port: clientApiPort } : {})
+      },
+      ...(process.env.ZHILIAO_WATCH_PATHS?.trim()
+        ? {
+            eventSources: {
+              watchPaths: process.env.ZHILIAO_WATCH_PATHS.split(',')
+                .map((item) => item.trim())
+                .filter(Boolean)
+            }
+          }
+        : {}),
       extensionPolicy: runtimePolicy(policy),
       ...(autoGrow
         ? {

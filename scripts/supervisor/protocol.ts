@@ -9,7 +9,7 @@ export const SUPERVISOR_PROTOCOL_VERSION = 1
 
 export type SupervisorHandshakePhase = 'starting' | 'healthy' | 'degraded' | 'stopping'
 export type SupervisorHandshakeVerdict = 'healthy' | 'degraded' | 'failed' | 'pending'
-export type SupervisorStopReason = 'user' | 'update' | 'shutdown'
+export type SupervisorStopReason = 'user' | 'update' | 'shutdown' | 'restart'
 
 /**
  * 应用启动握手。应用写入 `<supervisorRoot>/handshake/<slotId>.json`：
@@ -72,7 +72,7 @@ export interface SupervisorRequestDone {
 
 export const HANDSHAKE_PHASES: readonly SupervisorHandshakePhase[] = ['starting', 'healthy', 'degraded', 'stopping']
 export const HANDSHAKE_VERDICTS: readonly SupervisorHandshakeVerdict[] = ['healthy', 'degraded', 'failed', 'pending']
-export const STOP_REASONS: readonly SupervisorStopReason[] = ['user', 'update', 'shutdown']
+export const STOP_REASONS: readonly SupervisorStopReason[] = ['user', 'update', 'shutdown', 'restart']
 
 function stringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')

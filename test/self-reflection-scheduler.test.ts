@@ -531,4 +531,41 @@ describe('self reflection scheduler', () => {
     expect(read.state.evolutions[0]?.status).toBe('proposed')
     expect(read.state.evolutions[0]?.rung).toBe(3)
   })
+  it('manual trigger bypasses idle and auto-enable but keeps interval, budget and counters', async () => {
+    let calls = 0
+    let current = settings({ enabled: false, maxReflectionsPerDay: 1 })
+    const scheduler = new SelfReflectionScheduler({
+      now: () => now,
+      getSettings: () => current,
+      listAgentIds: () => [agentId],
+      listTasks: () => [],
+      subscribeEvents: () => () => undefined,
+      callModel: async () => {
+        calls += 1
+        return JSON.stringify({ noChange: true, summary: '手动触发' })
+      },
+      log: () => undefined
+    })
+    // 自动开关关闭、也还没到空闲阈值：手动触发仍可执行一次。
+    const first = await scheduler.triggerNow()
+    expect(first.ran).toBe(true)
+    expect(calls).toBe(1)
+    expect(readReflectionState()?.modelCallsToday).toBe(1)
+    expect(readReflectionState()?.recentModelCalls.length).toBe(1)
+
+    // 最短间隔内再次触发被拒绝，不调用模型。
+    const second = await scheduler.triggerNow()
+    expect(second.ran).toBe(false)
+    expect(second.reason).toContain('最短反思间隔')
+    expect(calls).toBe(1)
+
+    // 过了最短间隔但每日调用预算已用完：仍被拒绝并说明原因。
+    now += 2 * 60 * 60_000
+    current = settings({ enabled: false, maxReflectionsPerDay: 1, minIntervalMinutes: 1 })
+    const third = await scheduler.triggerNow()
+    expect(third.ran).toBe(false)
+    expect(calls).toBe(1)
+    expect(third.reason).toBeTruthy()
+  })
+
 })

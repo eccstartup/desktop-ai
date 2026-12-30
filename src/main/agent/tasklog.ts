@@ -10,6 +10,7 @@ export type TaskEventType =
   | 'model_turn'
   | 'tool_intent'
   | 'tool_result'
+  | 'tool_progress'
   | 'tool_search'
   | 'observation'
   | 'awaiting_confirm'

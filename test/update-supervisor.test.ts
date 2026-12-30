@@ -210,7 +210,7 @@ interface HandshakeInput {
   versionFailures?: string[]
   externalFailures?: string[]
   degradedReasons?: string[]
-  stopReason?: 'user' | 'update' | 'shutdown'
+  stopReason?: 'user' | 'update' | 'shutdown' | 'restart'
 }
 
 function writeHandshake(root: string, input: HandshakeInput): void {
@@ -332,6 +332,33 @@ describe('SupervisorDaemon 版本槽状态机', () => {
       role: 'current'
     })
     expect(readJson<{ slotId: string }>(path.join(root, 'stable.json')).slotId).toBe(stableId)
+  })
+
+  it('受控重启（内核版本槽切换）在原应用槽上重新拉起，不计入崩溃或用户停止', () => {
+    const { root, clock, processes, daemon, candidatePid } = startCandidate()
+    writeHandshake(root, { slot: CANDIDATE_SLOT, pid: candidatePid, version: '1.1.0', at: clock.now() })
+    daemon.tick()
+    clock.advance(1100)
+    writeHandshake(root, { slot: CANDIDATE_SLOT, pid: candidatePid, version: '1.1.0', at: clock.now() })
+    daemon.tick()
+    expect(daemon.kernelState.current).toBe(CANDIDATE_SLOT)
+    const spawnsBefore = processes.spawns.length
+    writeHandshake(root, {
+      slot: CANDIDATE_SLOT,
+      pid: candidatePid,
+      version: '1.1.0',
+      at: clock.now(),
+      phase: 'stopping',
+      stopReason: 'restart'
+    })
+    daemon.tick()
+    processes.exit(candidatePid)
+    daemon.tick()
+    expect(processes.spawns.length).toBe(spawnsBefore + 1)
+    expect(processes.lastSpawn.env[SLOT_ENV]).toBe(CANDIDATE_SLOT)
+    expect(daemon.runtimeState.userStopped).not.toBe(true)
+    expect(daemon.runtimeState.crashCounts?.[CANDIDATE_SLOT] ?? 0).toBe(0)
+    expect(daemon.runtimeState.running?.slotId).toBe(CANDIDATE_SLOT)
   })
 
   it('版本失败时回退稳定槽并保留稳定槽记录，延迟后重试候选', () => {

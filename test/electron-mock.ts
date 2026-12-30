@@ -252,3 +252,15 @@ export default {
   nativeImage,
   nativeTheme
 }
+
+// 测试用安全存储替身：只保留可逆的带前缀变换，验证宿主不会把明文写进文件 / 返回值。
+export const safeStorage = {
+  isEncryptionAvailable: () => true,
+  encryptString: (value: string) => Buffer.from(`zhiliao-test-encrypted:${Buffer.from(value, 'utf8').toString('base64')}`, 'utf8'),
+  decryptString: (value: Buffer) => {
+    const text = value.toString('utf8')
+    const prefix = 'zhiliao-test-encrypted:'
+    if (!text.startsWith(prefix)) throw new Error('invalid ciphertext')
+    return Buffer.from(text.slice(prefix.length), 'base64').toString('utf8')
+  }
+}

@@ -43,6 +43,7 @@ import type {
 } from '../../shared/code'
 import { isRepoOrWorktreeTrusted, listTrustedRepos, trustedRecord, trustedRootFor } from './trust'
 import { performGitAction, readGitDiff, readGitStatus, readGitView } from './git'
+import { kernelSourceDir } from '../kernel/loader'
 import { currentCodeProject } from './projects'
 
 const MAX_TREE_FILES = 4000
@@ -218,7 +219,17 @@ export class DesktopCodeWorkspaceService {
       ignoreDirs?: string[]
     } = {}
   ): CodeWorkspaceHost {
-    const trusted = isRepoOrWorktreeTrusted(root)
+    // 应用自带的受管内核源码副本属于宿主自己管理的代码单元，不需要也不应该登记为用户仓库；
+    // 它仍然只能通过内核工具 / 代码能力包的范围读写，不变成任意路径授权。
+    let managedKernelSource = false
+    try {
+      const kernelRoot = path.resolve(kernelSourceDir())
+      const resolvedRoot = path.resolve(root)
+      managedKernelSource = resolvedRoot === kernelRoot || resolvedRoot.startsWith(kernelRoot + path.sep)
+    } catch {
+      managedKernelSource = false
+    }
+    const trusted = isRepoOrWorktreeTrusted(root) || managedKernelSource
     const permitted =
       options.authorized === true && this.profileAllowsWrite(options.agentId)
         ? 'granted'

@@ -9,6 +9,8 @@ directories:
 artifactName: zhiliao-${version}-${arch}.${ext}
 files:
   - out/**/*
+  # 内核资源以真实文件放在 Resources/kernel（源码可写、工具链需可执行），不打进 asar。
+  - "!out/kernel/**/*"
   - package.json
   # 第三方插件由用户在知了里单独安装，不进入知了安装包。
   - "!plugins/**/*"
@@ -22,6 +24,9 @@ extraResources:
     to: zhiliao-input-source
   - from: native/bin/zhiliao-space-window.node
     to: zhiliao-space-window.node
+  # 自更新的内核 bundle、可写源码副本、测试与离线编译工具链（应用自带，不依赖外部仓库）。
+  - from: out/kernel
+    to: kernel
   # 常驻外部进程监督者与独立更新器（node 脚本，由应用内 Electron 以 ELECTRON_RUN_AS_NODE 运行）。
   - from: out/supervisor
     to: supervisor

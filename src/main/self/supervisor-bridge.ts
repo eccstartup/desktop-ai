@@ -229,10 +229,23 @@ export interface SupervisorBridge {
 }
 
 let activeBridge: SupervisorBridge | undefined
+let pendingStopReason: SupervisorStopReason | undefined
+
+/**
+ * 预先声明本次退出的原因（例如内核版本槽切换需要监督者在原应用槽上重启）。
+ * before-quit 会用这个原因覆盖默认的 shutdown；重启完成后由新进程自然重置。
+ */
+export function setPendingSupervisorStopReason(reason: SupervisorStopReason | undefined): void {
+  pendingStopReason = reason
+}
+
+export function pendingSupervisorStopReason(): SupervisorStopReason | undefined {
+  return pendingStopReason
+}
 
 /** 由宿主在更新 / 退出路径显式停止握手；未由监督者启动时是安全的 no-op。 */
-export function stopSupervisorBridge(reason: SupervisorStopReason = 'shutdown'): void {
-  activeBridge?.stop(reason)
+export function stopSupervisorBridge(reason?: SupervisorStopReason): void {
+  activeBridge?.stop(reason ?? pendingStopReason ?? 'shutdown')
 }
 
 function noopBridge(): SupervisorBridge {

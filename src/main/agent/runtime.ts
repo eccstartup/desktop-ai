@@ -2306,7 +2306,18 @@ export class AgentRuntime {
             goal,
             signal: state.abort.signal,
             source: state.opts.source ?? 'chat',
-            hooks: this.hooksFor(state) as unknown as Record<string, unknown>
+            hooks: this.hooksFor(state) as unknown as Record<string, unknown>,
+            onProgress: (callId, update) => {
+              this.emit({
+                type: 'agent:tool-progress',
+                taskId: state.task.id,
+                callId,
+                ...(update.percent !== undefined ? { percent: update.percent } : {}),
+                ...(update.message !== undefined ? { message: update.message } : {}),
+                ...(update.data ? { data: update.data } : {})
+              })
+              appendTaskEvent(state.task.id, 'tool_progress', { callId, ...update })
+            }
           }
           const outcomes = await Promise.all(
             toolCalls.map(async (call) => {
@@ -2545,7 +2556,21 @@ export class AgentRuntime {
             goal,
             signal: state.abort.signal,
             source: state.opts.source ?? 'chat',
-            hooks: this.hooksFor(state) as unknown as Record<string, unknown>
+            hooks: this.hooksFor(state) as unknown as Record<string, unknown>,
+            onProgress: (progressCallId, update) => {
+              this.emit({
+                type: 'agent:tool-progress',
+                taskId: state.task.id,
+                callId: progressCallId,
+                ...(update.percent !== undefined ? { percent: update.percent } : {}),
+                ...(update.message !== undefined ? { message: update.message } : {}),
+                ...(update.data ? { data: update.data } : {})
+              })
+              appendTaskEvent(state.task.id, 'tool_progress', {
+                callId: progressCallId,
+                ...update
+              })
+            }
           }
           result = await state.registry.execute(spec.name, call.args, ctx, callId)
         } catch (err) {

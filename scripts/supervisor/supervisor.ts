@@ -594,6 +594,11 @@ export class SupervisorDaemon {
         this.markIntentionalStop(running, handshake.stopReason)
       } else if (handshake.stopReason === 'update') {
         this.markAwaitingUpdate(running)
+      } else if (handshake.stopReason === 'restart') {
+        // 同一应用版本内的受控重启（例如内核版本槽切换）：等待进程退出后原槽重新拉起，
+        // 不计入版本崩溃，也不等待外部更新器。
+        this.runtime.awaitingUpdate = undefined
+        this.runtime.retry = undefined
       }
       return
     }
@@ -643,6 +648,11 @@ export class SupervisorDaemon {
     }
     if (intent === 'update') {
       this.markAwaitingUpdate(running)
+      return
+    }
+    if (intent === 'restart') {
+      this.runtime.awaitingUpdate = undefined
+      this.runtime.retry = undefined
       return
     }
     const now = this.clock()
@@ -712,6 +722,9 @@ export class SupervisorDaemon {
         this.markIntentionalStop(running, handshake.stopReason)
       } else if (handshake.stopReason === 'update') {
         this.markAwaitingUpdate(running)
+      } else if (handshake.stopReason === 'restart') {
+        this.runtime.awaitingUpdate = undefined
+        this.runtime.retry = undefined
       } else if (now - Math.max(handshake.heartbeat, handshake.updatedAt) > this.heartbeatStaleMs) {
         this.failCandidate(
           running.slotId,
@@ -1028,7 +1041,7 @@ export class SupervisorDaemon {
     if (handshake?.phase === 'stopping' && handshake.stopReason) return handshake.stopReason
     const status = this.readKernelServiceStatus()
     if (status && status.pid === running.pid) {
-      if (status.stopReason === 'user' || status.stopReason === 'shutdown' || status.stopReason === 'update') {
+      if (status.stopReason === 'user' || status.stopReason === 'shutdown' || status.stopReason === 'update' || status.stopReason === 'restart') {
         return status.stopReason
       }
       if (status.userStopped === true) return 'user'

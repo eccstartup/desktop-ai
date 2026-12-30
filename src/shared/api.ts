@@ -3,6 +3,7 @@ import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automat
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
 import type { SupervisorStatusView, UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
+import type { KernelActionView, KernelBuildView, KernelStatusView } from './kernel'
 import type { ManagedScript } from './scripts'
 import type { ExternalOperation, OperationWakeReason } from './operations'
 import type { CapabilitySuggestion } from './capabilities'
@@ -124,6 +125,7 @@ export type AppEvent =
   | { type: 'agent:message-delta'; taskId: string; text: string }
   | { type: 'agent:tool-start'; taskId: string; callId: string; name: string; title?: string; args?: unknown; risk?: string; source?: string }
   | { type: 'agent:tool-end'; taskId: string; callId: string; name?: string; ok: boolean; output?: string; error?: string; verified?: boolean }
+  | { type: 'agent:tool-progress'; taskId: string; callId: string; percent?: number; message?: string; data?: Record<string, unknown> }
   | { type: 'agent:confirm-request'; taskId: string; request: ConfirmRequest }
   | { type: 'agent:ask'; taskId: string; request: AskRequest }
   | { type: 'agent:memory-written'; taskId: string; records: MemoryRecord[] }
@@ -224,6 +226,10 @@ export interface ExecutableExtensionView {
   missingPermissions: ExtensionPermissionInfo[]
   generated: boolean
   updatedAt: number
+  /** 宿主安全存储里各凭据名的配置状态；不包含凭据值。 */
+  credentials?: Array<{ name: string; configured: boolean; updatedAt?: number }>
+  /** 被按工具停用的工具名（仅投影开关，不改变权限 / 审批）。 */
+  disabledTools?: string[]
 }
 
 export interface ExecutableExtensionGrowthRecordView {
@@ -245,6 +251,31 @@ export interface ExecutableExtensionGrowthRecordView {
   errors: string[]
   missing: ExtensionPermissionInfo[]
   checks: Array<{ name: string; ok: boolean; message: string }>
+  /** 本次获取的模型调用成本记录（按模型 usage 统计）。 */
+  modelCalls?: number
+  promptTokens?: number
+  completionTokens?: number
+  costUsd?: number
+  attemptDetails?: Array<{
+    attempt: number
+    at: number
+    promptTokens: number
+    completionTokens: number
+    costUsd: number
+    error?: string
+  }>
+  /** 停止 / 退避原因（如预算上限、验证失败）；nextRetryAt 仅作展示。 */
+  stopReason?: string
+  nextRetryAt?: number
+  /** 批准后对需要真实副作用 / 网络 / 凭据用例的集成验证记录。 */
+  integration?: {
+    ran: boolean
+    ok: boolean
+    at: number
+    checks: Array<{ name: string; tool: string; ok: boolean; message: string }>
+    errors: string[]
+    unverified: string[]
+  }
 }
 
 export interface ExecutableExtensionGrowthCandidateView {
@@ -435,6 +466,14 @@ export interface ZhiliaoApi {
   installUpdate(): Promise<{ ok: boolean; path?: string; error?: string; delegated?: boolean; message?: string }>
   /** 外部版本监督者状态：当前 / 上一稳定 / 候选 / 最近回退原因。 */
   supervisorStatus(): Promise<SupervisorStatusView>
+  /** 可替换内核版本槽状态 / 构建 / 激活 / 回滚 / 重启。 */
+  kernelStatus(): Promise<KernelStatusView>
+  kernelBuild(): Promise<KernelBuildView>
+  kernelActivate(slotId?: string): Promise<KernelActionView>
+  kernelRollback(): Promise<KernelActionView>
+  kernelRestart(): Promise<KernelActionView>
+  /** 立即触发一次受预算、最短间隔与运行中任务约束的反思。 */
+  reflectNow(): Promise<{ ok: boolean; reason?: string; modelCalls?: number; reflections?: number }>
   quit(): Promise<{ ok: boolean }>
   relaunch(): Promise<{ ok: boolean }>
   openExternal(url: string): Promise<{ ok: boolean }>
@@ -729,6 +768,30 @@ export interface ZhiliaoApi {
     warnings?: string[]
   }>
   extensionsEnable(agentId: string | undefined, id: string, approve?: boolean): Promise<ExecutableExtensionActionView>
+  /** 配置 / 轮换某个扩展的凭据；值只进入系统钥匙串保护的加密封存，不返回给渲染层。 */
+  extensionsSetCredential(
+    agentId: string | undefined,
+    id: string,
+    name: string,
+    value: string
+  ): Promise<{ ok: boolean; error?: string; configured?: boolean }>
+  extensionsClearCredential(
+    agentId: string | undefined,
+    id: string,
+    name: string
+  ): Promise<{ ok: boolean; error?: string; configured?: boolean }>
+  /** 按工具启停投影；不改变扩展权限与审批边界。 */
+  extensionsSetToolEnabled(
+    agentId: string | undefined,
+    id: string,
+    tool: string,
+    enabled: boolean
+  ): Promise<{ ok: boolean; error?: string }>
+  /** 清理该扩展自己的数据目录并重新挂载；不触碰用户工作区。 */
+  extensionsClearData(
+    agentId: string | undefined,
+    id: string
+  ): Promise<{ ok: boolean; error?: string }>
   extensionsDisable(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsRollback(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsUninstall(agentId: string | undefined, id: string): Promise<{ ok: boolean; reason?: string }>

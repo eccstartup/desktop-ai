@@ -1,5 +1,7 @@
 # 外部进程监督者、版本槽与独立更新器
 
+> 更新注记：应用侧接线已经落地（`src/main/index.ts`、`ipc.ts`、设置页与 `supervisor-bridge.ts`），本文件第 11 节「应用接线尚未完成」是更早轮次的记录。内核版本槽切换复用本监督者管理同一应用版本槽：应用以停止原因 `restart` 退出后，监督者立即重新拉起同一槽，不记版本崩溃也不等待外部更新器；内核自更新本身的机制见 [kernel-self-update.md](kernel-self-update.md)。LaunchAgent 仍需用户显式安装，手工 DMG 覆盖 `/Applications` 与正式签名 / 公证限制仍然有效。
+
 > 对应 [自我感知、自演化与代码工作台计划](self-evolution-and-code-workspace-plan.md) 第三、六、七.5、八、九节与 [自我演化实现记录](self-evolution-implementation.md)。
 >
 > 范围：常驻外部进程监督者、版本槽安装器、独立签名更新器、应用侧启动握手桥接。内核已有的 `UpdateSupervisor`（当前 / 稳定 / 候选槽、启动握手、观察期、激活、回退、重复失败隔离）是唯一版本状态机，本目录不重复实现状态机。

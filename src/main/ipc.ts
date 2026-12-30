@@ -97,6 +97,8 @@ import { toggleInputSource } from './input-source'
 import { checkForUpdates, downloadUpdate, installUpdateViaSupervisor, latestDownloadedUpdate, openLatestDownloadedUpdate } from './updater'
 import { prepareDesktopUpdateHandoff } from './self/update-handoff'
 import { stopSupervisorBridge, supervisorStatus } from './self/supervisor-bridge'
+import { kernelManager } from './kernel/manager'
+import { selfReflectionScheduler } from './self/reflection-scheduler'
 import type { UpdateProgressEvent } from '../shared/update'
 import { askFromScreen, toggleChatPanel, toggleSkydive, toggleVoice, triggerLookAtScreen } from './actions'
 import { createTray, destroyTray, popupAgentMenu, refreshTray } from './tray'
@@ -202,6 +204,10 @@ import { getAgent, listAgents } from './agents/identity-registry'
 import {
   activateDesktopExtension,
   desktopExtensionSummaries,
+  normalizeExtensionAgentId,
+  reloadDesktopExtensionRuntime,
+  setDesktopExtensionToolEnabled,
+  clearDesktopExtensionData,
   disableDesktopExtension,
   installDesktopExtension,
   previewDesktopExtension,
@@ -214,6 +220,10 @@ import {
   listDesktopExtensionGrowth,
   reconcileDesktopGrowth
 } from './extensions/growth'
+import {
+  clearExtensionCredential,
+  setExtensionCredential
+} from './extensions/credentials'
 import {
   abandonEvolutionCandidate,
   listEvolutionCandidates,
@@ -1651,6 +1661,47 @@ export function registerIpc(): void {
 
   /* ---------------- 可执行扩展（统一手脚契约的默认运行时） ---------------- */
   handle('extensions:list', (_e, agentId?: string) => desktopExtensionSummaries(agentId))
+  handle(
+    'extensions:set-tool-enabled',
+    async (_e, agentId: string | undefined, id: string, tool: string, enabled: boolean) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = await setDesktopExtensionToolEnabled(
+        normalized,
+        String(id ?? ''),
+        String(tool ?? ''),
+        enabled === true
+      )
+      if (!result.ok) return { ok: false, error: result.error ?? '工具开关更新失败' }
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-tool-toggle')
+      return { ok: true }
+    }
+  )
+  handle(
+    'extensions:set-credential',
+    async (_e, agentId: string | undefined, id: string, name: string, value: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = setExtensionCredential(normalized, String(id ?? ''), String(name ?? ''), String(value ?? ''))
+      // 返回值只含是否成功，绝不回显凭据值。
+      if (!result.ok) return { ok: false, error: result.error ?? '凭据保存失败' }
+      await reloadDesktopExtensionRuntime(normalized)
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-credentials')
+      return { ok: true, configured: result.configured !== false }
+    }
+  )
+  handle(
+    'extensions:clear-credential',
+    async (_e, agentId: string | undefined, id: string, name: string) => {
+      const normalized = normalizeExtensionAgentId(agentId)
+      const result = clearExtensionCredential(normalized, String(id ?? ''), String(name ?? ''))
+      if (!result.ok) return { ok: false, error: result.error ?? '凭据清除失败' }
+      await reloadDesktopExtensionRuntime(normalized)
+      emitAll({ type: 'extensions:changed' })
+      agentRuntime.notifyCapabilityChanged('extension-credentials')
+      return { ok: true, configured: false }
+    }
+  )
   handle('extensions:preview', async () => {
     const picked = await dialog.showOpenDialog({
       properties: ['openDirectory'],
@@ -1701,6 +1752,14 @@ export function registerIpc(): void {
       }
     }
   )
+  handle('extensions:clear-data', async (_e, agentId: string | undefined, id: string) => {
+    const normalized = normalizeExtensionAgentId(agentId)
+    const result = await clearDesktopExtensionData(normalized, String(id ?? ''))
+    if (!result.ok) return { ok: false, error: result.error ?? '清理扩展数据失败' }
+    emitAll({ type: 'extensions:changed' })
+    agentRuntime.notifyCapabilityChanged('extension-data-cleared')
+    return { ok: true }
+  })
   handle('extensions:disable', async (_e, agentId: string | undefined, id: string) => {
     const result = await disableDesktopExtension(agentId, String(id ?? ''))
     if (result.ok) {
@@ -2481,6 +2540,22 @@ export function registerIpc(): void {
     return openLatestDownloadedUpdate()
   })
   handle('update:supervisor', () => supervisorStatus())
+  handle('kernel:status', () => kernelManager().status())
+  handle('kernel:build', () => kernelManager().build())
+  handle('kernel:activate', (_event, slotId?: string) =>
+    kernelManager().activate(typeof slotId === 'string' && slotId.trim() ? slotId.trim() : undefined)
+  )
+  handle('kernel:rollback', () => kernelManager().rollback())
+  handle('kernel:restart', () => kernelManager().restart())
+  handle('self:reflect-now', async () => {
+    const result = await selfReflectionScheduler.triggerNow()
+    return {
+      ok: result.ran,
+      ...(result.reason ? { reason: result.reason } : {}),
+      modelCalls: result.modelCalls,
+      reflections: result.reflections.length
+    }
+  })
   handle('app:version', () => app.getVersion())
   handle('app:relaunch', () => {
     app.relaunch()

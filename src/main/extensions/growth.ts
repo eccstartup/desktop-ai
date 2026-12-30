@@ -29,11 +29,17 @@ import {
   createModelExtensionAuthor,
   reconcileExtensionGrowthApproval,
   runExtensionGrowth,
-  type ExtensionAuthor
+  type ExtensionAuthor,
+  type ExtensionIntegrationResult
 } from '../../../vendor/zhiliao-core/src/runtime/index'
 import type { HandPermissionScope } from '../../../vendor/zhiliao-core/src/extensions/types'
 import type { Model as CoreModel } from '../../../vendor/zhiliao-core/src/session'
 import { desktopExtensionRuntime, ensureDesktopExtensions, normalizeExtensionAgentId } from './service'
+import {
+  beginGrowthModelCall,
+  finishGrowthModelCall,
+  growthModelUsageForRecord
+} from './budget'
 
 const GROWTH_HISTORY_VERSION = 1
 const MAX_GROWTH_RECORDS = 30
@@ -87,6 +93,43 @@ function permissionView(
     required: scope.required === true,
     ...(scope.description ? { description: scope.description } : {})
   }))
+}
+
+function integrationView(
+  integration:
+    | {
+        ran: boolean
+        ok: boolean
+        verifiedAt: number
+        checks: Array<{ name: string; tool: string; ok: boolean; message: string }>
+        errors: string[]
+        unverified: string[]
+      }
+    | undefined
+):
+  | {
+      ran: boolean
+      ok: boolean
+      at: number
+      checks: Array<{ name: string; tool: string; ok: boolean; message: string }>
+      errors: string[]
+      unverified: string[]
+    }
+  | undefined {
+  if (!integration) return undefined
+  return {
+    ran: integration.ran,
+    ok: integration.ok,
+    at: integration.verifiedAt,
+    checks: integration.checks.map((check) => ({
+      name: check.name,
+      tool: check.tool,
+      ok: check.ok,
+      message: check.message
+    })),
+    errors: [...integration.errors],
+    unverified: [...integration.unverified]
+  }
 }
 
 function verificationChecks(
@@ -166,6 +209,27 @@ function desktopExtensionAuthorModel(): CoreModel {
       text: result.text,
       toolCalls: result.toolCalls,
       ...(result.usage ? { usage: result.usage } : {})
+    }
+  }
+}
+
+/** 给扩展作者模型套上独立预算：调用前检查并占配额，返回后记录 usage。 */
+function trackedExtensionAuthorModel(base: CoreModel, agentId: string, recordId: string): CoreModel {
+  return async (messages, tools, signal) => {
+    const began = beginGrowthModelCall(agentId, recordId)
+    if (!began.ok || !began.entryId) throw new Error(began.reason ?? '扩展获取模型预算已用完')
+    try {
+      const result = await base(messages, tools, signal)
+      finishGrowthModelCall(agentId, began.entryId, result.usage)
+      return result
+    } catch (err) {
+      finishGrowthModelCall(
+        agentId,
+        began.entryId,
+        undefined,
+        err instanceof Error ? err.message : String(err)
+      )
+      throw err
     }
   }
 }
@@ -336,7 +400,7 @@ async function runDesktopGrowth(
     const author =
       options.author ??
       createModelExtensionAuthor({
-        model: desktopExtensionAuthorModel(),
+        model: trackedExtensionAuthorModel(desktopExtensionAuthorModel(), agentId, recordId),
         ...(options.signal ? { signal: options.signal } : {})
       })
     await ensureDesktopExtensions(agentId)
@@ -349,16 +413,19 @@ async function runDesktopGrowth(
       approveNewPermissions: options.approveNewPermissions === true,
       ...(options.signal ? { signal: options.signal } : {})
     })
+    const modelUsage = growthModelUsageForRecord(agentId, recordId)
     if (result.ok) {
       upsertGrowthRecord(agentId, {
         ...record,
+        ...modelUsage,
         finishedAt: Date.now(),
         status: 'activated',
         attempts: result.attempts,
         extensionId: result.extensionId,
         version: result.version,
         candidateDirectory: result.candidateDirectory,
-        checks: verificationChecks(result.verification)
+        checks: verificationChecks(result.verification),
+        ...(integrationView(result.integration) ? { integration: integrationView(result.integration) } : {})
       })
       await notifyExtensionGrowthChanged()
       return {
@@ -374,6 +441,8 @@ async function runDesktopGrowth(
     if (result.status === 'needs-approval') {
       upsertGrowthRecord(agentId, {
         ...record,
+        ...modelUsage,
+        stopReason: result.reason,
         finishedAt: Date.now(),
         status: 'needs-approval',
         attempts: result.attempts,
@@ -399,6 +468,9 @@ async function runDesktopGrowth(
     }
     upsertGrowthRecord(agentId, {
       ...record,
+      ...modelUsage,
+      stopReason: result.errors.join('；'),
+      nextRetryAt: Date.now() + Math.min(30 * 60_000, 60_000 * 2 ** Math.max(0, result.attempts - 1)),
       finishedAt: Date.now(),
       status: 'failed',
       stage: result.stage,
@@ -406,7 +478,8 @@ async function runDesktopGrowth(
       ...(result.candidateDirectory ? { candidateDirectory: result.candidateDirectory } : {}),
       reason: result.errors.join('；'),
       errors: [...result.errors],
-      checks: verificationChecks(result.verification)
+      checks: verificationChecks(result.verification),
+      ...(integrationView(result.integration) ? { integration: integrationView(result.integration) } : {})
     })
     await notifyExtensionGrowthChanged()
     return {
@@ -422,6 +495,8 @@ async function runDesktopGrowth(
     const message = err instanceof Error ? err.message : String(err)
     upsertGrowthRecord(agentId, {
       ...record,
+      ...growthModelUsageForRecord(agentId, recordId),
+      stopReason: message,
       finishedAt: Date.now(),
       status: 'failed',
       stage: 'author',
@@ -461,6 +536,45 @@ export async function reconcileDesktopGrowth(
     const pending = evolution.pendingApproval
     if (!pending?.extensionId) continue
     if (extensionId && pending.extensionId !== extensionId) continue
+    // 用户补齐权限 / 凭据后先在真实环境运行延迟的集成验证；失败则停用并写回原因，
+    // 不把演化目标伪记为成功。
+    let integration: ExtensionIntegrationResult | undefined
+    const summary = runtime.list().find((item) => item.id === pending.extensionId)
+    if (summary && summary.enabled && summary.status === 'active') {
+      integration = await runtime.verifyActiveExtension(pending.extensionId)
+      if (integration.ran && !integration.ok) {
+        const failedIntegration = integration
+        try {
+          await runtime.disable(pending.extensionId)
+        } catch {
+          /* 停用失败也记录真实集成失败原因 */
+        }
+        const records = readGrowthRecords(agentId)
+        let failedChanged = false
+        const failedNext = records.map((record) => {
+          if (
+            record.status !== 'needs-approval' ||
+            record.extensionId !== pending.extensionId ||
+            record.evolutionId !== evolution.id
+          ) {
+            return record
+          }
+          failedChanged = true
+          return {
+            ...record,
+            status: 'failed' as const,
+            finishedAt: Date.now(),
+            reason: `批准后的集成验证失败：${failedIntegration.errors.join('；')}`,
+            errors: [...record.errors, ...failedIntegration.errors],
+            ...(integrationView(failedIntegration)
+              ? { integration: integrationView(failedIntegration) }
+              : {})
+          }
+        })
+        if (failedChanged) writeGrowthRecords(agentId, failedNext)
+        continue
+      }
+    }
     const reconciled = reconcileExtensionGrowthApproval({ runtime, manager, evolution })
     if (!reconciled.ok) continue
     completed.push(evolution.id)
@@ -479,8 +593,11 @@ export async function reconcileDesktopGrowth(
         ...record,
         status: 'activated' as const,
         finishedAt: Date.now(),
-        reason: '用户已授权并启用',
-        ...(reconciled.version ? { version: reconciled.version } : {})
+        reason: integration?.ran
+          ? '用户已授权并启用；集成验证通过'
+          : '用户已授权并启用',
+        ...(reconciled.version ? { version: reconciled.version } : {}),
+        ...(integrationView(integration) ? { integration: integrationView(integration) } : {})
       }
     })
     if (changed) writeGrowthRecords(agentId, next)

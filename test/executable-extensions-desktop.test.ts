@@ -10,7 +10,9 @@ import {
   desktopExtensionSummaries,
   disableDesktopExtension,
   activateDesktopExtension,
+  attachDesktopExtensions,
   installDesktopExtension,
+  setDesktopExtensionToolEnabled,
   uninstallDesktopExtension
 } from '../src/main/extensions/service'
 import { buildRuntimeCapabilityCatalog } from '../src/main/capability/inventory'
@@ -268,4 +270,39 @@ describe('desktop executable extensions', () => {
     }
     await uninstallDesktopExtension(agentId, id)
   })
+  it('toggles one extension tool off and on without changing permissions or the activation boundary', async () => {
+    const agentId = getMainAgent().id
+    const source = makeExtensionSource(path.join(testData, 'toggle-source'))
+    const installed = await installDesktopExtension(agentId, source, { approve: true })
+    expect(installed.ok).toBe(true)
+    if (!installed.ok) return
+    expect(installed.activated).toBe(true)
+    expect(installed.id).toBe('ext:desktop-hello')
+    const before = new ToolRegistry()
+    await attachDesktopExtensions(agentId, before)
+    expect(before.has('hello')).toBe(true)
+
+    const off = await setDesktopExtensionToolEnabled(agentId, 'ext:desktop-hello', 'hello', false)
+    expect(off.ok).toBe(true)
+    const summary = desktopExtensionSummaries(agentId).find((item) => item.id === 'ext:desktop-hello')
+    expect(summary?.disabledTools).toContain('hello')
+    expect(summary?.enabled).toBe(true)
+    expect(summary?.status).toBe('active')
+    const during = new ToolRegistry()
+    await attachDesktopExtensions(agentId, during)
+    expect(during.has('hello')).toBe(false)
+    // 工具停用不改变扩展本身的权限列表与授权记录。
+    expect(summary?.requires.length).toBe(0)
+
+    const on = await setDesktopExtensionToolEnabled(agentId, 'ext:desktop-hello', 'hello', true)
+    expect(on.ok).toBe(true)
+    const after = new ToolRegistry()
+    await attachDesktopExtensions(agentId, after)
+    expect(after.has('hello')).toBe(true)
+    expect(
+      desktopExtensionSummaries(agentId).find((item) => item.id === 'ext:desktop-hello')?.disabledTools
+    ).toEqual([])
+    await uninstallDesktopExtension(agentId, 'ext:desktop-hello')
+  })
+
 })

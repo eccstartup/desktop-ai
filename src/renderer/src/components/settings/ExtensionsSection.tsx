@@ -64,6 +64,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
   })
   const [goal, setGoal] = useState('')
   const [growing, setGrowing] = useState(false)
+  const [credentialDrafts, setCredentialDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
     void window.zhiliao
@@ -111,7 +112,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
         `标识：${preview.id ?? ''}`,
         `工具：${preview.tools.join('、') || '无'}`,
         `需要权限：${preview.requiredPermissions.map(permissionText).join('、') || '无'}`,
-        ...(preview.credentials.length ? [`需要凭据名称：${preview.credentials.join('、')}（值只能由宿主提供）`] : []),
+        ...(preview.credentials.length ? [`需要凭据名称：${preview.credentials.join('、')}（安装后在扩展条目里录入，值由宿主加密保存）`] : []),
         ...(preview.checks.length ? [`隔离验证用例：${preview.checks.join('、')}`] : []),
         ...(preview.warnings.length ? [`注意：${preview.warnings.join('；')}`] : []),
         '安装后默认停用；启用时若需要预授权之外的权限，会再次请求你的明确同意。扩展运行在独立 Node 子进程和权限受限的环境中。'
@@ -146,7 +147,7 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
       const missing = (res.missing ?? []).map(permissionText).join('、')
       const confirmed = window.confirm(
         res.code === 'missing_credential'
-          ? `扩展「${item.name ?? item.id}」需要这些凭据：${missing || (res.reason ?? '')}。\n宿主没有提供值，扩展保持停用，请先由宿主配置凭据。`
+          ? `扩展「${item.name ?? item.id}」需要这些凭据：${missing || (res.reason ?? '')}。\n尚未配置的值会让扩展保持停用，请在下面的扩展条目里录入凭据后再启用。`
           : `扩展「${item.name ?? item.id}」请求预授权之外的权限：\n${missing || (res.reason ?? '')}\n\n这些权限只在你的明确同意后授予；扩展仍运行在受限子进程中。允许并启用？`
       )
       if (confirmed && res.code === 'needs_approval') {
@@ -197,6 +198,67 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
     } finally {
       setGrowing(false)
     }
+  }
+
+  const credentialKey = (item: ExecutableExtensionView, name: string): string => `${item.id}:${name}`
+  const saveCredential = async (item: ExecutableExtensionView, name: string): Promise<void> => {
+    const key = credentialKey(item, name)
+    const value = credentialDrafts[key] ?? ''
+    if (!value) {
+      onNote('先输入凭据值')
+      return
+    }
+    const res = await window.zhiliao.extensionsSetCredential(agentId, item.id, name, value)
+    if (!res.ok) {
+      onNote(res.error ?? '凭据保存失败')
+      return
+    }
+    setCredentialDrafts((current) => {
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
+    onNote(`已更新「${item.name ?? item.id}」的凭据 ${name}（加密保存；值不会显示）`)
+    refresh()
+  }
+  const clearCredential = async (item: ExecutableExtensionView, name: string): Promise<void> => {
+    if (!window.confirm(`清除「${item.name ?? item.id}」的凭据 ${name}？需要它的扩展会保持停用。`)) return
+    const res = await window.zhiliao.extensionsClearCredential(agentId, item.id, name)
+    if (!res.ok) {
+      onNote(res.error ?? '凭据清除失败')
+      return
+    }
+    setCredentialDrafts((current) => {
+      const next = { ...current }
+      delete next[credentialKey(item, name)]
+      return next
+    })
+    onNote(`已清除凭据 ${name}`)
+    refresh()
+  }
+
+  const toggleTool = async (item: ExecutableExtensionView, tool: string): Promise<void> => {
+    const disabled = item.disabledTools?.includes(tool) === true
+    const res = await window.zhiliao.extensionsSetToolEnabled(agentId, item.id, tool, disabled)
+    if (!res.ok) {
+      onNote(res.error ?? '工具开关更新失败')
+      return
+    }
+    onNote(`已${disabled ? '启用' : '停用'}「${item.name ?? item.id}」工具 ${tool}`)
+    refresh()
+  }
+
+  const clearData = async (item: ExecutableExtensionView): Promise<void> => {
+    if (
+      !window.confirm(
+        `清理「${item.name ?? item.id}」的扩展数据目录？这会删除它自己保存的状态 / 缓存，不触碰用户工作区，也不能撤销。`
+      )
+    ) {
+      return
+    }
+    const res = await window.zhiliao.extensionsClearData(agentId, item.id)
+    onNote(res.ok ? `已清理「${item.name ?? item.id}」数据` : res.error ?? '清理失败')
+    refresh()
   }
 
   const disable = async (item: ExecutableExtensionView): Promise<void> => {
@@ -356,8 +418,38 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
                 ...(record.checks.length
                   ? [`验证 ${record.checks.filter((check) => check.ok).length}/${record.checks.length} 通过`]
                   : []),
+                ...(record.modelCalls
+                  ? [
+                      `模型调用 ${record.modelCalls} 次`,
+                      `token ${record.promptTokens ?? 0}+${record.completionTokens ?? 0}`,
+                      `费用 $${(record.costUsd ?? 0).toFixed(4)}`
+                    ]
+                  : []),
+                ...(record.integration?.ran
+                  ? [
+                      `集成验证 ${record.integration.checks.filter((check) => check.ok).length}/${record.integration.checks.length}`,
+                      record.integration.ok ? '通过' : '失败'
+                    ]
+                  : []),
+                ...(record.integration?.unverified?.length
+                  ? [`未自动验证：${record.integration.unverified.join('；')}`]
+                  : []),
                 ...(record.missing.length
                   ? [`缺少授权：${record.missing.map(permissionText).join('、')}`]
+                  : []),
+                ...(record.stopReason ? [`停止原因：${record.stopReason}`] : []),
+                ...(record.nextRetryAt
+                  ? [`建议退避至 ${new Date(record.nextRetryAt).toLocaleTimeString()}`]
+                  : []),
+                ...(record.attemptDetails?.length
+                  ? [
+                      `每次尝试：${record.attemptDetails
+                        .map(
+                          (attempt) =>
+                            `#${attempt.attempt} ${attempt.promptTokens}+${attempt.completionTokens} tok $${attempt.costUsd.toFixed(4)}${attempt.error ? `（${attempt.error}）` : ''}`
+                        )
+                        .join('；')}`
+                    ]
                   : []),
                 ...(record.reason ? [record.reason] : []),
                 ...(record.errors.length ? [record.errors.join('；')] : [])
@@ -384,7 +476,8 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
               ? [`尚未授权：${item.missingPermissions.map(permissionText).join('、')}`]
               : []),
             ...(item.installedVersions.length ? [`版本：${item.installedVersions.join(' / ')}`] : []),
-            ...(item.generated ? ['来源：知了生成'] : []),
+            `来源：${item.generated ? '知了生成' : '本地目录安装'}`,
+            '发布签名：未校验（仅信任用户选择的本地目录，暂无发布签名 / 自动更新源）',
             ...(item.healthReason ? [item.healthReason] : [])
           ]
             .filter(Boolean)
@@ -398,6 +491,71 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
                   {HEALTH_LABEL[item.health] ?? item.health}
                 </div>
                 <div className="row-desc">{detail}</div>
+                {item.tools.length > 0 && (
+                  <div className="row-desc" style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <span>工具开关：</span>
+                    {item.tools.map((tool) => {
+                      const disabled = item.disabledTools?.includes(tool) === true
+                      return (
+                        <button
+                          key={tool}
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => void toggleTool(item, tool)}
+                          title="只改变工具投影，不修改扩展权限与审批边界"
+                        >
+                          {tool}：{disabled ? '已停用' : '已启用'}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {item.credentials && item.credentials.length > 0 && (
+                  <div className="row-desc" style={{ marginTop: 6, display: 'grid', gap: 4 }}>
+                    {item.credentials.map((credential) => {
+                      const key = credentialKey(item, credential.name)
+                      return (
+                        <div
+                          key={credential.name}
+                          style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}
+                        >
+                          <span>
+                            凭据 {credential.name}：{credential.configured ? '已配置' : '未配置（扩展保持停用）'}
+                          </span>
+                          <input
+                            className="input"
+                            type="password"
+                            autoComplete="off"
+                            placeholder={credential.configured ? '输入新值轮换' : '输入凭据值'}
+                            value={credentialDrafts[key] ?? ''}
+                            onChange={(event) =>
+                              setCredentialDrafts((current) => ({
+                                ...current,
+                                [key]: event.target.value
+                              }))
+                            }
+                          />
+                          <button
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => void saveCredential(item, credential.name)}
+                          >
+                            {credential.configured ? '轮换' : '保存'}
+                          </button>
+                          {credential.configured && (
+                            <button
+                              className="btn btn--ghost btn--sm"
+                              onClick={() => void clearCredential(item, credential.name)}
+                            >
+                              清除
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                    <span>
+                      凭据密文保存在本机（Electron safeStorage / 系统钥匙串保护），只在该扩展被授权调用时注入受限子进程；不会写进扩展目录、日志、自我状态或模型提示词。
+                    </span>
+                  </div>
+                )}
               </div>
               {item.enabled ? (
                 <button className="btn btn--ghost btn--sm" onClick={() => void disable(item)}>
@@ -413,6 +571,9 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
                   回滚
                 </button>
               )}
+              <button className="btn btn--ghost btn--sm" onClick={() => void clearData(item)}>
+                清理数据
+              </button>
               <button className="btn btn--ghost btn--sm" onClick={() => void uninstall(item)}>
                 卸载
               </button>

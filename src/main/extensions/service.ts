@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs'
+import path from 'node:path'
 import type { ToolRegistry } from '../agent/tools/registry'
 import type { HandPermissionScope } from '../../../vendor/zhiliao-core/src/extensions/types'
 import type { CapabilityDescriptor } from '../../../vendor/zhiliao-core/src/capability/types'
@@ -28,6 +29,12 @@ import type { ExtensionManifest } from '../../../vendor/zhiliao-core/src/extensi
 import { requiredExtensionPermissions, collectExtensionPermissions } from '../../../vendor/zhiliao-core/src/extensions/types'
 import { getAgentOrMain, listAgents, resolveAgentEnvironment } from '../agents/identity-registry'
 import { dataPath } from '../store'
+import { kernelExtensionNodePath } from '../kernel/manager'
+import {
+  credentialValuesByExtensionForAgent,
+  listExtensionCredentialStatus
+} from './credentials'
+import { disabledToolsFor, readDisabledTools, writeDisabledTools } from './tool-policy'
 
 interface RuntimeEntry {
   runtime: ExtensionRuntime
@@ -189,6 +196,7 @@ function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPoli
       }`
     })
   }
+  const credentialValuesByExtension = credentialValuesByExtensionForAgent(agentId)
   return {
     workspaceRoot: env.workspaceRoot,
     policy: {
@@ -196,6 +204,12 @@ function permissionPolicyFor(agentId: string): { policy: ExtensionPermissionPoli
       // 执行扩展代码不是默认自动行为；新增 / 启用扩展需要用户明确同意。
       autoActivate: false,
       scopes,
+      ...(Object.keys(credentialValuesByExtension).length
+        ? { credentialValuesByExtension }
+        : {}),
+      ...(Object.keys(readDisabledTools(agentId)).length
+        ? { disabledTools: readDisabledTools(agentId) }
+        : {}),
       ...(override?.commandAllowlist !== undefined
         ? { commandAllowlist: [...override.commandAllowlist] }
         : {}),
@@ -217,10 +231,13 @@ export function desktopExtensionPolicyFor(agentIdInput?: string): {
 
 function createEntry(agentId: string): RuntimeEntry {
   const { policy, workspaceRoot } = permissionPolicyFor(agentId)
+  const nodePath = kernelExtensionNodePath()
   const runtime = new ExtensionRuntime({
     root: dataPath('extensions', agentId),
     workspaceRoot,
-    policy
+    policy,
+    // 扩展权限模型以 Node 26 为基线；应用自带的内核工具链优先，避免 Electron 自带旧 Node。
+    ...(nodePath ? { nodePath } : {})
   })
   return { runtime, workspaceRoot }
 }
@@ -318,9 +335,47 @@ export function desktopExtensionToolNames(agentIdInput?: string): Set<string> {
   return names
 }
 
-export function desktopExtensionSummaries(agentIdInput?: string): ExtensionSummary[] {
-  const entry = runtimes.get(normalizeExtensionAgentId(agentIdInput))
-  return entry ? entry.runtime.list() : []
+export function desktopExtensionSummaries(
+  agentIdInput?: string
+): Array<ExtensionSummary & { credentials: Array<{ name: string; configured: boolean; updatedAt?: number }> }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = runtimes.get(agentId)
+  if (!entry) return []
+  const manifests = new Map(
+    entry.runtime.describe().map((view) => [view.id, view.manifest] as const)
+  )
+  return entry.runtime.list().map((item) => {
+    const manifest = manifests.get(item.id)
+    const names = manifest ? [...new Set(collectExtensionPermissions(manifest).credentials)] : []
+    return {
+      ...item,
+      credentials: listExtensionCredentialStatus(agentId, item.id, names),
+      disabledTools: disabledToolsFor(agentId, item.id)
+    }
+  })
+}
+
+/** 按工具启停：只改变投影，不修改扩展权限、审批或沙箱边界。 */
+export async function setDesktopExtensionToolEnabled(
+  agentIdInput: string | undefined,
+  extensionId: string,
+  toolName: string,
+  enabled: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = await ensureEntry(agentId)
+  const view = entry.runtime.describe().find((item) => item.id === extensionId)
+  const tools = view?.manifest?.tools.map((tool) => tool.contract.tool?.name).filter(Boolean) ?? []
+  if (!view || !tools.includes(toolName)) return { ok: false, error: '没有找到这个扩展工具' }
+  const disabled = readDisabledTools(agentId)
+  const current = new Set(disabled[extensionId] ?? [])
+  if (enabled) current.delete(toolName)
+  else current.add(toolName)
+  if (current.size) disabled[extensionId] = [...current]
+  else delete disabled[extensionId]
+  writeDisabledTools(agentId, disabled)
+  await reloadDesktopExtensionRuntime(agentId)
+  return { ok: true }
 }
 
 export interface DesktopExtensionPreview {
@@ -425,6 +480,47 @@ export async function rollbackDesktopExtension(
 }
 
 /** 退出应用时关闭所有扩展子进程；不改变启用状态，下次启动重新挂载。 */
+/** 清理某个扩展自己目录里的数据；只影响该扩展数据目录，不触碰用户工作区。 */
+export async function clearDesktopExtensionData(
+  agentIdInput: string | undefined,
+  extensionId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  if (!extensionId || extensionId.includes('/') || extensionId.includes('\\') || extensionId.includes('..')) {
+    return { ok: false, error: '扩展 id 无效' }
+  }
+  const base = path.resolve(dataPath('extensions', agentId, 'data'))
+  const target = path.resolve(base, extensionId.replace(/:/g, '__'))
+  if (target !== base && !target.startsWith(base + path.sep)) {
+    return { ok: false, error: '扩展数据路径越界' }
+  }
+  try {
+    fs.rmSync(target, { recursive: true, force: true })
+    await reloadDesktopExtensionRuntime(agentId)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/**
+ * 凭据变更后重建该身份的扩展运行时：新值只从密文解密进内存策略，
+ * 已启用且凭据齐全的扩展重新挂载；缺少凭据的扩展保持停用并标记 needs-config。
+ */
+export async function reloadDesktopExtensionRuntime(agentIdInput?: string): Promise<void> {
+  const agentId = normalizeExtensionAgentId(agentIdInput)
+  const entry = runtimes.get(agentId)
+  if (entry) {
+    runtimes.delete(agentId)
+    try {
+      await entry.runtime.close()
+    } catch {
+      /* ignore */
+    }
+  }
+  await ensureEntry(agentId)
+}
+
 export async function closeDesktopExtensions(): Promise<void> {
   const entries = [...runtimes.values()]
   runtimes.clear()

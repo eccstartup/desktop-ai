@@ -4,6 +4,7 @@ import type {
   EvolutionCandidateDetail,
   EvolutionCandidateSummary
 } from '../../../../shared/api'
+import type { KernelStatusView } from '../../../../shared/kernel'
 import { Num, Toggle } from './controls'
 
 interface EvolutionProps {
@@ -21,6 +22,9 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
   const [candidates, setCandidates] = useState<EvolutionCandidateSummary[]>([])
   const [detail, setDetail] = useState<EvolutionCandidateDetail | null>(null)
   const [busy, setBusy] = useState('')
+  const [kernel, setKernel] = useState<KernelStatusView | null>(null)
+  const [kernelBusy, setKernelBusy] = useState('')
+  const [reflectBusy, setReflectBusy] = useState(false)
   const setEvolution = (patchValue: Partial<Settings['selfEvolution']>): void => {
     void patch({ selfEvolution: { ...evolution, ...patchValue } })
   }
@@ -30,12 +34,22 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
       .then((snapshot) => setCandidates(snapshot.candidates))
       .catch(() => undefined)
   }, [])
+  const refreshKernel = useCallback(() => {
+    void window.zhiliao
+      .kernelStatus()
+      .then((status) => setKernel(status))
+      .catch(() => undefined)
+  }, [])
   useEffect(() => {
     refreshCandidates()
+    refreshKernel()
     return window.zhiliao.onEvent((evt) => {
-      if (evt.type === 'agent:done') refreshCandidates()
+      if (evt.type === 'agent:done') {
+        refreshCandidates()
+        refreshKernel()
+      }
     })
-  }, [refreshCandidates])
+  }, [refreshCandidates, refreshKernel])
   const review = async (candidate: EvolutionCandidateSummary): Promise<void> => {
     try {
       const result = await window.zhiliao.evolutionCandidateDetail(
@@ -128,6 +142,87 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
     if (!Number.isFinite(value)) return fallback
     return Math.min(max, Math.max(min, Math.round(value)))
   }
+  const kernelBuild = async (): Promise<void> => {
+    if (kernelBusy) return
+    setKernelBusy('build')
+    try {
+      const result = await window.zhiliao.kernelBuild()
+      onNote(
+        result.ok
+          ? `内核 ${result.kernelVersion ?? ''} 构建、测试与签名通过${result.slotId ? `（版本槽 ${result.slotId}）` : ''}`
+          : `内核构建停在 ${result.stage}：${result.reason ?? '未知原因'}`
+      )
+      refreshKernel()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setKernelBusy('')
+    }
+  }
+  const kernelActivate = async (slotId?: string): Promise<void> => {
+    if (kernelBusy) return
+    if (
+      !window.confirm(
+        '登记这个内核版本槽为候选并重启应用？新版本通过启动自检后进入观察期，失败会自动回滚上一稳定版本；不覆盖当前运行版本。'
+      )
+    ) {
+      return
+    }
+    setKernelBusy('activate')
+    try {
+      const result = await window.zhiliao.kernelActivate(slotId)
+      onNote(result.ok ? result.message ?? '已登记候选，即将重启' : result.reason ?? '激活失败')
+      refreshKernel()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setKernelBusy('')
+    }
+  }
+  const kernelRollback = async (): Promise<void> => {
+    if (kernelBusy) return
+    if (!window.confirm('回滚正在试用的内核候选并重启到上一稳定版本？')) return
+    setKernelBusy('rollback')
+    try {
+      const result = await window.zhiliao.kernelRollback()
+      onNote(result.ok ? result.message ?? '已回滚' : result.reason ?? '回滚失败')
+      refreshKernel()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setKernelBusy('')
+    }
+  }
+  const reflectNow = async (): Promise<void> => {
+    if (reflectBusy) return
+    setReflectBusy(true)
+    try {
+      const result = await window.zhiliao.reflectNow()
+      onNote(
+        result.ok
+          ? `已立即反思一次（模型调用 ${result.modelCalls ?? 0} 次）`
+          : `未执行反思：${result.reason ?? '未知原因'}`
+      )
+      refreshCandidates()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setReflectBusy(false)
+    }
+  }
+  const kernelRestart = async (): Promise<void> => {
+    if (kernelBusy) return
+    if (!window.confirm('重启知了？')) return
+    setKernelBusy('restart')
+    try {
+      const result = await window.zhiliao.kernelRestart()
+      onNote(result.message ?? '正在重启')
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setKernelBusy('')
+    }
+  }
 
   return (
     <>
@@ -202,13 +297,58 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
         </div>
         <div className="row">
           <div className="row-main">
+            <div className="row-label">扩展获取每日模型调用上限</div>
+            <div className="row-desc">
+              单独约束第 4 层自生长的作者模型调用（不计入反思预算）；每次调用的 token / 费用记录在获取历史里，失败调用也计入。
+            </div>
+          </div>
+          <Num
+            value={evolution.acquisitionMaxCallsPerDay ?? 12}
+            min={0}
+            max={200}
+            label="扩展获取每日模型调用上限"
+            onChange={(value) =>
+              setEvolution({ acquisitionMaxCallsPerDay: clampInt(value, 0, 200, 12) })
+            }
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">扩展获取每日 token 上限</div>
+            <div className="row-desc">按作者模型返回的 prompt + completion token 累计；达到上限后拒绝新的获取调用。</div>
+          </div>
+          <Num
+            value={evolution.acquisitionMaxTokensPerDay ?? 500000}
+            min={0}
+            max={100000000}
+            label="扩展获取每日 token 上限"
+            onChange={(value) =>
+              setEvolution({ acquisitionMaxTokensPerDay: clampInt(value, 0, 100000000, 500000) })
+            }
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">扩展获取每日费用上限（美元）</div>
+            <div className="row-desc">按模型定价估算的累计费用；未知定价时费用为 0，仍受调用次数与 token 上限约束。</div>
+          </div>
+          <Num
+            value={evolution.acquisitionMaxCostUsdPerDay ?? 2}
+            min={0}
+            max={1000}
+            label="扩展获取每日费用上限（美元）"
+            onChange={(value) => setEvolution({ acquisitionMaxCostUsdPerDay: value })}
+          />
+        </div>
+        <div className="row">
+          <div className="row-main">
             <div className="row-label">自动执行代码类演化</div>
             <div className="row-desc">
               默认关闭。开启后，第 4 层（编写可执行扩展）会直接走自生长闭环：模型写候选、
               隔离验证、安装，并在预授权范围内启用；新增权限或凭据会停下来等你决定。
-              第 5–6 层（修改源码 / 发布）仍通过后台任务在受信任仓库的独立工作树里执行，
-              不直接改当前工作区。技能 / 记忆类只记录目标，不自动安装；
-              仓库未受信任、独立工作树未就绪或设置为关闭时，也只记录演化目标。
+              第 5–6 层（修改内核 / 应用源码）优先在受信任仓库的独立工作树里执行，不直接改当前工作区；
+              没有配置源码仓库时改用应用自带的受管内核源码副本，由应用自身的离线工具链编译、
+              测试、签名，不会把身份工作区当源码目录。技能 / 记忆类只记录目标，不自动安装。
             </div>
           </div>
           <Toggle
@@ -224,8 +364,9 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
             <div className="row-desc">
               默认关闭。开启后，第 5–6 层候选在任务验证通过并提交后会由宿主继续合并、
               提升版本号、运行类型检查与本地自签名构建，再交给独立更新器 / 版本监督者安装；
-              构建只使用宿主固定的命令白名单，不会推送或发布。修改签名、构建、权限边界文件的候选
-              不会自动应用，仍需人工审查。构建会使用仓库现有的本地自签名身份，可能弹出钥匙串密码框。
+              内核候选使用应用自带的源码、Node 26 与 TypeScript 工具链本地编译 / 测试 / 签名，
+              不要求源码仓库路径；默认只留下版本槽，开启本开关后才会登记候选并重启进入观察期，
+              失败自动回滚。修改签名、构建、权限边界文件的候选不会自动应用，仍需人工审查。
             </div>
           </div>
           <Toggle
@@ -234,6 +375,22 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
             disabled={!evolution.autoExecute}
             label="允许知了完成自我更新"
           />
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">立即反思一次</div>
+            <div className="row-desc">
+              不必等待空闲阈值。仍然遵守最短间隔、每日模型调用预算、运行中任务检查与模型配置；
+              调用会计入同一份反思记录与计数，不绕过权限，也不会自动改动能力。
+            </div>
+          </div>
+          <button
+            className="btn btn--ghost btn--sm"
+            disabled={reflectBusy}
+            onClick={() => void reflectNow()}
+          >
+            {reflectBusy ? '反思中…' : '立即反思一次'}
+          </button>
         </div>
       </section>
       <section className="sec">
@@ -329,6 +486,126 @@ export function EvolutionSettings({ settings, patch, onNote }: EvolutionProps) {
             </div>
           </div>
         )}
+      </section>
+      <section className="sec">
+        <h2>可替换内核</h2>
+        <div className="row-desc">
+          内核代码与桌面二进制分离：应用自带内核源码副本、Node 26、TypeScript 和测试，
+          知了可以在对话中用 kernel_* 工具修改、编译、本地签名并重启到新的内核版本槽。
+          候选通过启动自检后进入观察期，失败自动回到上一稳定版本；不重建也不覆盖桌面应用。
+        </div>
+        {kernel ? (
+          <>
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">
+                  当前加载：{kernel.loaded.kernelVersion ?? kernel.loaded.id}
+                  {kernel.loaded.bundled ? '（随应用携带）' : ''}
+                  {kernel.loaded.trial ? '（观察期试用）' : ''}
+                </div>
+                <div className="row-desc">
+                  {[
+                    `稳定：${kernel.stable ?? '未知'}`,
+                    `当前：${kernel.current ?? '未知'}`,
+                    ...(kernel.candidate ? [`候选：${kernel.candidate}`] : []),
+                    ...(kernel.observation
+                      ? [`观察期 ${Math.max(0, Math.round((kernel.observation.startedAt + kernel.observation.windowMs - Date.now()) / 1000))} 秒`]
+                      : []),
+                    ...(kernel.lastRollbackReason ? [`上次回滚：${kernel.lastRollbackReason}`] : []),
+                    ...(kernel.toolchain.node ? [`Node ${kernel.toolchain.node}`] : []),
+                    ...(kernel.lastBuild
+                      ? [
+                          `最近构建：${kernel.lastBuild.ok ? '成功' : '失败'} ${kernel.lastBuild.version ?? ''} ${kernel.lastBuild.reason ?? ''}`
+                        ]
+                      : [])
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+                <div className="row-desc">受管内核源码：{kernel.sourcePath}</div>
+              </div>
+            </div>
+            {kernel.slots.slice(0, 8).map((slot) => (
+              <div className="row" key={slot.id}>
+                <div className="row-main">
+                  <div className="row-label">
+                    {slot.kernelVersion} · {slot.status}
+                    {slot.current ? ' · 当前' : ''}
+                    {slot.stable ? ' · 稳定' : ''}
+                    {slot.candidate ? ' · 候选' : ''}
+                  </div>
+                  <div className="row-desc">
+                    {[
+                      slot.id,
+                      ...(slot.sourceDigest ? [slot.sourceDigest.slice(0, 12)] : []),
+                      ...(slot.failureReason ? [slot.failureReason] : [])
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  disabled={Boolean(kernelBusy) || slot.current || slot.status === 'failed' || slot.status === 'quarantined' || Boolean(kernel.candidate)}
+                  onClick={() => void kernelActivate(slot.id)}
+                >
+                  激活并重启
+                </button>
+              </div>
+            ))}
+            {kernel.incompatibleExtensions.length > 0 && (
+              <div className="row">
+                <div className="row-main">
+                  <div className="row-label">已因内核兼容性停用的扩展</div>
+                  <div className="row-desc">
+                    {kernel.incompatibleExtensions
+                      .map((item) => `${item.agentId}/${item.extensionId}：${item.reason}`)
+                      .join('；')}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-desc">正在读取内核版本状态…</div>
+            </div>
+          </div>
+        )}
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">手动操作</div>
+            <div className="row-desc">
+              构建只使用受管源码与宿主固定工具链，不会执行模型追加的命令；激活会先写更新交接再重启。
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn--ghost btn--sm"
+              disabled={Boolean(kernelBusy)}
+              onClick={() => void kernelBuild()}
+            >
+              {kernelBusy === 'build' ? '构建中…' : '构建当前源码'}
+            </button>
+            {kernel?.candidate && (
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={Boolean(kernelBusy)}
+                onClick={() => void kernelRollback()}
+              >
+                回滚候选
+              </button>
+            )}
+            <button
+              className="btn btn--ghost btn--sm"
+              disabled={Boolean(kernelBusy)}
+              onClick={() => void kernelRestart()}
+            >
+              重启知了
+            </button>
+          </div>
+        </div>
       </section>
       <section className="sec">
         <h2>记录在哪里</h2>

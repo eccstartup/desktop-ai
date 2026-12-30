@@ -1470,3 +1470,179 @@ test('command allowlist and network domain policy are enforced inside extension 
   const directDenied = await registerAndCall(proxied, 'get', { url: `http://localhost:${port}/` })
   assert.match(directDenied.result.content, /^NETDENIED:/)
 })
+
+test('extension protocol cancels cooperatively, forwards bounded progress and partial results', async (t) => {
+  const root = tmp(t)
+  const id = 'ext:progress'
+  const workContract = contract(id, 'work', {
+    invocation: { timeoutMs: 5000, cancelable: true, concurrency: 1, progress: true, partialResults: true }
+  })
+  const quickContract = contract(id, 'quick', {
+    invocation: { timeoutMs: 5000, cancelable: true, concurrency: 1, progress: true, partialResults: true }
+  })
+  const m = manifest(id, '1.0.0', [workContract, quickContract])
+  const entry = [
+    'import fs from "node:fs"',
+    'import path from "node:path"',
+    'export async function createExtension(context) {',
+    '  return {',
+    '    tools: {',
+    '      quick: async (args, ctx) => {',
+    '        ctx.progress({ percent: 40, message: "half", data: { step: 1 }, extra: "dropped" })',
+    '        ctx.progress({ percent: 999, message: "x".repeat(2000) })',
+    '        return { ok: true, content: "done", partial: { step: 1 } }',
+    '      },',
+    '      work: async (args, ctx) => {',
+    '        ctx.progress({ percent: 5, message: "started" })',
+    '        await new Promise((resolve) => {',
+    '          if (ctx.signal.aborted) resolve()',
+    '          else ctx.signal.addEventListener("abort", resolve, { once: true })',
+    '        })',
+    '        fs.writeFileSync(path.join(context.dataDir, "cancel-received.txt"), String(ctx.signal.reason?.message ?? "cancelled"))',
+    '        return { ok: false, error: "cancelled" }',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+    ''
+  ].join('\n')
+  const source = writeExtension(path.join(root, 'source'), m, entry)
+  const stateRoot = path.join(root, 'state')
+  const runtime = new ExtensionRuntime({ root: stateRoot, workspaceRoot: path.join(root, 'workspace') })
+  t.after(() => runtime.close())
+  await runtime.initialize()
+  const installed = await runtime.installFromDirectory(source)
+  assert.equal(installed.ok, true, JSON.stringify(installed))
+  assert.equal(installed.activated, true)
+
+  const registry = new ToolRegistry()
+  runtime.attach(registry)
+  const progress = []
+  const quick = await registry.execute(
+    'quick',
+    {},
+    {
+      taskId: 'task-1',
+      goal: 'test',
+      signal: new AbortController().signal,
+      source: 'test',
+      hooks: {},
+      onProgress: (callId, update) => progress.push({ callId, update })
+    },
+    'call-quick'
+  )
+  assert.equal(quick.ok, true)
+  assert.deepEqual(quick.partial, { step: 1 })
+  assert.equal(progress.length, 2)
+  assert.equal(progress[0].callId, 'call-quick')
+  assert.equal(progress[0].update.percent, 40)
+  assert.equal(progress[0].update.message, 'half')
+  assert.deepEqual(progress[0].update.data, { step: 1 })
+  assert.equal(progress[1].update.percent, 100)
+  assert.ok(progress[1].update.message.length <= 500)
+
+  const controller = new AbortController()
+  const startedAt = Date.now()
+  const pending = registry.execute(
+    'work',
+    {},
+    { taskId: 'task-2', goal: 'test', signal: controller.signal, source: 'test', hooks: {} },
+    'call-work'
+  )
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  controller.abort()
+  const cancelled = await pending
+  assert.equal(cancelled.ok, false)
+  assert.match(cancelled.error ?? '', /调用已取消/)
+  assert.ok(Date.now() - startedAt < 3000, '取消应协作完成并受有界宽限约束')
+  const dataDir = path.join(stateRoot, 'data', 'ext__progress')
+  const marker = path.join(dataDir, 'cancel-received.txt')
+  assert.equal(fs.existsSync(marker), true, '扩展应收到协作取消信号并有机会清理')
+  assert.match(fs.readFileSync(marker, 'utf8'), /aborted|abort|cancel/i)
+})
+
+test('side-effecting checks are deferred from pre-install verification and run after approval', async (t) => {
+  const root = tmp(t)
+  const id = 'ext:integration'
+  const writeContract = contract(id, 'write_note', {
+    semantics: {
+      mode: 'act',
+      readOnly: false,
+      mutates: ['files'],
+      externalSideEffect: false,
+      previewable: false,
+      reversible: 'yes',
+      safeToRetry: false,
+      input: 'args',
+      output: 'text',
+      effectTracking: 'host-defined'
+    }
+  })
+  const m = manifest(id, '1.0.0', [writeContract], {
+    checks: [{ name: 'writes-real-note', tool: 'write_note', args: { note: 'ok' }, expectOk: true }]
+  })
+  const entry = [
+    'import fs from "node:fs"',
+    'import path from "node:path"',
+    'export async function createExtension(context) {',
+    '  return {',
+    '    tools: {',
+    '      write_note: async (args) => {',
+    '        fs.writeFileSync(path.join(context.dataDir, "note.txt"), String(args.note ?? ""))',
+    '        return { ok: true, content: "written" }',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+    ''
+  ].join('\n')
+  const source = writeExtension(path.join(root, 'source'), m, entry)
+  const stateRoot = path.join(root, 'state')
+  const runtime = new ExtensionRuntime({ root: stateRoot, workspaceRoot: path.join(root, 'workspace') })
+  t.after(() => runtime.close())
+  await runtime.initialize()
+  const installed = await runtime.installFromDirectory(source)
+  assert.equal(installed.ok, true, JSON.stringify(installed))
+  assert.equal(installed.activated, true)
+  // 安装前没有运行会写真实数据的用例，并明确记录延迟原因。
+  assert.equal(installed.verification?.checks.length ?? 0, 0)
+  assert.equal(installed.verification?.deferred?.[0]?.name, 'writes-real-note')
+  assert.match(installed.verification?.warnings.join('\n') ?? '', /安装前跳过/)
+  // 批准 / 启用后，在真实环境运行延迟用例并保留记录。
+  const integration = await runtime.verifyActiveExtension(id)
+  assert.equal(integration.ran, true)
+  assert.equal(integration.ok, true, JSON.stringify(integration))
+  assert.equal(integration.checks[0]?.name, 'writes-real-note')
+  const note = path.join(stateRoot, 'data', 'ext__integration', 'note.txt')
+  assert.equal(fs.readFileSync(note, 'utf8'), 'ok')
+})
+
+test('host-configured file event source wakes the service instead of waiting for the interval', async (t) => {
+  const root = tmp(t)
+  const watched = path.join(root, 'watched.txt')
+  fs.writeFileSync(watched, 'one')
+  const service = new StandaloneRuntime({
+    home: root,
+    model: async () => ({ text: 'done', toolCalls: [] }),
+    goal: '事件触发任务',
+    maxRounds: 1,
+    intervalMs: 60_000,
+    maxTicks: 2,
+    eventSources: { watchPaths: [watched], debounceMs: 50 }
+  })
+  const running = service.start()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  fs.writeFileSync(watched, 'two')
+  await Promise.race([
+    running,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('事件源没有唤醒服务')), 5000))
+  ])
+  const status = StandaloneRuntime.readStatus(root)
+  assert.equal(status.ticks, 2)
+  const events = fs
+    .readFileSync(path.join(root, 'runtime', 'events.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.ok(events.some((event) => event.type === 'trigger' && String(event.detail).includes('watched.txt')))
+})

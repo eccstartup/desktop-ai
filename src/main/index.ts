@@ -44,6 +44,7 @@ import { runDesktopStartupSelfCheck } from './self/startup-check'
 import { startSupervisorBridge, stopSupervisorBridge } from './self/supervisor-bridge'
 import { selfReflectionScheduler } from './self/reflection-scheduler'
 import { closeDesktopExtensions, initializeDesktopExtensions } from './extensions/service'
+import { kernelManager } from './kernel/manager'
 
 app.setName('知了')
 let quitCleanupStarted = false
@@ -111,6 +112,17 @@ if (!locked) {
         })
         if (selfCheck.verdict !== 'healthy') {
           console.warn('[知了] 启动自检：', selfCheck.detail)
+        }
+        // 内核版本槽：候选版本自检通过后进入观察期，失败则回滚并重启到稳定版本。
+        try {
+          const kernel = kernelManager().onStartup({
+            healthy: selfCheck.verdict !== 'failed',
+            detail: selfCheck.detail
+          })
+          if (kernel.message) console.warn('[知了] 内核版本：', kernel.message)
+          if (!kernel.ok && kernel.reason) console.warn('[知了] 内核版本：', kernel.reason)
+        } catch (err) {
+          console.warn('[知了] 内核版本启动检查失败：', err)
         }
         kernelHeartbeat = setInterval(() => {
           if (kernelService && !kernelService.heartbeat()) {
@@ -235,8 +247,8 @@ if (!locked) {
   })
 
   app.on('before-quit', (e) => {
-    // 退出原因先写给监督者：shutdown（更新路径会在委托安装前显式写 update）。
-    stopSupervisorBridge('shutdown')
+    // 退出原因先写给监督者：默认 shutdown；更新 / 内核版本槽切换会预先声明原因。
+    stopSupervisorBridge()
     unregisterShortcuts()
     destroyTray()
     automationManager.stop()
@@ -250,6 +262,7 @@ if (!locked) {
     stopRealtimeVoice()
     missionManager.shutdown()
     selfReflectionScheduler.stop()
+    kernelManager().stop()
     if (quitCleanupStarted) return
     quitCleanupStarted = true
     // 脚本、MCP stdio 子进程、IM 长连接都不在 Electron 的进程树清理范围内，等它们结束再退出，

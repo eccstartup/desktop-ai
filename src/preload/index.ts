@@ -65,6 +65,12 @@ const api: ZhiliaoApi = {
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   supervisorStatus: () => ipcRenderer.invoke('update:supervisor'),
+  kernelStatus: () => ipcRenderer.invoke('kernel:status'),
+  kernelBuild: () => ipcRenderer.invoke('kernel:build'),
+  kernelActivate: (slotId?: string) => ipcRenderer.invoke('kernel:activate', slotId),
+  kernelRollback: () => ipcRenderer.invoke('kernel:rollback'),
+  kernelRestart: () => ipcRenderer.invoke('kernel:restart'),
+  reflectNow: () => ipcRenderer.invoke('self:reflect-now'),
   quit: () => ipcRenderer.invoke('app:quit'),
   relaunch: () => ipcRenderer.invoke('app:relaunch'),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
@@ -259,6 +265,14 @@ const api: ZhiliaoApi = {
   extensionsInstall: (agentId, path) => ipcRenderer.invoke('extensions:install', agentId, path),
   extensionsEnable: (agentId, id, approve) =>
     ipcRenderer.invoke('extensions:enable', agentId, id, approve),
+  extensionsSetCredential: (agentId, id, name, value) =>
+    ipcRenderer.invoke('extensions:set-credential', agentId, id, name, value),
+  extensionsClearCredential: (agentId, id, name) =>
+    ipcRenderer.invoke('extensions:clear-credential', agentId, id, name),
+  extensionsSetToolEnabled: (agentId, id, tool, enabled) =>
+    ipcRenderer.invoke('extensions:set-tool-enabled', agentId, id, tool, enabled),
+  extensionsClearData: (agentId, id) =>
+    ipcRenderer.invoke('extensions:clear-data', agentId, id),
   extensionsDisable: (agentId, id) => ipcRenderer.invoke('extensions:disable', agentId, id),
   extensionsRollback: (agentId, id) => ipcRenderer.invoke('extensions:rollback', agentId, id),
   extensionsUninstall: (agentId, id) => ipcRenderer.invoke('extensions:uninstall', agentId, id),

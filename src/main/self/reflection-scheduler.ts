@@ -127,6 +127,8 @@ export interface ProposalExecutionResult {
   taskId?: string
   /** 自动演化任务实际运行的工作树；收尾时用它提交候选改动。 */
   root?: string
+  /** true 表示本次任务在应用自带的受管内核源码副本中执行。 */
+  kernel?: boolean
   reason?: string
 }
 
@@ -140,6 +142,8 @@ export interface EvolutionWorkspaceResolution {
   root?: string
   ready: boolean
   reason?: string
+  /** true 表示这是应用自带的受管内核源码副本（不是外部 Git 仓库 / 工作树）。 */
+  kernel?: boolean
 }
 
 export interface ReflectionAgentState {
@@ -162,6 +166,7 @@ export interface ReflectionAgentState {
     evolutionId?: string
     title?: string
     root?: string
+    kernel?: boolean
     /** 已经根据任务结果完成 / 失败标记的时间，避免重复收尾。 */
     settledAt?: number
   }
@@ -371,6 +376,7 @@ function normalizeAgentState(raw: unknown): ReflectionAgentState {
           : {}),
         ...(optionalString(e['title'], 200) ? { title: optionalString(e['title'], 200) } : {}),
         ...(optionalString(e['root'], 600) ? { root: optionalString(e['root'], 600) } : {}),
+        ...(e['kernel'] === true ? { kernel: true } : {}),
         ...(optionalNumber(e['settledAt']) !== undefined
           ? { settledAt: optionalNumber(e['settledAt']) }
           : {})
@@ -686,6 +692,8 @@ function summarizeReflection(
 
 function triggerPriority(kind: ReflectionTrigger['kind']): number {
   switch (kind) {
+    case 'manual':
+      return 11
     case 'repeated-failure':
       return 10
     case 'capability-gap':
@@ -905,6 +913,30 @@ async function defaultCallModel(input: ReflectionModelInput): Promise<string> {
   return result.text
 }
 
+async function kernelSourceWorkspace(reason: string): Promise<EvolutionWorkspaceResolution> {
+  try {
+    const { kernelManager } = await import('../kernel/manager')
+    const status = kernelManager().status()
+    if (!status.sourceExists) {
+      return {
+        ready: false,
+        reason: `${reason}；应用也没有携带可写的受管内核源码副本，只记录演化目标`
+      }
+    }
+    return {
+      root: status.sourcePath,
+      ready: true,
+      kernel: true,
+      reason: `${reason}；改用应用自带的内核源码副本 ${status.sourcePath}`
+    }
+  } catch (err) {
+    return {
+      ready: false,
+      reason: `${reason}；无法准备受管内核源码：${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+}
+
 async function defaultResolveWorkspace(
   agentId: string
 ): Promise<EvolutionWorkspaceResolution> {
@@ -918,18 +950,17 @@ async function defaultResolveWorkspace(
   try {
     root = resolveAgentEnvironment(agentId).workspaceRoot
   } catch (err) {
-    return {
-      ready: false,
-      reason: `无法解析身份 ${agentId} 的工作区：${err instanceof Error ? err.message : String(err)}`
-    }
+    return kernelSourceWorkspace(
+      `无法解析身份 ${agentId} 的工作区：${err instanceof Error ? err.message : String(err)}`
+    )
   }
-  if (!root) return { ready: false, reason: '身份没有配置工作区' }
+  if (!root) return kernelSourceWorkspace('身份没有配置源码工作区')
   if (!isRepoOrWorktreeTrusted(root)) {
-    return { root, ready: false, reason: '工作区未登记为受信任仓库，只记录演化目标，不执行代码改动' }
+    return kernelSourceWorkspace('工作区未登记为受信任仓库')
   }
   try {
     if (!fs.existsSync(path.join(root, '.git'))) {
-      return { root, ready: false, reason: '工作区不是 Git 仓库，无法建立独立工作树' }
+      return kernelSourceWorkspace('工作区不是 Git 仓库')
     }
   } catch {
     return { root, ready: false, reason: '无法检查工作区' }
@@ -942,17 +973,25 @@ async function defaultResolveWorkspace(
   return { root: created.worktree.root, ready: true }
 }
 
-function buildEvolutionGoal(proposal: EvolutionProposal): string {
+function buildEvolutionGoal(proposal: EvolutionProposal, kernel = false): string {
   const lines = [
     `【自主演化】${proposal.title}`,
-    `这是用户开启自动演化后，由知了在空闲反思中提出的第 ${proposal.rung} 层演化目标（${RUNG_LABEL[proposal.rung]}）。请在独立工作树中完成并验证。`,
+    `这是用户开启自动演化后，由知了在空闲反思中提出的第 ${proposal.rung} 层演化目标（${RUNG_LABEL[proposal.rung]}）。${kernel ? '请在应用自带的受管内核源码副本中完成并验证。' : '请在独立工作树中完成并验证。'}`,
     ...(proposal.reason ? [`依据：${proposal.reason}`] : []),
     ...(proposal.expectedEffect ? [`预期效果：${proposal.expectedEffect}`] : []),
     `验收标准：\n${proposal.acceptanceCriteria.map((item) => `- ${item}`).join('\n')}`,
     ...(proposal.cost ? [`代价：${proposal.cost}`] : []),
     ...(proposal.risk ? [`风险：${proposal.risk}`] : []),
-    '约束：只在宿主提供的隔离工作树中改动和验证；不要直接修改用户当前工作区；不要安装、发布或覆盖用户版本；权限、预算与确认规则始终有效。完成后报告改动文件、验证结果与剩余风险。',
-    '收尾要求：调用 finish 完成声明时必须附带可机检的 checks（例如实际运行相关测试 / 类型检查 / 构建的 command），由宿主在工作树中核对；没有可验证的 checks 不会被当作演化成功，也不会自动提交。'
+    ...(kernel
+      ? [
+          '可用工具：kernel_status 查看版本槽与受管源码路径；kernel_list / kernel_read / kernel_write 读写受管内核源码；kernel_build 用应用自带离线工具链编译、运行内核全部测试并本地签名；kernel_activate 登记候选并重启进入观察期；kernel_rollback 回滚。',
+          '约束：只修改受管内核源码副本；不要依赖开发仓库路径、全局 npm / Node 或手工打包；不要修改签名 / 打包 / 权限边界文件；构建或测试失败时根据诊断继续修复，不要假装成功。',
+          '收尾：完成源码修改后必须实际调用 kernel_build 并确认测试通过，再调用 finish 报告版本槽与测试结果。'
+        ]
+      : [
+          '约束：只在宿主提供的隔离工作树中改动和验证；不要直接修改用户当前工作区；不要安装、发布或覆盖用户版本；权限、预算与确认规则始终有效。完成后报告改动文件、验证结果与剩余风险。',
+          '收尾要求：调用 finish 完成声明时必须附带可机检的 checks（例如实际运行相关测试 / 类型检查 / 构建的 command），由宿主在工作树中核对；没有可验证的 checks 不会被当作演化成功，也不会自动提交。'
+        ])
   ]
   return lines.join('\n')
 }
@@ -1000,7 +1039,7 @@ async function defaultExecuteProposal(
   if (!workspace.ready || !workspace.root) {
     return { ok: false, reason: workspace.reason ?? '工作区未准备好' }
   }
-  const goal = buildEvolutionGoal(proposal)
+  const goal = buildEvolutionGoal(proposal, workspace.kernel === true)
   const { agentRuntime: runtime } = await import('../agent/runtime')
   type OptionsWithCodeWorkspace = Parameters<typeof runtime.startTask>[1] & {
     codeWorkspace?: { root: string; mode: 'user' | 'evolution'; authorized?: boolean }
@@ -1014,7 +1053,12 @@ async function defaultExecuteProposal(
   }
   const started = await runtime.startTask(goal, options)
   if (started.error) return { ok: false, reason: started.error }
-  return { ok: true, taskId: started.taskId, root: workspace.root }
+  return {
+    ok: true,
+    taskId: started.taskId,
+    root: workspace.root,
+    ...(workspace.kernel === true ? { kernel: true } : {})
+  }
 }
 
 /**
@@ -1151,10 +1195,44 @@ export class SelfReflectionScheduler {
     const verified = status === 'done' && verificationStatus === 'verified'
 
     let candidate:
-      | { commit: string; branch?: string; worktree?: string; expectedChange?: string }
+      | {
+          commit?: string
+          branch?: string
+          worktree?: string
+          expectedChange?: string
+          build?: string
+          installPath?: string
+        }
       | undefined
     let failureReason: string | undefined
-    if (verified) {
+    let kernelSlotId: string | undefined
+    let hostVerification = verificationSummary
+    if (execution.kernel === true) {
+      if (status === 'done') {
+        try {
+          const { kernelManager } = await import('../kernel/manager')
+          const built = await kernelManager().build()
+          if (!built.ok || !built.slotId) {
+            failureReason = `内核构建 / 验证失败（${built.stage}）：${built.reason ?? '未知原因'}`
+          } else {
+            kernelSlotId = built.slotId
+            candidate = {
+              build: built.slotId,
+              ...(execution.root ? { worktree: execution.root } : {}),
+              ...(execution.title ? { expectedChange: execution.title } : {})
+            }
+            hostVerification = `受管内核源码已由应用自身编译、测试并签名：${built.slotId}${
+              built.tests ? `（${built.tests.passed}/${built.tests.total} 测试通过）` : ''
+            }`
+          }
+        } catch (err) {
+          failureReason = `内核构建 / 验证失败：${err instanceof Error ? err.message : String(err)}`
+        }
+      } else {
+        const summary = typeof event['summary'] === 'string' ? event['summary'].slice(0, 300) : ''
+        failureReason = `内核演化任务未成功完成（${status || 'unknown'}）${summary ? `：${summary}` : ''}`
+      }
+    } else if (verified) {
       try {
         if (!execution.root) throw new Error('缺少演化工作树位置，无法确认并提交候选改动')
         const committed = this.commitEvolutionCandidate(
@@ -1186,7 +1264,10 @@ export class SelfReflectionScheduler {
       if (candidate) {
         manager.completeEvolution(evolutionId, {
           ok: true,
-          verification: `宿主验证通过${verificationSummary ? `：${verificationSummary}` : ''}`,
+          verification:
+            execution.kernel === true
+              ? `宿主验证通过：${hostVerification || '内核构建与测试通过'}`
+              : `宿主验证通过${hostVerification ? `：${hostVerification}` : ''}`,
           candidate
         })
       } else {
@@ -1198,7 +1279,18 @@ export class SelfReflectionScheduler {
       execution.settledAt = now
       if (!candidate && failureReason) execution.reason = failureReason
       this.saveState(schedulerState)
-      if (candidate) {
+      if (candidate && execution.kernel === true) {
+        // 内核候选已经由应用自身构建并签名。默认只留下版本槽等待用户 / 下次对话决定
+        // 是否激活；只有用户显式开启 autoUpdate 时才自动切换并重启。
+        if (kernelSlotId && this.readSettings().autoUpdate) {
+          void import('../kernel/manager')
+            .then((module) => module.kernelManager().activate(kernelSlotId))
+            .then((result) => {
+              if (!result.ok) this.log('[知了] 内核候选自动激活失败', result.reason)
+            })
+            .catch((err) => this.log('[知了] 内核候选自动激活失败', err))
+        }
+      } else if (candidate) {
         // 用户显式开启「自动完成自我更新」时，宿主才继续合并 / 自签名构建 / 更新；
         // 默认只留下候选，等用户在设置页审查。失败只记宿主记录，不影响演化结果。
         void import('./self-update')
@@ -1443,10 +1535,56 @@ export class SelfReflectionScheduler {
     }
   }
 
+  /**
+   * 设置页 / 宿主手动请求一次立即反思。不等待空闲阈值、也不要求自动反思开关打开，
+   * 但仍走与自动反思完全相同的执行路径：最短间隔、每日模型调用预算、运行中任务检查、
+   * 模型配置 / 权限错误、记录与计数都不会绕过。
+   */
+  async triggerNow(agentIdInput?: string): Promise<ReflectionTickResult> {
+    if (this.busy) return { ran: false, modelCalls: 0, reason: '上一次反思尚未结束', reflections: [] }
+    const now = this.now()
+    const settings = this.readSettings()
+    if (this.hasBusyForegroundTasks()) {
+      return {
+        ran: false,
+        modelCalls: 0,
+        reason: '有前台任务正在运行 / 等待 / 排队，暂时不能反思',
+        reflections: []
+      }
+    }
+    const allAgents = this.listAgentIds()
+    const agents = agentIdInput ? allAgents.filter((id) => id === agentIdInput) : allAgents
+    if (!agents.length) return { ran: false, modelCalls: 0, reason: '没有可反思的身份', reflections: [] }
+    this.busy = true
+    const reflections: ReflectionAttemptRecord[] = []
+    let modelCalls = 0
+    let reason: string | undefined
+    try {
+      for (const agentId of agents) {
+        const result = await this.reflectForAgent(agentId, now, settings, true)
+        if (result.modelCalled) modelCalls += 1
+        if (result.record) reflections.push(result.record)
+        if (!result.modelCalled && result.reason) reason = result.reason
+      }
+    } catch (err) {
+      this.log('[知了] 手动反思异常', err)
+      reason = err instanceof Error ? err.message : String(err)
+    } finally {
+      this.busy = false
+    }
+    return {
+      ran: modelCalls > 0,
+      modelCalls,
+      ...(reason && !reflections.length ? { reason } : {}),
+      reflections
+    }
+  }
+
   private async reflectForAgent(
     agentId: string,
     now: number,
-    settings: SelfEvolutionSettings
+    settings: SelfEvolutionSettings,
+    manual = false
   ): Promise<ReflectionForAgentResult> {
     const store = this.stateStore(agentId)
     let document: SelfStateDocument
@@ -1532,7 +1670,20 @@ export class SelfReflectionScheduler {
       now
     })
 
-    const modelTriggers = triggers.filter((trigger) => trigger.requiresModel)
+    let modelTriggers = triggers.filter((trigger) => trigger.requiresModel)
+    if (manual) {
+      // 手动触发也必须形成可核对的事实依据，不绕过模型、预算或权限检查。
+      modelTriggers = [
+        {
+          kind: 'manual',
+          reason: '用户从设置页手动请求立即反思一次',
+          evidence: [{ kind: 'manual', summary: '用户显式请求立即反思', at: now }],
+          requiresModel: true,
+          severity: 'high'
+        },
+        ...modelTriggers
+      ]
+    }
     if (!modelTriggers.length) {
       // 纯事实变化（例如刚完成任务）由宿主自我模型记录，不需要调用模型。
       return { modelCalled: false, reason: '只有事实变化，不需要模型' }
@@ -1737,7 +1888,8 @@ export class SelfReflectionScheduler {
                 ...(execution.taskId ? { taskId: execution.taskId } : {}),
                 evolutionId: result.evolution.id,
                 title: result.evolution.title,
-                ...(execution.root ? { root: execution.root } : {})
+                ...(execution.root ? { root: execution.root } : {}),
+                ...(execution.kernel === true ? { kernel: true } : {})
               }
             } else {
               agentState.lastExecution = {

@@ -149,6 +149,9 @@ const DEFAULTS: Settings = {
     idleMinutes: 30,
     minIntervalMinutes: 60,
     maxReflectionsPerDay: 6,
+    acquisitionMaxCallsPerDay: 12,
+    acquisitionMaxTokensPerDay: 500000,
+    acquisitionMaxCostUsdPerDay: 2,
     autoExecute: false,
     autoUpdate: false
   }

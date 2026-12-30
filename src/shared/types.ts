@@ -191,6 +191,12 @@ export interface SelfEvolutionSettings {
   minIntervalMinutes: number
   /** 每日模型调用上限（按本地日期重置，失败调用也计入） */
   maxReflectionsPerDay: number
+  /** 扩展获取（作者模型调用）每日调用上限；默认 12，不计入反思预算但单独计数。 */
+  acquisitionMaxCallsPerDay?: number
+  /** 扩展获取每日 token 上限（prompt + completion）；默认 500000。 */
+  acquisitionMaxTokensPerDay?: number
+  /** 扩展获取每日费用上限（美元，按模型定价估算）；默认 2。 */
+  acquisitionMaxCostUsdPerDay?: number
   /** 是否自动执行第 4–6 层代码类演化；默认关闭，且必须使用受信任仓库的独立工作树 */
   autoExecute: boolean
   /**

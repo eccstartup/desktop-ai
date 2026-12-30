@@ -34,7 +34,7 @@ import {
 import type { CapabilityDescriptor } from '../capability/types.js'
 import { handContractToDescriptor, runHandConsistencyChecks } from '../self/index.js'
 import { projectToolSpec } from '../self/contract.js'
-import type { ToolContext, ToolRegistry } from '../registry.js'
+import type { ToolContext, ToolProgressUpdate, ToolRegistry } from '../registry.js'
 import type { ToolResult } from '../types.js'
 import { EXTENSION_RUNNER_FILENAME, EXTENSION_RUNNER_SOURCE } from './extension-runner-source.js'
 import { EXTENSION_GUARD_FILENAME, EXTENSION_GUARD_SOURCE } from './extension-guard-source.js'
@@ -57,6 +57,11 @@ export interface ExtensionPermissionPolicy {
   autoActivate?: boolean
   /** 已授权的凭据名 → 值。宿主按最小范围提供；不会写进环境或命令行。 */
   credentialValues?: Record<string, string>
+  /**
+   * 按扩展 id 分组的凭据值：优先于同名的全局 credentialValues。
+   * 不同扩展可以复用同名凭据而不互相串值；宿主仍只在调用时通过受限子进程消息传递。
+   */
+  credentialValuesByExtension?: Record<string, Record<string, string>>
   /** 传给扩展进程的额外环境变量。 */
   env?: Record<string, string>
   /**
@@ -68,6 +73,8 @@ export interface ExtensionPermissionPolicy {
   networkPolicy?: ExtensionNetworkPolicy
   /** 明确允许当前 Node 无法强制的权限；默认 false。 */
   allowUnenforcedPermissions?: boolean
+  /** 按扩展 id 停用的工具名；工具开关只影响投影，不改变扩展权限 / 审批边界。 */
+  disabledTools?: Record<string, string[]>
 }
 
 /** 默认最小运行时预授权的范围：自己的运行目录与宿主工作区（读写）。 */
@@ -147,6 +154,28 @@ export interface ExtensionVerificationResult {
   errors: string[]
   warnings: string[]
   verifiedAt: number
+  /** 需要真实副作用 / 网络 / 凭据，安装前跳过、批准后在真实环境验证的用例。 */
+  deferred?: Array<{ name: string; tool: string; reason: string }>
+}
+
+export interface DeferredExtensionCheck {
+  name: string
+  tool: string
+  args?: Record<string, unknown>
+  expectOk?: boolean
+  reason: string
+}
+
+export interface ExtensionIntegrationResult {
+  ok: boolean
+  ran: boolean
+  id?: string
+  version?: string
+  checks: Array<{ name: string; tool: string; ok: boolean; message: string }>
+  errors: string[]
+  verifiedAt: number
+  /** 声明了真实行为但没有任何自动集成验证的工具 / 能力。 */
+  unverified: string[]
 }
 
 export type ExtensionActivationFailureCode =
@@ -230,6 +259,7 @@ interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer?: NodeJS.Timeout
+  onProgress?: (raw: unknown) => void
 }
 
 interface ChildHandle {
@@ -446,6 +476,38 @@ function removeQuietly(target: string): void {
   }
 }
 
+function boundedPartial(value: unknown): unknown {
+  if (typeof value === 'string') return value.slice(0, 2000)
+  if (typeof value === 'boolean' || typeof value === 'number') return value
+  try {
+    const text = JSON.stringify(value)
+    if (!text || text.length > 4000) return undefined
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+function normalizeProgressUpdate(raw: unknown): ToolProgressUpdate | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const item = raw as Record<string, unknown>
+  const out: ToolProgressUpdate = {}
+  if (typeof item['percent'] === 'number' && Number.isFinite(item['percent'])) {
+    out.percent = Math.max(0, Math.min(100, item['percent']))
+  }
+  if (typeof item['message'] === 'string') out.message = item['message'].slice(0, 500)
+  if (item['data'] && typeof item['data'] === 'object' && !Array.isArray(item['data'])) {
+    try {
+      if (JSON.stringify(item['data']).length <= 4000) {
+        out.data = item['data'] as Record<string, unknown>
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return out.percent !== undefined || out.message !== undefined || out.data !== undefined ? out : undefined
+}
+
 function normalizeResultMessage(result: unknown): {
   ok: boolean
   content: string
@@ -455,6 +517,7 @@ function normalizeResultMessage(result: unknown): {
   verified?: boolean
   meta?: Record<string, unknown>
   effect?: unknown
+  partial?: unknown
 } {
   if (!result || typeof result !== 'object') {
     return { ok: false, content: '', error: '扩展返回了无效结果' }
@@ -469,7 +532,13 @@ function normalizeResultMessage(result: unknown): {
     ...(typeof r.image === 'string' ? { image: r.image } : {}),
     ...(typeof r.verified === 'boolean' ? { verified: r.verified } : {}),
     ...(r.meta && typeof r.meta === 'object' ? { meta: r.meta as Record<string, unknown> } : {}),
-    ...(r.effect && typeof r.effect === 'object' ? { effect: r.effect } : {})
+    ...(r.effect && typeof r.effect === 'object' ? { effect: r.effect } : {}),
+    ...(r.partial !== undefined
+      ? (() => {
+          const partial = boundedPartial(r.partial)
+          return partial !== undefined ? { partial } : {}
+        })()
+      : {})
   }
 }
 
@@ -679,11 +748,40 @@ export class ExtensionRuntime {
       const granted =
         record.grantedScopes.some((g) => g.kind === 'credential' && g.scope === name) ||
         (policy.scopes ?? []).some((g) => g.kind === 'credential' && g.scope === name)
-      const value = policy.credentialValues?.[name]
+      const value =
+        policy.credentialValuesByExtension?.[manifest.id]?.[name] ??
+        policy.credentialValues?.[name]
       if (granted && value !== undefined) values[name] = value
       else if (granted && value === undefined) missing.push(name)
     }
     return { values, missing }
+  }
+
+  /** 清单里依赖真实副作用 / 网络 / 凭据的验证用例；安装前不运行，批准后在真实环境验证。 */
+  deferredChecks(manifest: ExtensionManifest): DeferredExtensionCheck[] {
+    const deferred: DeferredExtensionCheck[] = []
+    for (const check of manifest.checks ?? []) {
+      const declaration = manifest.tools.find((tool) => tool.contract.tool?.name === check.tool)
+      if (!declaration) continue
+      const semantics = declaration.contract.semantics
+      const permissions = declaration.contract.permissions
+      const needsRealEnvironment =
+        !semantics.readOnly ||
+        semantics.externalSideEffect ||
+        (permissions?.credentials?.length ?? 0) > 0 ||
+        (permissions?.scopes ?? []).some(
+          (scope) =>
+            (scope.kind === 'network' || scope.kind === 'credential') && scope.required !== false
+        )
+      if (!needsRealEnvironment) continue
+      deferred.push({
+        ...check,
+        reason: !semantics.readOnly || semantics.externalSideEffect
+          ? `工具 ${check.tool} 会写入或产生外部副作用`
+          : `工具 ${check.tool} 需要网络 / 凭据等真实环境`
+      })
+    }
+    return deferred
   }
 
   /**
@@ -718,13 +816,24 @@ export class ExtensionRuntime {
       for (const check of contractChecks) {
         if (!check.ok) errors.push(`${tool.contract.tool?.name ?? tool.contract.identity.name}：${check.message}`)
       }
-      // 验证用例必须是只读、无外部副作用的工具；写真实数据的行为不能作为自动验证。
-      const declared = manifest.checks?.filter((c) => c.tool === tool.contract.tool?.name) ?? []
-      if (declared.length && (!tool.contract.semantics.readOnly || tool.contract.semantics.externalSideEffect)) {
-        errors.push(`工具 ${tool.contract.tool?.name} 不是只读无副作用能力，不能作为安装前自动验证用例`)
+    }
+    const deferred = this.deferredChecks(manifest)
+    const deferredKeys = new Set(deferred.map((check) => `${check.tool}\u0000${check.name}`))
+    for (const check of deferred) {
+      warnings.push(`验证用例 ${check.name}（${check.reason}）安装前跳过；批准后在真实环境验证`)
+    }
+    if (errors.length) {
+      return {
+        ok: false,
+        id: manifest.id,
+        version: manifest.version,
+        checks,
+        errors,
+        warnings,
+        verifiedAt,
+        ...(deferred.length ? { deferred: deferred.map(({ name, tool, reason }) => ({ name, tool, reason })) } : {})
       }
     }
-    if (errors.length) return { ok: false, id: manifest.id, version: manifest.version, checks, errors, warnings, verifiedAt }
 
     const policy = policyArg ?? this.policy
     const sandboxRoot = canonicalPath(path.join(this.root, 'tmp', `verify-${crypto.randomUUID()}`))
@@ -764,6 +873,7 @@ export class ExtensionRuntime {
       })
       handle = started
       for (const check of manifest.checks ?? []) {
+        if (deferredKeys.has(`${check.tool}\u0000${check.name}`)) continue
         const startedAt = this.clock()
         const declaration = manifest.tools.find((t) => t.contract.tool?.name === check.tool)
         const timeout = declaration?.contract.invocation.timeoutMs ?? manifest.limits?.callTimeoutMs ?? this.defaultLimits.callTimeoutMs ?? 60_000
@@ -811,7 +921,8 @@ export class ExtensionRuntime {
         checks,
         errors,
         warnings,
-        verifiedAt
+        verifiedAt,
+        ...(deferred.length ? { deferred: deferred.map(({ name, tool, reason }) => ({ name, tool, reason })) } : {})
       }
     } catch (err) {
       return {
@@ -821,11 +932,131 @@ export class ExtensionRuntime {
         checks,
         errors: [...errors, err instanceof Error ? err.message : String(err)],
         warnings,
-        verifiedAt
+        verifiedAt,
+        ...(deferred.length ? { deferred: deferred.map(({ name, tool, reason }) => ({ name, tool, reason })) } : {})
       }
     } finally {
       if (handle) await this.stopChild(handle, 'verify-finished')
       removeQuietly(sandboxRoot)
+    }
+  }
+
+  /**
+   * 批准 / 启用后在真实环境运行延迟的集成验证用例。
+   * 会使用当前已授予的权限和凭据，可能产生真实副作用；调用方必须确认这是批准后的路径。
+   */
+  async verifyActiveExtension(
+    id: string,
+    options: { signal?: AbortSignal; onlyDeferred?: boolean } = {}
+  ): Promise<ExtensionIntegrationResult> {
+    await this.initialize()
+    const verifiedAt = this.clock()
+    const record = this.document.records[id]
+    const child = this.children.get(id)
+    if (!record || !child || record.status !== 'active' || !record.activeVersion) {
+      return {
+        ok: false,
+        ran: false,
+        id,
+        checks: [],
+        errors: [`扩展 ${id} 当前未启用，不能做集成验证`],
+        verifiedAt,
+        unverified: []
+      }
+    }
+    const manifestRead = this.readManifestForVersion(id, record.activeVersion)
+    if (!manifestRead.ok || !manifestRead.manifest) {
+      return {
+        ok: false,
+        ran: false,
+        id,
+        version: record.activeVersion,
+        checks: [],
+        errors: manifestRead.errors,
+        verifiedAt,
+        unverified: []
+      }
+    }
+    const manifest = manifestRead.manifest
+    const deferred = this.deferredChecks(manifest)
+    const deferredKeys = new Set(deferred.map((check) => `${check.tool}\u0000${check.name}`))
+    const toRun = options.onlyDeferred === false
+      ? [...(manifest.checks ?? [])]
+      : deferred
+    const verifiedToolNames = new Set(toRun.map((check) => check.tool))
+    const unverified: string[] = []
+    for (const tool of manifest.tools) {
+      const name = tool.contract.tool?.name
+      if (!name) continue
+      const semantics = tool.contract.semantics
+      const permissions = tool.contract.permissions
+      const needsReal =
+        !semantics.readOnly ||
+        semantics.externalSideEffect ||
+        (permissions?.credentials?.length ?? 0) > 0 ||
+        (permissions?.scopes ?? []).some(
+          (scope) =>
+            (scope.kind === 'network' || scope.kind === 'credential') && scope.required !== false
+        )
+      if (needsReal && !verifiedToolNames.has(name)) {
+        unverified.push(`${name}：需要真实副作用 / 网络 / 凭据，但没有对应的集成验证用例`)
+      }
+    }
+    const checks: ExtensionIntegrationResult['checks'] = []
+    const errors: string[] = []
+    for (const check of toRun) {
+      if (options.onlyDeferred !== false && !deferredKeys.has(`${check.tool}\u0000${check.name}`)) continue
+      const controller = new AbortController()
+      const onAbort = (): void => controller.abort()
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      const timeout = setTimeout(
+        () => controller.abort(),
+        manifest.limits?.callTimeoutMs ?? this.defaultLimits.callTimeoutMs ?? 60_000
+      )
+      const startedAt = this.clock()
+      try {
+        const result = await this.invokeHandler(check.tool, check.args ?? {}, {
+          taskId: 'extension-integration-verification',
+          goal: '批准后的真实环境集成验证',
+          signal: controller.signal,
+          source: 'host',
+          hooks: {}
+        })
+        const expectOk = check.expectOk !== false
+        const passed = result.ok === expectOk && !result.error?.includes('service_unavailable')
+        checks.push({
+          name: check.name,
+          tool: check.tool,
+          ok: passed,
+          message: passed
+            ? result.ok
+              ? (result.content || '调用成功').slice(0, 200)
+              : `按预期失败：${result.error ?? ''}`.slice(0, 200)
+            : `集成验证失败：${result.error ?? result.content?.slice(0, 200) ?? '未知错误'}`,
+          durationMs: this.clock() - startedAt
+        } as ExtensionIntegrationResult['checks'][number] & { durationMs?: number })
+      } catch (err) {
+        checks.push({
+          name: check.name,
+          tool: check.tool,
+          ok: false,
+          message: err instanceof Error ? err.message : String(err)
+        })
+      } finally {
+        clearTimeout(timeout)
+        options.signal?.removeEventListener('abort', onAbort)
+      }
+    }
+    for (const check of checks) if (!check.ok) errors.push(`${check.name}：${check.message}`)
+    return {
+      ok: errors.length === 0,
+      ran: toRun.length > 0,
+      id,
+      version: record.activeVersion,
+      checks,
+      errors,
+      verifiedAt,
+      unverified
     }
   }
 
@@ -1067,8 +1298,13 @@ export class ExtensionRuntime {
     }
     const credentials = this.credentialValuesFor(manifest, record, policy)
     if (credentials.missing.length) {
-      record.health = 'needs-auth'
+      // 缺少凭据值的扩展保持停用；宿主配置后再由用户 / 预授权流程重新启用，
+      // 不能让记录继续显示为 active 却没有可调用的进程。
+      record.enabled = false
+      record.status = 'disabled'
+      record.health = 'needs-config'
       record.healthReason = `需要宿主提供凭据：${credentials.missing.join('、')}`
+      record.failureReason = `缺少凭据：${credentials.missing.join('、')}`
       record.updatedAt = this.clock()
       this.persist()
       return {
@@ -1367,11 +1603,13 @@ export class ExtensionRuntime {
       if (view.record.status !== 'active' || !this.children.has(view.id)) continue
       const manifest = view.manifest
       if (!manifest) continue
+      const disabledTools = new Set(this.policy.disabledTools?.[view.id] ?? [])
       for (let i = 0; i < manifest.tools.length; i++) {
         const declaration = manifest.tools[i]!
         const contract = view.contracts[i]!
         const toolName = contract.tool?.name
         if (!toolName) continue
+        if (disabledTools.has(toolName)) continue
         const existing = this.toolMap.get(toolName)
         if (existing && existing.extensionId !== view.id) continue
         if (attachment.registry.has(toolName)) {
@@ -1423,7 +1661,7 @@ export class ExtensionRuntime {
           this.policy
         ).values,
         timeoutMs: timeout
-      }, ctx.signal, timeout)
+      }, ctx.signal, timeout, (update) => ctx.onProgress?.(ctx.callId ?? '', update))
       const result = normalizeResultMessage(raw)
       return {
         ok: result.ok,
@@ -1431,6 +1669,7 @@ export class ExtensionRuntime {
         ...(result.output !== undefined ? { output: result.output } : {}),
         ...(result.image !== undefined ? { image: result.image } : {}),
         ...(result.verified !== undefined ? { verified: result.verified } : {}),
+        ...(result.partial !== undefined ? { partial: result.partial } : {}),
         ...(result.error ? { error: result.error } : {}),
         meta: {
           ...(result.meta ?? {}),
@@ -1604,6 +1843,10 @@ export class ExtensionRuntime {
     if (id === undefined) return
     const pending = handle.pending.get(id)
     if (!pending) return
+    if (type === 'progress') {
+      pending.onProgress?.(message['progress'])
+      return
+    }
     if (type === 'ready') {
       handle.pending.delete(id)
       if (pending.timer) clearTimeout(pending.timer)
@@ -1629,32 +1872,54 @@ export class ExtensionRuntime {
     type: 'invoke' | 'ping',
     params: Record<string, unknown>,
     signal?: AbortSignal,
-    timeoutMs?: number
+    timeoutMs?: number,
+    onProgress?: (update: ToolProgressUpdate) => void
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (handle.closing) return reject(new Error('扩展进程已停止'))
       if (signal?.aborted) return reject(new Error('调用已取消'))
       const id = this.nextRequestId++
       const timeout = Math.max(1, Math.min(timeoutMs ?? this.defaultLimits.callTimeoutMs ?? 60_000, 600_000))
-      const onAbort = () => {
+      let progressCount = 0
+      // 先发协作取消消息，给扩展一个很短的清理窗口；超时后仍强制回收子进程。
+      const cancelThenReap = (reason: 'aborted' | 'timeout'): void => {
         const pending = handle.pending.get(id)
         if (!pending) return
         handle.pending.delete(id)
         if (pending.timer) clearTimeout(pending.timer)
-        this.killChild(handle.process)
-        handle.lastExit = handle.lastExit ?? 'aborted'
-        if (handle.tracked) void this.onChildExit(handle, null, null, '调用被取消')
-        reject(new Error('调用已取消'))
+        signal?.removeEventListener('abort', onAbort)
+        try {
+          handle.process.stdin.write(
+            JSON.stringify({ id, type: 'cancel', params: { reason } }) + '\n'
+          )
+        } catch {
+          /* 管道已关闭，直接回收 */
+        }
+        const graceMs = reason === 'aborted' ? 500 : Math.max(20, Math.min(150, Math.floor(timeout * 0.1)))
+        const reapTimer = setTimeout(() => {
+          this.killChild(handle.process)
+          handle.lastExit = handle.lastExit ?? reason
+          if (handle.tracked) {
+            void this.onChildExit(
+              handle,
+              null,
+              null,
+              reason === 'aborted' ? '调用被取消' : `调用超时（${timeout}ms）`
+            )
+          }
+          reject(
+            new Error(
+              reason === 'aborted' ? '调用已取消' : `扩展调用超时（${timeout}ms）`
+            )
+          )
+        }, graceMs)
+        reapTimer.unref?.()
+      }
+      const onAbort = () => {
+        cancelThenReap('aborted')
       }
       const timer = setTimeout(() => {
-        const pending = handle.pending.get(id)
-        if (!pending) return
-        handle.pending.delete(id)
-        signal?.removeEventListener('abort', onAbort)
-        this.killChild(handle.process)
-        handle.lastExit = handle.lastExit ?? 'timeout'
-        if (handle.tracked) void this.onChildExit(handle, null, null, `调用超时（${timeout}ms）`)
-        reject(new Error(`扩展调用超时（${timeout}ms）`))
+        cancelThenReap('timeout')
       }, timeout)
       handle.pending.set(id, {
         resolve: (value) => {
@@ -1665,7 +1930,18 @@ export class ExtensionRuntime {
           signal?.removeEventListener('abort', onAbort)
           reject(err)
         },
-        timer
+        timer,
+        onProgress: (raw) => {
+          if (progressCount >= 200) return
+          const update = normalizeProgressUpdate(raw)
+          if (!update) return
+          progressCount += 1
+          try {
+            onProgress?.(update)
+          } catch {
+            /* 进度观察者失败不影响调用 */
+          }
+        }
       })
       signal?.addEventListener('abort', onAbort, { once: true })
       try {
