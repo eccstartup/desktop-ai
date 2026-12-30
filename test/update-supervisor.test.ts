@@ -7,6 +7,7 @@ import type { CommandRunner, CommandResult } from '../scripts/supervisor/command
 import { VersionSlotInstaller, readReceipts, sha256File } from '../scripts/supervisor/installer'
 import type { SupervisorProcessHost } from '../scripts/supervisor/process-host'
 import { SupervisorDaemon, type SupervisorDaemonOptions } from '../scripts/supervisor/supervisor'
+import { parseSupervisorArgs } from '../scripts/supervisor/main'
 import {
   digestFromChecksumFile,
   parseChecksumFile,
@@ -1172,4 +1173,11 @@ describe('应用侧 supervisor-bridge', () => {
     expect(supervisorInfo()).toBeUndefined()
     expect(supervisorStatus()).toMatchObject({ installed: false, quarantined: [] })
   })
+  it('parses an isolated app userData directory for supervisor-managed test runs', () => {
+    const parsed = parseSupervisorArgs(['--root', '/tmp/zh-root', '--app-user-data-dir', '/tmp/zh-user-data'])
+    expect('error' in parsed).toBe(false)
+    if ('error' in parsed) return
+    expect(parsed.appUserDataDir).toBe('/tmp/zh-user-data')
+  })
+
 })

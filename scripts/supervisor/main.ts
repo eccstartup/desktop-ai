@@ -24,6 +24,8 @@ export interface SupervisorCliOptions {
   root: string
   appPath?: string
   appVersion?: string
+  /** 仅用于隔离测试 / 多实例：传给应用的额外 userData 目录（--user-data-dir=...）。 */
+  appUserDataDir?: string
   forceStart: boolean
   once: boolean
   quiet: boolean
@@ -72,6 +74,9 @@ export function parseSupervisorArgs(argv: string[]): SupervisorCliOptions | { er
           break
         case '--app-version':
           options.appVersion = next()
+          break
+        case '--app-user-data-dir':
+          options.appUserDataDir = next()
           break
         case '--force-start':
           options.forceStart = true
@@ -129,6 +134,7 @@ const USAGE = `用法：node supervisor.mjs [选项]
   --root <dir>                 监督者根目录（默认 $ZHILIAO_SUPERVISOR_ROOT 或 ~/Library/Application Support/知了/supervisor）
   --app <知了.app>             首次运行时登记为当前 / 稳定槽的外部应用
   --app-version <x.y.z>        外部应用版本（省略时从 Info.plist 读取）
+  --app-user-data-dir <dir>    传给被管理应用的 --user-data-dir（隔离测试 / 多实例；默认使用应用自己的 userData）
   --force-start                忽略已持久化的用户停止 / 停止标记，强制恢复自动管理
   --once                       初始化并执行一次 tick 后退出（进程不会被杀死）
   --request-start              不启动常驻进程，只写入一个 start 请求（监督者运行时会处理）
@@ -250,7 +256,13 @@ async function main(argv: string[]): Promise<number> {
     }
     const daemonOptions: SupervisorDaemonOptions = {
       root,
-      processes: createMacProcessHost({ logDir: logsDir, logger: log }),
+      processes: createMacProcessHost({
+        logDir: logsDir,
+        logger: log,
+        ...(options.appUserDataDir
+          ? { appArgs: [`--user-data-dir=${path.resolve(options.appUserDataDir)}`] }
+          : {})
+      }),
       forceStart: options.forceStart,
       logger: log,
       ...(appPath ? { appPath } : {}),

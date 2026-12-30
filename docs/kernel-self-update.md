@@ -89,7 +89,7 @@
 本轮实际执行：
 
 - 内核仓库：`npm run build` + `node --test test/*.test.mjs`，**75 项通过**（含内核版本槽校验 / 回滚 / 观察期、客户端 API 鉴权、协作取消 / 进度、延迟集成验证、事件源测试）。
-- 桌面：`npm run typecheck` 通过；`npm test` **140 个文件通过、687 项通过、3 项按环境跳过**（`input-source.test.ts` 曾因并发原生 helper 偶发失败，单独复跑 3 项通过）。
+- 桌面：`npm run typecheck` 通过；`npm test` **140 个文件通过、688 项通过、3 项按环境跳过**（`input-source.test.ts` 曾因并发原生 helper 偶发失败，单独复跑 3 项通过）。
 - 构建：`npm run dist` 生成 `dist/zhiliao-0.19.0-arm64.dmg`（本地自签名）；打包脚本校验 Resources/kernel 与 Resources/supervisor 均在，产物包含默认内核、源码、测试、构建器、Node 26 / TypeScript 工具链。
 - 内核完整编译集成测试：`ZHILIAO_KERNEL_REAL_BUILD=1 npx vitest run test/kernel-real-build.test.ts` 通过（应用内构建、修改源码再构建、签名、激活、观察期提升）。
 - **打包应用真实内核切换（隔离 `--user-data-dir`）**：
@@ -97,7 +97,10 @@
   2. 激活后用打包应用重启，标记文件出现 `candidate-kernel-loaded`；日志显示「自检通过，进入 1500ms 观察期」→「通过观察期，已提升为当前稳定版本」；`state.json` 变为 `current=stable=k-af3a05de360f`、无 candidate / observation。
   3. 再构建并激活一份故意让自检失败的内核 `k-098410f704b6`，重启后稳定引导加载失败并回退：`current/stable` 仍是上一稳定版本，候选被标记 `failed`，`lastRollbackReason` 为「内核自检失败：intentional-failure」。
   4. 整个过程中身份目录（`agents.json` 等 userData 数据）没有随内核版本槽被替换。
-- 未作为“真实端到端已验证”宣称的内容：完整真实模型驱动下「身份 / 记忆 / 承诺 / 演化目标 / 未完成任务在新版本和回滚后继续」的用户级跑通；真实 LaunchAgent 安装与监督者接管的整包更新 / 回滚仍按 [supervisor.md](supervisor.md) 由用户在本机执行。
+- **外部监督者真实接管（临时根目录 / 隔离 userData）**：用 `out/supervisor/supervisor.mjs --root /tmp/zh-supervisor --app <打包应用> --app-user-data-dir /tmp/zh-supervisor-userdata` 启动监督者，确认它登记应用槽、启动打包应用并写出健康握手。随后：
+  1. 在隔离 userData 里用打包工具链构建并激活带标记的内核候选；结束应用进程后，监督者重新拉起同一应用槽（新 pid），标记文件出现 `candidate-kernel-loaded`，内核状态自动进入观察期并在 1500ms 后提升为 `current/stable`；监督者应用槽仍为 `external-0.19.0-e6acdef0`、`current=stable`、无候选。
+  2. 再激活故意自检失败的内核候选并结束进程；监督者再次拉起同一应用槽，内核状态回退到上一稳定版本 `k-af3a05de360f`，坏候选标记 `failed`，监督者应用槽不变、运行进程健康。
+- 未作为“真实端到端已验证”宣称的内容：完整真实模型驱动下「身份 / 记忆 / 承诺 / 演化目标 / 未完成任务在新版本和回滚后继续」的用户级跑通；真实 LaunchAgent 安装到本机当前应用并由监督者接管整包更新 / 回滚仍按 [supervisor.md](supervisor.md) 由用户在本机执行。
 
 ## 9. 仍存在的限制
 

@@ -13,6 +13,8 @@ export interface MacProcessHostOptions {
   logDir?: string
   executableName?: string
   logger?: (message: string) => void
+  /** 传给应用进程的额外参数（例如隔离测试用的 --user-data-dir）。 */
+  appArgs?: string[]
 }
 
 function pidAliveDefault(pid: number): boolean {
@@ -49,7 +51,7 @@ export function createMacProcessHost(options: MacProcessHostOptions = {}): Super
         }
       }
       try {
-        const child = spawn(executable, [], {
+        const child = spawn(executable, options.appArgs ?? [], {
           env: { ...process.env, ...env },
           detached: true,
           stdio: ['ignore', logFd ?? 'ignore', logFd ?? 'ignore']

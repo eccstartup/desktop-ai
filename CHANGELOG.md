@@ -9,7 +9,7 @@
 - **独立运行时客户端 API**：`zhiliao-core service` 默认提供只绑定 `127.0.0.1` 的 bearer-token 认证 API（状态、分页事件、受控 stop），token 文件 0600，不新开任意执行入口；断开 / 重连不影响服务。
 - **P1**：扩展协作取消 / 有界进度 / 部分结果；批准后真实环境集成验证与未自动验证行为记录；设置页立即反思一次（仍受预算 / 间隔 / 运行中任务约束）；扩展获取独立的每日模型调用 / token / 费用上限与逐次 usage 记录；文件事件源唤醒独立服务；按工具启停、扩展数据清理、来源 / 签名说明、重装 / 修复与本地来源更新策略。
 - **修正打包**：`scripts/build-kernel.mjs` 纳入打包流程并校验 Resources/kernel；`scripts/package.sh` 在本地已有 Electron zip 时离线打包，避免打包阶段联网失败。
-- **测试与实测**：内核 75 项通过；桌面 `npm run typecheck` 通过，`npm test` 140 个文件 / 687 项通过、3 项按环境跳过（`input-source.test.ts` 并发偶发失败单独复跑通过）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚。详见 [docs/kernel-self-update.md](docs/kernel-self-update.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
+- **测试与实测**：内核 75 项通过；桌面 `npm run typecheck` 通过，`npm test` 140 个文件 / 688 项通过、3 项按环境跳过（`input-source.test.ts` 并发偶发失败单独复跑通过）；`npm run dist` 生成 0.19.0 本地自签名 DMG；打包应用在隔离 userData 中真实完成修改内核 → 75/75 测试 → 签名 → 激活 → 重启加载标记 → 观察期 → 提升，以及坏内核自检失败自动回滚；临时监督者根目录 + 隔离 userData 下真实接管打包应用，结束进程后监督者重启同一应用槽并加载新内核候选 / 观察期提升 / 坏内核回滚。详见 [docs/kernel-self-update.md](docs/kernel-self-update.md)。仍未完成：完整真实身份 / 记忆 / 未完成任务跨版本继续、真实 LaunchAgent 监督者接管整包端到端、Developer ID + 公证。
 
 ## 0.19.0（权限粒度、自我更新与待授权卸载）
 

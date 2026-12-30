@@ -88,6 +88,7 @@ node out/supervisor/supervisor.mjs --root "$HOME/Library/Application Support/知
 | `--root <dir>` | 监督者根目录；默认 `$ZHILIAO_SUPERVISOR_ROOT` 或 `~/Library/Application Support/知了/supervisor` |
 | `--app <path>` | 首次运行（没有 current / stable）时登记的外部 `.app`；已有状态时忽略 |
 | `--app-version <x.y.z>` | 外部应用版本；省略时用 PlistBuddy 读 Info.plist |
+| `--app-user-data-dir <dir>` | 传给被管理应用的 `--user-data-dir`（用于隔离测试 / 多实例；默认使用应用自己的 userData，生产环境无需设置） |
 | `--force-start` | 清除持久化的用户停止 / halt 标记与重试计划，强制恢复自动管理 |
 | `--request-start` | 不启动常驻进程，只写一个 `start` 请求（清除用户停止标记） |
 | `--once` | 初始化并 tick 一次后退出（不会杀死已启动的应用；适合诊断） |
@@ -414,6 +415,8 @@ node scripts/build-supervisor.mjs
 - 应用桥接：starting → degraded 握手（外部故障不建议回退）、stopping 原因、无 env no-op、`supervisorInfo` / `supervisorStatus`。
 
 测试全部使用临时目录与假命令执行器 / 假进程宿主，不挂载真实 DMG、不调用真实 codesign / hdiutil、不访问网络。**没有真正更新本机应用。**
+
+后续真实接管验证（临时监督者根目录 `/tmp/zh-supervisor` + `--app-user-data-dir` 隔离 userData，不修改本机 LaunchAgent / 当前应用）：监督者登记并启动打包应用、写出健康握手；结束应用进程后监督者重新拉起同一应用槽，应用加载新的内核候选版本槽、完成观察期提升；坏内核自检失败后应用回退上一稳定内核，监督者应用槽仍保持 `current=stable`。详见 [kernel-self-update.md](kernel-self-update.md) 第 8 节。
 
 ## 11. 未完成、限制与风险
 
