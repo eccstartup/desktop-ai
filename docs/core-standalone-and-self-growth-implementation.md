@@ -16,6 +16,8 @@
 - `contractsWithHostFacts`：宿主用真实安装 / 可用 / 授权 / 验证事实覆盖契约里的 `readiness` / `health`，声明对象本身不被修改。
 - `buildExtensionAcquisitionPlan`（[`self/extension-growth.ts`](../vendor/zhiliao-core/src/self/extension-growth.ts)）：从能力缺口或第 4 层（`new-extension-code`）演化记录生成获取计划；低于第 4 层、已结束、缺依据或缺验收标准的计划被拒绝。计划强制 `preferDeclarativeFirst`、`isolatedVerification`、`requireUserApprovalForNewPermissions`。
 - `EvolutionManager.get(id)` 让宿主在不改状态的情况下读取演化目标当前状态。
+- `EvolutionManager.waitForApproval`：扩展已安装但缺权限 / 凭据时，把演化目标退回 `accepted` 并记录 `pendingApproval`（扩展 id、缺失范围、原因），不把未完成状态留成 `executing`，也不计作失败尝试；对应意图同步退回 `accepted`。
+- `reconcileExtensionGrowthApproval`（[`runtime/growth.ts`](../vendor/zhiliao-core/src/runtime/growth.ts)）：只在运行时里扩展真为 `active` 时，把等待中的演化目标结算为 `succeeded`；用户批准动作本身不直接记成功。
 
 ## 二、默认最小运行时
 
@@ -55,6 +57,7 @@
   2. `processPendingEvolutions()`：读取第 4 层 pending 演化 → `buildExtensionAcquisitionPlan` → `runExtensionGrowth` → 成功后演化记为 succeeded；
   3. 下一轮 `run()` 的感知看到新工具，模型自然可用。
 - `runStandaloneSupervisor`（[`runtime/supervisor.ts`](../vendor/zhiliao-core/src/runtime/supervisor.ts)）：在内核服务进程之外启动、保活、识别崩溃与重启子进程；子进程退出后读取执行者租约的停止原因，`user` / `update` 不再拉起；连续重启超过上限后放弃。它与桌面版本槽监督者职责不同（不负责软件升级）。
+- `processPendingEvolutions` 会先检查等待授权的演化：用户在外部批准并启用扩展后，下一 tick 用真实 `active` 状态结算；重启后也会接续上次中断的 `executing` 第 4 层目标（仍受获取计划的尝试上限约束）。
 - 权限边界文件 [`runtime/policy.ts`](../vendor/zhiliao-core/src/runtime/policy.ts)：`<ZHILIAO_HOME>/extension-policy.json`；首次读取写默认配置（工作区读写 + 扩展数据目录），未知格式版本拒绝覆盖；`autoActivate` / `autoGrow` / `credentialValues` / `allowUnenforcedPermissions` 都由宿主配置。
 
 ### 4. CLI
@@ -86,7 +89,7 @@ zhiliao-core ext restart <扩展id>
 2. 作者（模型或测试注入）返回候选文件；文件先按路径 / 大小 / 重复校验，再通过宿主 `CodeWorkspaceHost.applyPatch` 写入**全新候选目录**，内核不直接写盘；
 3. `verifyDirectory` 在临时权限 / 临时环境做结构、一致性与只读声明用例；
 4. 失败把真实原因带进下一次作者请求，达到计划尝试上限后停止并记录失败；
-5. 安装后按策略启用：预授权范围内自动完成；超出范围返回 `needs-approval` 与缺少的权限，不自行授予；
+5. 安装后按策略启用：预授权范围内自动完成（即使宿主 `autoActivate: false` 也显式尝试启用）；超出范围返回 `needs-approval` 与缺少的权限，不自行授予，并把演化目标置为等待授权的 `accepted`；
 6. 成功调用可选 `refresh` 回调刷新自我模型 / 感知，并写入演化记录（`completeEvolution` 成功、候选安装位置、验证说明）。
 
 `createModelExtensionAuthor` 生成受限 JSON 输出约定（manifest + 入口文件），不调用工具；`buildExtensionAuthorPrompt` 把预授权范围、现有工具、验收标准、上次真实失败带入提示。
@@ -104,13 +107,18 @@ zhiliao-core ext restart <扩展id>
   - `previewDesktopExtension` 安装前只读预览清单、工具、必需权限、凭据名与验证用例。
 - 桌面扩展工具仍经过身份工具范围、权限档案、风险确认、任务能力计划与运行中撤销；没有绕过审批的新执行入口。
 - IPC / preload / 共享类型：`extensions:list|preview|install|enable|disable|rollback|uninstall`，变更广播 `extensions:changed` 并触发 `agentRuntime.notifyCapabilityChanged`；扩展工具风险等级来自其手脚契约。
-- 设置页「能力包」新增「可执行扩展」区（[`ExtensionsSection.tsx`](../src/renderer/src/components/settings/ExtensionsSection.tsx)）：按身份查看真实状态 / 版本 / 工具 / 权限，安装目录前预览确认，启用时对新增权限二次确认，支持停用 / 启用 / 回滚 / 卸载。
+- 桌面自生长（[`src/main/extensions/growth.ts`](../src/main/extensions/growth.ts)）：复用内核 `runExtensionGrowth`，把桌面权限策略与当前总结模型接入作者、隔离验证、安装和启用；每次获取计划、尝试次数、验证用例、缺权限原因写入 `data/extensions/<agentId>/growth-history.json`。
+  - 反思确认第 4 层演化且用户开启「自动执行代码类演化」时，调度器直接走自生长闭环；第 5–6 层仍走受信任仓库的独立工作树任务。
+  - 桌面策略保持不自动授予新增权限：预授权范围内自动启用，网络 / 命令 / 凭据等停在 `needs-approval`；用户在设置页启用并批准后，IPC 调用 `reconcileDesktopGrowth` 用运行时真实状态结算演化目标。
+- IPC / preload / 共享类型新增 `extensions:growth`（读取最近获取记录与待获取的第 4 层目标）和 `extensions:grow`（手动触发一次获取，不新开绕过权限的执行入口）；变更广播 `extensions:changed` 并触发 `agentRuntime.notifyCapabilityChanged`。
+- 设置页「能力包」新增「可执行扩展」区（[`ExtensionsSection.tsx`](../src/renderer/src/components/settings/ExtensionsSection.tsx)）：按身份查看真实状态 / 版本 / 工具 / 权限，安装目录前预览确认，启用时对新增权限二次确认，支持停用 / 启用 / 回滚 / 卸载；还提供「让它自己补一项能力」（输入能力目标）、待获取的第 4 层演化目标列表和最近的自我生长记录，展示阶段、隔离验证通过数、缺权限与失败原因。
 
 ## 五、验证
 
-- 内核：`vendor/zhiliao-core/test/extensions.test.mjs`（24 项）覆盖清单与契约校验、权限覆盖语义、宿主事实覆盖就绪、获取计划、安装 / 验证 / 调用 / 停用 / 启用 / 卸载、重启重新挂载、崩溃隔离与重启、超时、权限越界沙箱拒绝、联网与凭据审批、不可强制权限拒绝、版本不可变与回滚、自生长成功 / 重试 / 权限停下、模型作者提示与解析、最小服务 tick / 租约 / 事件 / 状态、第二实例被拒、监督者崩溃重启与用户停止、状态格式版本拒绝、反思解析、反思驱动的完整闭环。
-- 内核原有测试全部回归通过：`cd vendor/zhiliao-core && npm test`（62 项通过）。
+- 内核：`vendor/zhiliao-core/test/extensions.test.mjs`（26 项）覆盖清单与契约校验、权限覆盖语义、宿主事实覆盖就绪、获取计划、安装 / 验证 / 调用 / 停用 / 启用 / 卸载、重启重新挂载、崩溃隔离与重启、超时、权限越界沙箱拒绝、联网与凭据审批、不可强制权限拒绝、版本不可变与回滚、自生长成功 / 重试 / 权限停下与批准后结算 / 重启中断恢复、宿主关闭自动启用时仍按预授权显式启用、模型作者提示与解析、最小服务 tick / 租约 / 事件 / 状态、第二实例被拒、监督者崩溃重启与用户停止、状态格式版本拒绝、反思解析、反思驱动的完整闭环。
+- 内核原有测试全部回归通过：`cd vendor/zhiliao-core && npm test`（64 项通过）。
 - 桌面：`test/executable-extensions-desktop.test.ts`（2 项）覆盖安装 → 任务中作为普通工具调用 → 能力目录 / 自我模型可见 → 停用 / 卸载，以及超出桌面预授权范围时安装默认停用、启用需用户决定。
+- 桌面自生长：`test/executable-extensions-growth-desktop.test.ts`（3 项）覆盖第 4 层演化自动获取并在预授权内启用、从用户描述目标创建第 4 层演化并获取、缺权限时停下且批准后才结算演化目标。
 - 桌面回归：`test/agents-runtime.test.ts`、`test/self-evolution-desktop.test.ts`、`test/capability-plan.test.ts`、`test/code-workspace-desktop.test.ts` 通过。
 - `npm run typecheck` 通过。
 
@@ -120,7 +128,7 @@ zhiliao-core ext restart <扩展id>
 - **命令范围粒度**：授予 `command` 等于允许扩展创建子进程，默认运行时没有逐命令白名单；如需要按命令审批，应由更严格的宿主实现。
 - **网络强制**由 Node 进程权限实现，不提供域名级 / 代理级过滤；`network` 的 scope 字符串只用于授权记录与审计。`ui` 范围当前无法在默认最小运行时执行。
 - **隔离验证范围**：安装前自动验证只运行清单声明的只读、无外部副作用用例；需要写入、联网或凭据的集成行为只能在用户批准后由宿主 / 真实任务验证。安装前不会为了测试而给候选授予这些权限。
-- **桌面自动生长**：桌面端已经可以安装、审批、启用和管理可执行扩展，并且扩展进入普通工具 / 能力计划；桌面自动演化目前仍按原计划生成代码工作树候选，尚未自动把候选目录安装进桌面扩展状态。默认最小运行时的 `service` 默认开启反思与自动获取（受 `extension-policy.json` 和每日预算约束），但桌面端没有默认开启自动安装。
+- **桌面自动生长的开关与范围**：桌面第 4 层自动获取仍受「启用空闲自动反思」+「自动执行代码类演化」两个开关约束，默认不自动执行；也可以在设置页手动输入能力目标触发。第 5–6 层仍只生成独立工作树候选，不自动合并或发布。获取过程中的新增权限 / 凭据仍须用户批准，桌面 IPC 不开放自动授权参数。
 - **凭据**：桌面设置界面能显示需要的凭据名称，但不提供凭据值录入；没有宿主配置凭据值时扩展保持停用（`missing_credential`）。默认最小运行时可通过 `extension-policy.json` 的 `credentialValues` 提供。
 - **进程内取消**：取消 / 超时通过终止并重启扩展子进程实现；没有进程内协作取消消息，扩展不会收到取消通知。进度与部分结果字段已声明但当前默认运行时未转发增量进度。
 - **扩展管理界面**：已提供身份选择、安装预览、启用 / 停用 / 回滚 / 卸载；还没有扩展图标、按工具开关、自动更新源或发布签名校验（安装只信任用户选择的本地目录）。可执行扩展与软件版本槽升级是两条路径，后者仍由外部监督者 / 更新器负责。

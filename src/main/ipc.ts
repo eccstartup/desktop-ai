@@ -208,6 +208,11 @@ import {
   rollbackDesktopExtension,
   uninstallDesktopExtension
 } from './extensions/service'
+import {
+  growDesktopExtension,
+  listDesktopExtensionGrowth,
+  reconcileDesktopGrowth
+} from './extensions/growth'
 import { presenceManager } from './agents/presence'
 import { resolveAgentEnvironment } from './agents/identity-registry'
 import { targetDesktopKey } from './agents/desktop'
@@ -1655,6 +1660,7 @@ export function registerIpc(): void {
   handle('extensions:install', async (_e, agentId: string | undefined, sourcePath: string) => {
     const result = await installDesktopExtension(agentId, String(sourcePath ?? ''), { activate: true })
     if (result.ok) {
+      await reconcileDesktopGrowth(agentId, result.id)
       emitAll({ type: 'extensions:changed' })
       agentRuntime.notifyCapabilityChanged('extension-installed')
       return {
@@ -1674,6 +1680,7 @@ export function registerIpc(): void {
         approve: Boolean(approve)
       })
       if (result.ok) {
+        await reconcileDesktopGrowth(agentId, result.record.id)
         emitAll({ type: 'extensions:changed' })
         agentRuntime.notifyCapabilityChanged('extension-enabled')
         return { ok: true, extensionId: result.record.id, version: result.record.activeVersion }
@@ -1698,6 +1705,7 @@ export function registerIpc(): void {
     const result = await rollbackDesktopExtension(agentId, String(id ?? ''))
     emitAll({ type: 'extensions:changed' })
     if (result.ok) {
+      await reconcileDesktopGrowth(agentId, result.record.id)
       agentRuntime.notifyCapabilityChanged('extension-rolled-back')
       return { ok: true, extensionId: result.record.id, version: result.record.activeVersion }
     }
@@ -1711,6 +1719,26 @@ export function registerIpc(): void {
     }
     return { ok: result.ok, ...(result.ok ? {} : { reason: result.reason }) }
   })
+  handle('extensions:growth', (_e, agentId?: string) => listDesktopExtensionGrowth(agentId))
+  handle(
+    'extensions:grow',
+    async (
+      _e,
+      agentId: string | undefined,
+      request: { evolutionId?: unknown; goal?: unknown } | undefined
+    ) => {
+      const evolutionId = typeof request?.evolutionId === 'string' ? request.evolutionId : undefined
+      const goal = typeof request?.goal === 'string' ? request.goal : undefined
+      const result = await growDesktopExtension(agentId, {
+        ...(evolutionId ? { evolutionId } : {}),
+        ...(goal ? { goal } : {}),
+        source: 'manual'
+      })
+      if (result.ok) agentRuntime.notifyCapabilityChanged('extension-grown')
+      emitAll({ type: 'extensions:changed' })
+      return result
+    }
+  )
 
   handle('contextBundle:previewExport', (_e, selection) => previewContextSelectionExport(selection))
   handle('contextBundle:pickArtifacts', async () => {

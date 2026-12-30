@@ -2,6 +2,8 @@
 
 按版本从新到旧排列。发布脚本读取 `release-notes-v<package.json 中的版本>.md`；新增版本时请沿用这个命名。
 
+- [0.18.1 · macOS](release-notes-v0.18.1.md)
+- [0.18.0 · macOS](release-notes-v0.18.0.md)
 - [0.16.4 · macOS](release-notes-v0.16.4.md)
 - [0.16.3 · macOS](release-notes-v0.16.3.md)
 - [0.16.2 · macOS](release-notes-v0.16.2.md)

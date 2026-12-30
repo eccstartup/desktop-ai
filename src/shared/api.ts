@@ -226,6 +226,62 @@ export interface ExecutableExtensionView {
   updatedAt: number
 }
 
+export interface ExecutableExtensionGrowthRecordView {
+  id: string
+  at: number
+  finishedAt?: number
+  source: 'auto' | 'manual'
+  evolutionId?: string
+  planId: string
+  title: string
+  goal: string
+  status: 'running' | 'activated' | 'needs-approval' | 'failed'
+  stage?: string
+  attempts: number
+  extensionId?: string
+  version?: string
+  candidateDirectory?: string
+  reason?: string
+  errors: string[]
+  missing: ExtensionPermissionInfo[]
+  checks: Array<{ name: string; ok: boolean; message: string }>
+}
+
+export interface ExecutableExtensionGrowthCandidateView {
+  id: string
+  title: string
+  status: string
+  rung: number
+  attempts: number
+  description?: string
+  expectedEffect?: string
+  acceptanceCriteria: string[]
+  pendingApproval?: {
+    at: number
+    reason: string
+    extensionId?: string
+    missing?: string[]
+  }
+}
+
+export interface ExecutableExtensionGrowthSnapshot {
+  records: ExecutableExtensionGrowthRecordView[]
+  candidates: ExecutableExtensionGrowthCandidateView[]
+}
+
+export interface ExecutableExtensionGrowthResultView {
+  ok: boolean
+  status?: 'activated' | 'needs-approval' | 'failed'
+  reason?: string
+  errors?: string[]
+  evolutionId?: string
+  extensionId?: string
+  version?: string
+  attempts?: number
+  missing?: ExtensionPermissionInfo[]
+  recordId?: string
+}
+
 export interface ExecutableExtensionPreviewView {
   ok: boolean
   id?: string
@@ -612,6 +668,11 @@ export interface ZhiliaoApi {
   extensionsDisable(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsRollback(agentId: string | undefined, id: string): Promise<ExecutableExtensionActionView>
   extensionsUninstall(agentId: string | undefined, id: string): Promise<{ ok: boolean; reason?: string }>
+  extensionsGrowth(agentId?: string): Promise<ExecutableExtensionGrowthSnapshot>
+  extensionsGrow(
+    agentId: string | undefined,
+    request: { evolutionId?: string; goal?: string }
+  ): Promise<ExecutableExtensionGrowthResultView>
   contextBundlePreviewExport(selection: ContextBundleExportSelection): Promise<ContextBundleExportPreviewView>
   contextBundlePickArtifacts(): Promise<{ ok: boolean; canceled?: boolean; files: string[] }>
   contextBundleExport(

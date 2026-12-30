@@ -976,6 +976,24 @@ async function defaultExecuteProposal(
   if (proposal.rung < 4) {
     return { ok: false, reason: '能力 / 记忆类演化只记录目标，不自动安装' }
   }
+  if (proposal.rung === 4) {
+    // 第 4 层是可执行扩展获取：走与最小运行时相同的自生长闭环，
+    // 在预授权范围内自动安装启用；新增权限 / 凭据会停下来等用户决定。
+    const evolutionId = context.evolutionId ?? proposal.evolutionId
+    if (!evolutionId) return { ok: false, reason: '缺少第 4 层演化目标标识' }
+    const { growDesktopExtension } = await import('../extensions/growth')
+    const grown = await growDesktopExtension(context.agentId, {
+      evolutionId,
+      source: 'auto'
+    })
+    if (grown.ok) {
+      return { ok: true, reason: `已获得扩展 ${grown.extensionId ?? ''}` }
+    }
+    return {
+      ok: false,
+      reason: grown.reason ?? grown.errors?.join('；') ?? '扩展获取未完成'
+    }
+  }
   const workspace = await resolveWorkspace(context.agentId, proposal)
   if (!workspace.ready || !workspace.root) {
     return { ok: false, reason: workspace.reason ?? '工作区未准备好' }
@@ -1689,10 +1707,20 @@ export class SelfReflectionScheduler {
               evolutionId: result.evolution.id
             })
             if (execution.ok) {
-              try {
-                manager.startEvolution(result.evolution.id)
-              } catch (err) {
-                this.log('[知了] 标记演化目标为执行中失败', err)
+              // 自生长闭环会自己开始并结算演化目标；只有仍需外部任务执行的
+              // 第 5–6 层目标在这里标记为执行中。
+              const latest = manager.get(result.evolution.id)
+              if (
+                latest &&
+                latest.status !== 'succeeded' &&
+                latest.status !== 'failed' &&
+                latest.status !== 'abandoned'
+              ) {
+                try {
+                  manager.startEvolution(result.evolution.id)
+                } catch (err) {
+                  this.log('[知了] 标记演化目标为执行中失败', err)
+                }
               }
               agentState.lastExecution = {
                 at: now,

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ExecutableExtensionView } from '../../../../shared/api'
+import type {
+  ExecutableExtensionGrowthSnapshot,
+  ExecutableExtensionView
+} from '../../../../shared/api'
 
 interface Props {
   onNote: (text: string) => void
@@ -22,6 +25,24 @@ const STATUS_LABEL: Record<string, string> = {
   quarantined: '已隔离'
 }
 
+const GROWTH_STATUS_LABEL: Record<string, string> = {
+  running: '进行中',
+  activated: '已启用',
+  'needs-approval': '等待授权',
+  failed: '失败'
+}
+
+const EVOLUTION_STATUS_LABEL: Record<string, string> = {
+  proposed: '待决定',
+  accepted: '待获取',
+  executing: '获取中',
+  verifying: '验证中',
+  succeeded: '已完成',
+  failed: '失败',
+  abandoned: '已放弃',
+  rejected: '已拒绝'
+}
+
 function permissionText(scope: { kind: string; scope: string; access: string }): string {
   return `${scope.kind}:${scope.scope}（${scope.access}）`
 }
@@ -37,6 +58,12 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
   const [agentId, setAgentId] = useState('')
   const [items, setItems] = useState<ExecutableExtensionView[]>([])
   const [busy, setBusy] = useState(false)
+  const [growth, setGrowth] = useState<ExecutableExtensionGrowthSnapshot>({
+    records: [],
+    candidates: []
+  })
+  const [goal, setGoal] = useState('')
+  const [growing, setGrowing] = useState(false)
 
   useEffect(() => {
     void window.zhiliao
@@ -54,6 +81,10 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
     void window.zhiliao
       .extensionsList(agentId)
       .then((list) => setItems(list as ExecutableExtensionView[]))
+      .catch(() => undefined)
+    void window.zhiliao
+      .extensionsGrowth(agentId)
+      .then((snapshot) => setGrowth(snapshot))
       .catch(() => undefined)
   }, [agentId])
 
@@ -133,6 +164,41 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
     refresh()
   }
 
+  const grow = async (request: { evolutionId?: string; goal?: string }): Promise<void> => {
+    if (growing || !agentId) return
+    const subject = request.goal
+      ? `能力目标：${request.goal}`
+      : '这条第 4 层演化目标'
+    if (
+      !window.confirm(
+        `让知了自己编写一个可执行扩展来获取${subject}？\n\n` +
+          '它会用模型写候选代码，先在隔离环境做结构与一致性验证，再安装；' +
+          '预授权范围内自动启用。需要联网、命令执行或凭据等额外权限时会停下来等你决定，不会自行授权。'
+      )
+    ) {
+      return
+    }
+    setGrowing(true)
+    try {
+      const res = await window.zhiliao.extensionsGrow(agentId, request)
+      if (res.ok) {
+        onNote(`已获得扩展「${res.extensionId ?? ''}」v${res.version ?? ''} 并启用`)
+      } else if (res.status === 'needs-approval') {
+        const missing = (res.missing ?? []).map(permissionText).join('、')
+        onNote(
+          `扩展「${res.extensionId ?? ''}」已安装但需要授权：${missing || (res.reason ?? '')}。请在下面启用并确认权限。`
+        )
+      } else {
+        onNote(res.reason ?? res.errors?.join('；') ?? '扩展获取失败')
+      }
+      refresh()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setGrowing(false)
+    }
+  }
+
   const disable = async (item: ExecutableExtensionView): Promise<void> => {
     const res = await window.zhiliao.extensionsDisable(agentId, item.id)
     if (!res.ok) onNote(res.reason ?? '停用失败')
@@ -190,6 +256,118 @@ export function ExecutableExtensionsSection({ onNote }: Props) {
           安装扩展目录…
         </button>
       </div>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">让它自己补一项能力</div>
+          <div className="row-desc">
+            描述想做到什么，不必指定工具名。知了会形成第 4 层演化目标，用模型写候选扩展、
+            在临时环境隔离验证，再按权限边界安装和启用。自动反思开启并允许自动执行时，
+            第 4 层演化也会走这条路径，结果记录在下面。
+          </div>
+        </div>
+        <input
+          className="input"
+          placeholder="例如：把工作区里的 CSV 汇总成 JSON"
+          value={goal}
+          onChange={(event) => setGoal(event.target.value)}
+        />
+        <button
+          className="btn btn--ghost btn--sm"
+          disabled={growing || !agentId || !goal.trim()}
+          onClick={() => void grow({ goal: goal.trim() })}
+        >
+          {growing ? '获取中…' : '尝试生长'}
+        </button>
+      </div>
+      {growth.candidates.length > 0 && (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">待获取的第 4 层演化目标</div>
+            <div className="row-desc">
+              这些是反思或用户请求留下、还没有得到执行能力的演化目标。
+              自动执行开启时第 4 层会由后台获取；也可以在这里手动触发。
+            </div>
+          </div>
+        </div>
+      )}
+      {growth.candidates.slice(0, 5).map((candidate) => (
+        <div className="row" key={candidate.id}>
+          <div className="row-main">
+            <div className="row-label">
+              {candidate.title} · {EVOLUTION_STATUS_LABEL[candidate.status] ?? candidate.status}
+              {candidate.attempts ? ` · 已尝试 ${candidate.attempts} 次` : ''}
+            </div>
+            <div className="row-desc">
+              {[
+                candidate.expectedEffect ?? candidate.description ?? '',
+                ...candidate.acceptanceCriteria.slice(0, 2).map((item) => `验收：${item}`),
+                ...(candidate.pendingApproval
+                  ? [
+                      `已安装扩展 ${candidate.pendingApproval.extensionId ?? ''}，等待授权：${
+                        candidate.pendingApproval.missing?.join('、') ??
+                        candidate.pendingApproval.reason
+                      }`
+                    ]
+                  : [])
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          </div>
+          <button
+            className="btn btn--ghost btn--sm"
+            disabled={
+              growing ||
+              candidate.status === 'executing' ||
+              candidate.status === 'verifying' ||
+              Boolean(candidate.pendingApproval)
+            }
+            onClick={() => void grow({ evolutionId: candidate.id })}
+          >
+            {candidate.pendingApproval ? '等待授权' : '获取能力'}
+          </button>
+        </div>
+      ))}
+      {growth.records.length > 0 && (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-label">最近的自我生长记录</div>
+            <div className="row-desc">
+              每次获取的目标、阶段、隔离验证结果与所需授权都保存在
+              extensions/&lt;身份&gt;/growth-history.json；成功后才算长出了新能力。
+            </div>
+          </div>
+        </div>
+      )}
+      {growth.records.slice(0, 8).map((record) => (
+        <div className="row" key={record.id}>
+          <div className="row-main">
+            <div className="row-label">
+              {record.title} · {GROWTH_STATUS_LABEL[record.status] ?? record.status}
+              {record.extensionId ? ` · ${record.extensionId}` : ''}
+              {record.version ? ` v${record.version}` : ''}
+            </div>
+            <div className="row-desc">
+              {[
+                new Date(record.at).toLocaleString(),
+                record.source === 'auto' ? '自动' : '手动',
+                `尝试 ${record.attempts} 次`,
+                ...(record.stage ? [`阶段：${record.stage}`] : []),
+                ...(record.checks.length
+                  ? [`验证 ${record.checks.filter((check) => check.ok).length}/${record.checks.length} 通过`]
+                  : []),
+                ...(record.missing.length
+                  ? [`缺少授权：${record.missing.map(permissionText).join('、')}`]
+                  : []),
+                ...(record.reason ? [record.reason] : []),
+                ...(record.errors.length ? [record.errors.join('；')] : [])
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          </div>
+        </div>
+      ))}
       {items.length === 0 ? (
         <div className="row">
           <div className="row-main">
