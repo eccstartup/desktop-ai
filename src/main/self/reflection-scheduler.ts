@@ -880,6 +880,8 @@ function buildModelInput(input: {
   )
   const recentFailures = (model?.state.recentFailures ?? []).slice(0, 8).map((failure) => ({
     message: clip(failure.message ?? '失败', 200),
+    ...(failure.name ? { name: failure.name } : {}),
+    ...(failure.capabilityId ? { capabilityId: failure.capabilityId } : {}),
     ...(failure.code ? { code: failure.code } : {}),
     ...(failure.taskId ? { taskId: failure.taskId } : {}),
     at: new Date(failure.at).toISOString()
@@ -1794,6 +1796,8 @@ export class SelfReflectionScheduler {
                 })),
                 recentFailures: latestModel.state.recentFailures.map((failure) => ({
                   ...(failure.message ? { message: failure.message } : {}),
+                  ...(failure.name ? { name: failure.name } : {}),
+                  ...(failure.capabilityId ? { capabilityId: failure.capabilityId } : {}),
                   ...(failure.taskId ? { taskId: failure.taskId } : {}),
                   at: failure.at,
                   ...(failure.code ? { code: failure.code } : {})

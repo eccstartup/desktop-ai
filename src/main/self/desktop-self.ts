@@ -415,6 +415,9 @@ export function observeDesktopSelf(state: LiveTask): DesktopSelfObservation {
   const agent = getAgentOrMain(agentId)
   const settings = getSettings()
   let descriptors: CapabilityDescriptor[] = []
+  // 内核把显式空目录视为“所有能力均已移除”，所以只有成功读到目录时才传 catalog；
+  // 目录来源失败时省略它，让内核沿用上一份自我模型里的能力，而不是误清空。
+  let catalogObserved = false
   try {
     const { catalog } = buildRuntimeCapabilityCatalog({
       registry: state.registry,
@@ -427,6 +430,7 @@ export function observeDesktopSelf(state: LiveTask): DesktopSelfObservation {
       ...(state.agentsMdTargets.length ? { targetPaths: state.agentsMdTargets } : {})
     })
     descriptors = scopedDescriptors(catalog.list(), state.capabilityPlan)
+    catalogObserved = true
     if (catalog.issues.length) {
       for (const issue of catalog.issues) issues.push(`能力目录 ${issue.providerId}：${issue.message}`)
     }
@@ -464,7 +468,7 @@ export function observeDesktopSelf(state: LiveTask): DesktopSelfObservation {
       ...(document?.identity.role ? { role: document.identity.role } : {}),
       coreVersion: app.getVersion()
     },
-    catalog: descriptors,
+    ...(catalogObserved ? { catalog: descriptors } : {}),
     environment: buildEnvironment(state),
     boundaries: buildBoundaries(state, plan),
     state: {
@@ -511,13 +515,10 @@ export function recordDesktopSelfActivity(agentId: string, event: SelfCapability
     const previous = read.state.selfModelHistory.at(-1)?.model
     if (!previous) return
     // 已经验证成功过的工具，重复成功调用不需要每次重写完整历史；
-    // 失败（尤其是权限 / 结果未知）与首次验证必须记录。
+    // 失败（尤其是权限 / 结果未知）与首次验证必须记录。版本变化后旧验证不适用，
+    // 因此这里的“已验证”判断必须和内核一样先比较版本。
     if (event.ok) {
-      const target = previous.capabilities.find(
-        (cap) =>
-          (event.capabilityId && cap.id === event.capabilityId) ||
-          (event.name && cap.name === event.name && (!event.kind || cap.kind === event.kind))
-      )
+      const target = previous.capabilities.find((cap) => activityMatches(cap, event))
       if (target?.state.verified) return
     }
     const next = applySelfActivity(previous, event)
@@ -525,6 +526,20 @@ export function recordDesktopSelfActivity(agentId: string, event: SelfCapability
   } catch {
     // 自我模型记录失败不影响任务执行与证据持久化。
   }
+}
+
+/** 与内核 matchesActivity 一致：版本化工具的调用证据只适用于同一版本。 */
+function activityMatches(
+  capability: SelfModel['capabilities'][number],
+  event: SelfCapabilityActivityEvent
+): boolean {
+  if (event.version !== undefined && event.version !== capability.version) return false
+  if (event.capabilityId) return event.capabilityId === capability.id
+  return (
+    event.name !== undefined &&
+    event.name === capability.name &&
+    (!event.kind || event.kind === capability.kind)
+  )
 }
 
 /** 任务结束后记录可以继续的位置。 */
@@ -559,8 +574,13 @@ export function noteDesktopToolResult(
   const failure = input.ok
     ? undefined
     : classifyHandError(metaCode || input.error || '工具执行失败')
+  const capability = state.selfModel?.capabilities.find(
+    (item) => item.kind === 'tool' && item.name === input.name
+  )
   const event: SelfCapabilityActivityEvent = {
     name: input.name,
+    kind: 'tool',
+    ...(capability?.version !== undefined ? { version: capability.version } : {}),
     ok: input.ok,
     at: Date.now(),
     taskId: state.task.id,

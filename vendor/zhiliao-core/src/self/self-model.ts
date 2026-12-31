@@ -67,6 +67,8 @@ export interface SelfCapabilityState {
 }
 
 export interface SelfCapabilityActivity {
+  name?: string
+  capabilityId?: string
   ok: boolean
   at: number
   message?: string
@@ -312,6 +314,8 @@ export interface SelfPeerInput {
 }
 
 export interface SelfCapabilityActivityEvent {
+  /** 版本化工具的调用证据仅对当时的配方有效。 */
+  version?: string
   capabilityId?: string
   name?: string
   kind?: CapabilityKind
@@ -338,6 +342,12 @@ function observedProvenance(at: number | undefined, note?: string, confidence = 
     confidence,
     ...(note ? { note } : {})
   }
+}
+
+function matchesActivity(cap: SelfCapability, activity: SelfCapabilityActivityEvent) {
+  if (activity.version !== undefined && activity.version !== cap.version) return false
+  if (activity.capabilityId) return activity.capabilityId === cap.id
+  return activity.name === cap.name && (!activity.kind || activity.kind === cap.kind)
 }
 
 function normalizeCapabilities(
@@ -394,15 +404,11 @@ function normalizeCapabilities(
       provenance: declaredProvenance(now, contract.identity.source ?? contract.identity.provider)
     })
   }
-  for (const cap of input.capabilities ?? []) byId.set(cap.id, cap)
+  for (const cap of input.capabilities ?? []) byId.set(cap.id, { ...cap, state: { ...cap.state } })
 
   // 真实活动覆盖“已验证”和最近失败；权限类失败让“已授权”需要重新核对。
   for (const activity of input.activities ?? []) {
-    const target = [...byId.values()].find(
-      (c) =>
-        (activity.capabilityId && c.id === activity.capabilityId) ||
-        (activity.name && c.name === activity.name && (!activity.kind || c.kind === activity.kind))
-    )
+    const target = [...byId.values()].find(c => matchesActivity(c, activity))
     if (!target) {
       issues.push(`观察到未知能力的活动：${activity.capabilityId ?? activity.name ?? '(未命名)'}`)
       continue
@@ -413,6 +419,7 @@ function normalizeCapabilities(
       target.lastVerifiedAt = Math.max(target.lastVerifiedAt ?? 0, activity.at)
       target.provenance = observedProvenance(activity.at, '最近一次真实调用成功', 0.95)
     } else {
+      if (activity.at >= (target.lastVerifiedAt ?? 0)) target.state.verified = false
       target.lastFailure = {
         ok: false,
         at: activity.at,
@@ -455,14 +462,14 @@ export function emptySelfState(): SelfState {
 export function buildSelfModel(input: SelfModelInput): SelfModel {
   const now = input.now ?? Date.now()
   const previous = input.previous
-  const normalized = normalizeCapabilities(input, now)
-  const hasCapabilitySource =
-    Boolean(input.contracts?.length) ||
-    (Array.isArray(input.catalog) ? input.catalog.length > 0 : Boolean(input.catalog)) ||
-    Boolean(input.capabilities?.length)
+  // 未提供目录时沿用旧快照，显式空目录表示所有能力均已移除。
+  const hasCapabilitySource = input.contracts !== undefined || input.catalog !== undefined || input.capabilities !== undefined
+  const normalized = normalizeCapabilities(
+    hasCapabilitySource ? input : { ...input, capabilities: previous?.capabilities }, now
+  )
   const capabilities = previous
     ? mergeCapabilityObservations(
-        hasCapabilitySource ? normalized.capabilities : previous.capabilities,
+        normalized.capabilities,
         previous,
         input.activities ?? []
       )
@@ -543,12 +550,13 @@ function mergeCapabilityObservations(
   const prevById = new Map(previous.capabilities.map((c) => [c.id, c]))
   for (const cap of fresh) {
     const old = prevById.get(cap.id)
-    if (!old) continue
+    if (!old || old.version !== cap.version) continue
     if (old.lastFailure && !cap.lastFailure) cap.lastFailure = old.lastFailure
     if (old.lastUsedAt !== undefined) cap.lastUsedAt = Math.max(cap.lastUsedAt ?? 0, old.lastUsedAt)
     if (old.lastVerifiedAt !== undefined && cap.state.verified) {
       cap.lastVerifiedAt = Math.max(cap.lastVerifiedAt ?? 0, old.lastVerifiedAt)
-    } else if (old.state.verified && cap.state.available && cap.state.authorized && activities.length === 0) {
+    } else if (old.state.verified && cap.state.available && cap.state.authorized && !cap.state.degraded &&
+        !activities.some(a => matchesActivity(cap, a))) {
       // 目录仍然可用且没有新的失败观察：保留最近验证时间。
       cap.state.verified = old.state.verified
       cap.lastVerifiedAt = old.lastVerifiedAt
@@ -562,11 +570,10 @@ export function applySelfActivity(
   model: SelfModel,
   event: SelfCapabilityActivityEvent
 ): SelfModel {
+  let matched = false
   const capabilities = model.capabilities.map((cap) => {
-    const matches =
-      (event.capabilityId && cap.id === event.capabilityId) ||
-      (event.name && cap.name === event.name && (!event.kind || cap.kind === event.kind))
-    if (!matches) return cap
+    if (!matchesActivity(cap, event)) return cap
+    matched = true
     const next: SelfCapability = {
       ...cap,
       state: { ...cap.state },
@@ -577,6 +584,7 @@ export function applySelfActivity(
       next.lastVerifiedAt = Math.max(cap.lastVerifiedAt ?? 0, event.at)
       next.provenance = observedProvenance(event.at, '最近一次真实调用成功', 0.95)
     } else {
+      if (event.at >= (next.lastVerifiedAt ?? 0)) next.state.verified = false
       next.lastFailure = {
         ok: false,
         at: event.at,
@@ -591,7 +599,6 @@ export function applySelfActivity(
     }
     return next
   })
-  const matched = capabilities.some((cap) => cap.lastUsedAt === event.at)
   const state: SelfState = {
     ...model.state,
     recentSuccesses: event.ok
@@ -599,7 +606,7 @@ export function applySelfActivity(
       : model.state.recentSuccesses,
     recentFailures: event.ok
       ? model.state.recentFailures
-      : [{ ok: false, at: event.at, message: event.message, taskId: event.taskId, code: event.code }, ...model.state.recentFailures].slice(0, 10)
+      : [{ ...event }, ...model.state.recentFailures].slice(0, 10)
   }
   return {
     ...model,

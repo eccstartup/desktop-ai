@@ -548,7 +548,9 @@ export async function reconcileDesktopGrowth(
     const summary = runtime.list().find((item) => item.id === pending.extensionId)
     if (summary && summary.enabled && summary.status === 'active') {
       integration = await runtime.verifyActiveExtension(pending.extensionId)
-      if (integration.ran && !integration.ok) {
+      // 与内核 runExtensionGrowth 一致：集成验证整体未通过（包括未能真正运行）
+      // 都说明延期行为没有被验证，不能把演化目标记为已满足。
+      if (!integration.ok) {
         const failedIntegration = integration
         try {
           await runtime.disable(pending.extensionId)
