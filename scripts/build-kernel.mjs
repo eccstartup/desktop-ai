@@ -39,6 +39,19 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} 失败（退出码 ${String(result.status)}）`)
 }
 
+/**
+ * macOS 的 os.tmpdir() 通常位于 /var（指向 /private/var）符号链接下。
+ * 内核扩展沙箱只放行真实路径，Node 在解析入口时却会先读符号链接父目录，
+ * 因此构建子进程使用规范化后的临时目录，避免测试因路径形状误失败。
+ */
+function canonicalTempDir() {
+  try {
+    return fs.realpathSync(os.tmpdir())
+  } catch {
+    return os.tmpdir()
+  }
+}
+
 function walk(dir, prefix = '') {
   const files = []
   if (!fs.existsSync(dir)) return files
@@ -118,6 +131,7 @@ function prepareToolchain() {
 function buildDefaultKernel(nodeBinary) {
   fs.rmSync(defaultDir, { recursive: true, force: true })
   const resultFile = path.join(outRoot, 'default-build-result.json')
+  const tmp = canonicalTempDir()
   const run = spawnSync(
     nodeBinary,
     [
@@ -129,7 +143,11 @@ function buildDefaultKernel(nodeBinary) {
       '--tests', coreTests,
       '--result', resultFile
     ],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }
+    }
   )
   if (run.status !== 0) {
     console.error(run.stdout)

@@ -54,6 +54,17 @@ function git(cwd, gitArgs) {
   }).trim()
 }
 
+/** 与 build-kernel 一致：macOS 下用真实临时路径，避免 /var 符号链接触发内核沙箱测试误拒。 */
+function canonicalTempEnv() {
+  let tmp = os.tmpdir()
+  try {
+    tmp = fs.realpathSync(tmp)
+  } catch {
+    /* 保持 os.tmpdir() */
+  }
+  return { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }
+}
+
 function isGitRepository(dir) {
   return fs.existsSync(path.join(dir, '.git'))
 }
@@ -243,7 +254,11 @@ function runCoreTests() {
     .filter((name) => name.endsWith('.test.mjs'))
     .sort()
     .map((name) => path.join('test', name))
-  execFileSync(process.execPath, ['--test', ...tests], { cwd: snapshotDir, stdio: 'inherit' })
+  execFileSync(process.execPath, ['--test', ...tests], {
+    cwd: snapshotDir,
+    stdio: 'inherit',
+    env: canonicalTempEnv()
+  })
 }
 
 const repo = findCoreRepository()

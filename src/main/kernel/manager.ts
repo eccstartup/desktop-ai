@@ -8,6 +8,7 @@
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { app } from 'electron'
@@ -215,6 +216,17 @@ function safeSourcePath(sourceRoot: string, relative: string): string | undefine
   const base = path.resolve(sourceRoot)
   if (absolute !== base && !absolute.startsWith(base + path.sep)) return undefined
   return absolute
+}
+
+/** 内核扩展沙箱只放行真实路径；macOS 的 /var 符号链接会让 Node 解析入口时被拒。 */
+function canonicalTempEnv(): Record<string, string> {
+  let tmp = os.tmpdir()
+  try {
+    tmp = fs.realpathSync(tmp)
+  } catch {
+    /* 保持 os.tmpdir() */
+  }
+  return { TMPDIR: tmp, TMP: tmp, TEMP: tmp }
 }
 
 export class KernelManager {
@@ -667,7 +679,11 @@ export class KernelManager {
       ]
       const child = spawn(input.node, args, {
         cwd: this.root,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+          ...canonicalTempEnv()
+        },
         stdio: ['ignore', 'pipe', 'pipe']
       })
       let output = ''
