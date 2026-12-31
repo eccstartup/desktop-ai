@@ -1,12 +1,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { ModelConfigError } from 'routerplus'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveConfig } from '../src/main/config'
 import { resolveModelRole } from '../src/main/config/models'
 import { probeProviderModels } from '../src/main/config/probe'
 import { streamModel } from '../src/main/agent/model'
 import { jevDecide } from '../src/main/judge'
+import { friendlyError } from '../src/main/modelSupport'
 import { getProviderPreset } from '../src/shared/providerPresets'
 import { updateConnectionInCatalogFile } from '../vendor/zhiliao-core/src/routerplus/typescript/src/config-file'
 
@@ -337,5 +339,153 @@ describe('routerplus model configuration', () => {
     expect(cloudflare?.routerplus?.endpoints.length).toBeGreaterThan(0)
     expect(cloudflare?.routerplus?.urlParams.map((p) => p.id)).toContain('account_id')
     expect(cloudflare?.routerplus?.urlParams.map((p) => p.id)).toContain('gateway_id')
+  })
+})
+
+describe('model stream recovery', () => {
+  const chatChunk = (delta: Record<string, unknown>, finishReason: string | null = null) => ({
+    id: 'chatcmpl_1',
+    object: 'chat.completion.chunk',
+    model: 'deepseek-flash',
+    choices: [{ index: 0, delta, finish_reason: finishReason }]
+  })
+  const chatSse = (frames: unknown[]): string =>
+    frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')
+  const textResponse = (body: string): Response =>
+    new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  const streamOptions = (overrides: { onDelta?: (text: string) => void } = {}) => {
+    const model = resolveModelRole('chat')
+    return {
+      apiKey: model.apiKey,
+      baseUrl: model.baseUrl,
+      model: model.modelId,
+      messages: [{ role: 'user' as const, content: '你好' }],
+      signal: new AbortController().signal,
+      connection: model.connection,
+      ...overrides
+    }
+  }
+  const networkError = (): Error =>
+    Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    })
+
+  it('retries a failed model request when nothing was streamed yet', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(networkError())
+      .mockResolvedValueOnce(
+        textResponse(
+          chatSse([chatChunk({ role: 'assistant', content: '恢复了' }), chatChunk({}, 'stop')]) +
+            'data: [DONE]\n\n'
+        )
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await streamModel(streamOptions())
+    expect(res.text).toBe('恢复了')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops after three attempts and keeps the endpoint and cause in the error', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(networkError())
+    vi.stubGlobal('fetch', fetchMock)
+    const error = await streamModel(streamOptions()).catch((err) => err)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const message = friendlyError(error)
+    expect(message).toContain('连不上模型服务（https://api.deepseek.com）')
+    expect(message).toContain('ECONNRESET')
+  })
+
+  it('treats a stream closed without finish_reason as interrupted and retries', async () => {
+    const truncated = chatSse([
+      chatChunk({
+        role: 'assistant',
+        tool_calls: [
+          { index: 0, id: 'call_1', type: 'function', function: { name: 'shell', arguments: '' } }
+        ]
+      }),
+      chatChunk({ tool_calls: [{ index: 0, function: { arguments: '{"command":"ls' } }] })
+    ])
+    const complete =
+      chatSse([
+        chatChunk({
+          role: 'assistant',
+          tool_calls: [
+            { index: 0, id: 'call_2', type: 'function', function: { name: 'shell', arguments: '' } }
+          ]
+        }),
+        chatChunk({ tool_calls: [{ index: 0, function: { arguments: '{"command":"ls -la"}' } }] }),
+        chatChunk({}, 'tool_calls')
+      ]) + 'data: [DONE]\n\n'
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(textResponse(truncated))
+      .mockResolvedValueOnce(textResponse(complete))
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await streamModel(streamOptions())
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(res.toolCalls).toEqual([{ id: 'call_2', name: 'shell', args: { command: 'ls -la' } }])
+  })
+
+  it('explains an output-length truncation instead of retrying it', async () => {
+    const truncated =
+      chatSse([
+        chatChunk({
+          role: 'assistant',
+          tool_calls: [
+            { index: 0, id: 'call_1', type: 'function', function: { name: 'shell', arguments: '' } }
+          ]
+        }),
+        chatChunk({ tool_calls: [{ index: 0, function: { arguments: '{"command":"ls' } }] }),
+        chatChunk({}, 'length')
+      ]) + 'data: [DONE]\n\n'
+    const fetchMock = vi.fn().mockResolvedValue(textResponse(truncated))
+    vi.stubGlobal('fetch', fetchMock)
+    const error = await streamModel(streamOptions()).catch((err) => err)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(error?.message)).toContain('max_tokens')
+    expect(String(error?.message)).toContain('输出达到长度上限被截断')
+  })
+
+  it('does not retry after text was already streamed to the caller', async () => {
+    const encoder = new TextEncoder()
+    const fetchMock = vi.fn(async () => {
+      let step = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (step === 0) {
+            step = 1
+            controller.enqueue(
+              encoder.encode(chatSse([chatChunk({ role: 'assistant', content: '已经输出的部分' })]))
+            )
+            return
+          }
+          controller.error(new TypeError('terminated'))
+        }
+      })
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const deltas: string[] = []
+    const error = await streamModel(streamOptions({ onDelta: (text) => deltas.push(text) })).catch(
+      (err) => err
+    )
+    expect(deltas.join('')).toBe('已经输出的部分')
+    expect(String(error?.message)).toContain('HTTP stream interrupted')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the model endpoint and underlying cause in network failures', () => {
+    const message = friendlyError(
+      new ModelConfigError(
+        'HTTP_ERROR',
+        'HTTP request failed (https://api.deepseek.com): fetch failed ← read ECONNRESET [ECONNRESET]'
+      )
+    )
+    expect(message).toContain('连不上模型服务（https://api.deepseek.com）')
+    expect(message).toContain('ECONNRESET')
   })
 })

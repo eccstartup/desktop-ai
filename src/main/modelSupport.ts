@@ -9,6 +9,24 @@ function apiErrorFromRouterPlus(err: ModelConfigError): ApiError | null {
   return new ApiError(Number(match[1]), (match[2] || err.message).trim())
 }
 
+const NETWORK_FAILURE = /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|EAI_AGAIN|EPIPE|socket hang up|other side closed|HTTP request failed|HTTP stream interrupted/i
+
+/** 把底层网络错误翻译成能看出「连的是谁、断在哪」的说明，保留 cause 细节方便排查。 */
+function networkFailureMessage(message: string): string | null {
+  const interrupted = /^HTTP stream interrupted(?:\s*\(([^)]+)\))?:\s*([\s\S]*)$/.exec(message)
+  if (interrupted) {
+    const where = interrupted[1] ? `（${interrupted[1]}）` : ''
+    return `模型回复中途断开${where}：${interrupted[2]}`
+  }
+  const failed = /^HTTP request failed(?:\s*\(([^)]+)\))?:\s*([\s\S]*)$/.exec(message)
+  if (failed) {
+    const where = failed[1] ? `（${failed[1]}）` : ''
+    return `连不上模型服务${where}：${failed[2]}`
+  }
+  if (NETWORK_FAILURE.test(message)) return `连不上模型服务：${message}`
+  return null
+}
+
 export function friendlyError(err: unknown): string {
   if (err instanceof ModelConfigError) {
     const api = apiErrorFromRouterPlus(err)
@@ -34,8 +52,11 @@ export function friendlyError(err: unknown): string {
         return '这个端点不支持当前调用方式（例如 System One 只能用于判断）'
       case 'INVALID_RESPONSE':
         return `模型返回的内容格式不对：${err.message}`
-      default:
+      default: {
+        const network = networkFailureMessage(err.message)
+        if (network) return `${network}。检查一下网络和模型配置`
         return err.message
+      }
     }
   }
   if (err instanceof ApiError) {
@@ -58,8 +79,7 @@ export function friendlyError(err: unknown): string {
   }
   const msg = err instanceof Error ? err.message : String(err)
   if (/abort/i.test(msg)) return '已停止'
-  if (/fetch failed|ENOTFOUND|ECONNREFUSED|timeout/i.test(msg)) {
-    return '连不上模型服务，检查一下网络和模型配置'
-  }
+  const network = networkFailureMessage(msg)
+  if (network) return `${network}。检查一下网络和模型配置`
   return msg
 }
