@@ -12,7 +12,10 @@ import {
 } from '../src/main/state/db'
 import {
   clearSessions,
+  commitSession,
+  deleteSession,
   deleteSessionsByAgent,
+  finishSessionTurn,
   getSession,
   listSessions,
   saveSession
@@ -229,6 +232,36 @@ describe('agent environment state', () => {
     expect(listSessions(C)).toHaveLength(50)
     expect(deleteSessionsByAgent(C)).toBe(50)
     expect(listSessions(C)).toHaveLength(0)
+  })
+
+  it('merges independent writers and keeps late answers paired with their questions', () => {
+    const id = 'shared'
+    const first = session(id, B)
+    saveSession(first, B)
+    const question = { id: 'q2', role: 'user' as const, text: '第二问' }
+    const answer = { id: 'a1', role: 'assistant' as const, text: '第一答' }
+    commitSession({ id, changes: [{ after: question }] }, B)
+    const reply = { after: answer, replyTo: first.turns[0].id }
+    commitSession({ id, changes: [reply] }, B)
+    commitSession({ id, changes: [reply] }, B)
+    expect(getSession(id, B)?.turns).toEqual([first.turns[0], answer, question])
+    expect(getSession(id, B)?.summary).toContain('第一答')
+    expect(commitSession({ id, changes: [reply] }, C)).toBeNull()
+  })
+
+  it('does not roll a finished task back to waiting or recreate a deleted session', () => {
+    const id = 'stale'
+    const original = session(id, B)
+    const pending = { id: 'task', role: 'assistant' as const, text: '等待中' }
+    saveSession({ ...original, turns: [...original.turns, pending] }, B)
+    const answer = { ...pending, text: '已完成', taskStatus: 'done' }
+    finishSessionTurn(B, id, original.turns[0].id, answer)
+    const stale = { before: pending, after: { ...pending, text: '仍在等待' } }
+    expect(commitSession({ id, changes: [stale] }, B)?.turns.at(-1)).toEqual(answer)
+    deleteSession(id, B)
+    expect(commitSession({ id, changes: [{ after: answer }] }, B)).toBeNull()
+    expect(finishSessionTurn(B, id, original.turns[0].id, answer)).toBeNull()
+    expect(getSession(id, B)).toBeNull()
   })
 
   it('migrates legacy jsonl memory and session files once and keeps backups', () => {

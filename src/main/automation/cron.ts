@@ -16,7 +16,8 @@ function parseField(field: string, min: number, max: number): Set<number> | null
 }
 
 function parseCron(expr: string) {
-  const parts = (expr ?? '').trim().split(/\s+/)
+  if (typeof expr !== 'string') return null
+  const parts = expr.trim().split(/\s+/)
   if (parts.length !== 5) return null
   const [min, hour, dom, month, dow] = parts
   const minutes = parseField(min, 0, 59)
@@ -32,34 +33,49 @@ export function validateCron(expr: string): boolean {
   return parseCron(expr) !== null
 }
 
-function matches(fields: NonNullable<ReturnType<typeof parseCron>>, d: Date): boolean {
-  if (!fields.minutes.has(d.getMinutes()) || !fields.hours.has(d.getHours()) || !fields.months.has(d.getMonth() + 1)) {
-    return false
-  }
+type CronFields = NonNullable<ReturnType<typeof parseCron>>
+
+function matchesDay(fields: CronFields, d: Date): boolean {
+  if (!fields.months.has(d.getMonth() + 1)) return false
   const day = fields.days.has(d.getDate())
   const weekday = d.getDay()
   const week = fields.weekdays.has(weekday) || (weekday === 0 && fields.weekdays.has(7))
   return fields.anyDay || fields.anyWeekday ? day && week : day || week
 }
 
+function matchesTime(fields: CronFields, d: Date): boolean {
+  return fields.hours.has(d.getHours()) && fields.minutes.has(d.getMinutes())
+}
+
 export function cronMatches(expr: string, d: Date): boolean {
   const fields = parseCron(expr)
-  return fields !== null && matches(fields, d)
+  return fields !== null && matchesDay(fields, d) && matchesTime(fields, d)
 }
 
 /** Node 的 setTimeout 超过 2^31-1ms 会变成 1ms，长周期需要分段等待 */
 export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
-/** 从 from 之后第一分钟开始找下一次匹配（最多找 366 天） */
+/** 跳过不匹配的日期。8 年覆盖公历世纪交界处两个闰日之间的间隔。 */
 export function nextCronTime(expr: string, from = Date.now()): number | null {
   const fields = parseCron(expr)
-  if (!fields) return null
-  const d = new Date(from)
-  d.setSeconds(0, 0)
-  d.setMinutes(d.getMinutes() + 1)
-  for (let i = 0; i < 366 * 24 * 60; i++) {
-    if (matches(fields, d)) return d.getTime()
-    d.setMinutes(d.getMinutes() + 1)
+  if (!fields || !Number.isFinite(from)) return null
+  const minuteMs = 60_000
+  const firstMinute = new Date((Math.floor(from / minuteMs) + 1) * minuteMs)
+  let day = new Date(firstMinute)
+  day.setHours(0, 0, 0, 0)
+  const lastDay = new Date(day)
+  lastDay.setFullYear(day.getFullYear() + 8)
+  while (day <= lastDay) {
+    const nextDay = new Date(day)
+    nextDay.setDate(day.getDate() + 1)
+    nextDay.setHours(0, 0, 0, 0)
+    if (matchesDay(fields, day)) {
+      // 沿实际时间前进，遇到夏令时回拨时仍能找到重复出现的本地时刻。
+      for (let time = Math.max(firstMinute.getTime(), day.getTime()); time < nextDay.getTime(); time += minuteMs) {
+        if (matchesTime(fields, new Date(time))) return time
+      }
+    }
+    day = nextDay
   }
   return null
 }

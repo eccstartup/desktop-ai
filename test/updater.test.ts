@@ -41,6 +41,18 @@ describe('update version comparison', () => {
 })
 
 describe('update check', () => {
+  it.each([
+    release('0.20.0-nightly.1'),
+    release('0.20.0', { prerelease: true }),
+    release('0.20.0', { draft: true })
+  ])('keeps previews and drafts out of the default update channel', async (data) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(data)))
+    const result = await checkForUpdates()
+    expect(result.ok).toBe(false)
+    expect(result.asset).toBeUndefined()
+  })
+
+
   it('reports a newer GitHub release and picks the dmg asset', async () => {
     vi.stubGlobal(
       'fetch',

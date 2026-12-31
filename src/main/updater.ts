@@ -20,6 +20,8 @@ interface GitHubAsset {
 }
 
 interface GitHubRelease {
+  draft?: boolean
+  prerelease?: boolean
   tag_name?: string
   name?: string
   body?: string
@@ -89,9 +91,10 @@ function pickAsset(assets: GitHubAsset[] | undefined): UpdateAsset | undefined {
 
 async function fetchLatestRelease(): Promise<{ release: GitHubRelease; result: UpdateCheckResult }> {
   const currentVersion = app.getVersion()
+  const apiUrl = releaseApiUrl()
   let res: Response
   try {
-    res = await fetch(releaseApiUrl(), {
+    res = await fetch(apiUrl, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': `zhiliao/${currentVersion}`
@@ -132,6 +135,16 @@ async function fetchLatestRelease(): Promise<{ release: GitHubRelease; result: U
   }
   const tag = String(release.tag_name ?? release.name ?? '').trim()
   const latestVersion = tag.replace(/^v/i, '')
+  // 默认通道只分发正式版。自定义更新源仍可提供测试版本。
+  if (
+    apiUrl === DEFAULT_RELEASE_API &&
+    (release.draft || release.prerelease || !/^\d+\.\d+\.\d+$/.test(latestVersion))
+  ) {
+    return {
+      release,
+      result: { ok: false, currentVersion, error: '检查更新失败：未取得有效的稳定版' }
+    }
+  }
   if (!parseVersion(latestVersion)) {
     return {
       release,

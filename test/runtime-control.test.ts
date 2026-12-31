@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { agentRuntime } from '../src/main/agent/runtime'
+import * as extensions from '../src/main/extensions/service'
+import { deleteSession, getSession, saveSession } from '../src/main/state/sessions'
+import { MAIN_AGENT_ID } from '../src/shared/agents'
 
 function sse(events: unknown[]): Response {
   const enc = new TextEncoder()
@@ -87,6 +90,97 @@ function collect(): {
 }
 
 describe('agent runtime user control', () => {
+  it.each(['chat', 'messages', 'deleted'] as const)('delivers results independently of the window (%s)', async (mode) => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-mock-key')
+    let finishModel!: () => void
+    const ready = new Promise<void>((resolve) => { finishModel = resolve })
+    vi.stubGlobal('fetch', async () => {
+      await ready
+      return finish('窗口关闭后的结果')
+    })
+    const sessionId = `delivery-${mode}`
+    const now = Date.now()
+    const question = { id: 'u_1', role: 'user' as const, text: '原始问题' }
+    if (mode === 'messages') {
+      saveSession({ id: sessionId, title: '私聊', createdAt: now, updatedAt: now, turns: [question] })
+    }
+    try {
+      const start = await agentRuntime.startTask(question.text, {
+        source: 'chat', sessionId, observe: false, silentDone: true, noMemory: true,
+        originSurface: mode === 'messages' ? 'messages' : 'chat',
+        chatSession: mode === 'messages' ? { userTurnId: question.id } : { createdAt: now },
+        allowTools: ['finish']
+      })
+      expect(start.error).toBeUndefined()
+      expect(getSession(sessionId, MAIN_AGENT_ID)?.turns).toHaveLength(1)
+      if (mode === 'deleted') deleteSession(sessionId)
+      finishModel()
+      const result = await agentRuntime.waitForTaskCompletion(start.taskId)
+      expect(result.status).toBe('done')
+      const stored = getSession(sessionId)
+      if (mode === 'deleted') expect(stored).toBeNull()
+      else {
+        expect(stored?.turns.map((turn) => turn.text)).toEqual([question.text, '窗口关闭后的结果'])
+        expect(stored?.turns[1]?.taskId).toBe(start.taskId)
+      }
+    } finally {
+      finishModel()
+      agentRuntime.stopAll()
+      deleteSession(sessionId)
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('cancels a start during preparation only on its originating desktop', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-mock-key')
+    const fetch = vi.fn(async () => finish())
+    vi.stubGlobal('fetch', fetch)
+    const events = collect()
+    try {
+      const starting = agentRuntime.startTask('正在准备', {
+        source: 'chat', originDesktopKey: 'test:one', observe: false
+      })
+      expect(await agentRuntime.stopWorkForDesktop('test:two')).toEqual([])
+      expect(await agentRuntime.stopWorkForDesktop('test:one')).toHaveLength(1)
+      expect(await starting).toMatchObject({ taskId: '', error: '任务启动已取消' })
+      expect(events.events.some((event) => event.type === 'agent:start')).toBe(false)
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      events.off()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('admits only one foreground task when two starts finish preparation together', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-mock-key')
+    vi.stubGlobal('fetch', (_url: unknown, init?: RequestInit) => abortableHang(init))
+    const detach = vi.fn()
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => { release = resolve })
+    const attach = vi.spyOn(extensions, 'attachDesktopExtensions').mockImplementation(async () => {
+      if (attach.mock.calls.length === 2) release()
+      await ready
+      return { names: [], detach }
+    })
+    const opts = { source: 'chat' as const, observe: false, silentDone: true, noMemory: true }
+    try {
+      const results = await Promise.all([
+        agentRuntime.startTask('来自消息中心', opts),
+        agentRuntime.startTask('来自聊天浮层', opts)
+      ])
+      expect(results.filter((result) => result.taskId)).toHaveLength(1)
+      expect(results.find((result) => result.error)?.error).toContain('当前有任务正在执行')
+      expect(detach).toHaveBeenCalledTimes(1)
+    } finally {
+      agentRuntime.stopAll()
+      attach.mockRestore()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('pauses at a safe boundary and resumes the same task', async () => {
     process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
     const original = globalThis.fetch

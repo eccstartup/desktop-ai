@@ -416,6 +416,17 @@ export interface ChatSession {
   openTasks?: string[]
 }
 
+/** 窗口只提交自己改动的回合；仅本地新建的空白会话允许首次建档。 */
+export interface SessionPatch {
+  id: string
+  create?: { title: string; createdAt: number }
+  changes: Array<{
+    before?: StoredTurn
+    after?: StoredTurn
+    replyTo?: string
+  }>
+}
+
 export interface SessionMeta {
   id: string
   agentId?: string

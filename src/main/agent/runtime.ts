@@ -7,6 +7,11 @@ import {
 } from '../../shared/agent'
 import type { ExternalOperation, OperationWake } from '../../shared/operations'
 import { resolveDesktopMode } from '../../shared/desktop-mode'
+import { extractVoiceHangup } from '../../shared/voiceHangup'
+import { beginSessionTask } from '../state/sessions'
+import { stageTaskReply, commitTaskReply, recoverTaskReplies } from '../state/task-replies'
+import { buildCompletionReport } from './runtime-completion'
+import { loadContextCheckpoint, persistTask, saveContextCheckpoint } from './runtime-checkpoints'
 import type { AgentStep } from '../../shared/types'
 import type {
   AgentBudget,
@@ -17,7 +22,6 @@ import type {
   ConfirmRequest,
   TaskAcceptanceResult,
   TaskBrief,
-  TaskCompletionReport,
   TaskContextManifest,
   TaskDeliverableReport,
   TaskGrant,
@@ -49,7 +53,7 @@ import type {
   MissionSubtaskInput,
   MissionView
 } from '../../shared/mission'
-import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeDataJsonDurable, writeDataJsonFast, writeSecretMap } from '../store'
+import { appendJsonl, dataPath, getSettings, readDataJson, readSecretMap, recordUsage, writeDataJson, writeDataJsonDurable, writeSecretMap } from '../store'
 import {
   emitAll,
   emitCodeWindow,
@@ -90,7 +94,7 @@ import { cropImage, markImage, prepareModelImage, type MarkLabel } from './visua
 import { ocrDataUrl } from '../ocr'
 import type { RuntimeHooks } from './hooks'
 import { AgentSession } from '../../../vendor/zhiliao-core/src/session'
-import { messageTokens, stripImages } from './context'
+import { messageTokens } from './context'
 import { friendlyError } from '../deepseek'
 import { pickSubagentAvatar } from './avatar'
 import {
@@ -257,8 +261,18 @@ function memoryPrincipalFor(state: LiveTask): MemoryPrincipal {
 /** 没有任务契约时，至少跑满 60 秒才按长任务完成处理。 */
 const LONG_TASK_NOTIFY_MS = 60_000
 
+interface PreparingTask {
+  id: string
+  agentId: string
+  originDesktopKey: string
+  parentTaskId?: string
+  threadId?: string
+  source: Source
+}
+
 export class AgentRuntime {
   private live = new Map<string, LiveTask>()
+  private preparing = new Map<string, PreparingTask>()
   /** 任务结束会从 live 删除，但收尾事件仍要按原窗口投递 */
   private taskOwners = new Map<
     string,
@@ -302,6 +316,11 @@ export class AgentRuntime {
   private avatarCursor = 0
 
   constructor(private readonly environment: DesktopEnvironment = macDesktopEnvironment) {
+    try {
+      recoverTaskReplies()
+    } catch (err) {
+      console.error('[知了] 恢复任务回复失败', err)
+    }
     this.recoverInterruptedTasks()
     operationManager.onWake((wake) => this.handleOperationWake(wake.taskId))
     operationManager.onUpdate((operation) => {
@@ -399,6 +418,11 @@ export class AgentRuntime {
    * 同一身份仍保持前台串行，忙时稍后重试，不抢当前任务。
    */
   async autoResumeInterruptedTasks(): Promise<string[]> {
+    try {
+      recoverTaskReplies()
+    } catch (err) {
+      console.error('[知了] 恢复任务回复失败', err)
+    }
     this.recoverInterruptedTasks()
     const resumed: string[] = []
     for (const task of this.listStoredTasks(200)) {
@@ -633,71 +657,7 @@ export class AgentRuntime {
   }
 
   private persist(task: AgentTask, summary?: string): void {
-    const data = { ...task, summary, observations: task.observations.slice(-5) }
-    // 任务状态和上下文必须真正落盘；失败直接抛给调用方，由循环收尾为失败并报错。
-    // 子代理是一次性只读辅助，快速落盘避免拖慢父任务；主任务/长任务不降级。
-    const fast = task.source === 'subagent'
-    if (fast) writeDataJsonFast(`tasks/${task.id}.json`, data)
-    else writeDataJsonDurable(`tasks/${task.id}.json`, data)
-    const live = this.live.get(task.id)
-    if (live) this.saveContextCheckpoint(task.id, live.context.messages, '', !fast)
-  }
-
-  private saveContextCheckpoint(
-    taskId: string,
-    messages: ModelMessage[],
-    suffix = '',
-    durable = true
-  ): void {
-    const safe = messages.map((m) => {
-      const stripped = stripImages(m.content)
-      const content =
-        typeof stripped === 'string'
-          ? redactText(stripped)
-          : stripped.map((part) =>
-              part.type === 'text' ? { ...part, text: redactText(part.text) } : part
-            )
-      return {
-        ...m,
-        content,
-        ...(m.tool_calls
-          ? {
-              tool_calls: m.tool_calls.map((tc) => ({
-                ...tc,
-                function: {
-                  ...tc.function,
-                  arguments: this.redactJsonText(tc.function.arguments)
-                }
-              }))
-            }
-          : {})
-      }
-    })
-    if (durable) writeDataJsonDurable(`contexts/${taskId}${suffix}.json`, safe)
-    else writeDataJsonFast(`contexts/${taskId}${suffix}.json`, safe)
-  }
-
-  private redactJsonText(text: string): string {
-    try {
-      return JSON.stringify(redactArgs(JSON.parse(text)))
-    } catch {
-      return redactText(text)
-    }
-  }
-
-  private loadContextCheckpoint(taskId: string): ModelMessage[] {
-    try {
-      const messages = readDataJson<ModelMessage[]>(`contexts/${taskId}.json`, [])
-      if (!Array.isArray(messages)) return []
-      return messages.filter(
-        (m) =>
-          m &&
-          typeof m === 'object' &&
-          ['system', 'user', 'assistant', 'tool'].includes(String(m.role))
-      )
-    } catch {
-      return []
-    }
+    persistTask(task, this.live.get(task.id)?.context.messages, summary)
   }
 
   private trace(taskId: string, entry: Record<string, unknown>): void {
@@ -709,11 +669,16 @@ export class AgentRuntime {
     }
   }
 
+  preparingOwner(taskId: string): { agentId: string } | undefined {
+    return this.preparing.get(taskId)
+  }
+
   async startTask(
     goal: string,
     opts: AgentStartOptions = {},
     resumeFrom?: AgentTask,
-    onTaskCreated?: (taskId: string) => void
+    onTaskCreated?: (taskId: string) => void,
+    prepareInput?: (taskId: string) => Promise<void>
   ): Promise<{ taskId: string; error?: string }> {
     const settings = getSettings()
     const text = (goal ?? '').trim()
@@ -727,8 +692,44 @@ export class AgentRuntime {
       source === 'automation' || source === 'watch' || source === 'im'
         ? MAIN_AGENT_ID
         : resumeFrom?.agentId || opts.agentId || MAIN_AGENT_ID
-    const agent = getAgentOrMain(requestedAgentId)
-    const agentId = agent.id
+    const agentId = getAgentOrMain(requestedAgentId).id
+    const id = resumeFrom?.id ?? `task_${crypto.randomBytes(5).toString('hex')}`
+    if (this.preparing.has(id) || this.live.has(id)) {
+      return { taskId: '', error: '这个任务仍在运行中，不需要从检查点恢复' }
+    }
+    const originDesktopKey =
+      opts.originDesktopKey ||
+      resumeFrom?.originDesktopKey ||
+      (source === 'automation' || source === 'watch' || source === 'im' || source === 'mission'
+        ? 'system'
+        : targetDesktopKey())
+    const pending: PreparingTask = {
+      id, agentId, source, originDesktopKey,
+      parentTaskId: opts.parentTaskId ?? resumeFrom?.parentTaskId,
+      threadId: opts.threadId ?? resumeFrom?.threadId
+    }
+    this.preparing.set(id, pending)
+    try {
+      if (prepareInput) {
+        await prepareInput(id)
+        if (this.preparing.get(id) !== pending) return { taskId: '', error: '任务启动已取消' }
+      }
+      return await this.prepareAndStart(pending, text, opts, resumeFrom, onTaskCreated)
+    } finally {
+      if (this.preparing.get(id) === pending) this.preparing.delete(id)
+    }
+  }
+
+  private async prepareAndStart(
+    pending: PreparingTask,
+    text: string,
+    opts: AgentStartOptions,
+    resumeFrom?: AgentTask,
+    onTaskCreated?: (taskId: string) => void
+  ): Promise<{ taskId: string; error?: string }> {
+    const { id: taskId, source, agentId, originDesktopKey } = pending
+    const settings = getSettings()
+    const agent = getAgentOrMain(agentId)
     const env = resolveAgentEnvironment(agentId)
     const codeModeBinding = resumeFrom?.codeWorkspace ?? opts.codeWorkspace
     if (codeModeBinding) {
@@ -750,27 +751,10 @@ export class AgentRuntime {
     if (!presenceManager.isAgentActive(agentId)) {
       return { taskId: '', error: `「${agent.name}」当前在所有桌面都隐藏，不能开始工作` }
     }
-    if (resumeFrom) {
-      if (this.live.has(resumeFrom.id)) {
-        return { taskId: '', error: '这个任务仍在运行中，不需要从检查点恢复' }
-      }
-      if (this.foregroundByAgent.has(agentId)) {
-        return { taskId: '', error: '当前有任务正在执行，请先停止或暂停它再恢复' }
-      }
-    }
-    if (
-      !resumeFrom &&
-      (source === 'chat' || source === 'im' || source === 'code') &&
-      this.foregroundByAgent.has(agentId)
-    ) {
+    const needsForeground = Boolean(resumeFrom) || source === 'chat' || source === 'im' || source === 'code'
+    if (needsForeground && this.foregroundByAgent.has(agentId)) {
       return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
     }
-    const originDesktopKey =
-      opts.originDesktopKey ||
-      resumeFrom?.originDesktopKey ||
-      (source === 'automation' || source === 'watch' || source === 'im' || source === 'mission'
-        ? 'system'
-        : targetDesktopKey())
     const modelOverride = env.model
       ? `${env.model.providerId ? `${env.model.providerId}/` : ''}${env.model.model}`
       : undefined
@@ -783,7 +767,6 @@ export class AgentRuntime {
     if (agentModel.requiresApiKey && !agentModel.apiKey.trim()) {
       return { taskId: '', error: 'NO_KEY' }
     }
-    const taskId = resumeFrom?.id ?? `task_${crypto.randomBytes(5).toString('hex')}`
     const budget = resumeFrom?.budget ?? this.resolveBudget(opts, settings)
     const recoveryOutcomes = resumeFrom?.recovery?.unresolvedToolCalls ?? []
     const task: AgentTask = resumeFrom
@@ -946,11 +929,9 @@ export class AgentRuntime {
       }
     }
     const mcpToolSnapshot = await this.registerMcpTools(registry, env, opts)
+    if (this.preparing.get(taskId) !== pending) return { taskId: '', error: '任务启动已取消' }
     applyToolsConfig(registry, config)
 
-    if ((source === 'chat' || source === 'im' || source === 'code') && this.foregroundByAgent.has(agentId)) {
-      return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
-    }
     // 桌面宿主按统一手脚契约挂载知了 / 用户安装的可执行扩展；它们只是普通工具，
     // 仍受身份范围、权限档案、风险确认与任务能力计划约束。
     let extensionDetach: (() => void) | undefined
@@ -975,7 +956,7 @@ export class AgentRuntime {
       }
     }
     const context = new AgentSession(text, registry)
-    const checkpoint = resumeFrom ? sanitizeResumeMessages(this.loadContextCheckpoint(taskId)) : []
+    const checkpoint = resumeFrom ? sanitizeResumeMessages(loadContextCheckpoint(taskId)) : []
     if (checkpoint.length) {
       context.messages = checkpoint
       const unsafe = unresolvedToolIntents(taskId)
@@ -1113,6 +1094,26 @@ export class AgentRuntime {
       approvedEffects: [],
       confirmFailures: new Map()
     }
+    // 所有异步准备都已完成。从最后一次检查到登记前台任务之间不能再 await。
+    const cancelled = this.preparing.get(taskId) !== pending || !presenceManager.isAgentActive(agentId)
+    if (cancelled || (needsForeground && this.foregroundByAgent.has(agentId))) {
+      extensionDetach?.()
+      return { taskId: '', error: cancelled ? '任务启动已取消' : '当前有任务正在执行，请先停止或等待它结束' }
+    }
+    if (!resumeFrom && source === 'chat' && task.sessionId && opts.chatSession) {
+      try {
+        const userTurnId = beginSessionTask(task, opts)
+        if (!userTurnId) {
+          extensionDetach?.()
+          return { taskId: '', error: '原对话已删除，请新建对话' }
+        }
+        task.chatUserTurnId = userTurnId
+      } catch (err) {
+        extensionDetach?.()
+        return { taskId: '', error: `无法保存提问：${err instanceof Error ? err.message : String(err)}` }
+      }
+    }
+    this.preparing.delete(taskId)
     this.live.set(taskId, state)
     refreshDesktopSelf(state)
     this.taskOwners.set(taskId, {
@@ -1268,6 +1269,9 @@ export class AgentRuntime {
     }
 
     this.launchForeground(state)
+    if (task.chatUserTurnId) {
+      this.emit({ type: 'sessions:changed', sessionId: task.sessionId, agentId })
+    }
     return { taskId }
   }
 
@@ -4493,7 +4497,7 @@ export class AgentRuntime {
     const messagesBefore = state.context.messages.length
     const tokensBefore = state.context.messages.reduce((total, message) => total + messageTokens(message), 0)
     // 旧上下文仍完整留在本地，便于排查；但下次模型请求只带下面这份冷启动上下文。
-    this.saveContextCheckpoint(state.task.id, state.context.messages, '.before-wait')
+    saveContextCheckpoint(state.task.id, state.context.messages, '.before-wait')
     state.screen = null
     state.needsReobserve = false
     state.peerAwarenessSignature = undefined
@@ -6632,6 +6636,16 @@ export class AgentRuntime {
     }
   }
 
+  private cancelPreparing(matches: (task: PreparingTask) => boolean): string[] {
+    const stopped: string[] = []
+    for (const task of this.preparing.values()) {
+      if (!matches(task)) continue
+      this.preparing.delete(task.id)
+      stopped.push(task.id)
+    }
+    return stopped
+  }
+
   /** 一键停止 / 隐藏：停止从指定桌面发起的任务，以及此刻在该桌面持有 UI 租约的跨桌面任务 */
   async stopWorkForDesktop(desktopKey: string): Promise<string[]> {
     const targets = [...this.live.values()].filter(
@@ -6641,9 +6655,10 @@ export class AgentRuntime {
         (s.opts.parentTaskId && this.live.get(s.opts.parentTaskId)?.task.originDesktopKey === desktopKey)
     )
     const ids = [...new Set(targets.flatMap((s) => this.taskTreeIds(s.task.id)))]
+    const pending = this.cancelPreparing((task) => task.originDesktopKey === desktopKey)
     for (const id of ids) await this.stopTask(id)
     if (this.uiLease?.desktopKey === desktopKey) this.uiLease = null
-    return ids
+    return [...ids, ...pending]
   }
 
   /** 隐藏某个桌面的智能体：只停它在当前桌面发起 / 持有 UI 的任务 */
@@ -6654,16 +6669,20 @@ export class AgentRuntime {
         (s.task.originDesktopKey === desktopKey || s.task.uiDesktopKey === desktopKey)
     )
     const ids = [...new Set(targets.flatMap((s) => this.taskTreeIds(s.task.id)))]
+    const pending = this.cancelPreparing((task) =>
+      task.agentId === agentId && task.originDesktopKey === desktopKey
+    )
     for (const id of ids) await this.stopTask(id)
-    return ids
+    return [...ids, ...pending]
   }
 
   /** 身份隐藏在所有桌面 / 不可用 / 删除：停止它的全部工作 */
   async stopAllWorkForAgent(agentId: string): Promise<string[]> {
     const targets = [...this.live.values()].filter((s) => s.task.agentId === agentId)
     const ids = [...new Set(targets.flatMap((s) => this.taskTreeIds(s.task.id)))]
+    const pending = this.cancelPreparing((task) => task.agentId === agentId)
     for (const id of ids) await this.stopTask(id)
-    return ids
+    return [...ids, ...pending]
   }
 
   private taskTreeIds(taskId: string): string[] {
@@ -6688,9 +6707,10 @@ export class AgentRuntime {
     const ids = [...new Set(tasks.flatMap((s) => this.taskTreeIds(s.task.id)))]
     const stopped = stopPeerThread(threadId)
     if (!stopped.ok) return { ok: false, stoppedTaskIds: [], error: stopped.error }
+    const pending = this.cancelPreparing((task) => task.threadId === threadId)
     for (const id of ids) await this.stopTask(id)
     this.emit({ type: 'peer:thread', thread: stopped.thread })
-    return { ok: true, stoppedTaskIds: ids }
+    return { ok: true, stoppedTaskIds: [...ids, ...pending] }
   }
 
   private subagentCount(): number {
@@ -8828,8 +8848,10 @@ ${text}`
   }
 
   async stopTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
+    if (this.preparing.delete(taskId)) return { ok: true }
     const state = this.live.get(taskId)
     if (!state) return { ok: false, error: '任务不存在或已结束' }
+    this.cancelPreparing((task) => task.parentTaskId === taskId)
     const agentId = state.task.agentId
     const removeFromQueues = (queues: Map<string, LiveTask[]>): void => {
       for (const [key, queue] of queues) {
@@ -8899,15 +8921,19 @@ ${text}`
 
   stopAll(): string[] {
     const ids = [...this.live.keys()]
+    const pending = this.cancelPreparing(() => true)
     for (const id of ids) void this.stopTask(id)
-    return ids
+    return [...ids, ...pending]
   }
 
   /** 停止一个任务以及所有后代任务；协作任务停止 / 暂停时使用。 */
   async stopTaskTree(taskId: string): Promise<string[]> {
     const ids = this.taskTreeIds(taskId)
+    const pending = this.cancelPreparing((task) =>
+      task.id === taskId || Boolean(task.parentTaskId && ids.includes(task.parentTaskId))
+    )
     for (const id of ids) await this.stopTask(id)
-    return ids
+    return [...ids, ...pending]
   }
 
   exportTask(taskId: string): { ok: boolean; json?: string; markdown?: string; error?: string } {
@@ -9205,138 +9231,6 @@ ${text}`
     return true
   }
 
-  private buildCompletionReport(
-    state: LiveTask,
-    status: AgentTask['status'],
-    summary: string
-  ): TaskCompletionReport {
-    const task = state.task
-    const brief = task.brief
-    const delivered: TaskDeliverableReport[] = brief
-      ? inspectDeliverables(brief.deliverables, state.env.workspaceRoot)
-      : []
-    const knownPaths = new Set(delivered.map((d) => d.path).filter(Boolean))
-    const extraArtifacts = (task.artifacts ?? [])
-      .filter((item) => !knownPaths.has(path.resolve(item)))
-      .slice(0, 20)
-    if (extraArtifacts.length) {
-      delivered.push(
-        ...inspectDeliverables(
-          extraArtifacts.map((item, i) => ({
-            id: `artifact_${i + 1}`,
-            name: path.basename(item),
-            path: item,
-            required: false
-          })),
-          state.env.workspaceRoot
-        )
-      )
-    }
-    const missing: string[] = []
-    for (const item of delivered) {
-      if (item.required && (!item.exists || (item.detail === '文件为空'))) {
-        missing.push(`缺交付物「${item.name}」${item.path ? `：${item.detail ?? '不存在或为空'}` : '（没有落点）'}`)
-      }
-    }
-    const acceptance = task.acceptanceResults ?? []
-    for (const item of acceptance) {
-      if (item.required && item.status === 'failed') {
-        missing.push(`验收未通过「${item.description}」：${item.detail ?? item.status}`)
-      }
-    }
-    const checks = task.verification?.checks ?? []
-    for (const check of checks) {
-      if (check.ok || check.required === false) continue
-      const detail = `${check.type}${check.detail ? `：${check.detail}` : ''}`
-      if (!missing.some((line) => line.includes(check.detail ?? '\u0000'))) {
-        missing.push(`必需检查未通过：${detail}`)
-      }
-    }
-    const verified: string[] = []
-    for (const item of delivered) {
-      if (item.exists && item.detail !== '文件为空') {
-        verified.push(`交付物已核对：${item.name}${item.path ? ` → ${item.path}` : ''}${item.size !== undefined ? `（${item.size} 字节）` : ''}`)
-      }
-    }
-    for (const item of acceptance) {
-      if (item.status === 'passed') verified.push(`验收通过：${item.description}${item.detail ? `（${item.detail.slice(0, 200)}）` : ''}`)
-    }
-    for (const check of checks) {
-      if (check.ok && !verified.some((line) => line.includes(check.type))) {
-        verified.push(`${check.type}：${check.detail ?? '通过'}`)
-      }
-    }
-    if (task.verification?.status === 'verified') verified.push(`宿主验证：${task.verification.summary ?? '已验证'}`)
-    const unverified: string[] = []
-    for (const item of acceptance) {
-      if (item.required && (item.status === 'pending' || item.status === 'unverified')) {
-        unverified.push(`未确认验收「${item.description}」：${item.detail ?? item.status}`)
-      }
-    }
-    for (const check of checks) {
-      if (!check.ok && check.required === false) {
-        unverified.push(`可选检查未通过：${check.type}${check.detail ? `（${check.detail}）` : ''}`)
-      }
-    }
-    if (task.verification?.status !== 'verified') {
-      unverified.push(task.verification?.summary ?? '没有可机检的完成条件，完成状态未验证')
-    }
-    const unresolved: string[] = []
-    for (const pending of task.pendingInteractions ?? []) {
-      unresolved.push(
-        pending.kind === 'ask'
-          ? `等待用户回答：${pending.question ?? pending.id}`
-          : `等待用户确认：${pending.title ?? pending.tool ?? pending.id}`
-      )
-    }
-    if (task.waitingReason && task.waitingReason !== 'user') {
-      unresolved.push(`任务在等待（${task.waitingReason}）${task.waitingMessage ? `：${task.waitingMessage.slice(0, 300)}` : ''}`)
-    }
-    for (const recovery of task.recovery?.unresolvedToolCalls ?? []) {
-      if (recovery.outcome === 'unknown') {
-        unresolved.push(`副作用结果未知（${recovery.tool}/${recovery.callId}）：${recovery.detail}`)
-      }
-    }
-    for (const review of task.reviews ?? []) {
-      if (review.error) unresolved.push(`独立复核未完成：${review.error}`)
-      for (const finding of review.findings) {
-        unresolved.push(
-          `独立复核（${finding.severity}）${finding.claim}${finding.evidence ? `；依据：${finding.evidence}` : ''}${review.acceptedByUser ? '（用户已接受并保留分歧）' : ''}`
-        )
-      }
-    }
-    if (unverified.length) unresolved.push(`尚未验证：${unverified.join('；')}`)
-    const nextSteps: string[] = []
-    if (missing.length) nextSteps.push(`修复未通过项：${missing.slice(0, 5).join('；')}`)
-    if (unverified.length) nextSteps.push('补充可重复的检查或由用户确认未验证项')
-    if (status === 'failed' || status === 'stopped') {
-      nextSteps.push('保留已完成部分；从同一任务恢复时先核对未决项和范围再继续，不重复有副作用的动作')
-    }
-    if (status === 'done' && task.verification?.status !== 'verified') {
-      nextSteps.push('当前交付未完全验证；可继续同一任务补充检查')
-    }
-    const reportStatus: TaskCompletionReport['status'] =
-      status === 'failed'
-        ? 'failed'
-        : status === 'stopped'
-          ? 'stopped'
-          : brief && task.verification?.status !== 'verified'
-            ? 'partial'
-            : 'complete'
-    return {
-      generatedAt: Date.now(),
-      status: reportStatus,
-      summary: summary.slice(0, 4000),
-      delivered,
-      missing: [...new Set(missing)].slice(0, 30),
-      verified: [...new Set(verified)].slice(0, 50),
-      unverified: [...new Set(unverified)].slice(0, 40),
-      assumptions: (brief?.assumptions ?? []).slice(0, 20),
-      unresolved: [...new Set(unresolved)].slice(0, 40),
-      nextSteps: [...new Set(nextSteps)].slice(0, 10)
-    }
-  }
-
   private async finalize(
     state: LiveTask,
     status: AgentTask['status'],
@@ -9385,7 +9279,7 @@ ${text}`
       state.task.grant = undefined
     }
     state.task.citations = state.citations.list()
-    const completionReport = this.buildCompletionReport(state, status, summary)
+    const completionReport = buildCompletionReport(state.task, state.env.workspaceRoot, status, summary)
     state.task.completionReport = completionReport
     state.task.pendingInteractions = undefined
     this.closeTaskInteractionNotices(state.task.id, status === 'done' ? 'done' : 'dismissed')
@@ -9443,8 +9337,47 @@ ${text}`
     appendTaskEvent(state.task.id, 'completion', {
       report: completionReport
     })
-    this.persist(state.task, summary)
-    if (state.task.source === 'subagent') setTaskFastPersistence(state.task.id, false)
+    const task = state.task
+    const userTurnId = source === 'chat' && task.chatUserTurnId
+    const reply = userTurnId ? {
+      id: task.id,
+      taskId: task.id,
+      role: 'assistant' as const,
+      text: state.opts.suppressScreenText ? extractVoiceHangup(summary).text : summary,
+      ts: task.updatedAt,
+      taskStatus: status,
+      error: status === 'failed' ? summary : undefined,
+      usage: task.usage,
+      sources: [...state.sources.values()],
+      brief: task.brief,
+      agentPlan: task.plan,
+      verification: task.verification,
+      completionReport,
+      artifacts: state.artifacts,
+      evidenceId: task.lastEvidenceId,
+      citations: referencedCitations
+    } : null
+    if (reply && userTurnId) {
+      try {
+        stageTaskReply(agentId, task.sessionId, userTurnId, reply)
+      } catch (err) {
+        // 暂存失败时仍保存终态并尝试直接交付。
+        console.error('[知了] 暂存任务回复失败', err)
+      }
+    }
+    this.persist(task, summary)
+    if (task.source === 'subagent') setTaskFastPersistence(task.id, false)
+    if (reply && userTurnId) {
+      try {
+        const saved = commitTaskReply(agentId, task.sessionId, userTurnId, reply)
+        if (saved) {
+          this.emit({ type: 'sessions:changed', sessionId: task.sessionId, agentId, completedTaskId: task.id })
+        }
+      } catch (err) {
+        console.error('[知了] 保存任务回复失败', err)
+        this.emit({ type: 'toast', taskId: task.id, text: '任务回复未能保存到历史记录', kind: 'warn' })
+      }
+    }
     this.emit({
       type: 'agent:done',
       taskId: state.task.id,
@@ -9563,6 +9496,8 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意
           agentId,
           originDesktopKey: state.task.originDesktopKey,
           sessionId: state.task.sessionId,
+          originSurface: state.task.originSurface,
+          ...(state.task.chatUserTurnId ? { chatSession: {} } : {}),
           noMemory: state.opts.noMemory,
           deepPlan: state.opts.deepPlan,
           observe: state.opts.observe,

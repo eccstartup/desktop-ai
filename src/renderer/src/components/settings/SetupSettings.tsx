@@ -147,6 +147,7 @@ export function SetupSettings({ settings, patch, onNote, onNavigate }: {
           <div>
             <h3>连接主模型</h3>
             <p>配置后就可以开始文字聊天。自动判断、语音通话和系统权限都可以跳过。</p>
+            <p>请求由本机发往所选模型端点。使用远程模型时，服务商会收到对话内容，也可能收到任务用到的截图和文件摘录。</p>
           </div>
           <span className={chatReady ? 'pill pill--ok' : 'pill'}>{chatReady ? '已配置' : '待配置'}</span>
         </div>

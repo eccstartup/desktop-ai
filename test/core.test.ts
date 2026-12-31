@@ -142,6 +142,13 @@ describe('cron', () => {
     expect(validateCron('-1 9 * * *')).toBe(false)
     expect(cronMatches('0-100 9 * * *', date)).toBe(false)
   })
+
+  it('finds the next leap-day run across a non-leap century year', () => {
+    const previous = new Date(2096, 1, 29, 9, 0).getTime()
+    const expected = new Date(2104, 1, 29, 9, 0).getTime()
+    expect(nextCronTime('0 9 29 2 *', previous)).toBe(expected)
+    expect(nextCronTime('0 9 31 2 *', previous)).toBeNull()
+  })
 })
 
 describe('web validation', () => {

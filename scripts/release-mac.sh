@@ -7,18 +7,43 @@ tag="v${version}"
 notes="docs/release-notes/release-notes-${tag}.md"
 dmg="dist/zhiliao-${version}-arm64.dmg"
 app="dist/mac-arm64/知了.app"
-commit="$(git rev-parse HEAD)"
 repo="eccstartup/desktop-ai"
 replace=0
-case "${1:-}" in
-  "") ;;
-  --replace) replace=1 ;;
-  *)
-    echo "用法：scripts/release-mac.sh [--replace]" >&2
-    exit 2
-    ;;
-esac
+channel=stable
+plan=0
+for arg in "$@"; do
+  case "$arg" in
+    --replace) replace=1 ;;
+    --nightly) channel=nightly ;;
+    --plan) plan=1 ;;
+    *)
+      echo "用法：scripts/release-mac.sh [--nightly] [--replace] [--plan]" >&2
+      exit 2
+      ;;
+  esac
+done
 
+if [ "$channel" = nightly ]; then
+  if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]]; then
+    echo "Nightly 需要独立的 x.y.z-nightly.N 版本号" >&2
+    exit 2
+  fi
+  release_flags=(--prerelease --latest=false)
+  title="知了 ${version} · macOS Nightly"
+else
+  if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "稳定版只接受 x.y.z，预览版请使用 --nightly" >&2
+    exit 2
+  fi
+  release_flags=(--latest)
+  title="知了 ${version} · macOS"
+fi
+if [ "$plan" = 1 ]; then
+  printf '%s\n' "$channel $tag ${release_flags[*]}" "$notes" "$dmg"
+  exit 0
+fi
+
+commit="$(git rev-parse HEAD)"
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
   echo "macOS 发布需在 Apple Silicon Mac 上构建" >&2
   exit 1
@@ -27,7 +52,7 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "请先提交版本号和发布说明，确保安装包与提交一致" >&2
   exit 1
 fi
-if [ ! -f "$notes" ]; then
+if [ ! -s "$notes" ]; then
   echo "找不到发布说明：$notes" >&2
   exit 1
 fi
@@ -100,10 +125,10 @@ if [ "$release_exists" = 1 ]; then
   git tag -f "$tag" "$commit"
   git push --force origin "${commit}:refs/tags/${tag}"
   gh release upload "$tag" "${release_assets[@]}" --repo "$repo" --clobber
-  gh release edit "$tag" --repo "$repo" --latest \
-    --title "知了 ${version} · macOS" --notes-file "$notes"
+  gh release edit "$tag" --repo "$repo" "${release_flags[@]}" \
+    --title "$title" --notes-file "$notes"
 else
   git push origin "${commit}:refs/tags/${tag}"
-  gh release create "$tag" "${release_assets[@]}" --repo "$repo" --verify-tag --latest \
-    --title "知了 ${version} · macOS" --notes-file "$notes"
+  gh release create "$tag" "${release_assets[@]}" --repo "$repo" --verify-tag "${release_flags[@]}" \
+    --title "$title" --notes-file "$notes"
 fi

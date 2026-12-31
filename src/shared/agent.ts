@@ -360,6 +360,8 @@ export interface AgentTask {
   schemaVersion?: number
   id: string
   sessionId: string
+  /** 任务回复对应的用户回合，随检查点保存。 */
+  chatUserTurnId?: string
   goal: string
   plan: PlanStep[]
   status: AgentTaskStatus
@@ -503,6 +505,8 @@ export interface CodeWorkspaceBinding {
 
 export interface AgentStartOptions {
   sessionId?: string
+  /** 聊天浮层首次建档传 createdAt，消息中心传已写入的用户回合 id。 */
+  chatSession?: { createdAt?: number; userTurnId?: string }
   source?: 'chat' | 'automation' | 'watch' | 'im' | 'subagent' | 'peer' | 'mission' | 'notification' | 'code'
   /** 代码工作台任务：只暴露内核代码能力包，并绑定到真实项目目录。 */
   codeWorkspace?: CodeWorkspaceBinding

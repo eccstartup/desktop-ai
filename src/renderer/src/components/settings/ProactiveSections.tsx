@@ -1473,6 +1473,8 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
   const [autoTools, setAutoTools] = useState('fs_search, web_search')
   const [autoDryRun, setAutoDryRun] = useState(false)
   const [autoPolicy, setAutoPolicy] = useState<Automation['confirmPolicy']>('preapproved')
+  const [saving, setSaving] = useState(false)
+  const [running, setRunning] = useState<Record<string, 'run' | 'preview'>>({})
 
   const refresh = useCallback(() => {
     void window.zhiliao.automationsList().then(setAutomations).catch(() => undefined)
@@ -1481,6 +1483,51 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
   useEffect(() => {
     refresh()
   }, [refresh])
+
+  const run = async (id: string, mode: 'run' | 'preview') => {
+    setRunning((current) => ({ ...current, [id]: mode }))
+    try {
+      const result = await (mode === 'preview'
+        ? window.zhiliao.automationPreview(id)
+        : window.zhiliao.automationRun(id))
+      onNote(result.ok ? `${mode === 'preview' ? '试运行' : '运行'}已结束，结果见任务记录` : result.error ?? '运行失败')
+      refresh()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : '运行失败')
+    } finally {
+      setRunning((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
+    }
+  }
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      const result = await window.zhiliao.automationSave({
+        name: autoName,
+        goal: autoGoal,
+        trigger: { type: 'schedule', cron: autoCron },
+        allowTools: autoTools.split(',').map((tool) => tool.trim()).filter(Boolean),
+        dryRun: autoDryRun,
+        confirmPolicy: autoPolicy
+      })
+      if (!result.ok) {
+        onNote(result.error ?? '自动化保存失败')
+        return
+      }
+      onNote('已保存自动化')
+      setAutoName((current) => current === autoName ? '' : current)
+      setAutoGoal((current) => current === autoGoal ? '' : current)
+      refresh()
+    } catch (err) {
+      onNote(err instanceof Error ? err.message : '自动化保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <section className="sec">
@@ -1513,24 +1560,17 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
           />
           <button
             className="btn btn--ghost btn--sm"
-            onClick={() =>
-              void window.zhiliao.automationRun(a.id).then((r) => {
-                onNote(r.ok ? '已触发' : r.error ?? '失败')
-                refresh()
-              })
-            }
+            disabled={!a.enabled || Boolean(running[a.id])}
+            onClick={() => void run(a.id, 'run')}
           >
-            立即运行
+            {running[a.id] === 'run' ? '运行中…' : '立即运行'}
           </button>
           <button
             className="btn btn--ghost btn--sm"
-            onClick={() =>
-              void window.zhiliao.automationPreview(a.id).then((r) =>
-                onNote(r.ok ? '试运行已启动，结果看收件箱/任务摘要' : r.error ?? '失败')
-              )
-            }
+            disabled={!a.enabled || Boolean(running[a.id])}
+            onClick={() => void run(a.id, 'preview')}
           >
-            试运行
+            {running[a.id] === 'preview' ? '试运行中…' : '试运行'}
           </button>
           <button
             className="btn btn--ghost btn--sm"
@@ -1552,24 +1592,28 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
           <input
             className="input input--mini"
             placeholder="名称"
+            aria-label="自动化名称"
             value={autoName}
             onChange={(e) => setAutoName(e.target.value)}
           />
           <input
             className="input"
             placeholder="自动化目标，例如：每天整理下载目录里的发票"
+            aria-label="自动化目标"
             value={autoGoal}
             onChange={(e) => setAutoGoal(e.target.value)}
           />
           <input
             className="input input--mini"
-            placeholder="cron"
+            placeholder="分 时 日 月 周"
+            aria-label="定时表达式，分、时、日、月、周"
             value={autoCron}
             onChange={(e) => setAutoCron(e.target.value)}
           />
           <input
             className="input input--mini"
             placeholder="允许工具（逗号分隔，留空禁用）"
+            aria-label="允许工具，逗号分隔"
             value={autoTools}
             onChange={(e) => setAutoTools(e.target.value)}
           />
@@ -1584,28 +1628,10 @@ export function AutomationsSettings({ onNote }: ProactiveProps) {
           </label>
           <button
             className="btn btn--primary btn--sm"
-            onClick={() =>
-              void window.zhiliao
-                .automationSave({
-                  name: autoName,
-                  goal: autoGoal,
-                  trigger: { type: 'schedule', cron: autoCron },
-                  allowTools: autoTools
-                    .split(',')
-                    .map((x) => x.trim())
-                    .filter(Boolean),
-                  dryRun: autoDryRun,
-                  confirmPolicy: autoPolicy
-                })
-                .then((r) => {
-                  onNote(r.ok ? '已保存自动化' : r.error ?? '失败')
-                  setAutoName('')
-                  setAutoGoal('')
-                  refresh()
-                })
-            }
+            disabled={saving}
+            onClick={() => void save()}
           >
-            新建自动化
+            {saving ? '保存中…' : '新建自动化'}
           </button>
         </div>
       </details>

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ClipboardEvent as ReactClipboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -8,9 +8,11 @@ import type {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { AppEvent } from '../../../shared/api'
+import { msgsFromStored, savedTurnsOf, taskToMsg, type Msg } from '../lib/chatMessages'
+import { useRealtimeTranscript } from '../hooks/useRealtimeTranscript'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
-import type { AgentStep, AgentStepResult, ChatResizeEdge, ScreenMap, SessionMeta, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
-import type { AgentTask, AskRequest, ConfirmRequest, MaterialCitation, PlanStep, TaskBrief, TaskCompletionReport, TaskVerification } from '../../../shared/agent'
+import type { AgentStep, AgentStepResult, ChatResizeEdge, ChatSession, ScreenMap, SessionMeta, SessionPatch, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
+import type { AgentTask, AskRequest, ConfirmRequest, PlanStep, TaskBrief } from '../../../shared/agent'
 import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
@@ -371,77 +373,6 @@ const VOICE_CALL_TASK_NOTE = [
   '当前用户能听到你的语音，不要调用 screen_text 把回答重复贴到屏幕上。'
 ].join('\n')
 
-interface Msg {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-  ts?: number
-  image?: string
-  /** 发送时输入框里显式添加的参考资料；文件会显示在用户气泡里并可点击预览 */
-  references?: ComposerReference[]
-  note?: string
-  fromVoice?: boolean
-  /** 语音通话里被打断：只把 spoken（真正念出来的部分）带进下一轮上下文 */
-  interrupted?: boolean
-  /** 真正被念出来的文字；没被打断的回答不设置 */
-  spoken?: string
-  error?: string
-  pending?: boolean
-  usage?: { costUsd: number; promptTokens: number; completionTokens: number }
-  /** 模型给的操作计划（需要用户点确认） */
-  plan?: AgentStep[]
-  map?: ScreenMap
-  /** 这次截图对应的无障碍快照 token */
-  token?: string
-  /** 界面元素 id → 标题，用来把「#12」翻译成人话 */
-  nodeTitles?: Record<number, string>
-  /** 用户当时的原话，复核用 */
-  goal?: string
-  /** 执行结果 */
-  results?: AgentStepResult[]
-  /** 主进程 Runtime 的计划步骤 */
-  agentPlan?: PlanStep[]
-  /** 工具时间线 */
-  tools?: Array<{
-    callId: string
-    name: string
-    title?: string
-    source?: string
-    risk?: string
-    args?: unknown
-    ok?: boolean
-    output?: string
-    error?: string
-    pending: boolean
-  }>
-  /** 上下文压缩提示 */
-  compaction?: string
-  /** 联网来源 */
-  sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>
-  /** 任务状态 */
-  taskStatus?: string
-  /** 宿主正在等待的外部长操作；由内核事件更新，不需要模型参与 */
-  waitingOperations?: ExternalOperation[]
-  /** 任务产物文件 */
-  artifacts?: string[]
-  /** Agent 回复附带的图片 */
-  images?: string[]
-  /** 完成条件验证结果 */
-  verification?: TaskVerification
-  /** 当前任务的契约与完成报告（任务卡只读持久状态） */
-  brief?: TaskBrief
-  completionReport?: TaskCompletionReport
-  waitingReason?: string
-  waitingMessage?: string
-  /** 最后一条观察证据，可点开查看当时画面 */
-  evidenceId?: string
-  evidenceImage?: string
-  /** Agent 任务 id（用于打开完整视觉历史） */
-  taskId?: string
-  /** 资料引用的定版快照、定位与摘录 */
-  citations?: MaterialCitation[]
-}
-
 /**
  * 思考 / 执行过程：默认折叠成一行，运行中也只显示进度；
  * 用户点标题后才展开，展开状态不再被运行状态自动改掉。
@@ -515,91 +446,6 @@ function OperationWaitingCard({ operations }: { operations: ExternalOperation[] 
     </div>
   )
 }
-
-function msgsFromStored(turns: StoredTurn[]): Msg[] {
-  return turns.map((t) => ({
-    id: t.id,
-    role: t.role,
-    text: t.text,
-    ts: t.ts,
-    error: t.error,
-    fromVoice: t.fromVoice,
-    references: t.references,
-    usage: t.usage,
-    sources: t.sources,
-    verification: t.verification,
-    brief: t.brief,
-    completionReport: t.completionReport,
-    agentPlan: t.agentPlan,
-    taskStatus: t.taskStatus,
-    waitingReason: t.waitingReason,
-    waitingMessage: t.waitingMessage,
-    artifacts: t.artifacts,
-    evidenceId: t.evidenceId,
-    taskId: t.taskId,
-    citations: t.citations,
-    ...(t.waitingOperations?.length
-      ? { pending: true, waitingOperations: t.waitingOperations }
-      : {})
-  }))
-}
-
-function savedTurnsOf(turns: Msg[]): StoredTurn[] {
-  return turns
-    .filter(
-      (m) =>
-        (!m.pending || Boolean(m.waitingOperations?.length)) &&
-        (m.text.trim() || m.image || Boolean(m.references?.length) || Boolean(m.waitingOperations?.length))
-    )
-    .map((m) => ({
-      id: m.id,
-      role: m.role,
-      text: m.text,
-      ts: m.ts,
-      error: m.error,
-      fromVoice: m.fromVoice,
-      hasImage: Boolean(m.image),
-      references: m.references,
-      usage: m.usage,
-      sources: m.sources,
-      verification: m.verification,
-      brief: m.brief,
-      completionReport: m.completionReport,
-      agentPlan: m.agentPlan,
-      taskStatus: m.taskStatus,
-      waitingReason: m.waitingReason,
-      waitingMessage: m.waitingMessage,
-      artifacts: m.artifacts,
-      evidenceId: m.evidenceId,
-      taskId: m.taskId ?? (m.role === 'assistant' && m.id.startsWith('task_') ? m.id : undefined),
-      citations: m.citations,
-      ...(m.waitingOperations?.length ? { waitingOperations: m.waitingOperations } : {})
-    }))
-}
-
-/** 从持久任务重建会话里的任务回合；窗口关闭期间没有收到的流式事件也能补回来。 */
-function taskToMsg(task: AgentTask): Msg {
-  return {
-    id: task.id,
-    role: 'assistant',
-    text: task.summary ?? '',
-    ts: task.updatedAt,
-    error: task.status === 'failed' ? task.summary : undefined,
-    pending: task.status === 'running' || task.status === 'queued',
-    taskStatus: task.status,
-    taskId: task.id,
-    brief: task.brief,
-    completionReport: task.completionReport,
-    agentPlan: task.plan,
-    verification: task.verification,
-    artifacts: task.artifacts,
-    waitingReason: task.waitingReason,
-    waitingMessage: task.waitingMessage,
-    ...(task.lastEvidenceId ? { evidenceId: task.lastEvidenceId } : {}),
-    ...(task.citations?.length ? { citations: task.citations } : {})
-  }
-}
-
 
 type ComposerFileReference = Extract<ComposerReference, { kind: 'file' }>
 
@@ -931,6 +777,15 @@ function sessionStorageKey(agentId: string): string {
   return `zhiliao.session.${agentId}`
 }
 
+function rememberSession(owner: string | undefined, id: string): void {
+  if (!owner) return
+  try {
+    localStorage.setItem(sessionStorageKey(owner), id)
+  } catch {
+    /* 本地存储不可用时仍可从历史记录打开 */
+  }
+}
+
 const INTENT_LABEL: Record<string, string> = {
   ocr: '提取图中的文字',
   translate: '翻译图中的文字',
@@ -993,6 +848,9 @@ export function ChatApp() {
   const modeEventSeenRef = useRef(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const createdAtRef = useRef(Date.now())
+  const savedSnapshotRef = useRef<{ id: string; turns: StoredTurn[] } | null>(null)
+  const sessionOptions = useCallback((id: string) =>
+    savedSnapshotRef.current?.id === id ? {} : { createdAt: createdAtRef.current }, [])
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const agentIdRef = useRef<string | undefined>(agent?.id)
@@ -1079,18 +937,17 @@ export function ChatApp() {
     options: Array<{ desktopKey: string; label: string }>
   } | null>(null)
   const [jevReady, setJevReady] = useState(false)
-  const autoStopRef = useRef(false)
+  const startingRef = useRef<{ sessionId: string; taskId?: string; stopped: boolean } | null>(null)
+  const stopAgent = useCallback(() => {
+    const starting = startingRef.current
+    if (starting) starting.stopped = true
+    const id = agentTaskRef.current ?? starting?.taskId
+    if (id) void window.zhiliao.agentStop(id)
+  }, [])
   const [callPhase, setCallPhase] = useState<CallPhase>(location.hash.includes('call') ? 'listening' : 'off')
   const [callHint, setCallHint] = useState(location.hash.includes('call') ? '帮我解释一下什么是边际成本' : '')
   const [realtimeActive, setRealtimeActive] = useState(false)
-  const [realtimeLive, setRealtimeLive] = useState<{
-    id: string
-    user: string
-    assistant: string
-  } | null>(null)
-  const [realtimeTurns, setRealtimeTurns] = useState<
-    Array<{ id: string; user: string; assistant: string; interrupted?: boolean }>
-  >([])
+  const { realtimeLive, realtimeTurns, onTranscript } = useRealtimeTranscript(setTurns)
 
   /** 右下角拖拽缩放手柄：指针按下时的屏幕坐标 + 最近一次要发送的增量（rAF 合帧） */
   const resizeCleanupRef = useRef<(() => void) | null>(null)
@@ -1283,7 +1140,6 @@ export function ChatApp() {
   const voiceAgentTaskIdsRef = useRef<Set<string>>(new Set())
   const realtimeRef = useRef(false)
   const realtimePlayerRef = useRef<PcmPlayer | null>(null)
-  const realtimeMsgRef = useRef<Map<string, { userId: string; assistantId: string }>>(new Map())
   const realtimeKeyToastRef = useRef(false)
 
   const threadRef = useRef<HTMLDivElement>(null)
@@ -1591,6 +1447,17 @@ export function ChatApp() {
           let next = prev
           for (const task of relevant) {
             const existing = next.findIndex((m) => m.id === task.id)
+            if (task.chatUserTurnId) {
+              // 新任务由主进程落盘。只修复检查点与会话之间中断的交付，避免补回已裁剪的历史。
+              if (!['done', 'failed', 'stopped'].includes(task.status)) continue
+              if (existing >= 0 && next[existing].taskStatus === task.status) continue
+              const question = next.findIndex((m) => m.id === task.chatUserTurnId)
+              if (existing < 0 && question < 0) continue
+              next = next.slice()
+              if (existing < 0) next.splice(question + 1, 0, taskToMsg(task))
+              else next[existing] = taskToMsg(task)
+              continue
+            }
             if (existing >= 0) {
               next = next.map((m) =>
                 m.id === task.id
@@ -1626,6 +1493,27 @@ export function ChatApp() {
     }
   }, [sessionId, agent?.id])
 
+  const applyStoredSession = useCallback((session: ChatSession) => {
+    const restored = msgsFromStored(session.turns)
+    savedSnapshotRef.current = { id: session.id, turns: savedTurnsOf(restored) }
+    sessionIdRef.current = session.id
+    createdAtRef.current = session.createdAt
+    setSessionId(session.id)
+    setTurns(restored)
+  }, [])
+
+  const syncStoredTurns = useCallback((session: ChatSession) => {
+    const restored = msgsFromStored(session.turns)
+    savedSnapshotRef.current = { id: session.id, turns: savedTurnsOf(restored) }
+    setTurns((current) => {
+      const local = new Map(current.map((turn) => [turn.id, turn]))
+      return restored.map((turn) => {
+        const previous = local.get(turn.id)
+        return previous ? { ...previous, pending: false, waitingOperations: undefined, ...turn } : turn
+      })
+    })
+  }, [])
+
   // 同一身份的各桌面宠物共享当前会话：新开浮层时恢复上次使用的会话
   useEffect(() => {
     const id = agent?.id
@@ -1639,14 +1527,12 @@ export function ChatApp() {
       /* ignore */
     }
     if (!saved) return
+    const initialId = sessionIdRef.current
     void window.zhiliao.sessionGet(saved).then((s) => {
-      if (!s || turnsRef.current.length) return
-      sessionIdRef.current = s.id
-      setSessionId(s.id)
-      createdAtRef.current = s.createdAt
-      setTurns(msgsFromStored(s.turns))
-    })
-  }, [agent?.id])
+      if (!s || sessionIdRef.current !== initialId || turnsRef.current.length) return
+      applyStoredSession(s)
+    }).catch(() => showToast('无法恢复上次对话', 'warn'))
+  }, [agent?.id, applyStoredSession, showToast])
 
   useEffect(() => {
     if (!atBottomRef.current) return
@@ -1686,37 +1572,46 @@ export function ChatApp() {
     return () => window.cancelAnimationFrame(frame)
   }, [inboxOpen, mode, pendingInteractionKey, scriptsOpen, todayOpen])
 
-  // 每轮对话结束后自动存一份
-  useEffect(() => {
-    // 流式期间每个 delta 都过滤/映射全部 turns 太浪费；等本轮结束再防抖保存。
-    // 等待外部长操作时 pending 会持续很久（甚至跨重启），此时也要把等待状态落盘。
+  // 回合结束或进入外部等待时立即提交，切换会话不会取消旧会话的保存。
+  useLayoutEffect(() => {
     if (!turns.length || turns.some((m) => m.pending && !m.waitingOperations?.length)) return
-    const timer = window.setTimeout(() => {
-      const usable = turnsRef.current.filter(
-        (m) =>
-          (!m.pending || Boolean(m.waitingOperations?.length)) &&
-          (m.text.trim() || m.image || Boolean(m.references?.length) || Boolean(m.waitingOperations?.length))
-      )
-      if (!usable.length) return
-      const title = usable.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
-      const owner = agentIdRef.current
-      if (owner) {
-        try {
-          localStorage.setItem(sessionStorageKey(owner), sessionId)
-        } catch {
-          /* ignore */
-        }
+    const stored = savedTurnsOf(turns).slice(-200)
+    if (!stored.length) return
+    const previous = savedSnapshotRef.current
+    const base = previous?.id === sessionId ? previous.turns : []
+    const byId = new Map(base.map((turn) => [turn.id, turn]))
+    const changes: SessionPatch['changes'] = []
+    const visible = new Set(turns.map((turn) => turn.id))
+    for (const before of base) {
+      if (!visible.has(before.id)) changes.push({ before })
+    }
+    for (const after of stored) {
+      const before = byId.get(after.id)
+      if (before && JSON.stringify(before) === JSON.stringify(after)) continue
+      const replyTo = after.role === 'assistant' && visible.has(`${after.id}-q`) ? `${after.id}-q` : undefined
+      changes.push({ before, after, replyTo })
+    }
+    if (!changes.length) return
+    const snapshot = { id: sessionId, turns: stored }
+    savedSnapshotRef.current = snapshot
+    rememberSession(agentIdRef.current, sessionId)
+    const title = turns.find((m) => m.role === 'user')?.text.slice(0, 40) || '新对话'
+    void window.zhiliao.sessionSave({
+      id: sessionId,
+      ...(previous?.id !== sessionId ? { create: { title, createdAt: createdAtRef.current } } : {}),
+      changes
+    }).then((result) => {
+      if (!result) throw new Error('会话已删除')
+      if (savedSnapshotRef.current !== snapshot || sessionIdRef.current !== sessionId) return
+      if (turnsRef.current !== turns || streamRef.current.size || agentTaskRef.current) return
+      if (JSON.stringify(stored) !== JSON.stringify(savedTurnsOf(msgsFromStored(result.turns)))) {
+        syncStoredTurns(result)
       }
-      void window.zhiliao.sessionSave({
-        id: sessionId,
-        title,
-        createdAt: createdAtRef.current,
-        updatedAt: Date.now(),
-        turns: savedTurnsOf(usable)
-      })
-    }, 800)
-    return () => window.clearTimeout(timer)
-  }, [turns, sessionId])
+    }).catch(() => {
+      if (savedSnapshotRef.current === snapshot) savedSnapshotRef.current = previous
+      showToast('对话未能保存到历史记录', 'warn')
+    })
+  }, [turns, sessionId, showToast, syncStoredTurns])
 
   // 从会话历史恢复的 waiting 回合：重新接上任务，等待卡片 / 停止按钮才能继续工作。
   useEffect(() => {
@@ -2119,6 +2014,7 @@ export function ChatApp() {
               source: 'chat',
               ...(inCall ? { suppressScreenText: true } : { fromVoice: true }),
               sessionId,
+              chatSession: sessionOptions(sessionId),
               noMemory: tempChat,
               deepPlan: agentDeep,
               history: historyOf(historySource),
@@ -2226,97 +2122,6 @@ export function ChatApp() {
     ]
   )
 
-  /** 主进程送来的一轮实时语音对话：写进聊天记录，并留一份给通话浮层显示 */
-  const applyRealtimeTurn = useCallback(
-    (turn: {
-      id: string
-      user: string
-      assistant: string
-      interrupted?: boolean
-      error?: string
-    }) => {
-      if (!turn.user.trim() && !turn.assistant.trim() && !turn.error) return
-      const existing = realtimeMsgRef.current.get(turn.id)
-      if (existing) {
-        setTurns((list) =>
-          list.map((m) => {
-            if (m.id === existing.userId) return { ...m, text: turn.user || m.text, fromVoice: true }
-            if (m.id === existing.assistantId) {
-              return {
-                ...m,
-                text: turn.assistant || m.text,
-                interrupted: turn.interrupted || m.interrupted,
-                error: turn.error ?? m.error
-              }
-            }
-            return m
-          })
-        )
-      } else {
-        const userId = `${crypto.randomUUID()}-q`
-        const assistantId = crypto.randomUUID()
-        realtimeMsgRef.current.set(turn.id, { userId, assistantId })
-        setTurns((list) => [
-          ...list,
-          { id: userId, role: 'user', text: turn.user, fromVoice: true },
-          {
-            id: assistantId,
-            role: 'assistant',
-            text: turn.assistant,
-            interrupted: turn.interrupted,
-            error: turn.error
-          }
-        ])
-      }
-      setRealtimeTurns((list) => {
-        const next = {
-          id: turn.id,
-          user: turn.user,
-          assistant: turn.assistant,
-          interrupted: turn.interrupted
-        }
-        const index = list.findIndex((t) => t.id === turn.id)
-        if (index >= 0) {
-          const copy = list.slice()
-          copy[index] = next
-          return copy
-        }
-        return [...list.slice(-4), next]
-      })
-    },
-    []
-  )
-
-  const updateRealtimeTurn = useCallback(
-    (id: string, user?: string, assistant?: string) => {
-      const existing = realtimeMsgRef.current.get(id)
-      if (existing) {
-        setTurns((list) =>
-          list.map((m) => {
-            if (m.id === existing.userId && user !== undefined) {
-              return { ...m, text: user, fromVoice: true }
-            }
-            if (m.id === existing.assistantId && assistant !== undefined) {
-              return { ...m, text: assistant }
-            }
-            return m
-          })
-        )
-      }
-      setRealtimeTurns((list) =>
-        list.map((t) =>
-          t.id === id ? { ...t, user: user ?? t.user, assistant: assistant ?? t.assistant } : t
-        )
-      )
-      setRealtimeLive((live) =>
-        live && live.id === id
-          ? { ...live, user: user ?? live.user, assistant: assistant ?? live.assistant }
-          : live
-      )
-    },
-    []
-  )
-
   const cleanupRealtimeLocal = useCallback(() => {
     realtimePlayerRef.current?.stop()
     realtimePlayerRef.current?.close()
@@ -2324,8 +2129,8 @@ export function ChatApp() {
     recorderRef.current?.cancel()
     realtimeRef.current = false
     setRealtimeActive(false)
-    setRealtimeLive(null)
-  }, [])
+    onTranscript({ kind: 'clear-live' })
+  }, [onTranscript])
 
   const finishRealtimeCall = useCallback(() => {
     callRef.current = false
@@ -2357,24 +2162,14 @@ export function ChatApp() {
           realtimePlayerRef.current?.stop()
           break
         }
-        case 'live': {
-          if (!realtimeRef.current) break
-          setRealtimeLive({ id: event.id, user: event.user, assistant: event.assistant })
+        case 'live':
+          if (realtimeRef.current) onTranscript(event)
           break
-        }
-        case 'turn': {
-          setRealtimeLive((live) => (live?.id === event.id ? null : live))
-          applyRealtimeTurn(event)
+        case 'turn':
+        case 'turn-update':
+        case 'drop':
+          onTranscript(event)
           break
-        }
-        case 'turn-update': {
-          updateRealtimeTurn(event.id, event.user, event.assistant)
-          break
-        }
-        case 'drop': {
-          setRealtimeLive((live) => (live?.id === event.id ? null : live))
-          break
-        }
         case 'error': {
           showToast(event.message, event.fatal ? 'error' : 'warn')
           break
@@ -2401,7 +2196,7 @@ export function ChatApp() {
         }
       }
     },
-    [applyRealtimeTurn, finishRealtimeCall, setPhase, showToast, updateRealtimeTurn]
+    [finishRealtimeCall, onTranscript, setPhase, showToast]
   )
   const realtimeEventHandlerRef = useRef(handleRealtimeEvent)
   realtimeEventHandlerRef.current = handleRealtimeEvent
@@ -2473,8 +2268,7 @@ export function ChatApp() {
       } else {
         realtimeRef.current = true
         setRealtimeActive(true)
-        setRealtimeLive(null)
-        setRealtimeTurns([])
+        onTranscript({ kind: 'reset' })
         setCallHint('')
         setPhase('connecting')
         const v = voiceRef.current
@@ -2528,7 +2322,7 @@ export function ChatApp() {
             recorderRef.current?.cancel()
             realtimeRef.current = false
             setRealtimeActive(false)
-            setRealtimeLive(null)
+            onTranscript({ kind: 'clear-live' })
             setPhase('off')
           } else {
             player.close()
@@ -2580,7 +2374,7 @@ export function ChatApp() {
     setPhase('listening')
     await window.zhiliao.requestMic()
     await recorder.start('listen')
-  }, [recorder, setPhase, showToast])
+  }, [onTranscript, recorder, setPhase, showToast])
 
   /** 手动点「打断」：停掉当前回答并开始听下一句 */
   const interruptCall = useCallback(() => {
@@ -2615,7 +2409,7 @@ export function ChatApp() {
       realtimePlayerRef.current = null
       recorder.cancel()
       setRealtimeActive(false)
-      setRealtimeLive(null)
+      onTranscript({ kind: 'clear-live' })
       setCallHint('')
       setPhase('off')
       return
@@ -2624,7 +2418,7 @@ export function ChatApp() {
     abortVoiceTurn()
     recorder.cancel()
     setPhase('off')
-  }, [abortVoiceTurn, recorder, setPhase])
+  }, [abortVoiceTurn, onTranscript, recorder, setPhase])
 
   const askSelectionRef = useRef(askSelection)
   askSelectionRef.current = askSelection
@@ -2943,44 +2737,66 @@ export function ChatApp() {
         case 'sessions:changed': {
           const owner = agentIdRef.current
           if (evt.agentId && owner && evt.agentId !== owner) break
+          if (evt.deleted) {
+            if (evt.sessionId && evt.sessionId !== sessionIdRef.current) break
+            if (savedSnapshotRef.current?.id === sessionIdRef.current) newSessionRef.current()
+            break
+          }
           if (!evt.sessionId) break
           const targetId = evt.sessionId
           if (targetId !== sessionIdRef.current) break
-          if (streamRef.current.size || agentTaskRef.current) break
-          if (turnsRef.current.some((m) => m.pending)) break
+          const currentTurns = turnsRef.current
+          // 其他桌面恢复过同一张等待卡片，也要接收终态。只有发起窗口会收到 agent:done。
+          const completed = evt.completedTaskId
+          if (streamRef.current.size || (agentTaskRef.current && agentTaskRef.current !== completed)) break
+          if (currentTurns.some((m) => m.pending && !(m.id === completed && m.waitingOperations?.length))) break
           void window.zhiliao.sessionGet(targetId).then((s) => {
             if (!s || sessionIdRef.current !== targetId) return
-            if (streamRef.current.size || agentTaskRef.current) return
-            if (turnsRef.current.some((m) => m.pending)) return
-            if (JSON.stringify(savedTurnsOf(turnsRef.current)) === JSON.stringify(s.turns)) return
-            createdAtRef.current = s.createdAt
-            sessionIdRef.current = targetId
-            setTurns(msgsFromStored(s.turns))
-          })
+            if (streamRef.current.size || (agentTaskRef.current && agentTaskRef.current !== completed)) return
+            if (turnsRef.current !== currentTurns) return
+            if (completed && agentTaskRef.current === completed) {
+              agentTaskRef.current = null
+              setAutoRunning(false)
+              setAutoPaused(false)
+              setFollowUpNext(false)
+            }
+            if (JSON.stringify(savedTurnsOf(currentTurns).slice(-200)) === JSON.stringify(savedTurnsOf(msgsFromStored(s.turns)))) return
+            syncStoredTurns(s)
+          }).catch(() => showToastRef.current('无法同步对话记录', 'warn'))
+          break
+        }
+        case 'agent:preparing': {
+          const starting = startingRef.current
+          if (starting?.sessionId === evt.sessionId) {
+            starting.taskId = evt.taskId
+            if (starting.stopped) void window.zhiliao.agentStop(evt.taskId)
+          }
           break
         }
         case 'agent:start': {
           if (evt.source && evt.source !== 'chat') break
+          if (evt.sessionId && evt.sessionId !== sessionIdRef.current) break
+          if (evt.sessionId && savedSnapshotRef.current?.id !== evt.sessionId) {
+            savedSnapshotRef.current = { id: evt.sessionId, turns: [] }
+            rememberSession(agentIdRef.current, evt.sessionId)
+          }
           const taskId = evt.taskId
           agentTaskRef.current = taskId
           setAutoRunning(true)
           setAutoPaused(false)
-          setTurns((prev) =>
-            prev.some((m) => m.id === taskId)
-              ? prev
-              : [
-                  ...prev,
-                  {
-                    id: `${taskId}-q`,
-                    role: 'user',
-                    text: evt.displayText ?? evt.goal,
-                    ...(evt.fromVoice ? { fromVoice: true } : {}),
-                    ...(evt.references?.length ? { references: evt.references } : {}),
-                    ...(evt.imageDataUrl ? { image: evt.imageDataUrl } : {})
-                  },
-                  { id: taskId, role: 'assistant', text: '', pending: true, taskId }
-                ]
-          )
+          setTurns((prev) => {
+            if (prev.some((m) => m.id === taskId)) return prev
+            const question: Msg = {
+              id: `${taskId}-q`,
+              role: 'user',
+              text: evt.displayText ?? evt.goal,
+              fromVoice: evt.fromVoice,
+              references: evt.references,
+              image: evt.imageDataUrl
+            }
+            const withQuestion = prev.some((m) => m.id === question.id) ? prev : [...prev, question]
+            return [...withQuestion, { id: taskId, role: 'assistant', text: '', pending: true, taskId }]
+          })
           if (callRef.current && !realtimeRef.current && voiceAwaitingAgentRef.current) {
             voiceAwaitingAgentRef.current = false
             voiceAgentTaskIdsRef.current.add(taskId)
@@ -3321,7 +3137,7 @@ export function ChatApp() {
       }
     })
     return off
-  }, [setPhase])
+  }, [syncStoredTurns, setPhase])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -3369,29 +3185,43 @@ export function ChatApp() {
         imageDataUrl?: string
       }
     ) => {
-      autoStopRef.current = false
+      if (startingRef.current) return false
+      const starting = { sessionId, stopped: false }
+      startingRef.current = starting
       setAutoRunning(true)
       setAutoPaused(false)
-      const res = await window.zhiliao.agentStart(goal, {
-        source: 'chat',
-        sessionId,
-        noMemory: tempChat,
-        deepPlan: agentDeep,
-        history: priorHistory ?? historyOf(turnsRef.current),
-        ...(extra?.references?.length ? { references: extra.references } : {}),
-        ...(extra?.contextNote ? { contextNote: extra.contextNote } : {}),
-        ...(extra?.displayText ? { displayText: extra.displayText } : {}),
-        ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {})
-      })
-      if (res.error || !res.taskId) {
-        setAutoRunning(false)
-        if (res.error !== 'NO_KEY') showToast(res.error ?? '任务未启动', 'warn')
+      try {
+        const res = await window.zhiliao.agentStart(goal, {
+          source: 'chat',
+          sessionId,
+          chatSession: sessionOptions(sessionId),
+          noMemory: tempChat,
+          deepPlan: agentDeep,
+          history: priorHistory ?? historyOf(turnsRef.current),
+          ...(extra?.references?.length ? { references: extra.references } : {}),
+          ...(extra?.contextNote ? { contextNote: extra.contextNote } : {}),
+          ...(extra?.displayText ? { displayText: extra.displayText } : {}),
+          ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {})
+        })
+        if (sessionIdRef.current !== sessionId) return false
+        if (res.error || !res.taskId) {
+          setAutoRunning(false)
+          if (!starting.stopped && res.error !== 'NO_KEY') showToast(res.error ?? '任务未启动', 'warn')
+          return false
+        }
+        // 只有 agent:start 绑定任务，极短任务可能在 IPC 返回前已经结束。
+        return !starting.stopped
+      } catch (err) {
+        if (sessionIdRef.current === sessionId) {
+          setAutoRunning(false)
+          showToast(err instanceof Error ? err.message : '任务启动失败', 'warn')
+        }
         return false
+      } finally {
+        if (startingRef.current === starting) startingRef.current = null
       }
-      agentTaskRef.current = res.taskId
-      return true
     },
-    [sessionId, showToast, tempChat, agentDeep]
+    [sessionId, sessionOptions, showToast, tempChat, agentDeep]
   )
 
   /**
@@ -3622,7 +3452,11 @@ export function ChatApp() {
 
   /** 开一段新对话：清空上下文、挂着的图、正在跑的请求和通话 */
   const newSession = useCallback(() => {
-    if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
+    stopAgent()
+    agentTaskRef.current = null
+    setAutoRunning(false)
+    setAutoPaused(false)
+    setFollowUpNext(false)
     cancelInflightChats()
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
@@ -3631,14 +3465,7 @@ export function ChatApp() {
     const nextId = crypto.randomUUID()
     sessionIdRef.current = nextId
     setSessionId(nextId)
-    const owner = agentIdRef.current
-    if (owner) {
-      try {
-        localStorage.setItem(sessionStorageKey(owner), nextId)
-      } catch {
-        /* ignore */
-      }
-    }
+    rememberSession(agentIdRef.current, nextId)
     createdAtRef.current = Date.now()
     setHistoryOpen(false)
     setTurns([])
@@ -3651,7 +3478,7 @@ export function ChatApp() {
     screenCtxRef.current = null
     setToast(null)
     window.setTimeout(() => inputRef.current?.focus(), 80)
-  }, [cancelInflightChats, resetPendingDeltas])
+  }, [cancelInflightChats, resetPendingDeltas, stopAgent])
 
   newSessionRef.current = newSession
 
@@ -3858,46 +3685,43 @@ export function ChatApp() {
   }, [])
 
   const loadSession = useCallback(async (id: string) => {
-    const s = await window.zhiliao.sessionGet(id)
-    if (!s) return
-    sessionIdRef.current = s.id
-    setSessionId(s.id)
-    createdAtRef.current = s.createdAt
-    const owner = agentIdRef.current
-    if (owner) {
-      try {
-        localStorage.setItem(sessionStorageKey(owner), s.id)
-      } catch {
-        /* ignore */
-      }
+    if (startingRef.current || agentTaskRef.current || streamRef.current.size || callRef.current) {
+      showToast('请先结束当前任务或通话，再切换历史对话', 'info')
+      return
     }
-    setTurns(msgsFromStored(s.turns))
+    const originalId = sessionIdRef.current
+    const s = await window.zhiliao.sessionGet(id)
+    if (!s || originalId !== sessionIdRef.current || startingRef.current || agentTaskRef.current || streamRef.current.size || callRef.current) return
+    applyStoredSession(s)
+    rememberSession(agentIdRef.current, s.id)
     atBottomRef.current = true
     setHistoryOpen(false)
     window.setTimeout(() => inputRef.current?.focus(), 100)
-  }, [])
+  }, [applyStoredSession, showToast])
 
   const removeSession = useCallback(
     async (id: string) => {
       if (!window.confirm('确定删除这段聊天记录？删除后无法恢复。')) return
       await window.zhiliao.sessionDelete(id)
       setSessions(await window.zhiliao.sessions())
-      if (id === sessionId) newSessionRef.current()
+      if (id === sessionIdRef.current) newSessionRef.current()
     },
-    [sessionId]
+    []
   )
 
   const clearAllSessions = useCallback(async () => {
     if (!window.confirm('确定清空全部聊天记录？此操作无法恢复。')) return
+    const originalId = sessionIdRef.current
     await window.zhiliao.sessionClear()
     setSessions([])
-    newSessionRef.current()
+    if (sessionIdRef.current === originalId) newSessionRef.current()
   }, [])
 
   const stopCurrent = useCallback(() => {
+    stopAgent()
     cancelInflightChats()
     if (busyId) void window.zhiliao.cancelChat(busyId)
-  }, [busyId, cancelInflightChats])
+  }, [busyId, cancelInflightChats, stopAgent])
 
   const retry = useCallback(
     async (botId: string) => {
@@ -3907,13 +3731,13 @@ export function ChatApp() {
       if (!userMsg) return
       const refs = userMsg.references ?? []
       if (settingsRef.current?.agent.enabled !== false) {
-        // 默认重试也交给 Agent Runtime；先移除旧的普通问答对，agent:start 会补回一条新消息
+        // 新任务成功启动后再移除旧问答，启动失败时仍可重试。
         const userIdx = turns.findIndex((t) => t.id === userMsg.id)
-        setTurns((list) => list.filter((m) => m.id !== botId && m.id !== userMsg.id))
-        void runAgent(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))), {
+        const started = await runAgent(userMsg.text, historyOf(turns.slice(0, Math.max(0, userIdx))), {
           ...(refs.length ? { references: refs } : {}),
           ...(userMsg.image ? { imageDataUrl: userMsg.image } : {})
         })
+        if (started) setTurns((list) => list.filter((m) => m.id !== botId && m.id !== userMsg.id))
         return
       }
       const id = crypto.randomUUID()
@@ -5325,9 +5149,7 @@ export function ChatApp() {
               disabled={!canSend && !autoRunning && !autoPaused}
               onClick={() => {
                 if (autoRunning || autoPaused) {
-                  autoStopRef.current = true
-                  if (agentTaskRef.current) void window.zhiliao.agentStop(agentTaskRef.current)
-                  else setAutoRunning(false)
+                  stopAgent()
                   return
                 }
                 if (image) sendWithImage()

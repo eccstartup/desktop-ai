@@ -1,4 +1,4 @@
-import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, Settings, ShotResult, Stats, VoiceInfo } from './types'
+import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, SessionPatch, Settings, ShotResult, Stats, VoiceInfo } from './types'
 import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
@@ -116,6 +116,7 @@ export type AppEvent =
   | { type: 'screen-text:show'; screenText: ScreenTextContent | null }
   | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'code:event'; event: CodeEvent }
+  | { type: 'agent:preparing'; taskId: string; sessionId: string }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
   | { type: 'agent:round'; taskId: string; round: number }
@@ -161,7 +162,7 @@ export type AppEvent =
   | { type: 'documents:open'; path?: string }
   | { type: 'presence:changed'; presence?: PresenceSettings }
   | { type: 'agents:changed'; agents?: AgentIdentity[] }
-  | { type: 'sessions:changed'; sessionId?: string; agentId?: string }
+  | { type: 'sessions:changed'; sessionId?: string; agentId?: string; deleted?: boolean; completedTaskId?: string }
   | { type: 'lines:state'; state: unknown }
   | { type: 'agent:subagent-spawned'; subagentId: string; parentId: string; role: string; avatar: string; title: string; taskLabel: string; mode?: string; taskId?: string }
   | { type: 'agent:subagent-status'; subagentId: string; state: string; label?: string; tool?: string; step?: number }
@@ -477,7 +478,7 @@ export interface ZhiliaoApi {
   clearHistory(): Promise<{ ok: boolean }>
   sessions(): Promise<SessionMeta[]>
   sessionGet(id: string): Promise<ChatSession | null>
-  sessionSave(session: ChatSession): Promise<{ ok: boolean }>
+  sessionSave(patch: SessionPatch): Promise<ChatSession | null>
   sessionDelete(id: string): Promise<{ ok: boolean }>
   sessionClear(): Promise<{ ok: boolean }>
   appVersion(): Promise<string>
@@ -633,7 +634,7 @@ export interface ZhiliaoApi {
   }): Promise<{ ok: boolean; error?: string }>
   /** 消息中心读取任意智能体的日常对话 session（与 ChatApp 的存储完全一致）。 */
   messengerChatGet(sessionId: string, agentId: string): Promise<ChatSession | null>
-  messengerChatSave(session: ChatSession & { agentId: string }): Promise<{ ok: boolean }>
+  messengerChatSave(patch: SessionPatch & { agentId: string }): Promise<ChatSession | null>
   messengerChatDelete(sessionId: string, agentId: string): Promise<{ ok: boolean; error?: string }>
   messengerNewChatSession(
     agentId: string

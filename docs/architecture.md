@@ -49,7 +49,7 @@ Electron 主进程
 
 macOS 26 上直接调用 `win.hide()` 会留约 0.2 秒的渐隐残影：`isVisible()` 已经返回 false，但 WindowServer 里窗口仍在。截图会把这层残影拍进去，紧接着合成的点击也会被残影接住。因此 addon 还给所有会隐藏的工具窗（宠物、对话、招呼卡、说话气泡、屏幕文字、舞台、连线）调用 `disableAnimations` 把 `NSWindowAnimationBehavior` 设为 `none`，让 `hide()` / `showInactive()` 立即生效；新增可隐藏窗口时也必须调用 `disableWindowAnimations`。
 
-**对话窗口的流式渲染**：`chat:delta` / `agent:message-delta` 先累到 `pendingDeltasRef`，用 `requestAnimationFrame` 每帧合并一次 `setTurns`；`TurnRow` 是 `memo` 组件，回调用稳定引用，未变化的消息对象直接跳过。`Markdown` 在 `streaming` 时每 90ms 才用最新文本解析一次，流结束立刻用最终文本解析。滚动只在用户本来在底部（80px 内）时跟随，并放在 rAF 里；保存会话在流式期间跳过，防抖回调里才做过滤/映射。`.msg` 用 `content-visibility: auto` + `contain-intrinsic-size` 把屏外消息的排版/绘制跳掉。
+**对话窗口的流式渲染**：`chat:delta` / `agent:message-delta` 先累到 `pendingDeltasRef`，用 `requestAnimationFrame` 每帧合并一次 `setTurns`；`TurnRow` 是 `memo` 组件，回调用稳定引用，未变化的消息对象直接跳过。`Markdown` 在 `streaming` 时每 90ms 才用最新文本解析一次，流结束立刻用最终文本解析。滚动只在用户本来在底部（80px 内）时跟随，并放在 rAF 里；浮层在流式期间跳过保存，回合结束或等待外部操作时提交变化的消息。`.msg` 用 `content-visibility: auto` + `contain-intrinsic-size` 把屏外消息的排版/绘制跳掉。
 
 **事件投递**：`emitAll` 给桌宠的只留 PetApp 监听的事件（`agents:changed`、`scripts:changed`、`briefing:*`；`call:state` 走单独的 `emitPet`）；带 `taskId` 的 chat 任务事件优先通过 `emitChatToTaskOwner` 只投给 `agentId + originDesktopKey` 对应的发起窗口，窗口不在时才退回同身份广播。完成事件之后 30 秒清掉 owner 映射（`live` 在发 `agent:done` 前已经删除）。
 
@@ -270,6 +270,7 @@ interface MemoryPrincipal {
 | `memory_candidates` | 待确认候选 | `action`：`add` / `merge` / `forget`；`target_memory_id`；子智能体 `source_task_id` / `parent_task_id` |
 | `sessions` | 各身份会话 | `(agent_id, id)` 主键，正文是 `ChatSession` JSON；按 `updated_at` 排序 |
 | `state_events` | 状态动作轨迹 | 动作名、主体、任务、目标引用、细节 JSON；不存密钥和已删除正文 |
+| `pending_task_replies` | 待交付的聊天回复 | 按身份和任务暂存，删除会话时级联删除 |
 | `state_meta` | schema 和迁移标记 | `schema_version`、`legacy.memory.v1`、`legacy.sessions.v1` |
 
 大内容仍然在文件系统：`artifacts/` 的超长输出、`evidence/` 的截图和 AX、`materials/` 的不可变资料快照、`tasks/` 与 `contexts/` 的检查点、`events/` 的任务事件。把它们搬进 SQLite 不会带来收益，反而让备份和清理变重；当前只做“结构化状态进库 + 大内容保留文件”，后续要统一引用时再加路径/哈希登记。
@@ -303,6 +304,10 @@ interface MemoryPrincipal {
 - 更新、合并、恢复版本前，旧记录先写入 `memory_versions`；当前版本号递增。设置页能看历史并恢复到指定版本，恢复会**追加新版本**而不是回滚版本号；旧引用仍可按版本核对。删除是硬删除，连同版本、共享和 FTS 行一起清掉，不保留已删除正文。
 - `state_events` 记录 `memory.search / read / write / merge / update / delete / share / unshare / candidate / candidate.accepted / consolidate.proposed / context` 等动作（主体、任务、ref、细节）；这些是以后调整检索权重、写入阈值和记忆策略的轨迹数据。导出记忆时一并导出最近事件；导入只导回记忆，不覆盖事件。事件里不写密钥，已删除正文也不再保留。
 - 会话进入 `sessions` 表：`agent_id + id` 主键，`data` 是 `ChatSession` JSON，`updated_at` 排序。`saveSession` 保留每段最近 200 轮、每个身份最近 50 段；`listSessions` / `getSession` / `deleteSession` / `clearSessions` 的公开签名不变，消息中心不用改调用方。旧 `sessions.json` 和 `sessions.<agentId>.json` 由迁移导入。
+- 聊天浮层和消息中心提交 `SessionPatch`。主进程在一次 SQLite 写事务内读取当前会话、按消息 ID 合并改动并裁剪。编辑或移除已有消息时，原内容必须仍与窗口读取的版本一致。只有新会话的首次写入可以建档。
+- 对话任务启动时，主进程把提问写入会话，或绑定消息中心已保存的提问。`chatUserTurnId` 随任务检查点保存，运行时在投递 `agent:done` 前按该 ID 写回结果。窗口关闭不影响交付，迟到的回复不会重新创建已经删除的会话。
+- `runtime-completion.ts` 生成完成报告，`runtime-checkpoints.ts` 负责检查点读写与上下文脱敏。聊天任务落盘终态前，`state/task-replies.ts` 先暂存回复，落盘后在同一 SQLite 事务内合并回复并删除暂存记录。启动时仅补写与终态文件的身份、会话、问题、任务、状态和时间均匹配的回复，不重放工具。暂存失败时仍尝试直接交付，此时没有崩溃补写保证。任务、上下文和事件文件仍各自写入。
+- 聊天窗口的 `useRealtimeTranscript` 维护通话内的消息 ID 映射、实时字幕和最近五轮定稿。新通话重置映射，迟到的转写按轮次更新。
 
 ### 7.7 迁移与兼容
 
@@ -354,6 +359,7 @@ interface MemoryPrincipal {
 - 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。同一身份同一时间仍只有一个前台执行位。
 - 有交付的复杂任务先形成 `TaskBrief`：目标、交付物、约束、非目标、输入、验收、假设、写入范围和预算快照；简单问答不强制契约。模型只能追加约束 / 交付物 / 验收，不能删除用户确认的必需项、改预算或扩权；每次修改版本递增，旧版本保留在事件中。计划步骤带 `outputs` / `doneWhen` / `evidenceIds`，决定与尝试进入任务事件并在每轮注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项和下一步）。
 - 普通任务不会因为建立了交付契约就逐次确认可回滚写入、测试 / 构建命令或查询步骤；显式安全确认（敏感工具、确认模式、严格权限档案、自动化逐次确认）与危险命令拦截继续生效。用户明确要求限定范围时，一次任务范围授权由用户确认并绑定任务 ID，任务结束即失效；路径按真实落点解析（父目录符号链接、目标符号链接、`..`、同前缀兄弟目录），并禁止根目录、整个 home、系统目录和知了配置 / 状态目录。显式授权范围内可备份撤销的写入和列明命令可自动执行；范围外写入 / 命令、删除等动作仍按各自规则确认，模型不能修改审批策略；联网是否逐次确认由联网设置决定。审批绑定工具、任务、目标、前像 / 后像或参数摘要，文件在等待期间变化、目标被替换或命令参数变化都会使旧同意失效。文件写入按真实物理目标串行化。
+- 运行时在解析附件、加载工具和执行预检前把任务登记到 `preparing`。按任务、身份、桌面或全局停止时同时撤销匹配的启动请求。准备完成后再次核对登记、身份可见性及前台占用，检查与进入 `live` 和前台调度之间保持同步，防止两个窗口同时占用同一身份的前台。
 - 工具执行前先写 `tool_intent`（含效果绑定），执行后写 `tool_result`。启动时 `recoverInterruptedTasks` 核对未决工具意图的本地写入前后像，按分类恢复：安全中断任务由 `autoResumeInterruptedTasks` 自动续跑（同一身份仍前台串行，忙时稍后重试）；待回答 / 审批恢复原卡片；用户手动暂停、预算 / 上下文等待保持手动；外部发送 / UI / 网络等无法确认的副作用转为 `unknown_effect` 等用户处理，不自动重放。恢复沿用原契约、原范围授权、原权限和原预算，不因重启扩权或重置预算。
 - 宿主验收检查文件 / 哈希 / JSON / 表格与文稿结构、测试命令及退出码；必需验收失败或缺失不能让任务标为已验证完成，纯文本回复也不能绕过必需契约。需要复核时另起无工具、只读的第二读者，只给契约、交付物和宿主记录的读取 / 执行清单；blocking 问题回到执行者修复，执行者可答辩一次，仍有分歧交给用户并原样写进完成报告；复核失败或无可靠模型时明确标为未验证。
 - 四个内置工作 Skill（调研决策、代码修改、数据分析、文档 / 演示交付）写明何时用 / 不用、步骤、质量门槛和失败换法；代码 / 数据类任务先由宿主只读预检项目类型、可用命令、数据结构和上次失败证据，查不到就写未知。任务里用户连续补充生成的偏好候选、按模式成功生成的 Skill 候选和失败教训都先进入候选；只有用户确认后才成为可撤销的长期规则（保留来源、版本和旧文本），一次成功只记为低信任经历。

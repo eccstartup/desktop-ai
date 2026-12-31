@@ -41,18 +41,14 @@ interface ChatStream {
   sessionId: string
   agentId: string
   text: string
-  userTurn: StoredTurn
-  title: string
-  createdAt: number
+  userTurnId: string
 }
 
 interface PendingTaskStream {
   sessionKey: string
   sessionId: string
   agentId: string
-  userTurn: StoredTurn
-  title: string
-  createdAt: number
+  userTurnId: string
 }
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
@@ -650,9 +646,6 @@ export function MessengerApp() {
   streamsRef.current = streams
   /** 已发起、但还没收到 agent:start（或已经收到了）的任务；按 chat session id 索引。 */
   const pendingTasksRef = useRef<Map<string, PendingTaskStream>>(new Map())
-  const seenTaskIdsRef = useRef<Set<string>>(new Set())
-  const chatsRef = useRef<ChatSession | null>(chatSession)
-  chatsRef.current = chatSession
   const peerRef = useRef<PeerThread | null>(peerThread)
   peerRef.current = peerThread
   const focusedRef = useRef(focused)
@@ -897,21 +890,6 @@ export function MessengerApp() {
         return next
       })
       try {
-        let current = await window.zhiliao.messengerChatGet(stream.sessionId, stream.agentId)
-        if (!current) {
-          current = {
-            id: stream.sessionId,
-            agentId: stream.agentId,
-            title: stream.title,
-            createdAt: stream.createdAt,
-            updatedAt: stream.userTurn.ts ?? Date.now(),
-            turns: [stream.userTurn]
-          }
-        }
-        if (current.turns.some((turn) => turn.id === id)) {
-          await refreshSnapshot()
-          return
-        }
         const assistant: StoredTurn = {
           id,
           role: 'assistant',
@@ -920,13 +898,14 @@ export function MessengerApp() {
           ...(errorText ? { error: errorText } : {}),
           ...(usage ? { usage: usage as StoredTurn['usage'] } : {})
         }
-        const next: ChatSession & { agentId: string } = {
-          ...current,
-          agentId: stream.agentId,
-          updatedAt: Date.now(),
-          turns: [...current.turns, assistant]
-        }
-        await window.zhiliao.messengerChatSave(next)
+        // Agent 已由主进程交付；轻量问答只追加自己这条回复。
+        const next = stream.mode === 'task'
+          ? await window.zhiliao.messengerChatGet(stream.sessionId, stream.agentId)
+          : await window.zhiliao.messengerChatSave({
+              id: stream.sessionId,
+              agentId: stream.agentId,
+              changes: [{ after: assistant, replyTo: stream.userTurnId }]
+            })
         if (activeSessionRef.current?.key === stream.sessionKey) setChatSession(next)
         await refreshSnapshot()
       } catch (err) {
@@ -1004,7 +983,6 @@ export function MessengerApp() {
           break
         case 'agent:start': {
           if (evt.originSurface !== 'messages' || !evt.sessionId) break
-          seenTaskIdsRef.current.add(evt.taskId)
           const pending = pendingTasksRef.current.get(evt.sessionId)
           if (!pending || streamsRef.current[evt.taskId]) break
           pendingTasksRef.current.delete(evt.sessionId)
@@ -1059,7 +1037,7 @@ export function MessengerApp() {
           break
         }
         case 'agent:stopped': {
-          if (streamsRef.current[evt.taskId]) void finalizeChat(evt.taskId)
+          // 运行时随后发送 agent:done，等最终结果写入后再结束流。
           setAsks((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setConfirms((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setBudget((current) => (current?.taskId === evt.taskId ? null : current))
@@ -1406,32 +1384,20 @@ export function MessengerApp() {
     setSending(true)
     setError('')
     try {
-      const current =
-        chatsRef.current && chatsRef.current.id === session.id
-          ? chatsRef.current
-          : await window.zhiliao.messengerChatGet(session.id, agentId)
-      if (!current) {
+      const assistantId = `a_${crypto.randomUUID()}`
+      const userTurn: StoredTurn = { id: `u_${crypto.randomUUID()}`, role: 'user', text, ts: Date.now() }
+      const saved = await window.zhiliao.messengerChatSave({
+        id: session.id,
+        agentId,
+        changes: [{ after: userTurn }]
+      })
+      if (!saved) {
         setError('这个会话已经不存在了')
         return
       }
-      const now = Date.now()
-      const assistantId = `a_${crypto.randomUUID()}`
-      const userTurn: StoredTurn = { id: `u_${crypto.randomUUID()}`, role: 'user', text, ts: now }
-      const title =
-        current.turns.length === 0 && (!current.title || current.title === '新对话')
-          ? text.slice(0, 40)
-          : current.title
-      const withUser: ChatSession & { agentId: string } = {
-        ...current,
-        agentId,
-        title,
-        updatedAt: now,
-        turns: [...current.turns, userTurn]
-      }
-      setChatSession(withUser)
-      setDrafts((prev) => ({ ...prev, [session.key]: '' }))
-      await window.zhiliao.messengerChatSave(withUser)
-      const history = current.turns
+      if (activeSessionRef.current?.key === session.key) setChatSession(saved)
+      setDrafts((prev) => prev[session.key] === draft ? { ...prev, [session.key]: '' } : prev)
+      const history = saved.turns.slice(0, -1)
         .filter((turn) => turn.text.trim())
         .slice(-8)
         .map((turn) => ({ role: turn.role, text: turn.text.slice(0, 2000) }))
@@ -1441,9 +1407,7 @@ export function MessengerApp() {
           sessionKey: session.key,
           sessionId: session.id,
           agentId,
-          userTurn,
-          title,
-          createdAt: current.createdAt
+          userTurnId: userTurn.id
         })
         let started: { taskId: string; error?: string }
         try {
@@ -1451,6 +1415,7 @@ export function MessengerApp() {
             agentId,
             source: 'chat',
             sessionId: session.id,
+            chatSession: { userTurnId: userTurn.id },
             history,
             displayText: text,
             observe: false
@@ -1461,28 +1426,21 @@ export function MessengerApp() {
         if (started.error || !started.taskId) {
           pendingTasksRef.current.delete(session.id)
           const message = started.error ?? '任务未启动'
-          const failed: ChatSession & { agentId: string } = {
-            ...withUser,
-            updatedAt: Date.now(),
-            turns: [
-              ...withUser.turns,
-              {
-                id: `e_${crypto.randomUUID()}`,
-                role: 'assistant',
-                text: '',
-                ts: Date.now(),
-                error: message
-              }
-            ]
-          }
-          await window.zhiliao.messengerChatSave(failed)
-          setChatSession(failed)
+          const failed = await window.zhiliao.messengerChatSave({
+            id: session.id,
+            agentId,
+            changes: [{
+              replyTo: userTurn.id,
+              after: { id: assistantId, role: 'assistant', text: '', ts: Date.now(), error: message }
+            }]
+          })
+          if (activeSessionRef.current?.key === session.key) setChatSession(failed)
           setError(message)
           void refreshSnapshot()
           return
         }
         const taskId = started.taskId
-        if (!seenTaskIdsRef.current.has(taskId) && !streamsRef.current[taskId]) {
+        if (!streamsRef.current[taskId]) {
           const pending = pendingTasksRef.current.get(session.id)
           if (pending) {
             pendingTasksRef.current.delete(session.id)
@@ -1512,9 +1470,7 @@ export function MessengerApp() {
         sessionId: session.id,
         agentId,
         text: '',
-        userTurn,
-        title,
-        createdAt: current.createdAt
+        userTurnId: userTurn.id
       }
       setStreamsBoth((prev) => ({ ...prev, [assistantId]: stream }))
       void window.zhiliao
@@ -1534,6 +1490,8 @@ export function MessengerApp() {
           }
           return undefined
         })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '发送消息失败')
     } finally {
       setSending(false)
     }

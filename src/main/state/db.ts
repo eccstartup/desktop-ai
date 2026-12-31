@@ -14,7 +14,7 @@ import { tokenize } from '../../../vendor/zhiliao-core/src/memory'
  * Principal，而不是靠调用方传 agentId；用户可见的管理入口可以读取全部身份。
  */
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 let database: DatabaseSync | null = null
 let transactionDepth = 0
@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   PRIMARY KEY (agent_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_owner_updated ON sessions(agent_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS pending_task_replies (
+  agent_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  user_turn_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  PRIMARY KEY (agent_id, task_id),
+  FOREIGN KEY (agent_id, session_id) REFERENCES sessions(agent_id, id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS state_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

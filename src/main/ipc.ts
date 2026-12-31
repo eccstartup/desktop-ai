@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { AgentStep, AskPayload, ChatResizeEdge, ChatSession, ScreenMap, ShotResult } from '../shared/types'
+import type { AgentStep, AskPayload, ChatResizeEdge, SessionPatch, ScreenMap, ShotResult } from '../shared/types'
 import type { AgentStartOptions, Automation, ChannelConfig, MemoryKind, MemoryScope, MemorySearchOpts, Watch } from '../shared/agent'
 import type { ConfigInfo, ConfigSaveResult, ProbeModelsInput, ProbeModelsResult } from '../shared/config'
 import type {
@@ -33,6 +33,7 @@ import {
   setApiKey,
   setSettings
 } from './store'
+import { commitSession } from './state/sessions'
 import { buildMessages } from './prompts'
 import { friendlyError, streamChat } from './deepseek'
 import { callRouterPlusChat } from './routerplusClient'
@@ -304,7 +305,7 @@ export function registerIpc(): void {
   const taskAccessError = (event: IpcMainInvokeEvent, taskId: string): string | null => {
     const senderAgent = agentIdForSender(event.sender)
     if (!senderAgent) return null
-    const task = agentRuntime.getTask(taskId)
+    const task = agentRuntime.preparingOwner(taskId) ?? agentRuntime.getTask(taskId)
     if (!task) return null
     return agentCanAccessTask(senderAgent, task) ? null : '当前窗口不能操作其他智能体的任务'
   }
@@ -735,18 +736,16 @@ export function registerIpc(): void {
     if (nextOpts.originDesktopKey && nextOpts.originDesktopKey !== 'system') {
       presenceManager.markDesktopFocused(nextOpts.originDesktopKey)
     }
-    // 输入框里用 @ / 指令添加的参考资料：解析成提示词上下文后再交给运行时。
-    if (nextOpts.references?.length) {
-      const resolved = await resolveComposerReferences(
-        nextOpts.references,
-        nextOpts.agentId ?? MAIN_AGENT_ID
-      )
-      if (resolved.block) {
-        nextOpts.contextNote = [nextOpts.contextNote, resolved.block].filter(Boolean).join('\n\n')
+    // 读取附件也属于启动阶段。先交给运行时登记，让停止按钮和全局停止都能取消它。
+    const prepareInput = async (taskId: string) => {
+      if (ctx?.role === 'chat' && nextOpts.sessionId) {
+        event.sender.send('app:event', { type: 'agent:preparing', taskId, sessionId: nextOpts.sessionId })
       }
+      if (!nextOpts.references?.length) return
+      const resolved = await resolveComposerReferences(nextOpts.references, nextOpts.agentId ?? MAIN_AGENT_ID)
+      if (resolved.block) nextOpts.contextNote = [nextOpts.contextNote, resolved.block].filter(Boolean).join('\n\n')
     }
-    // 原文留在选项中：agent:start 会带回给输入框所在窗口，用户气泡据此显示文件并可点击预览。
-    const res = await agentRuntime.startTask(goal, nextOpts)
+    const res = await agentRuntime.startTask(goal, nextOpts, undefined, undefined, prepareInput)
     if (res.error === 'NO_KEY') {
       emitChat({ type: 'need-key' })
       openSettings({ group: 'models', section: 'models/setup' })
@@ -1049,14 +1048,16 @@ export function registerIpc(): void {
     if (typeof agentId !== 'string' || !getAgent(agentId)) return null
     return getSession(sessionId, agentId)
   })
-  handle('messengerChatSave', (event, session: ChatSession & { agentId: string }) => {
-    if (contextForSender(event.sender)?.role !== 'messages') return { ok: false }
-    const agentId = typeof session?.agentId === 'string' ? session.agentId : ''
-    if (!session?.id || !getAgent(agentId)) return { ok: false }
-    const saved: ChatSession = { ...session, agentId }
-    saveSession(saved, agentId)
-    emitChat({ type: 'sessions:changed', sessionId: saved.id, agentId })
-    return { ok: true }
+  const commitChat = (patch: SessionPatch, agentId: string) => {
+    const saved = commitSession(patch, agentId)
+    if (saved) emitChat({ type: 'sessions:changed', sessionId: saved.id, agentId })
+    return saved
+  }
+  handle('messengerChatSave', (event, patch: SessionPatch & { agentId: string }) => {
+    if (contextForSender(event.sender)?.role !== 'messages') return null
+    if (!patch?.id || !getAgent(patch.agentId)) return null
+    // 消息中心只能向已创建的会话追加消息。
+    return commitChat({ id: patch.id, changes: patch.changes }, patch.agentId)
   })
   handle('messengerChatDelete', (event, sessionId: string, agentId: string) => {
     if (contextForSender(event.sender)?.role !== 'messages') {
@@ -1064,7 +1065,7 @@ export function registerIpc(): void {
     }
     if (!sessionId || !getAgent(agentId)) return { ok: false, error: '会话不存在或已删除' }
     deleteSession(sessionId, agentId)
-    emitChat({ type: 'sessions:changed', sessionId, agentId })
+    emitChat({ type: 'sessions:changed', sessionId, agentId, deleted: true })
     return { ok: true }
   })
   handle('messengerNewChatSession', (event, agentId: string) => {
@@ -2566,19 +2567,15 @@ export function registerIpc(): void {
 
   handle('sessions:list', (event) => listSessions(senderAgentId(event)))
   handle('sessions:get', (event, id: string) => getSession(id, senderAgentId(event)))
-  handle('sessions:save', (event, session: ChatSession) => {
-    saveSession(session, senderAgentId(event))
-    emitChat({ type: 'sessions:changed', sessionId: session.id, agentId: senderAgentId(event) })
-    return { ok: true }
-  })
+  handle('sessions:save', (event, patch: SessionPatch) => commitChat(patch, senderAgentId(event)))
   handle('sessions:delete', (event, id: string) => {
     deleteSession(id, senderAgentId(event))
-    emitChat({ type: 'sessions:changed', sessionId: id, agentId: senderAgentId(event) })
+    emitChat({ type: 'sessions:changed', sessionId: id, agentId: senderAgentId(event), deleted: true })
     return { ok: true }
   })
   handle('sessions:clear', (event) => {
     clearSessions(senderAgentId(event))
-    emitChat({ type: 'sessions:changed', agentId: senderAgentId(event) })
+    emitChat({ type: 'sessions:changed', agentId: senderAgentId(event), deleted: true })
     return { ok: true }
   })
 
