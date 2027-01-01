@@ -88,10 +88,14 @@ import {
   toggleWindowMaximizeForSender,
   windowControlStateForSender,
   setChatCallActive,
+  setChatSkydiveForSender,
   setChatCompactForSender,
   dragChatCompactStart,
   dragChatCompactMove,
   dragChatCompactEnd,
+  dragChatWindowStart,
+  dragChatWindowMove,
+  dragChatWindowEnd,
   applyTheme,
   consumePendingBriefingOpen,
   consumePendingInboxOpen,
@@ -588,9 +592,10 @@ export function registerIpc(): void {
     toggleSkydive()
     return { ok: true }
   })
-  handle('call:state', (event, active: boolean, phase: string) => {
+  handle('call:state', (event, active: boolean, phase: string, skydive?: boolean) => {
     // 语音通话期间渲染进程要持续用定时器送音频块；即使窗口被隐藏也不能节流。
     // 通话结束后恢复节流，避免后台窗口继续空转。
+    setChatSkydiveForSender(event.sender, Boolean(active) && skydive === true)
     setChatCallActive(event.sender, Boolean(active))
     try {
       event.sender.setBackgroundThrottling(!active)
@@ -2736,6 +2741,21 @@ export function registerIpc(): void {
   ipcMain.on('call:compact-drag-end', (e) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return
     dragChatCompactEnd(e.sender)
+  })
+
+  ipcMain.on('call:drag-start', (e, x: number, y: number) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatWindowStart(e.sender, Number(x), Number(y))
+  })
+
+  ipcMain.on('call:drag-move', (e, x: number, y: number) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatWindowMove(e.sender, Number(x), Number(y))
+  })
+
+  ipcMain.on('call:drag-end', (e) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatWindowEnd(e.sender)
   })
 
   ipcMain.on('pet:drag-start', (e, x: number, y: number) => {

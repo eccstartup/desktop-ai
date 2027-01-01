@@ -469,12 +469,16 @@ export interface ZhiliaoApi {
   voiceToggle(): Promise<{ ok: boolean }>
   /** 肚子：进入 / 退出 Skydive 边做边说模式 */
   skydiveToggle(): Promise<{ ok: boolean }>
-  callState(active: boolean, phase: string): Promise<{ ok: boolean }>
+  callState(active: boolean, phase: string, skydive?: boolean): Promise<{ ok: boolean }>
   /** Skydive 收起成带宠物头像的小圆球 / 展开回对话窗口 */
   callCompact(compact: boolean): Promise<{ ok: boolean; compact: boolean }>
   callCompactDragStart(x: number, y: number): void
   callCompactDragMove(x: number, y: number): void
   callCompactDragEnd(): void
+  /** Skydive 展开窗口：按住通话层任意位置整体拖动（不缩放） */
+  callDragStart(x: number, y: number): void
+  callDragMove(x: number, y: number): void
+  callDragEnd(): void
   realtimeInfo(): Promise<RealtimeVoiceInfo>
   configureRealtimeConnection(patch: RealtimeConnectionPatch): Promise<{ ok: boolean; error?: string }>
   realtimeStart(skydive?: boolean): Promise<{ ok: boolean; error?: string }>

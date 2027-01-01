@@ -95,6 +95,8 @@ const chatResizeStates = new Map<
 >()
 /** 当前正在语音 / Skydive 的对话窗口才置顶；普通聊天和 code 工作台不抢层级 */
 const chatCallActive = new WeakSet<BrowserWindow>()
+/** Skydive 全窗通话层期间锁定窗口尺寸：只能按住任意位置整体拖动，不提供缩放 */
+const chatSkydiveActive = new WeakSet<BrowserWindow>()
 /** Skydive 收起成小圆点时的窗口状态：webContents id → 展开时要恢复的模式与位置 */
 const chatCompactStates = new Map<
   number,
@@ -109,6 +111,8 @@ const chatCompactStates = new Map<
 const chatBallBounds = new Map<number, Electron.Rectangle>()
 /** 拖拽 Skydive 小圆点时，指针相对窗口左上角的偏移 */
 const chatCompactDragOffsets = new Map<number, { x: number; y: number }>()
+/** 拖拽 Skydive 展开窗口时，指针相对窗口左上角的偏移 */
+const chatWindowDragOffsets = new Map<number, { x: number; y: number }>()
 /** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
 const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
@@ -1000,6 +1004,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
       chatCompactStates.delete(id)
       chatBallBounds.delete(id)
       chatCompactDragOffsets.delete(id)
+      chatWindowDragOffsets.delete(id)
     }
     chatWindows.delete(key)
     chatModes.delete(key)
@@ -1346,6 +1351,11 @@ function chatContextKey(win: BrowserWindow): string | null {
   return windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
 }
 
+function chatModeForWindow(win: BrowserWindow): ChatMode {
+  const key = chatContextKey(win)
+  return (key ? chatModes.get(key) : undefined) ?? 'bubble'
+}
+
 function clampBallBounds(bounds: Electron.Rectangle): Electron.Rectangle {
   const size = COMPACT_BALL_SIZE
   const wa = screen.getDisplayMatching(bounds).workArea
@@ -1367,6 +1377,8 @@ function initialBallBounds(win: BrowserWindow, fallback: Electron.Rectangle): El
 /** 收起成小圆点期间关掉缩放 / 最大化，窗口才能真的缩到 104×104 */
 function applyChatCompactPolicy(win: BrowserWindow): void {
   if (win.isDestroyed()) return
+  // Skydive 展开时会锁住缩放；收起 / 展开前先放开，最大化与全屏才能正常退出
+  if (chatSkydiveActive.has(win)) win.setResizable(true)
   if (win.isFullScreen()) win.setFullScreen(false)
   if (win.isMaximized()) win.unmaximize()
   win.setMinimumSize(0, 0)
@@ -1388,6 +1400,7 @@ function collapseChatForCall(win: BrowserWindow): { ok: boolean; compact: boolea
   const prevBounds = win.getBounds()
   const wasMaximized = win.isMaximized()
   const wasFullScreen = win.isFullScreen()
+  if (chatSkydiveActive.has(win)) win.setResizable(true)
   if (wasFullScreen) win.setFullScreen(false)
   if (wasMaximized) win.unmaximize()
   chatCompactStates.set(id, { prevMode, prevBounds, wasMaximized, wasFullScreen })
@@ -1409,8 +1422,21 @@ function expandChatForCall(win: BrowserWindow): boolean {
   chatCompactStates.delete(id)
   applyChatModePolicy(win, state.prevMode)
   win.setBounds(state.prevBounds)
-  if (state.wasMaximized) win.maximize()
-  else if (state.wasFullScreen) win.setFullScreen(true)
+  const skydiveLocked = chatSkydiveActive.has(win)
+  if (state.wasMaximized) {
+    // 最大化需要窗口短暂恢复可缩放；进入最大化后立刻重新锁住
+    if (skydiveLocked) win.setResizable(true)
+    win.maximize()
+    if (skydiveLocked && !win.isDestroyed()) win.setResizable(false)
+  } else if (state.wasFullScreen) {
+    if (skydiveLocked) win.setResizable(true)
+    win.setFullScreen(true)
+    if (skydiveLocked) {
+      win.once('enter-full-screen', () => {
+        if (!win.isDestroyed() && chatSkydiveActive.has(win)) win.setResizable(false)
+      })
+    }
+  }
   applyChatPinPolicy(win)
   sendChatCompactEvent(win, false)
   return true
@@ -1424,8 +1450,13 @@ export function setChatCallActive(sender: WebContents, active: boolean): boolean
   const win = chatWindowForSender(sender)
   if (!win) return false
   if (active) chatCallActive.add(win)
-  else chatCallActive.delete(win)
-  if (!active && isChatCompact(win)) expandChatForCall(win)
+  else {
+    chatCallActive.delete(win)
+    // 通话结束一定不能再锁着 Skydive 的尺寸
+    const wasSkydive = chatSkydiveActive.delete(win)
+    if (isChatCompact(win)) expandChatForCall(win)
+    else if (wasSkydive) applyChatModePolicy(win, chatModeForWindow(win))
+  }
   applyChatPinPolicy(win)
   return true
 }
@@ -1442,6 +1473,30 @@ export function setChatCompactForSender(
   return { ok: true, compact: isChatCompact(win) }
 }
 
+/** Skydive 全窗通话层开始 / 结束：期间不提供任何拖拽缩放，只能整体拖动 */
+export function setChatSkydiveForSender(sender: WebContents, active: boolean): boolean {
+  const win = chatWindowForSender(sender)
+  if (!win || win.isDestroyed()) return false
+  if (active) chatSkydiveActive.add(win)
+  else chatSkydiveActive.delete(win)
+  // 小圆点有自己的缩放策略；展开状态按 Skydive 锁定窗口尺寸
+  if (!isChatCompact(win)) applyChatModePolicy(win, chatModeForWindow(win))
+  return true
+}
+
+function moveChatWindowToPointer(
+  win: BrowserWindow,
+  offset: { x: number; y: number },
+  x: number,
+  y: number
+): void {
+  const { width, height } = win.getBounds()
+  const wa = screen.getDisplayNearestPoint({ x, y }).workArea
+  const nx = clamp(Math.round(x - offset.x), wa.x, Math.max(wa.x, wa.x + wa.width - width))
+  const ny = clamp(Math.round(y - offset.y), wa.y, Math.max(wa.y, wa.y + wa.height - height))
+  win.setPosition(nx, ny)
+}
+
 export function dragChatCompactStart(sender: WebContents, x: number, y: number): void {
   const win = chatWindowForSender(sender)
   if (!win || !isChatCompact(win)) return
@@ -1453,11 +1508,7 @@ export function dragChatCompactMove(sender: WebContents, x: number, y: number): 
   const win = chatWindowForSender(sender)
   const offset = chatCompactDragOffsets.get(sender.id)
   if (!win || !offset || !isChatCompact(win)) return
-  const { width, height } = win.getBounds()
-  const wa = screen.getDisplayNearestPoint({ x, y }).workArea
-  const nx = clamp(Math.round(x - offset.x), wa.x, Math.max(wa.x, wa.x + wa.width - width))
-  const ny = clamp(Math.round(y - offset.y), wa.y, Math.max(wa.y, wa.y + wa.height - height))
-  win.setPosition(nx, ny)
+  moveChatWindowToPointer(win, offset, x, y)
 }
 
 export function dragChatCompactEnd(sender: WebContents): void {
@@ -1466,6 +1517,44 @@ export function dragChatCompactEnd(sender: WebContents): void {
   if (!win || !isChatCompact(win)) return
   const id = windowContextIds.get(win)
   if (id !== undefined) chatBallBounds.set(id, win.getBounds())
+}
+
+export function dragChatWindowStart(sender: WebContents, x: number, y: number): void {
+  const win = chatWindowForSender(sender)
+  if (
+    !win ||
+    win.isDestroyed() ||
+    !chatSkydiveActive.has(win) ||
+    isChatCompact(win) ||
+    win.isMaximized() ||
+    win.isFullScreen() ||
+    win.isMinimized()
+  ) {
+    return
+  }
+  const b = win.getBounds()
+  chatWindowDragOffsets.set(sender.id, { x: x - b.x, y: y - b.y })
+}
+
+export function dragChatWindowMove(sender: WebContents, x: number, y: number): void {
+  const win = chatWindowForSender(sender)
+  const offset = chatWindowDragOffsets.get(sender.id)
+  if (
+    !win ||
+    win.isDestroyed() ||
+    !offset ||
+    !chatSkydiveActive.has(win) ||
+    isChatCompact(win) ||
+    win.isMaximized() ||
+    win.isFullScreen()
+  ) {
+    return
+  }
+  moveChatWindowToPointer(win, offset, x, y)
+}
+
+export function dragChatWindowEnd(sender: WebContents): void {
+  chatWindowDragOffsets.delete(sender.id)
 }
 
 function windowControlStateFor(win: BrowserWindow): WindowControlState {
@@ -1760,7 +1849,7 @@ function rememberChatSize(ctx: WindowContext, width: number, height: number): vo
 function applyChatModePolicy(win: BrowserWindow, mode: ChatMode): void {
   if (win.isDestroyed()) return
   if (mode === 'panel') {
-    win.setResizable(true)
+    win.setResizable(!chatSkydiveActive.has(win))
     win.setMinimumSize(PANEL_MIN_W, PANEL_MIN_H)
     // 原生最大化 / 最小化只在完整面板启用；双击标题栏由系统按同样能力处理。
     win.setMinimizable(true)

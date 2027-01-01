@@ -2017,6 +2017,26 @@ body.composer-resizing * {
   animation: pop-in 0.16s ease-out;
 }
 
+/* Skydive 展开通话层：窗口只整体拖动，不提供任何拖拽缩放 */
+.call-layer--draggable {
+  cursor: grab;
+}
+
+.call-layer--draggable button {
+  cursor: pointer;
+}
+
+.call-layer--dragging,
+.call-layer--dragging * {
+  cursor: grabbing !important;
+}
+
+/* 通话层盖住标题栏后改由 call-layer 自己处理拖拽，避免两套拖动机制抢事件 */
+.chat--skydive .panel-head,
+.chat--skydive .bubble-head {
+  -webkit-app-region: no-drag;
+}
+
 .call-layer::before {
   content: '';
   position: absolute;

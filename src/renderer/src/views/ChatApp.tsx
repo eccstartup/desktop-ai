@@ -927,6 +927,15 @@ export function ChatApp() {
     startY: number
     moved: boolean
   } | null>(null)
+  /** Skydive 展开窗口：按住任意位置整体拖动，没移动时按钮照常点击 */
+  const callDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
+  const callDragSuppressRef = useRef(false)
+  const [callDragging, setCallDragging] = useState(false)
   const resizeDragRef = useRef<{
     pointerId: number
     x: number
@@ -1271,7 +1280,7 @@ export function ChatApp() {
   const setPhase = useCallback((p: CallPhase) => {
     phaseRef.current = p
     setCallPhase(p)
-    void window.zhiliao.callState(p !== 'off', p)
+    void window.zhiliao.callState(p !== 'off', p, skydiveRef.current)
   }, [])
 
   useEffect(() => {
@@ -5472,6 +5481,7 @@ export function ChatApp() {
         </>
       )}
       {!windowMaximized &&
+        !skydiveActive &&
         (['n', 's', 'e', 'w', 'ne', 'nw', 'sw'] as const).map((edge) => (
           <div
             key={edge}
@@ -5481,7 +5491,7 @@ export function ChatApp() {
             onPointerDown={(e) => onPanelResizeDown(e, edge)}
           />
         ))}
-      {!windowMaximized && (
+      {!windowMaximized && !skydiveActive && (
         <div
           className="panel-resize"
           title="拖拽调整窗口大小"
@@ -5638,6 +5648,62 @@ export function ChatApp() {
     if (e.type === 'pointerup') expandSkydive()
   }
 
+  const onCallPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!skydiveActive || e.button !== 0 || windowMaximized) return
+    const target = e.target as Element | null
+    const interactive = target?.closest(
+      'button, a, input, textarea, select, [contenteditable="true"]'
+    )
+    callDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.screenX,
+      startY: e.screenY,
+      moved: false
+    }
+    // 非按钮区域按下即视为拖动，先阻止文字选中；按钮保留正常点击
+    if (!interactive) e.preventDefault()
+  }
+
+  const onCallPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const d = callDragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    if (!d.moved) {
+      if (Math.hypot(e.screenX - d.startX, e.screenY - d.startY) < 4) return
+      d.moved = true
+      callDragSuppressRef.current = true
+      setCallDragging(true)
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* 个别环境不支持 pointer capture，窗口级事件仍能完成拖拽 */
+      }
+      window.zhiliao.callDragStart(d.startX, d.startY)
+    }
+    window.zhiliao.callDragMove(e.screenX, e.screenY)
+  }
+
+  const onCallPointerEnd = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const d = callDragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    callDragRef.current = null
+    if (!d.moved) return
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* 指针已释放 */
+    }
+    window.zhiliao.callDragEnd()
+    setCallDragging(false)
+    window.setTimeout(() => {
+      callDragSuppressRef.current = false
+    }, 80)
+  }
+
+  const actCall = (fn: () => void) => () => {
+    if (callDragSuppressRef.current) return
+    fn()
+  }
+
   const renderSkyball = () => (
     <div
       className={`skyball skyball--${callPhase}`}
@@ -5664,7 +5730,15 @@ export function ChatApp() {
   )
 
   const renderCall = () => (
-    <div className="call-layer">
+    <div
+      className={`call-layer${skydiveActive && !windowMaximized ? ' call-layer--draggable' : ''}${
+        callDragging ? ' call-layer--dragging' : ''
+      }`}
+      onPointerDown={skydiveActive ? onCallPointerDown : undefined}
+      onPointerMove={skydiveActive ? onCallPointerMove : undefined}
+      onPointerUp={skydiveActive ? onCallPointerEnd : undefined}
+      onPointerCancel={skydiveActive ? onCallPointerEnd : undefined}
+    >
       <div className={`call-halo call-halo--${callPhase}`} />
       <div className="call-art">
         <PetAvatar avatar={agent?.avatar ?? 'zhiliao'} size={84} animate={false} />
@@ -5678,17 +5752,17 @@ export function ChatApp() {
           <button
             className="btn btn--ghost"
             title="收成一个小圆点，不挡桌面"
-            onClick={collapseSkydive}
+            onClick={actCall(collapseSkydive)}
           >
             收起
           </button>
         )}
         {(callPhase === 'speaking' || callPhase === 'thinking') && (
-          <button className="btn btn--ghost" onClick={interruptCall}>
+          <button className="btn btn--ghost" onClick={actCall(interruptCall)}>
             打断
           </button>
         )}
-        <button className="btn btn--danger" onClick={endCall}>
+        <button className="btn btn--danger" onClick={actCall(endCall)}>
           挂断
         </button>
       </div>
@@ -5743,7 +5817,11 @@ export function ChatApp() {
   }
 
   return (
-    <div className={`chat chat--${mode}${windowMaximized ? ' chat--maximized' : ''}`}>
+    <div
+      className={`chat chat--${mode}${windowMaximized ? ' chat--maximized' : ''}${
+        skydiveActive ? ' chat--skydive' : ''
+      }`}
+    >
       {mode === 'panel' ? renderPanel() : renderBubble()}
       {isCall && renderCall()}
       {historyOpen && renderHistory()}

@@ -6,9 +6,13 @@ import {
   dragChatCompactEnd,
   dragChatCompactMove,
   dragChatCompactStart,
+  dragChatWindowEnd,
+  dragChatWindowMove,
+  dragChatWindowStart,
   getChat,
   setChatCallActive,
   setChatCompactForSender,
+  setChatSkydiveForSender,
   showChatFor
 } from '../src/main/windows'
 import { setSettings } from '../src/main/store'
@@ -84,6 +88,53 @@ describe('chat window pinning and Skydive compact ball', () => {
     setChatCompactForSender(win.webContents, false)
     setChatCompactForSender(win.webContents, true)
     expect(win.getBounds()).toMatchObject({ x: 500, y: 400, width: COMPACT_BALL_SIZE })
+  })
+
+  it('Skydive 展开时锁定尺寸，但可以按住窗口任意位置整体拖动', () => {
+    const win = getChat(CHAT)!
+    expect(win.isResizable()).toBe(true)
+    expect(setChatSkydiveForSender(win.webContents, true)).toBe(true)
+    expect(win.isResizable()).toBe(false)
+    const before = win.getBounds()
+
+    dragChatWindowStart(win.webContents, before.x + 60, before.y + 300)
+    dragChatWindowMove(win.webContents, 700, 560)
+    dragChatWindowEnd(win.webContents)
+    expect(win.getBounds()).toEqual({
+      x: 640,
+      y: 260,
+      width: before.width,
+      height: before.height
+    })
+
+    // 通话结束 / Skydive 退出后恢复普通面板的缩放能力
+    expect(setChatCallActive(win.webContents, false)).toBe(true)
+    expect(win.isResizable()).toBe(true)
+    dragChatWindowStart(win.webContents, 700, 380)
+    dragChatWindowMove(win.webContents, 500, 300)
+    expect(win.getBounds()).toMatchObject({ x: 640, y: 260 })
+  })
+
+  it('Skydive 锁定尺寸时仍可收起小圆点并展开，结束后恢复缩放', () => {
+    const win = getChat(CHAT)!
+    const before = win.getBounds()
+    setChatCallActive(win.webContents, true)
+    setChatSkydiveForSender(win.webContents, true)
+    expect(win.isResizable()).toBe(false)
+
+    expect(setChatCompactForSender(win.webContents, true)).toEqual({ ok: true, compact: true })
+    expect(win.getBounds()).toMatchObject({
+      width: COMPACT_BALL_SIZE,
+      height: COMPACT_BALL_SIZE
+    })
+    expect(win.isResizable()).toBe(false)
+
+    expect(setChatCompactForSender(win.webContents, false)).toEqual({ ok: true, compact: false })
+    expect(win.getBounds()).toEqual(before)
+    expect(win.isResizable()).toBe(false)
+
+    setChatCallActive(win.webContents, false)
+    expect(win.isResizable()).toBe(true)
   })
 
   it('结束通话时自动从小圆点展开，避免窗口卡在 104×104', () => {
