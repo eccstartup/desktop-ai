@@ -1,0 +1,13 @@
+{
+  "name": "zhiliao-plugin-local-transcribe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "知了第三方插件：用 tinyasr 在本机离线转写录音文件",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

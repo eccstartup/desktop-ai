@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "local-transcribe",
+  "displayName": "本机转写",
+  "version": "0.1.0",
+  "description": "把录音文件在本机离线转成逐字稿：tinyasr 在本机识别（首次按需下载模型），知了整理纪要，支持导出 Markdown、纯文本、SRT 和 VTT。不依赖云端语音识别。",
+  "author": {
+    "name": "知了第三方插件"
+  },
+  "license": "MIT",
+  "keywords": [
+    "本机转写",
+    "离线语音识别",
+    "语音转文字",
+    "录音转文字",
+    "逐字稿",
+    "会议纪要",
+    "字幕",
+    "tinyasr",
+    "transcript"
+  ]
+}
