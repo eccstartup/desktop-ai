@@ -32,3 +32,18 @@ export function shouldSteerSkydiveTask(context: SkydiveSteerContext): boolean {
     context.voiceTask
   )
 }
+
+export type SkydiveView = 'none' | 'call' | 'chat' | 'ball'
+
+/**
+ * Skydive 通话期间窗口显示什么：
+ * - ball：收起成小圆点
+ * - chat：露出知了自己的对话 / 任务界面，顶部保留控制条
+ * - call：展开的通话层
+ * - none：当前不是 Skydive
+ */
+export function skydiveView(active: boolean, compact: boolean, peek: boolean): SkydiveView {
+  if (!active) return 'none'
+  if (compact) return 'ball'
+  return peek ? 'chat' : 'call'
+}

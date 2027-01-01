@@ -2037,6 +2037,61 @@ body.composer-resizing * {
   -webkit-app-region: no-drag;
 }
 
+/* Skydive 看界面：露出对话 / 任务过程，顶部保留一条控制条 */
+.skydive-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 122, 69, 0.08);
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+
+.skydive-bar-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.skydive-bar-dot--listening {
+  background: var(--danger);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.skydive-bar-dot--connecting,
+.skydive-bar-dot--thinking {
+  background: var(--accent);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.skydive-bar-dot--speaking {
+  background: var(--ok);
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+.skydive-bar-label {
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skydive-bar-actions {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
 .call-layer::before {
   content: '';
   position: absolute;

@@ -83,7 +83,7 @@ import { CodeIcon } from '../components/code/CodeIcons'
 import { useRecorder } from '../hooks/useRecorder'
 import { SentenceStream, decideInterruption } from '../lib/voiceCall'
 import { PcmPlayer } from '../lib/pcmPlayer'
-import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask } from '../../../shared/skydive'
+import { SKYDIVE_TASK_NOTE, shouldSteerSkydiveTask, skydiveView } from '../../../shared/skydive'
 import { LEGACY_VOICE_HANGUP_NOTE, extractVoiceHangup } from '../../../shared/voiceHangup'
 
 /** 稳定引用 + 永远调用最新闭包：给 memo 的消息行用，不因为每次渲染重建回调而失效。 */
@@ -1131,6 +1131,10 @@ export function ChatApp() {
   const [skydiveCompact, setSkydiveCompact] = useState(false)
   const skydiveCompactRef = useRef(false)
   skydiveCompactRef.current = skydiveCompact
+  /** Skydive 通话期间临时露出对话 / 任务界面，语音任务继续运行 */
+  const [skydivePeek, setSkydivePeek] = useState(false)
+  const skydivePeekRef = useRef(false)
+  skydivePeekRef.current = skydivePeek
   const compactBusyRef = useRef(false)
   const compactTimerRef = useRef<number | null>(null)
   /** 已经通知主进程结清过收件箱的任务 id，避免流式刷新时重复发 IPC */
@@ -2159,6 +2163,8 @@ export function ChatApp() {
     callRef.current = false
     skydiveRef.current = false
     setSkydiveActive(false)
+    skydivePeekRef.current = false
+    setSkydivePeek(false)
     releaseSkydiveCompact()
     cleanupRealtimeLocal()
     setCallHint('')
@@ -2245,6 +2251,8 @@ export function ChatApp() {
         callRef.current = false
         skydiveRef.current = false
         setSkydiveActive(false)
+        skydivePeekRef.current = false
+        setSkydivePeek(false)
         abortVoiceRef.current()
         setPhase('off')
       }
@@ -2263,6 +2271,8 @@ export function ChatApp() {
     callRef.current = true
     skydiveRef.current = skydive
     setSkydiveActive(skydive)
+    skydivePeekRef.current = false
+    setSkydivePeek(false)
     // 通话接管麦克风：先把面板里正在进行的语音输入停掉，避免复用错采样率的录音上下文
     if (recorderRef.current?.recording) recorderRef.current.cancel()
     const s = settingsRef.current
@@ -2374,6 +2384,8 @@ export function ChatApp() {
       callRef.current = false
       skydiveRef.current = false
       setSkydiveActive(false)
+      skydivePeekRef.current = false
+      setSkydivePeek(false)
       setPhase('off')
       return
     }
@@ -2424,6 +2436,8 @@ export function ChatApp() {
     voiceAwaitingAgentRef.current = false
     skydiveRef.current = false
     setSkydiveActive(false)
+    skydivePeekRef.current = false
+    setSkydivePeek(false)
     releaseSkydiveCompact()
     if (realtimeRef.current) {
       void window.zhiliao.realtimeStop()
@@ -4763,6 +4777,8 @@ export function ChatApp() {
         </div>
       </div>
 
+      {skydiveView(skydiveActive, skydiveCompact, skydivePeek) === 'chat' && renderSkydiveBar()}
+
       <div className="bubble-scroll" ref={bubbleScrollRef}>
         {question && (
           <>
@@ -5077,6 +5093,8 @@ export function ChatApp() {
           </div>
         </div>
       </header>
+
+      {skydiveView(skydiveActive, skydiveCompact, skydivePeek) === 'chat' && renderSkydiveBar()}
 
       {scriptsOpen ? (
         <ScriptsView onClose={() => setScriptsOpen(false)} />
@@ -5751,6 +5769,18 @@ export function ChatApp() {
         {skydiveActive && (
           <button
             className="btn btn--ghost"
+            title="查看对话和任务过程，Skydive 继续运行"
+            onClick={actCall(() => {
+              skydivePeekRef.current = true
+              setSkydivePeek(true)
+            })}
+          >
+            看界面
+          </button>
+        )}
+        {skydiveActive && (
+          <button
+            className="btn btn--ghost"
             title="收成一个小圆点，不挡桌面"
             onClick={actCall(collapseSkydive)}
           >
@@ -5772,6 +5802,40 @@ export function ChatApp() {
           : realtimeActive
             ? '千问实时语音 · 直接开口就能打断'
             : '随时开口就能打断，正在想的时候也可以'}
+      </div>
+    </div>
+  )
+
+  const renderSkydiveBar = () => (
+    <div className="skydive-bar" role="region" aria-label="Skydive 控制">
+      <span className={`skydive-bar-dot skydive-bar-dot--${callPhase}`} aria-hidden="true" />
+      <span className="skydive-bar-label">Skydive · {PHASE_LABEL[callPhase]}</span>
+      <div className="skydive-bar-actions">
+        {(callPhase === 'speaking' || callPhase === 'thinking') && (
+          <button className="btn btn--ghost btn--sm" onClick={interruptCall}>
+            打断
+          </button>
+        )}
+        <button
+          className="btn btn--ghost btn--sm"
+          title="回到 Skydive 通话层"
+          onClick={() => {
+            skydivePeekRef.current = false
+            setSkydivePeek(false)
+          }}
+        >
+          回到 Skydive
+        </button>
+        <button
+          className="btn btn--ghost btn--sm"
+          title="收成一个小圆点，不挡桌面"
+          onClick={collapseSkydive}
+        >
+          收起
+        </button>
+        <button className="btn btn--danger btn--sm" onClick={endCall}>
+          挂断
+        </button>
       </div>
     </div>
   )
@@ -5812,18 +5876,20 @@ export function ChatApp() {
   )
 
   // Skydive 收起后整个窗口只剩一个小圆球：不带输入框和红点，不挡桌面
-  if (skydiveActive && skydiveCompact) {
+  const skydive = skydiveView(skydiveActive, skydiveCompact, skydivePeek)
+
+  if (skydive === 'ball') {
     return <div className="chat chat--skyball">{renderSkyball()}</div>
   }
 
   return (
     <div
       className={`chat chat--${mode}${windowMaximized ? ' chat--maximized' : ''}${
-        skydiveActive ? ' chat--skydive' : ''
+        skydive === 'call' ? ' chat--skydive' : ''
       }`}
     >
       {mode === 'panel' ? renderPanel() : renderBubble()}
-      {isCall && renderCall()}
+      {isCall && skydive !== 'chat' && renderCall()}
       {historyOpen && renderHistory()}
       {historyTask && (
         <EvidenceHistory

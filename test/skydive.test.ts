@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SKYDIVE_TASK_NOTE,
   shouldSteerSkydiveTask,
+  skydiveView,
   type SkydiveSteerContext
 } from '../src/shared/skydive'
 import { buildRealtimeInstructions, buildRealtimeSessionUpdate } from '../src/main/voiceRealtime'
@@ -41,5 +42,15 @@ describe('Skydive 边做边说', () => {
     expect(shouldSteerSkydiveTask({ ...base, skydive: false })).toBe(false)
     expect(shouldSteerSkydiveTask({ ...base, hasAgentTask: false })).toBe(false)
     expect(shouldSteerSkydiveTask({ ...base, voiceTask: false })).toBe(false)
+  })
+
+  it('skydive 通话中可以露出自己的对话 / 任务界面，语音任务不结束', () => {
+    expect(skydiveView(false, false, false)).toBe('none')
+    expect(skydiveView(false, false, true)).toBe('none')
+    expect(skydiveView(true, false, false)).toBe('call')
+    expect(skydiveView(true, false, true)).toBe('chat')
+    // 收起小圆点优先级最高，展开后仍回到收起前的界面
+    expect(skydiveView(true, true, false)).toBe('ball')
+    expect(skydiveView(true, true, true)).toBe('ball')
   })
 })
