@@ -34,6 +34,7 @@ import { getPeerThread } from './agents/peer'
 import type { MissionOpenTarget } from '../shared/mission'
 import type { CodeOpenInput } from '../shared/code'
 import { setCurrentCodeProject } from './code/projects'
+import type { AppEvent, WindowControlResult, WindowControlState } from '../shared/api'
 
 export const BUBBLE_W = 400
 export const BUBBLE_H = 364
@@ -42,6 +43,8 @@ export const PANEL_H = 690
 /** 完整面板拖拽缩放的下限；更窄时输入框和工具栏就放不下了 */
 export const PANEL_MIN_W = 300
 export const PANEL_MIN_H = 460
+/** Skydive 收起后的小圆点窗口边长（圆形本体更小，留一圈透明给说话时的动画） */
+export const COMPACT_BALL_SIZE = 104
 
 const THEME_BACKGROUND = { dark: '#15161b', light: '#f6f4ef' }
 
@@ -90,6 +93,22 @@ const chatResizeStates = new Map<
   number,
   { win: BrowserWindow; start: Electron.Rectangle; edge: ChatResizeEdge }
 >()
+/** 当前正在语音 / Skydive 的对话窗口才置顶；普通聊天和 code 工作台不抢层级 */
+const chatCallActive = new WeakSet<BrowserWindow>()
+/** Skydive 收起成小圆点时的窗口状态：webContents id → 展开时要恢复的模式与位置 */
+const chatCompactStates = new Map<
+  number,
+  {
+    prevMode: ChatMode
+    prevBounds: Electron.Rectangle
+    wasMaximized: boolean
+    wasFullScreen: boolean
+  }
+>()
+/** 用户把 Skydive 小圆点拖到哪；同一窗口下次收起 / 展开仍记得 */
+const chatBallBounds = new Map<number, Electron.Rectangle>()
+/** 拖拽 Skydive 小圆点时，指针相对窗口左上角的偏移 */
+const chatCompactDragOffsets = new Map<number, { x: number; y: number }>()
 /** 记住每个窗口创建时的 webContents id；窗口 closed 后 webContents 已销毁，不能再访问 win.webContents.id */
 const windowContextIds = new WeakMap<BrowserWindow, number>()
 const saveTimers = new Map<string, NodeJS.Timeout>()
@@ -267,18 +286,36 @@ export function raiseFloatingWindows(): void {
 }
 
 /**
- * 消息中心是普通桌面窗口，但聊天面板常驻置顶。消息中心获得焦点时先把聊天面板
- * 降回普通层，避免它们互相遮挡；消息中心失焦或关闭后再恢复原层级。
+ * 普通对话窗不置顶，避免长期挡住别的应用；只有正在语音 / Skydive 的对话窗，
+ * 以及收成小圆点继续通话的窗口才保持在最前。code 工作台和消息中心始终是普通窗口。
  */
-function setChatFloatingForMessages(floating: boolean): void {
-  const level = getSettings().topLevel
-  for (const win of chatWindows.values()) {
-    if (win.isDestroyed()) continue
-    try {
-      win.setAlwaysOnTop(floating, level)
-    } catch {
-      /* ignore */
-    }
+function isChatCompact(win: BrowserWindow): boolean {
+  const id = windowContextIds.get(win)
+  return id !== undefined && chatCompactStates.has(id)
+}
+
+function chatShouldStayOnTop(win: BrowserWindow): boolean {
+  return chatCallActive.has(win) || isChatCompact(win)
+}
+
+/** 按「是否正在通话 / 是否收起成小圆点」设置对话窗层级，并补全当前 Space 的归属 */
+function applyChatPinPolicy(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  try {
+    win.setAlwaysOnTop(chatShouldStayOnTop(win), getSettings().topLevel)
+  } catch {
+    /* ignore */
+  }
+  const ctx = contextForWindow(win)
+  applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
+}
+
+function sendChatCompactEvent(win: BrowserWindow, compact: boolean): void {
+  if (win.isDestroyed()) return
+  try {
+    win.webContents.send('app:event', { type: 'call:compact', compact } satisfies AppEvent)
+  } catch {
+    /* 渲染层尚未就绪或已销毁 */
   }
 }
 
@@ -662,6 +699,11 @@ export function getChat(context?: WindowContext | null): BrowserWindow | null {
   return first && !first.isDestroyed() ? first : null
 }
 
+/** 当前代码工作台窗口；测试与窗口控制需要按窗口实例校验发送方。 */
+export function getCodeWindow(): BrowserWindow | null {
+  return codeWin && !codeWin.isDestroyed() ? codeWin : null
+}
+
 /**
  * 任务完成时，结果所在的界面是否正被用户看着。
  * 只认「可见且获得焦点」：窗口藏在后台、用户切到别的应用、或结果只在收件箱里，都属于还没看到。
@@ -917,11 +959,13 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     resizable: false,
     movable: true,
     minimizable: false,
-    maximizable: false,
+    // 保留原生 zoom 能力；气泡模式下由 applyChatModePolicy 关闭，
+    // 主进程也会拒绝气泡窗口的最大化 / 最小化。
+    maximizable: true,
     fullscreenable: false,
     skipTaskbar: true,
     acceptFirstMouse: true,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     roundedCorners: false,
     ...panelWindowOptions(),
     webPreferences: baseWebPreferences()
@@ -933,15 +977,16 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
   const ctx = normalizeContext({ role: 'chat', agentId, desktopKey })
   rememberContext(win, ctx)
 
-  const s = getSettings()
-  win.setAlwaysOnTop(true, s.topLevel)
-  applyWindowSpacePolicy(win, desktopKey)
+  applyChatPinPolicy(win)
+  bindWindowControlState(win)
   void win.loadURL(rendererUrl('/chat'))
   hardenWebContents(win.webContents)
 
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
+      if (isChatCompact(win)) expandChatForCall(win)
+      restoreChatWindowForHide(win)
       win.hide()
       if (chatShown.get(key)) emitChat({ type: 'ui:hidden' }, ctx)
       chatShown.set(key, false)
@@ -950,6 +995,12 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
   })
 
   win.on('closed', () => {
+    const id = windowContextIds.get(win)
+    if (id !== undefined) {
+      chatCompactStates.delete(id)
+      chatBallBounds.delete(id)
+      chatCompactDragOffsets.delete(id)
+    }
     chatWindows.delete(key)
     chatModes.delete(key)
     chatShown.delete(key)
@@ -958,7 +1009,7 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
   })
 
   win.on('moved', () => {
-    if (win.isDestroyed()) return
+    if (win.isDestroyed() || win.isMaximized() || win.isMinimized() || isChatCompact(win)) return
     const b = win.getBounds()
     const display = screen.getDisplayMatching(b)
     presenceManager.movePanel(agentId, presenceDesktopFor(refreshedContext(ctx)), b.x, b.y, String(display.id))
@@ -972,6 +1023,8 @@ function createChat(agentId: string = MAIN_AGENT_ID, desktopKey: string = SINGLE
     if (resizeTimer) clearTimeout(resizeTimer)
     resizeTimer = setTimeout(() => {
       if (win.isDestroyed()) return
+      if (win.isMaximized() || win.isMinimized()) return
+      if (isChatCompact(win)) return
       if (!chatShown.get(key) || chatModes.get(key) !== 'panel') return
       const b = win.getBounds()
       const wa = screen.getDisplayMatching(b).workArea
@@ -1031,7 +1084,6 @@ function presentDocumentsWindow(win: BrowserWindow, focus: boolean): void {
   if (win.isDestroyed()) return
   applyWindowSpacePolicy(win, SINGLE_DESKTOP)
   if (focus) {
-    setChatFloatingForMessages(false)
     raiseWindowToFront(win)
   } else if (!win.isVisible()) {
     win.showInactive()
@@ -1114,7 +1166,6 @@ function presentCodeWindow(win: BrowserWindow, focus: boolean): void {
   if (win.isDestroyed()) return
   applyWindowSpacePolicy(win, SINGLE_DESKTOP)
   if (focus) {
-    setChatFloatingForMessages(false)
     raiseWindowToFront(win)
   } else if (!win.isVisible()) {
     win.showInactive()
@@ -1171,6 +1222,7 @@ export function showCodeWindow(input: CodeOpenInput = {}, focus = true): boolean
     win.setAlwaysOnTop(false)
     pinToAllSpaces(win)
   }
+  bindWindowControlState(win)
   codeWin = win
   codeLoaded = false
   void win.loadURL(rendererUrl('/code'))
@@ -1212,7 +1264,6 @@ function presentMessagesWindow(win: BrowserWindow, focus: boolean): void {
   if (win.isDestroyed()) return
   applyWindowSpacePolicy(win, SINGLE_DESKTOP)
   if (focus) {
-    setChatFloatingForMessages(false)
     raiseWindowToFront(win)
   } else if (!win.isVisible()) {
     win.showInactive()
@@ -1267,10 +1318,7 @@ export function showMessagesWindow(target?: MessengerOpenTarget | null, focus = 
     presentMessagesWindow(win, focus)
     if (process.env['ZHILIAO_SHOT_DIR']) devShot(win, 'messages', 2200)
   })
-  win.on('focus', () => setChatFloatingForMessages(false))
-  win.on('blur', () => setChatFloatingForMessages(true))
   win.on('closed', () => {
-    setChatFloatingForMessages(true)
     forgetContext(win)
     if (messagesWin === win) messagesWin = null
     messagesLoaded = false
@@ -1292,6 +1340,244 @@ function chatWindowForSender(sender: WebContents): BrowserWindow | null {
   return null
 }
 
+function chatContextKey(win: BrowserWindow): string | null {
+  const ctx = contextForWindow(win)
+  if (!ctx) return null
+  return windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+}
+
+function clampBallBounds(bounds: Electron.Rectangle): Electron.Rectangle {
+  const size = COMPACT_BALL_SIZE
+  const wa = screen.getDisplayMatching(bounds).workArea
+  return {
+    x: clamp(Math.round(bounds.x), wa.x, Math.max(wa.x, wa.x + wa.width - size)),
+    y: clamp(Math.round(bounds.y), wa.y, Math.max(wa.y, wa.y + wa.height - size)),
+    width: size,
+    height: size
+  }
+}
+
+function initialBallBounds(win: BrowserWindow, fallback: Electron.Rectangle): Electron.Rectangle {
+  const id = windowContextIds.get(win)
+  const remembered = id !== undefined ? chatBallBounds.get(id) : undefined
+  if (remembered) return clampBallBounds(remembered)
+  return clampBallBounds(fallback)
+}
+
+/** 收起成小圆点期间关掉缩放 / 最大化，窗口才能真的缩到 104×104 */
+function applyChatCompactPolicy(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (win.isFullScreen()) win.setFullScreen(false)
+  if (win.isMaximized()) win.unmaximize()
+  win.setMinimumSize(0, 0)
+  win.setResizable(false)
+  win.setMaximizable(false)
+  win.setMinimizable(false)
+  win.setFullScreenable(false)
+  sendWindowControlState(win)
+}
+
+function collapseChatForCall(win: BrowserWindow): { ok: boolean; compact: boolean } {
+  if (win.isDestroyed()) return { ok: false, compact: false }
+  const id = windowContextIds.get(win)
+  if (id === undefined) return { ok: false, compact: false }
+  if (chatCompactStates.has(id)) return { ok: true, compact: true }
+  if (win.isMinimized()) win.restore()
+  const key = chatContextKey(win)
+  const prevMode = (key ? chatModes.get(key) : undefined) ?? 'bubble'
+  const prevBounds = win.getBounds()
+  const wasMaximized = win.isMaximized()
+  const wasFullScreen = win.isFullScreen()
+  if (wasFullScreen) win.setFullScreen(false)
+  if (wasMaximized) win.unmaximize()
+  chatCompactStates.set(id, { prevMode, prevBounds, wasMaximized, wasFullScreen })
+  applyChatCompactPolicy(win)
+  const ball = initialBallBounds(win, prevBounds)
+  chatBallBounds.set(id, ball)
+  win.setBounds(ball)
+  applyChatPinPolicy(win)
+  sendChatCompactEvent(win, true)
+  return { ok: true, compact: true }
+}
+
+function expandChatForCall(win: BrowserWindow): boolean {
+  if (win.isDestroyed()) return false
+  const id = windowContextIds.get(win)
+  if (id === undefined) return false
+  const state = chatCompactStates.get(id)
+  if (!state) return false
+  chatCompactStates.delete(id)
+  applyChatModePolicy(win, state.prevMode)
+  win.setBounds(state.prevBounds)
+  if (state.wasMaximized) win.maximize()
+  else if (state.wasFullScreen) win.setFullScreen(true)
+  applyChatPinPolicy(win)
+  sendChatCompactEvent(win, false)
+  return true
+}
+
+/**
+ * 渲染层开始 / 结束语音（含 Skydive）时调用：通话期间对话窗保持在最前，
+ * 结束后回到普通层级；若还处于收起小圆点状态（异常中断），顺手展开回对话窗口。
+ */
+export function setChatCallActive(sender: WebContents, active: boolean): boolean {
+  const win = chatWindowForSender(sender)
+  if (!win) return false
+  if (active) chatCallActive.add(win)
+  else chatCallActive.delete(win)
+  if (!active && isChatCompact(win)) expandChatForCall(win)
+  applyChatPinPolicy(win)
+  return true
+}
+
+/** Skydive 收起 / 展开：只允许对话窗口自己调用，由发送方 webContents 校验归属 */
+export function setChatCompactForSender(
+  sender: WebContents,
+  compact: boolean
+): { ok: boolean; compact: boolean } {
+  const win = chatWindowForSender(sender)
+  if (!win) return { ok: false, compact: false }
+  if (compact) return collapseChatForCall(win)
+  expandChatForCall(win)
+  return { ok: true, compact: isChatCompact(win) }
+}
+
+export function dragChatCompactStart(sender: WebContents, x: number, y: number): void {
+  const win = chatWindowForSender(sender)
+  if (!win || !isChatCompact(win)) return
+  const b = win.getBounds()
+  chatCompactDragOffsets.set(sender.id, { x: x - b.x, y: y - b.y })
+}
+
+export function dragChatCompactMove(sender: WebContents, x: number, y: number): void {
+  const win = chatWindowForSender(sender)
+  const offset = chatCompactDragOffsets.get(sender.id)
+  if (!win || !offset || !isChatCompact(win)) return
+  const { width, height } = win.getBounds()
+  const wa = screen.getDisplayNearestPoint({ x, y }).workArea
+  const nx = clamp(Math.round(x - offset.x), wa.x, Math.max(wa.x, wa.x + wa.width - width))
+  const ny = clamp(Math.round(y - offset.y), wa.y, Math.max(wa.y, wa.y + wa.height - height))
+  win.setPosition(nx, ny)
+}
+
+export function dragChatCompactEnd(sender: WebContents): void {
+  chatCompactDragOffsets.delete(sender.id)
+  const win = chatWindowForSender(sender)
+  if (!win || !isChatCompact(win)) return
+  const id = windowContextIds.get(win)
+  if (id !== undefined) chatBallBounds.set(id, win.getBounds())
+}
+
+function windowControlStateFor(win: BrowserWindow): WindowControlState {
+  return {
+    maximized: win.isMaximized(),
+    fullscreen: win.isFullScreen(),
+    minimizable: win.isMinimizable(),
+    maximizable: win.isMaximizable()
+  }
+}
+
+function sendWindowControlState(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  try {
+    win.webContents.send('app:event', {
+      type: 'window:state',
+      state: windowControlStateFor(win)
+    } satisfies AppEvent)
+  } catch {
+    /* 渲染层尚未就绪或已销毁，挂载后会主动查询一次 */
+  }
+}
+
+/** 原生最大化、还原、进出全屏和最小化都会改变标题栏按钮，统一通知渲染层 */
+function bindWindowControlState(win: BrowserWindow): void {
+  const notify = (): void => sendWindowControlState(win)
+  win.on('maximize', notify)
+  win.on('unmaximize', notify)
+  win.on('enter-full-screen', notify)
+  win.on('leave-full-screen', notify)
+  win.on('minimize', notify)
+  win.on('restore', notify)
+}
+
+function controlWindowForSender(
+  sender: WebContents
+): { win: BrowserWindow; kind: 'chat' | 'code' } | null {
+  const chat = chatWindowForSender(sender)
+  if (chat) return isChatCompact(chat) ? null : { win: chat, kind: 'chat' }
+  if (codeWin && !codeWin.isDestroyed() && codeWin.webContents.id === sender.id) {
+    return { win: codeWin, kind: 'code' }
+  }
+  return null
+}
+
+/** 当前发送方窗口的原生窗口能力；气泡模式、其它设置 / 消息窗口不在可控范围内 */
+export function windowControlStateForSender(sender: WebContents): WindowControlState | null {
+  const target = controlWindowForSender(sender)
+  if (!target) return null
+  if (target.kind === 'chat') {
+    const ctx = contextForWindow(target.win)
+    if (!ctx) return null
+    const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+    if (chatModes.get(key) !== 'panel') return null
+  }
+  return windowControlStateFor(target.win)
+}
+
+/** 标题栏最小化：沿用系统最小化，聊天面板之后可从托盘 / 输入框重新唤回 */
+export function minimizeWindowForSender(sender: WebContents): WindowControlResult {
+  const target = controlWindowForSender(sender)
+  if (!target) return { ok: false }
+  if (target.kind === 'chat') {
+    const ctx = contextForWindow(target.win)
+    if (!ctx) return { ok: false }
+    const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+    if (chatModes.get(key) !== 'panel') return { ok: false }
+  }
+  if (!target.win.isMinimizable()) return { ok: false }
+  if (!target.win.isMinimized()) target.win.minimize()
+  return { ok: true, state: windowControlStateFor(target.win) }
+}
+
+/**
+ * 标题栏最大化按钮：调用 Electron 原生 maximize / unmaximize。
+ * 与系统双击标题栏一致，是「最大化到工作区」而不是进入全屏 Space。
+ */
+export function toggleWindowMaximizeForSender(sender: WebContents): WindowControlResult {
+  const target = controlWindowForSender(sender)
+  if (!target) return { ok: false }
+  if (target.kind === 'chat') {
+    const ctx = contextForWindow(target.win)
+    if (!ctx) return { ok: false }
+    const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
+    if (chatModes.get(key) !== 'panel') return { ok: false }
+  }
+  // 无边框 / 透明面板在 macOS 上不会报告 traffic light 的 maximizable 状态，
+  // 但 zoom 仍然可用；是否处于完整面板已经由上面的模式检查决定。
+  if (target.kind === 'code' && !target.win.isMaximizable()) return { ok: false }
+  if (target.win.isFullScreen()) {
+    // 代码窗口原生绿灯进入全屏后，再点自绘最大化按钮先退出全屏。
+    target.win.setFullScreen(false)
+  } else if (target.win.isMaximized()) {
+    target.win.unmaximize()
+  } else {
+    target.win.maximize()
+  }
+  return { ok: true, state: windowControlStateFor(target.win) }
+}
+
+/** 关闭 / 隐藏前恢复成普通窗口，避免下次打开沿用最大化的 bounds 或停在最小化状态 */
+function restoreChatWindowForHide(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  try {
+    if (win.isFullScreen()) win.setFullScreen(false)
+    if (win.isMinimized()) win.restore()
+    if (win.isMaximized()) win.unmaximize()
+  } catch {
+    /* 窗口正在销毁 */
+  }
+}
+
 const CHAT_RESIZE_EDGES: readonly ChatResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 function normalizeChatResizeEdge(edge: unknown): ChatResizeEdge {
@@ -1308,6 +1594,7 @@ export function startChatResize(sender: WebContents, edge: ChatResizeEdge = 'se'
   if (!ctx) return false
   const key = windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx))
   if (chatModes.get(key) !== 'panel') return false
+  if (win.isMaximized() || win.isMinimized()) return false
   chatResizeStates.set(sender.id, {
     win,
     start: win.getBounds(),
@@ -1378,6 +1665,7 @@ export function endChatResize(sender: WebContents): void {
   const state = chatResizeStates.get(sender.id)
   chatResizeStates.delete(sender.id)
   if (!state || state.win.isDestroyed()) return
+  if (state.win.isMaximized()) return
   const ctx = contextForWindow(state.win)
   if (!ctx) return
   const b = state.win.getBounds()
@@ -1474,15 +1762,28 @@ function applyChatModePolicy(win: BrowserWindow, mode: ChatMode): void {
   if (mode === 'panel') {
     win.setResizable(true)
     win.setMinimumSize(PANEL_MIN_W, PANEL_MIN_H)
+    // 原生最大化 / 最小化只在完整面板启用；双击标题栏由系统按同样能力处理。
+    win.setMinimizable(true)
+    win.setMaximizable(true)
+    // macOS 的 frameless 面板即使可缩放，也必须开启 fullscreenable 才会响应标题栏双击缩放；
+    // 面板没有交通灯，最大化按钮仍只调用 maximize()，不会进入全屏 Space。
+    win.setFullScreenable(true)
   } else {
+    if (win.isMaximized()) win.unmaximize()
+    if (win.isFullScreen()) win.setFullScreen(false)
     // 先把下限放开，再关掉缩放，否则气泡模式无法 setBounds 到较小的尺寸
     win.setMinimumSize(0, 0)
     win.setResizable(false)
+    win.setMaximizable(false)
+    win.setMinimizable(false)
+    win.setFullScreenable(false)
   }
+  sendWindowControlState(win)
 }
 
 function positionChatFor(win: BrowserWindow, mode: ChatMode, anchor?: BrowserWindow | null): void {
   if (win.isDestroyed()) return
+  if (win.isMaximized() || win.isFullScreen() || win.isMinimized() || isChatCompact(win)) return
   const ctx = contextForWindow(win)
   if (!ctx) return
   const pet = anchor ?? petWindows.get(windowKey(ctx.agentId ?? MAIN_AGENT_ID, windowDesktopFor(ctx)))
@@ -1499,12 +1800,21 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   const pet = createPet(agentId, desktopKey)
   const chat = createChat(agentId, desktopKey)
   const key = windowKey(agentId, desktopKey)
+  // 点击宠物 / 托盘重新展开时，先从小圆点恢复原来的窗口尺寸与模式，再按本次请求显示。
+  if (isChatCompact(chat)) expandChatForCall(chat)
   const previousMode = chatModes.get(key)
   const wasVisible = chat.isVisible() && chatShown.get(key) === true
+  if (chat.isMinimized()) chat.restore()
+  if (chat.isMaximized() && (mode === 'bubble' || previousMode !== 'panel')) chat.unmaximize()
   chatModes.set(key, mode)
-  const bounds = computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
+  // 已经是最大化 / 全屏时只更新模式与显示状态，不能再用普通面板尺寸 setBounds，
+  // 否则会打断原生 zoom，并把工作区大小误记成用户拖出来的面板大小。
+  const keepNativeBounds = chat.isMaximized() || chat.isFullScreen()
+  const bounds = keepNativeBounds
+    ? chat.getBounds()
+    : computeChatBounds(pet, mode, presenceDesktopFor(ctx), chatSizeFor(ctx, mode))
   applyChatModePolicy(chat, mode)
-  chat.setBounds(bounds)
+  if (!keepNativeBounds) chat.setBounds(bounds)
   if (mode === 'panel') {
     chat.show()
     chat.focus()
@@ -1515,11 +1825,13 @@ function showChatForContext(context: WindowContext, mode: ChatMode): void {
   }
   applyWindowSpacePolicy(chat, desktopKey)
   chatShown.set(key, true)
-  presenceManager.openPanel(agentId, presenceDesktopFor(ctx), {
-    x: bounds.x,
-    y: bounds.y,
-    ...(mode === 'panel' ? { width: bounds.width, height: bounds.height } : {})
-  })
+  if (!keepNativeBounds) {
+    presenceManager.openPanel(agentId, presenceDesktopFor(ctx), {
+      x: bounds.x,
+      y: bounds.y,
+      ...(mode === 'panel' ? { width: bounds.width, height: bounds.height } : {})
+    })
+  }
   emitChat({ type: 'ui:mode', mode }, ctx)
   if (mode === 'panel' && (!wasVisible || previousMode !== 'panel')) {
     // 展开 / 重新显示完整面板后，主进程的 focus 可能仍停在关闭按钮上；
@@ -1545,6 +1857,8 @@ function hideChatForContext(context: WindowContext): void {
   const key = windowKey(agentId, windowDesktopFor(ctx))
   const chat = chatWindows.get(key)
   if (!chat || chat.isDestroyed()) return
+  if (isChatCompact(chat)) expandChatForCall(chat)
+  restoreChatWindowForHide(chat)
   chat.hide()
   chatShown.set(key, false)
   presenceManager.closePanel(agentId, presenceDesktopFor(ctx))
@@ -1562,7 +1876,11 @@ export function hideChat(context?: WindowContext | null): void {
     return
   }
   for (const [key, win] of chatWindows) {
-    if (!win.isDestroyed()) win.hide()
+    if (!win.isDestroyed()) {
+      if (isChatCompact(win)) expandChatForCall(win)
+      restoreChatWindowForHide(win)
+      win.hide()
+    }
     chatShown.set(key, false)
     const ctx = contextForWindow(win)
     if (ctx) presenceManager.closePanel(ctx.agentId ?? MAIN_AGENT_ID, presenceDesktopFor(ctx))
@@ -1587,8 +1905,18 @@ function togglePanelForContext(context: WindowContext): void {
   const ctx = refreshedContext(context)
   const agentId = ctx.agentId ?? MAIN_AGENT_ID
   const key = windowKey(agentId, windowDesktopFor(ctx))
-  if (chatShown.get(key) && chatModes.get(key) === 'panel') hideChatForContext(ctx)
-  else showChatForContext(ctx, 'panel')
+  const chat = chatWindows.get(key)
+  // 面板被系统最小化后仍会保留 chatShown，但托盘 / 输入框再次唤出时应恢复它，
+  // 而不是误判为「已打开」再隐藏一次。
+  if (
+    chatShown.get(key) &&
+    chatModes.get(key) === 'panel' &&
+    !(chat && !chat.isDestroyed() && (chat.isMinimized() || isChatCompact(chat)))
+  ) {
+    hideChatForContext(ctx)
+  } else {
+    showChatForContext(ctx, 'panel')
+  }
 }
 
 export function closeAgentWindows(agentId: string): void {
@@ -1785,14 +2113,9 @@ export function applyTopLevel(): void {
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }
-  const messagesFocused = Boolean(
-    messagesWin &&
-      !messagesWin.isDestroyed() &&
-      (messagesWin as unknown as { isFocused?: () => boolean }).isFocused?.()
-  )
   for (const win of chatWindows.values()) {
     if (win.isDestroyed()) continue
-    win.setAlwaysOnTop(!messagesFocused, s.topLevel)
+    win.setAlwaysOnTop(chatShouldStayOnTop(win), s.topLevel)
     const ctx = contextForWindow(win)
     applyWindowSpacePolicy(win, ctx?.desktopKey ?? SINGLE_DESKTOP)
   }

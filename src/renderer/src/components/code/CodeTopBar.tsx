@@ -1,5 +1,5 @@
 import type { CodeProjectInfo, CodeReadinessView } from '../../../../shared/code'
-import { RefreshIcon } from '../Icons'
+import { RefreshIcon, WindowMaximizeIcon, WindowRestoreIcon } from '../Icons'
 import {
   ChevronIcon,
   CodeIcon,
@@ -18,8 +18,10 @@ interface Props {
   agentRunning?: boolean
   chatCollapsed: boolean
   explorerCollapsed: boolean
+  windowMaximized: boolean
   onToggleChat: () => void
   onToggleExplorer: () => void
+  onToggleWindowMaximize: () => void
   onRecheck: () => void
   onTrust: (trusted: boolean) => void
   onManageProjects: () => void
@@ -34,8 +36,10 @@ export function CodeTopBar({
   agentRunning,
   chatCollapsed,
   explorerCollapsed,
+  windowMaximized,
   onToggleChat,
   onToggleExplorer,
+  onToggleWindowMaximize,
   onRecheck,
   onTrust,
   onManageProjects,
@@ -163,6 +167,15 @@ export function CodeTopBar({
           aria-label={chatCollapsed ? '展开聊天' : '收起聊天'}
         >
           <PanelRightIcon />
+        </button>
+        <button
+          className="code-icon-btn code-window-btn"
+          onClick={onToggleWindowMaximize}
+          title={windowMaximized ? '还原窗口（双击标题栏）' : '最大化（双击标题栏）'}
+          aria-label={windowMaximized ? '还原窗口' : '最大化'}
+          aria-pressed={windowMaximized}
+        >
+          {windowMaximized ? <WindowRestoreIcon size={15} /> : <WindowMaximizeIcon size={15} />}
         </button>
       </div>
     </header>

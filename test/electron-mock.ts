@@ -75,6 +75,14 @@ export class BrowserWindow {
   private visible = false
   private resizable = true
   private minimum = { width: 0, height: 0 }
+  private minimized = false
+  private maximized = false
+  private fullscreen = false
+  private fullscreenable = true
+  private minimizable = true
+  private maximizable = true
+  private alwaysOnTop = false
+  private normalBounds: { x: number; y: number; width: number; height: number } | null = null
   webContents = {
     id: nextWebContentsId++,
     send: () => undefined,
@@ -120,10 +128,51 @@ export class BrowserWindow {
     return this.visible
   }
   isMinimized(): boolean {
-    return false
+    return this.minimized
+  }
+  minimize(): void {
+    this.minimized = true
+  }
+  isMaximized(): boolean {
+    return this.maximized
+  }
+  maximize(): void {
+    if (this.maximized) return
+    this.normalBounds = { ...this.bounds }
+    this.bounds = { ...screen.getPrimaryDisplay().workArea }
+    this.maximized = true
+  }
+  unmaximize(): void {
+    if (!this.maximized) return
+    this.maximized = false
+    if (this.normalBounds) this.bounds = this.normalBounds
+  }
+  isFullScreen(): boolean {
+    return this.fullscreen
+  }
+  setFullScreen(value: boolean): void {
+    this.fullscreen = value
+  }
+  setFullScreenable(value: boolean): void {
+    this.fullscreenable = value
+  }
+  isFullScreenable(): boolean {
+    return this.fullscreenable
+  }
+  setMinimizable(value: boolean): void {
+    this.minimizable = value
+  }
+  isMinimizable(): boolean {
+    return this.minimizable
+  }
+  setMaximizable(value: boolean): void {
+    this.maximizable = value
+  }
+  isMaximizable(): boolean {
+    return this.maximizable
   }
   restore(): void {
-    /* ignore */
+    this.minimized = false
   }
   on(): void {
     /* ignore */
@@ -152,8 +201,11 @@ export class BrowserWindow {
   setPosition(x: number, y: number): void {
     this.bounds = { ...this.bounds, x, y }
   }
-  setAlwaysOnTop(): void {
-    /* ignore */
+  setAlwaysOnTop(value: boolean): void {
+    this.alwaysOnTop = value
+  }
+  isAlwaysOnTop(): boolean {
+    return this.alwaysOnTop
   }
   setBackgroundColor(_color: string): void {
     /* ignore */

@@ -182,6 +182,16 @@ export class NotificationManager {
     }
   }
 
+  /** 收件箱状态变化后同步托盘、宠物和所有对话窗口的徽标 / 列表 */
+  private announceChange(): void {
+    try {
+      refreshTray()
+    } catch {
+      /* ignore */
+    }
+    void emitAll({ type: 'notification:changed' })
+  }
+
   private state(): ProactiveState {
     return readDataJson<ProactiveState>('proactive-state.json', {})
   }
@@ -477,11 +487,7 @@ export class NotificationManager {
           }
         : { status, read: true, resolvedAt: n.resolvedAt ?? Date.now() }
     )
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
+    this.announceChange()
     return { ok: true }
   }
 
@@ -493,6 +499,71 @@ export class NotificationManager {
     return this.setStatus(id, 'dismissed')
   }
 
+  /**
+   * 一键完成收件箱里所有待处理提醒。
+   * 与 inboxPendingCount / inboxBuckets 同一口径：只处理 new / seen；
+   * 稍后提醒、观察候选、每日简报指针和旧版按智能体分收件箱的记录保持原样。
+   */
+  completePending(skipCommitmentIds?: Set<string>): number {
+    const rows = readJsonl<AppNotification>('notifications.jsonl')
+    let changed = 0
+    const now = Date.now()
+    const next = rows.map((r) => {
+      if (isLegacyAgentInbox(r) || r.source === 'digest') return r
+      // 待确认承诺由承诺区单独列一次；一键完成时按「忽略」处理，不在这里重复计完成
+      if (r.kind === 'commitment' && r.commitmentId && skipCommitmentIds?.has(r.commitmentId)) {
+        return r
+      }
+      const status = r.status ?? (r.observed ? 'candidate' : r.read ? 'seen' : 'new')
+      if (status !== 'new' && status !== 'seen') return r
+      changed += 1
+      return {
+        ...r,
+        status: 'done' as NotificationStatus,
+        read: true,
+        resolvedAt: r.resolvedAt ?? now
+      }
+    })
+    if (!changed) return 0
+    writeJsonl('notifications.jsonl', next)
+    this.announceChange()
+    return changed
+  }
+
+  /**
+   * 用户已在聊天窗口看到任务结果：把同一次对话任务完成时写进收件箱的提醒一并标为完成。
+   * 只认宿主自动写入的完成提醒（按 taskId + dedupeKey 精确匹配），不碰提问、承诺、
+   * 稍后提醒，也不碰智能体用 inbox_send 发来的额外消息。
+   */
+  completeTasks(taskIds: string[]): number {
+    const ids = new Set(
+      (Array.isArray(taskIds) ? taskIds : []).filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      )
+    )
+    if (!ids.size) return 0
+    const rows = readJsonl<AppNotification>('notifications.jsonl')
+    let changed = 0
+    const now = Date.now()
+    const next = rows.map((r) => {
+      if (!r.taskId || !ids.has(r.taskId)) return r
+      if (!(r.dedupeKey ?? '').startsWith('task-completion-shared:')) return r
+      const status = r.status ?? (r.observed ? 'candidate' : r.read ? 'seen' : 'new')
+      if (status !== 'new' && status !== 'seen') return r
+      changed += 1
+      return {
+        ...r,
+        status: 'done' as NotificationStatus,
+        read: true,
+        resolvedAt: r.resolvedAt ?? now
+      }
+    })
+    if (!changed) return 0
+    writeJsonl('notifications.jsonl', next)
+    this.announceChange()
+    return changed
+  }
+
   snooze(id: string, ms: number): { ok: boolean } {
     const n = this.find(id)
     if (!n) return { ok: false }
@@ -502,11 +573,7 @@ export class NotificationManager {
       snoozedUntil: Date.now() + duration,
       read: true
     })
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
+    this.announceChange()
     return { ok: true }
   }
 
@@ -595,11 +662,7 @@ export class NotificationManager {
   delete(id: string): void {
     const rows = readJsonl<AppNotification>('notifications.jsonl').filter((r) => r.id !== id)
     writeJsonl('notifications.jsonl', rows)
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
+    this.announceChange()
   }
 
   clear(): void {
@@ -608,6 +671,7 @@ export class NotificationManager {
     state.queues = {}
     state.notified = {}
     this.saveState(state)
+    this.announceChange()
   }
 
   /**
@@ -632,11 +696,7 @@ export class NotificationManager {
     })
     if (!changed) return 0
     writeJsonl('notifications.jsonl', next)
-    try {
-      refreshTray()
-    } catch {
-      /* ignore */
-    }
+    this.announceChange()
     return changed
   }
 

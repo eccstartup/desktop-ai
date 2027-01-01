@@ -65,6 +65,31 @@ export function ExpandIcon({ size = 16, className }: IconProps) {
   )
 }
 
+export function WindowMinimizeIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M5 12h14" />
+    </svg>
+  )
+}
+
+export function WindowMaximizeIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="5" y="5" width="14" height="14" rx="1.4" />
+    </svg>
+  )
+}
+
+export function WindowRestoreIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className}>
+      <rect x="4.5" y="8" width="11.5" height="11.5" rx="1.4" />
+      <path d="M8 8V6.4A1.4 1.4 0 0 1 9.4 5h8.2A1.4 1.4 0 0 1 19 6.4v8.2a1.4 1.4 0 0 1-1.4 1.4H16" />
+    </svg>
+  )
+}
+
 export function SendIcon({ size = 18, className }: IconProps) {
   return (
     <svg {...base(size)} className={className}>

@@ -327,6 +327,13 @@ kbd {
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
 }
 
+/* 原生最大化到工作区后去掉透明窗口的圆角与阴影，让面板真正贴满屏幕边缘 */
+.chat--maximized .panel {
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* 四边 / 四角的拖拽缩放热区：悬停显示对应方向的缩放光标 */
 .panel-resize-edge {
   position: absolute;
@@ -459,6 +466,20 @@ kbd {
   display: flex;
   gap: 2px;
   -webkit-app-region: no-drag;
+}
+
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 3px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
+  -webkit-app-region: no-drag;
+}
+
+.window-controls-btn {
+  width: 26px;
 }
 
 .icon-btn {
@@ -2119,6 +2140,142 @@ body.composer-resizing * {
   font-size: 11px;
   color: rgba(var(--muted-rgb), 0.75);
   margin-top: 2px;
+}
+
+/* ---------------- Skydive 收起小圆点 ---------------- */
+
+.chat--skyball {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.skyball {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  outline: none;
+  animation: skyball-in 0.18s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+
+.skyball:active {
+  cursor: grabbing;
+}
+
+.skyball:focus-visible .skyball-face {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 10px 24px rgba(0, 0, 0, 0.42);
+}
+
+.skyball-face {
+  position: relative;
+  z-index: 1;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.32), transparent 46%),
+    linear-gradient(150deg, #ffc06b, #ff7a45 62%, #e35c2b);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.skyball-face svg {
+  width: 66px;
+  height: 66px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
+}
+
+.skyball-pulse {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(255, 178, 87, 0.62);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.skyball--listening .skyball-pulse {
+  animation: skyball-ring 2.2s ease-out infinite;
+}
+
+.skyball--connecting .skyball-pulse,
+.skyball--thinking .skyball-pulse {
+  border-color: rgba(255, 178, 87, 0.72);
+  animation: skyball-ring 1.5s ease-out infinite;
+}
+
+.skyball--speaking .skyball-pulse {
+  border-color: rgba(110, 231, 168, 0.85);
+  animation: skyball-ring 1.05s ease-out infinite;
+}
+
+.skyball--listening .skyball-face {
+  animation: skyball-breathe 2.4s ease-in-out infinite;
+}
+
+.skyball--speaking .skyball-face {
+  animation: skyball-talk 0.34s ease-in-out infinite alternate;
+}
+
+@keyframes skyball-in {
+  from {
+    opacity: 0;
+    transform: scale(0.42);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes skyball-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+@keyframes skyball-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes skyball-talk {
+  from {
+    transform: translateY(1px) scale(1);
+  }
+  to {
+    transform: translateY(-2px) scale(1.055);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skyball,
+  .skyball-face,
+  .skyball-pulse {
+    animation: none !important;
+  }
 }
 
 .chat--panel .toast {
@@ -9498,6 +9655,19 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
 .code-icon-btn:hover {
   background: rgba(var(--fg-rgb), 0.08);
   color: var(--text);
+}
+.code-window-btn {
+  position: relative;
+  margin-left: 4px;
+}
+.code-window-btn::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: -5px;
+  width: 1px;
+  background: var(--line);
 }
 .code-notice {
   position: fixed;

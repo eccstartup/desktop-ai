@@ -74,7 +74,10 @@ import {
   SendIcon,
   SpeakerIcon,
   StopIcon,
-  MessagesIcon
+  MessagesIcon,
+  WindowMinimizeIcon,
+  WindowMaximizeIcon,
+  WindowRestoreIcon
 } from '../components/Icons'
 import { CodeIcon } from '../components/code/CodeIcons'
 import { useRecorder } from '../hooks/useRecorder'
@@ -411,6 +414,8 @@ interface TurnRowActions {
   runPlan: (m: Msg) => void
   dropPlan: (id: string) => void
   setHistoryTask: (v: { taskId: string; evidenceId?: string }) => void
+  /** 在消息上点过：把这次任务完成时写进收件箱的提醒一并结清 */
+  ackTask: (taskId: string) => void
 }
 
 interface TurnRowProps {
@@ -457,7 +462,7 @@ function MessageFileRefs({
  * 其它消息的文本对象没变，就直接复用上一次的渲染结果。
  */
 const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: TurnRowProps) {
-  const { showToast, openImage, openAttachment, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask } =
+  const { showToast, openImage, openAttachment, loadEvidenceImage, speakOrStop, retry, runPlan, dropPlan, setHistoryTask, ackTask } =
     actions
 
   const planCard = (m: Msg) => (
@@ -550,7 +555,12 @@ const TurnRow = memo(function TurnRow({ m, speaking, planRunning, actions }: Tur
   }
 
   return (
-      <div className="msg msg--bot">
+      <div
+        className="msg msg--bot"
+        onPointerDown={() => {
+          if (m.taskId && !m.pending) ackTask(m.taskId)
+        }}
+      >
         <div className="bot-body">
           {m.text ? (
             <Markdown text={m.text} streaming={m.pending === true} />
@@ -770,6 +780,9 @@ export function ChatApp() {
   const [chatModelReady, setChatModelReady] = useState<boolean | null>(null)
   const [agent, setAgent] = useState<AgentIdentity | null>(null)
   const [mode, setMode] = useState<'bubble' | 'panel'>('bubble')
+  const [windowMaximized, setWindowMaximized] = useState(false)
+  /** 当前窗口是否真的在看；收起成小圆点时不会被当成「已读聊天结果」 */
+  const [chatFocused, setChatFocused] = useState(() => document.hasFocus())
   const [turns, setTurns] = useState<Msg[]>([])
   const [input, setInput] = useState('')
   const [inputHeight, setInputHeight] = useState<number | null>(() => {
@@ -907,6 +920,13 @@ export function ChatApp() {
 
   /** 右下角拖拽缩放手柄：指针按下时的屏幕坐标 + 最近一次要发送的增量（rAF 合帧） */
   const resizeCleanupRef = useRef<(() => void) | null>(null)
+  /** Skydive 小圆点：按住拖动，没移动才算点击展开 */
+  const skyballDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
   const resizeDragRef = useRef<{
     pointerId: number
     x: number
@@ -925,7 +945,7 @@ export function ChatApp() {
     e: ReactPointerEvent<HTMLDivElement>,
     edge: ChatResizeEdge = 'se'
   ): void => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || windowMaximized) return
     e.preventDefault()
     resizeCleanupRef.current?.()
     const target = e.currentTarget
@@ -982,6 +1002,18 @@ export function ChatApp() {
     window.addEventListener('blur', onCancel)
   }
   useEffect(() => () => resizeCleanupRef.current?.(), [])
+
+  const minimizeWindow = (): void => {
+    void window.zhiliao.windowMinimize().catch(() => undefined)
+  }
+  const toggleWindowMaximize = (): void => {
+    void window.zhiliao
+      .windowToggleMaximize()
+      .then((result) => {
+        if (result.state) setWindowMaximized(result.state.maximized || result.state.fullscreen)
+      })
+      .catch(() => undefined)
+  }
 
   /** 输入框上沿的分隔条：上下拖拽调整输入框高度，松手后写入 localStorage。 */
   const composerResizeCleanupRef = useRef<(() => void) | null>(null)
@@ -1087,6 +1119,13 @@ export function ChatApp() {
   const endCallRef = useRef<() => void>(() => {})
   const skydiveRef = useRef(false)
   const [skydiveActive, setSkydiveActive] = useState(false)
+  const [skydiveCompact, setSkydiveCompact] = useState(false)
+  const skydiveCompactRef = useRef(false)
+  skydiveCompactRef.current = skydiveCompact
+  const compactBusyRef = useRef(false)
+  const compactTimerRef = useRef<number | null>(null)
+  /** 已经通知主进程结清过收件箱的任务 id，避免流式刷新时重复发 IPC */
+  const ackedInboxTasksRef = useRef<Set<string>>(new Set())
   const phaseRef = useRef<CallPhase>('off')
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null)
   const voiceRef = useRef<VoiceTurn>(newVoiceTurn())
@@ -2087,14 +2126,35 @@ export function ChatApp() {
     onTranscript({ kind: 'clear-live' })
   }, [onTranscript])
 
+  /** 通话结束 / 异常中断时确保从 Skydive 小圆点恢复成对话窗口 */
+  const releaseSkydiveCompact = useCallback(() => {
+    if (compactTimerRef.current !== null) {
+      window.clearTimeout(compactTimerRef.current)
+      compactTimerRef.current = null
+    }
+    if (!skydiveCompactRef.current) return
+    compactBusyRef.current = true
+    void window.zhiliao
+      .callCompact(false)
+      .catch(() => undefined)
+      .finally(() => {
+        if (skydiveCompactRef.current) {
+          skydiveCompactRef.current = false
+          setSkydiveCompact(false)
+        }
+        compactBusyRef.current = false
+      })
+  }, [])
+
   const finishRealtimeCall = useCallback(() => {
     callRef.current = false
     skydiveRef.current = false
     setSkydiveActive(false)
+    releaseSkydiveCompact()
     cleanupRealtimeLocal()
     setCallHint('')
     setPhase('off')
-  }, [cleanupRealtimeLocal, setPhase])
+  }, [cleanupRealtimeLocal, releaseSkydiveCompact, setPhase])
 
   const handleRealtimeEvent = useCallback(
     (event: RealtimeVoiceEvent) => {
@@ -2355,6 +2415,7 @@ export function ChatApp() {
     voiceAwaitingAgentRef.current = false
     skydiveRef.current = false
     setSkydiveActive(false)
+    releaseSkydiveCompact()
     if (realtimeRef.current) {
       void window.zhiliao.realtimeStop()
       realtimeRef.current = false
@@ -2373,7 +2434,67 @@ export function ChatApp() {
     abortVoiceTurn()
     recorder.cancel()
     setPhase('off')
-  }, [abortVoiceTurn, onTranscript, recorder, setPhase])
+  }, [abortVoiceTurn, onTranscript, recorder, releaseSkydiveCompact, setPhase])
+
+  /** Skydive 收起：先播一小段圆点出现的动画，再把窗口真正缩成 104×104 */
+  const collapseSkydive = useCallback(() => {
+    if (!skydiveRef.current || skydiveCompactRef.current || compactBusyRef.current) return
+    compactBusyRef.current = true
+    skydiveCompactRef.current = true
+    setSkydiveCompact(true)
+    if (compactTimerRef.current !== null) window.clearTimeout(compactTimerRef.current)
+    compactTimerRef.current = window.setTimeout(() => {
+      compactTimerRef.current = null
+      if (!skydiveRef.current) {
+        // 收起动画还没播完通话就结束了：不要再把窗口缩成小圆点
+        skydiveCompactRef.current = false
+        setSkydiveCompact(false)
+        compactBusyRef.current = false
+        return
+      }
+      void window.zhiliao
+        .callCompact(true)
+        .then((r) => {
+          if (r.ok) return
+          skydiveCompactRef.current = false
+          setSkydiveCompact(false)
+          compactBusyRef.current = false
+        })
+        .catch(() => {
+          skydiveCompactRef.current = false
+          setSkydiveCompact(false)
+          compactBusyRef.current = false
+        })
+    }, 160)
+  }, [])
+
+  const expandSkydive = useCallback(() => {
+    if (!skydiveCompactRef.current || compactBusyRef.current) return
+    compactBusyRef.current = true
+    void window.zhiliao
+      .callCompact(false)
+      .then((r) => {
+        if (!r.ok) {
+          compactBusyRef.current = false
+          return
+        }
+        // 主进程通常先发出 call:compact(false) 事件；没收到时在这里兜底展开
+        if (!skydiveCompactRef.current) return
+        skydiveCompactRef.current = false
+        setSkydiveCompact(false)
+        compactBusyRef.current = false
+      })
+      .catch(() => {
+        compactBusyRef.current = false
+      })
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (compactTimerRef.current !== null) window.clearTimeout(compactTimerRef.current)
+    },
+    []
+  )
 
   const askSelectionRef = useRef(askSelection)
   askSelectionRef.current = askSelection
@@ -2409,6 +2530,71 @@ export function ChatApp() {
       .catch(() => undefined)
   }, [])
 
+  // 只有窗口真的在前台、并且看的是对话（不是收件箱 / 简报 / 历史）时，
+  // 才把当前会话里已经完成的任务结果视为用户已经看过。
+  useEffect(() => {
+    const sync = (): void => setChatFocused(document.hasFocus())
+    window.addEventListener('focus', sync)
+    window.addEventListener('blur', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('blur', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!chatFocused || inboxOpen || todayOpen || scriptsOpen || historyOpen || historyTask) return
+    const ids: string[] = []
+    for (const m of turns) {
+      if (m.role !== 'assistant' || !m.taskId || m.pending) continue
+      const finished =
+        m.taskStatus === 'done' ||
+        m.taskStatus === 'failed' ||
+        (!m.taskStatus && Boolean(m.text.trim() || m.error))
+      if (!finished || ackedInboxTasksRef.current.has(m.taskId)) continue
+      ackedInboxTasksRef.current.add(m.taskId)
+      ids.push(m.taskId)
+    }
+    if (!ids.length) return
+    void window.zhiliao
+      .notificationsAckTasks(ids)
+      .then((r) => {
+        if (r.completed > 0) refreshInboxCount()
+      })
+      .catch(() => {
+        // 发送失败时允许下次聚焦 / 切换会话再试
+        for (const id of ids) ackedInboxTasksRef.current.delete(id)
+      })
+  }, [
+    chatFocused,
+    turns,
+    inboxOpen,
+    todayOpen,
+    scriptsOpen,
+    historyOpen,
+    historyTask,
+    refreshInboxCount
+  ])
+
+  /** 用户在某条任务结果上点了一下：即使窗口焦点状态来得慢，也立刻结清对应收件箱提醒 */
+  const ackInboxTask = useCallback(
+    (taskId: string): void => {
+      if (!taskId || ackedInboxTasksRef.current.has(taskId)) return
+      ackedInboxTasksRef.current.add(taskId)
+      void window.zhiliao
+        .notificationsAckTasks([taskId])
+        .then((r) => {
+          if (r.completed > 0) refreshInboxCount()
+        })
+        .catch(() => {
+          ackedInboxTasksRef.current.delete(taskId)
+        })
+    },
+    [refreshInboxCount]
+  )
+
   useEffect(() => {
     const refresh = (): void => {
       void window.zhiliao
@@ -2432,6 +2618,10 @@ export function ChatApp() {
 
   // 主进程在窗口还没加载完时打开简报，会把请求暂存下来，这里挂载后取走
   useEffect(() => {
+    void window.zhiliao
+      .windowState()
+      .then((state) => setWindowMaximized(Boolean(state?.maximized || state?.fullscreen)))
+      .catch(() => undefined)
     void window.zhiliao
       .chatMode()
       .then((mode) => {
@@ -2520,6 +2710,9 @@ export function ChatApp() {
         case 'ui:focus-composer':
           window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 60)
           break
+        case 'window:state':
+          setWindowMaximized(evt.state.maximized || evt.state.fullscreen)
+          break
         case 'briefing:new':
         case 'briefing:updated':
           refreshBriefingUnreadRef.current()
@@ -2559,6 +2752,9 @@ export function ChatApp() {
         case 'notification:new':
           refreshInboxCount()
           break
+        case 'notification:changed':
+          refreshInboxCount()
+          break
         case 'briefing:open':
           setTodayBriefingId(
             evt.briefingId && evt.briefingId !== 'latest' ? evt.briefingId : null
@@ -2584,6 +2780,15 @@ export function ChatApp() {
         case 'call:toggle':
           if (callRef.current) endCallRef.current()
           else void startCallRef.current()
+          break
+        case 'call:compact':
+          if (!evt.compact && compactTimerRef.current !== null) {
+            window.clearTimeout(compactTimerRef.current)
+            compactTimerRef.current = null
+          }
+          skydiveCompactRef.current = evt.compact
+          setSkydiveCompact(evt.compact)
+          compactBusyRef.current = false
           break
         case 'skydive:toggle':
           if (callRef.current) endCallRef.current()
@@ -4833,14 +5038,33 @@ export function ChatApp() {
           <button className="icon-btn" title="设置" onClick={() => void window.zhiliao.openSettings()}>
             <GearIcon size={17} />
           </button>
-          <button
-            className="icon-btn"
-            title="关闭（Esc）"
-            aria-label="关闭"
-            onClick={() => void window.zhiliao.hideChat()}
-          >
-            <CloseIcon size={17} />
-          </button>
+          <div className="window-controls" role="group" aria-label="窗口控制">
+            <button
+              className="icon-btn window-controls-btn"
+              title="最小化"
+              aria-label="最小化"
+              onClick={minimizeWindow}
+            >
+              <WindowMinimizeIcon />
+            </button>
+            <button
+              className="icon-btn window-controls-btn"
+              title={windowMaximized ? '还原窗口（双击标题栏）' : '最大化（双击标题栏）'}
+              aria-label={windowMaximized ? '还原窗口' : '最大化'}
+              aria-pressed={windowMaximized}
+              onClick={toggleWindowMaximize}
+            >
+              {windowMaximized ? <WindowRestoreIcon /> : <WindowMaximizeIcon />}
+            </button>
+            <button
+              className="icon-btn window-controls-btn"
+              title="关闭（Esc）"
+              aria-label="关闭"
+              onClick={() => void window.zhiliao.hideChat()}
+            >
+              <CloseIcon size={17} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -5246,31 +5470,34 @@ export function ChatApp() {
       </footer>
         </>
       )}
-      {(['n', 's', 'e', 'w', 'ne', 'nw', 'sw'] as const).map((edge) => (
-        <div
-          key={edge}
-          className={`panel-resize-edge panel-resize-edge--${edge}`}
-          title="拖拽调整窗口大小"
-          aria-hidden="true"
-          onPointerDown={(e) => onPanelResizeDown(e, edge)}
-        />
-      ))}
-      <div
-        className="panel-resize"
-        title="拖拽调整窗口大小"
-        aria-label="拖拽调整窗口大小"
-        onPointerDown={(e) => onPanelResizeDown(e, 'se')}
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-          <path
-            d="M11 5L5 11M11 9L9 11"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
+      {!windowMaximized &&
+        (['n', 's', 'e', 'w', 'ne', 'nw', 'sw'] as const).map((edge) => (
+          <div
+            key={edge}
+            className={`panel-resize-edge panel-resize-edge--${edge}`}
+            title="拖拽调整窗口大小"
+            aria-hidden="true"
+            onPointerDown={(e) => onPanelResizeDown(e, edge)}
           />
-        </svg>
-      </div>
+        ))}
+      {!windowMaximized && (
+        <div
+          className="panel-resize"
+          title="拖拽调整窗口大小"
+          aria-label="拖拽调整窗口大小"
+          onPointerDown={(e) => onPanelResizeDown(e, 'se')}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M11 5L5 11M11 9L9 11"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
     </div>
   )
 
@@ -5367,6 +5594,74 @@ export function ChatApp() {
     )
   }
 
+  const onSkyballPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    skyballDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.screenX,
+      startY: e.screenY,
+      moved: false
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* 个别环境不支持 pointer capture，窗口级事件仍能完成拖拽 */
+    }
+  }
+
+  const onSkyballPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const d = skyballDragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    if (!d.moved) {
+      if (Math.hypot(e.screenX - d.startX, e.screenY - d.startY) < 4) return
+      d.moved = true
+      window.zhiliao.callCompactDragStart(d.startX, d.startY)
+    }
+    window.zhiliao.callCompactDragMove(e.screenX, e.screenY)
+  }
+
+  const onSkyballPointerEnd = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const d = skyballDragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    skyballDragRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* 指针已释放 */
+    }
+    if (d.moved) {
+      window.zhiliao.callCompactDragEnd()
+      return
+    }
+    if (e.type === 'pointerup') expandSkydive()
+  }
+
+  const renderSkyball = () => (
+    <div
+      className={`skyball skyball--${callPhase}`}
+      role="button"
+      tabIndex={0}
+      aria-label="展开 Skydive 对话（按住可拖动）"
+      title="点击展开 · 按住拖动"
+      onPointerDown={onSkyballPointerDown}
+      onPointerMove={onSkyballPointerMove}
+      onPointerUp={onSkyballPointerEnd}
+      onPointerCancel={onSkyballPointerEnd}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          expandSkydive()
+        }
+      }}
+    >
+      <span className="skyball-pulse" aria-hidden="true" />
+      <span className="skyball-face">
+        <PetAvatar avatar={agent?.avatar ?? 'zhiliao'} size={68} animate={false} />
+      </span>
+    </div>
+  )
+
   const renderCall = () => (
     <div className="call-layer">
       <div className={`call-halo call-halo--${callPhase}`} />
@@ -5378,6 +5673,15 @@ export function ChatApp() {
       </div>
       {renderCallTranscript()}
       <div className="call-actions">
+        {skydiveActive && (
+          <button
+            className="btn btn--ghost"
+            title="收成一个小圆点，不挡桌面"
+            onClick={collapseSkydive}
+          >
+            收起
+          </button>
+        )}
         {(callPhase === 'speaking' || callPhase === 'thinking') && (
           <button className="btn btn--ghost" onClick={interruptCall}>
             打断
@@ -5389,7 +5693,7 @@ export function ChatApp() {
       </div>
       <div className="call-hint">
         {skydiveActive
-          ? '说完就做、边做边说；随时开口插话调整，再点肚子或按 Esc 结束'
+          ? '说完就做、边做边说；点「收起」缩成小圆点，再点小圆点展开；再点肚子或按 Esc 结束'
           : realtimeActive
             ? '千问实时语音 · 直接开口就能打断'
             : '随时开口就能打断，正在想的时候也可以'}
@@ -5415,7 +5719,8 @@ export function ChatApp() {
       retry: onRetry,
       runPlan: onRunPlan,
       dropPlan,
-      setHistoryTask: onHistoryTask
+      setHistoryTask: onHistoryTask,
+      ackTask: ackInboxTask
     }),
     [
       showToast,
@@ -5426,12 +5731,18 @@ export function ChatApp() {
       onRetry,
       onRunPlan,
       dropPlan,
-      onHistoryTask
+      onHistoryTask,
+      ackInboxTask
     ]
   )
 
+  // Skydive 收起后整个窗口只剩一个小圆球：不带输入框和红点，不挡桌面
+  if (skydiveActive && skydiveCompact) {
+    return <div className="chat chat--skyball">{renderSkyball()}</div>
+  }
+
   return (
-    <div className={`chat chat--${mode}`}>
+    <div className={`chat chat--${mode}${windowMaximized ? ' chat--maximized' : ''}`}>
       {mode === 'panel' ? renderPanel() : renderBubble()}
       {isCall && renderCall()}
       {historyOpen && renderHistory()}

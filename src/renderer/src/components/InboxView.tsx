@@ -54,6 +54,7 @@ export function InboxView({ onClose }: { onClose: () => void }) {
   const [refreshing, setRefreshing] = useState(false)
   const [showObserved, setShowObserved] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const [askDrafts, setAskDrafts] = useState<Record<string, string>>({})
   const [note, setNote] = useState('')
   const [guideOpen, setGuideOpen] = useState(guideInitiallyOpen)
@@ -82,7 +83,13 @@ export function InboxView({ onClose }: { onClose: () => void }) {
     void refresh()
     const off = window.zhiliao.onEvent((evt) => {
       // 打开简报会把对应的「简报已生成」提醒标为已处理，不要留在收件箱里
-      if (evt.type === 'notification:new' || evt.type === 'briefing:updated') void refresh()
+      if (
+        evt.type === 'notification:new' ||
+        evt.type === 'notification:changed' ||
+        evt.type === 'briefing:updated'
+      ) {
+        void refresh()
+      }
     })
     return off
   }, [refresh])
@@ -114,6 +121,27 @@ export function InboxView({ onClose }: { onClose: () => void }) {
   )
   const totalPending =
     buckets.asks.length + buckets.reminders.length + buckets.pendingCommitments.length
+
+  /** 一键清空红色角标：待处理提醒完成，待确认承诺按忽略收尾（不创建新任务） */
+  const completeAll = (): void => {
+    if (totalPending === 0 || completing) return
+    setCompleting(true)
+    void window.zhiliao
+      .notificationsCompleteAll()
+      .then((r) => {
+        if (r.ok === false) {
+          flash('全部完成失败')
+        } else {
+          const commitText = r.commitments
+            ? `，忽略 ${r.commitments} 条待确认承诺`
+            : ''
+          flash(`已完成 ${r.completed} 条提醒${commitText}`)
+        }
+        return refresh()
+      })
+      .catch((err) => flash(err instanceof Error ? err.message : '全部完成失败'))
+      .finally(() => setCompleting(false))
+  }
 
   /** 统一跑一个会改状态的接口：失败时把后端原因提示出来，成功后刷新整个列表。 */
   const perform = (
@@ -486,6 +514,17 @@ export function InboxView({ onClose }: { onClose: () => void }) {
           {totalPending > 0 ? <span className="pill pill--warn">{totalPending} 条待处理</span> : null}
         </div>
         <div className="briefing-top-actions">
+          {totalPending > 0 ? (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              title="一键完成所有待处理提醒；待确认承诺按忽略处理"
+              disabled={completing}
+              onClick={completeAll}
+            >
+              {completing ? '正在完成…' : '全部完成'}
+            </button>
+          ) : null}
           <button
             type="button"
             className="briefing-help"

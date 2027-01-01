@@ -84,6 +84,14 @@ import {
   startChatResize,
   dragChatResize,
   endChatResize,
+  minimizeWindowForSender,
+  toggleWindowMaximizeForSender,
+  windowControlStateForSender,
+  setChatCallActive,
+  setChatCompactForSender,
+  dragChatCompactStart,
+  dragChatCompactMove,
+  dragChatCompactEnd,
   applyTheme,
   consumePendingBriefingOpen,
   consumePendingInboxOpen,
@@ -538,6 +546,10 @@ export function registerIpc(): void {
     endChatResize(event.sender)
     return { ok: true }
   })
+  /** 聊天面板 / 代码工作台的原生窗口能力；归属由发送方 webContents 决定，不接受任意窗口 id */
+  handle('window:minimize', (event) => minimizeWindowForSender(event.sender))
+  handle('window:toggleMaximize', (event) => toggleWindowMaximizeForSender(event.sender))
+  handle('window:state', (event) => windowControlStateForSender(event.sender))
   handle('chat:takePrefill', () => consumePendingChatPrefill())
   handle('ui:bubble', (event) => {
     const ctx = senderContext(event)
@@ -579,6 +591,7 @@ export function registerIpc(): void {
   handle('call:state', (event, active: boolean, phase: string) => {
     // 语音通话期间渲染进程要持续用定时器送音频块；即使窗口被隐藏也不能节流。
     // 通话结束后恢复节流，避免后台窗口继续空转。
+    setChatCallActive(event.sender, Boolean(active))
     try {
       event.sender.setBackgroundThrottling(!active)
     } catch {
@@ -587,6 +600,9 @@ export function registerIpc(): void {
     emitPet({ type: 'call:state', active, phase }, contextForSender(event.sender))
     return { ok: true }
   })
+  handle('call:compact', (event, compact: boolean) =>
+    setChatCompactForSender(event.sender, compact === true)
+  )
 
   /* ---------------- 设置 ---------------- */
 
@@ -2219,6 +2235,29 @@ export function registerIpc(): void {
     if (status !== 'done' && status !== 'dismissed' && status !== 'new') return { ok: false }
     return notificationManager.setStatus(id, status)
   })
+  handle('notifications:completeAll', () => {
+    const pendingCommitments = commitmentManager.list('pending')
+    const completed = notificationManager.completePending(
+      new Set(pendingCommitments.map((c) => c.id))
+    )
+    const commitments = commitmentManager.rejectAllPending()
+    if (completed > 0 || commitments > 0) {
+      emitAll({ type: 'notification:changed' })
+      try {
+        refreshTray()
+      } catch {
+        /* ignore */
+      }
+    }
+    return { ok: true, completed, commitments }
+  })
+  handle('notifications:ackTasks', (_e, taskIds: unknown) => {
+    const ids = Array.isArray(taskIds)
+      ? taskIds.filter((id): id is string => typeof id === 'string')
+      : []
+    const completed = notificationManager.completeTasks(ids)
+    return { ok: true, completed }
+  })
   handle('notifications:snooze', (_e, id: string, ms: number) =>
     notificationManager.snooze(id, Number(ms) || 4 * 3600_000)
   )
@@ -2680,6 +2719,21 @@ export function registerIpc(): void {
   })
 
   let dragOffset: { x: number; y: number } | null = null
+
+  ipcMain.on('call:compact-drag-start', (e, x: number, y: number) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatCompactStart(e.sender, Number(x), Number(y))
+  })
+
+  ipcMain.on('call:compact-drag-move', (e, x: number, y: number) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatCompactMove(e.sender, Number(x), Number(y))
+  })
+
+  ipcMain.on('call:compact-drag-end', (e) => {
+    if (!isAppUrl(e.senderFrame?.url ?? '')) return
+    dragChatCompactEnd(e.sender)
+  })
 
   ipcMain.on('pet:drag-start', (e, x: number, y: number) => {
     if (!isAppUrl(e.senderFrame?.url ?? '')) return

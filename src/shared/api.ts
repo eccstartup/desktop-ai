@@ -86,11 +86,25 @@ import type {
   CodeStateView
 } from './code'
 
+export interface WindowControlState {
+  maximized: boolean
+  fullscreen: boolean
+  minimizable: boolean
+  maximizable: boolean
+}
+
+export interface WindowControlResult {
+  ok: boolean
+  state?: WindowControlState
+}
+
 export type AppEvent =
   | { type: 'expanded'; value: boolean }
   | { type: 'ui:mode'; mode: 'bubble' | 'panel' }
   | { type: 'ui:hidden' }
   | { type: 'ui:focus-composer' }
+  | { type: 'window:state'; state: WindowControlState }
+  | { type: 'call:compact'; compact: boolean }
   | { type: 'call:toggle' }
   | { type: 'call:end' }
   | { type: 'screen:look' }
@@ -169,6 +183,7 @@ export type AppEvent =
   | { type: 'agent:subagent-done'; subagentId: string; ok: boolean; summary?: string }
   | { type: 'agent:subagent-removed'; subagentId: string }
   | { type: 'notification:new'; notification: unknown; queued?: boolean; observed?: boolean }
+  | { type: 'notification:changed' }
   | { type: 'briefing:new'; briefing?: DailyBriefing }
   | { type: 'briefing:updated'; briefingId?: string }
   | { type: 'briefing:open'; briefingId?: string }
@@ -443,6 +458,10 @@ export interface ZhiliaoApi {
   chatResizeStart(edge?: ChatResizeEdge): Promise<{ ok: boolean }>
   chatResizeMove(dx: number, dy: number): Promise<{ ok: boolean }>
   chatResizeEnd(): Promise<{ ok: boolean }>
+  /** 原生窗口控制：只允许聊天面板与代码工作台，由主进程按发送方校验窗口归属 */
+  windowMinimize(): Promise<WindowControlResult>
+  windowToggleMaximize(): Promise<WindowControlResult>
+  windowState(): Promise<WindowControlState | null>
   /** 非激活面板里系统不处理 Caps Lock 中英切换，由主进程用 TIS API 切换输入源 */
   toggleInputSource(): Promise<{ ok: boolean; from?: string; to?: string; reason?: string }>
   chatTakePrefill(): Promise<string | null>
@@ -450,6 +469,11 @@ export interface ZhiliaoApi {
   /** 肚子：进入 / 退出 Skydive 边做边说模式 */
   skydiveToggle(): Promise<{ ok: boolean }>
   callState(active: boolean, phase: string): Promise<{ ok: boolean }>
+  /** Skydive 收起成带宠物头像的小圆球 / 展开回对话窗口 */
+  callCompact(compact: boolean): Promise<{ ok: boolean; compact: boolean }>
+  callCompactDragStart(x: number, y: number): void
+  callCompactDragMove(x: number, y: number): void
+  callCompactDragEnd(): void
   realtimeInfo(): Promise<RealtimeVoiceInfo>
   configureRealtimeConnection(patch: RealtimeConnectionPatch): Promise<{ ok: boolean; error?: string }>
   realtimeStart(skydive?: boolean): Promise<{ ok: boolean; error?: string }>
@@ -959,6 +983,10 @@ export interface ZhiliaoApi {
   ): Promise<{ ok: boolean; autoPaused?: boolean; error?: string }>
   notificationStatus(id: string, status: 'done' | 'dismissed' | 'new'): Promise<{ ok: boolean }>
   notificationSnooze(id: string, ms: number): Promise<{ ok: boolean }>
+  /** 收件箱一键完成：待处理提醒全部标为完成，待确认承诺按忽略处理 */
+  notificationsCompleteAll(): Promise<{ ok: boolean; completed: number; commitments: number }>
+  /** 聊天窗口已经看过的任务结果，把对应收件箱完成提醒一并结清（不再留红点） */
+  notificationsAckTasks(taskIds: string[]): Promise<{ ok: boolean; completed: number }>
   notificationAct(id: string, actionId: string): Promise<{ ok: boolean; error?: string; taskId?: string; watchId?: string }>
   notificationAnswer(
     id: string,

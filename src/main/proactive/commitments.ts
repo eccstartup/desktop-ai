@@ -170,6 +170,33 @@ export class CommitmentManager {
     return { ok: true, candidate: updated ?? candidate }
   }
 
+  /**
+   * 收件箱一键完成时，把还没确认的承诺候选全部按「忽略」收尾。
+   * 不创建关注任务，只让它们离开待处理列表；对应的提醒标为已忽略。
+   */
+  rejectAllPending(): number {
+    const store = this.store()
+    const pending = (store.candidates ?? []).filter((c) => c.status === 'pending')
+    if (!pending.length) return 0
+    const now = Date.now()
+    const pendingIds = new Set(pending.map((c) => c.id))
+    this.save({
+      ...store,
+      candidates: (store.candidates ?? []).map((c) =>
+        pendingIds.has(c.id) ? { ...c, status: 'rejected' as const, updatedAt: now } : c
+      )
+    })
+    for (const candidate of pending) {
+      if (!candidate.notificationId) continue
+      notificationManager.patch(candidate.notificationId, {
+        status: 'dismissed',
+        read: true,
+        resolvedAt: now
+      })
+    }
+    return pending.length
+  }
+
   /** 清理很久以前已处理的候选，避免文件无限增长 */
   prune(maxAgeMs = 30 * 24 * 3600_000): number {
     const cutoff = Date.now() - maxAgeMs

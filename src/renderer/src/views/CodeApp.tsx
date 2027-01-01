@@ -57,6 +57,7 @@ export function CodeApp() {
   const [activePath, setActivePath] = useState<string | null>(null)
   const [projectKey, setProjectKey] = useState(0)
   const [chatCollapsed, setChatCollapsed] = useState(false)
+  const [windowMaximized, setWindowMaximized] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null)
   const [projects, setProjects] = useState<CodeProjectSummary[]>([])
@@ -321,9 +322,37 @@ export function CodeApp() {
     [scheduleRefresh]
   )
 
+  useEffect(() => {
+    let alive = true
+    void window.zhiliao
+      .windowState()
+      .then((stateValue) => {
+        if (alive) setWindowMaximized(Boolean(stateValue?.maximized || stateValue?.fullscreen))
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const toggleWindowMaximize = useCallback(() => {
+    void window.zhiliao
+      .windowToggleMaximize()
+      .then((result) => {
+        if (result.state) {
+          setWindowMaximized(result.state.maximized || result.state.fullscreen)
+        }
+      })
+      .catch(() => undefined)
+  }, [])
+
   // 事件订阅：code:* 由这里处理；agent:* 由右侧 CodeChat 自己按 taskId 订阅。
   useEffect(() => {
     const off = window.zhiliao.onEvent((event: AppEvent) => {
+      if (event.type === 'window:state') {
+        setWindowMaximized(event.state.maximized || event.state.fullscreen)
+        return
+      }
       if (event.type === 'agent:done' || event.type === 'agent:stopped') {
         // 宿主会把任务最终结果写进代码会话；这里刷新一次让 session.taskId / taskStatus 跟上。
         scheduleRefresh(false)
@@ -1066,8 +1095,10 @@ export function CodeApp() {
         agentRunning={agentRunning}
         chatCollapsed={chatCollapsed}
         explorerCollapsed={explorerCollapsed}
+        windowMaximized={windowMaximized}
         onToggleChat={() => setChatCollapsed((value) => !value)}
         onToggleExplorer={() => setExplorerCollapsed((value) => !value)}
+        onToggleWindowMaximize={toggleWindowMaximize}
         onRecheck={() => void recheck()}
         onTrust={(nextTrusted) => void setTrust(nextTrusted)}
         onManageProjects={openProjectManager}
