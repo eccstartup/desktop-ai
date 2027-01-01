@@ -20,6 +20,10 @@ export interface Msg {
   spoken?: string
   error?: string
   pending?: boolean
+  /** 当前任务这一轮开始的时间（用于思考过程的用时显示） */
+  startedAt?: number
+  /** 任务结束时的总用时；重启恢复的旧回合没有这个值 */
+  elapsedMs?: number
   usage?: { costUsd: number; promptTokens: number; completionTokens: number }
   /** 模型给的操作计划（需要用户点确认） */
   plan?: AgentStep[]
@@ -147,6 +151,7 @@ export function taskToMsg(task: AgentTask): Msg {
     error: task.status === 'failed' ? task.summary : undefined,
     pending: task.status === 'running' || task.status === 'queued',
     taskStatus: task.status,
+    ...(task.status === 'running' ? { startedAt: task.createdAt } : {}),
     taskId: task.id,
     brief: task.brief,
     completionReport: task.completionReport,

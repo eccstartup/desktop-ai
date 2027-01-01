@@ -16,6 +16,7 @@ import type { AgentStep } from '../../shared/types'
 import type {
   AgentBudget,
   AgentStartOptions,
+  AgentStartResult,
   AgentTask,
   BudgetDecision,
   BudgetKind,
@@ -295,6 +296,8 @@ export class AgentRuntime {
   /** 对等消息的「插进来」与「排队」队列，按目标身份分开 */
   private insertQueues = new Map<string, LiveTask[]>()
   private foregroundQueues = new Map<string, LiveTask[]>()
+  /** 每个身份最近一次完成的任务（目标 + 结论），供排在其后的聊天任务接续上下文。 */
+  private lastCompletionByAgent = new Map<string, { goal: string; summary: string }>()
   /** 被「插进来」消息暂停的前台任务栈；插进来的任务处理完后按后进先出恢复 */
   private pausedForegroundByAgent = new Map<string, string[]>()
   /** 全局唯一 UI 执行权；desktopKey 可以是任务发起桌面以外的桌面 */
@@ -679,7 +682,7 @@ export class AgentRuntime {
     resumeFrom?: AgentTask,
     onTaskCreated?: (taskId: string) => void,
     prepareInput?: (taskId: string) => Promise<void>
-  ): Promise<{ taskId: string; error?: string }> {
+  ): Promise<AgentStartResult> {
     const settings = getSettings()
     const text = (goal ?? '').trim()
     if (!text) return { taskId: '', error: '目标不能为空' }
@@ -726,7 +729,7 @@ export class AgentRuntime {
     opts: AgentStartOptions,
     resumeFrom?: AgentTask,
     onTaskCreated?: (taskId: string) => void
-  ): Promise<{ taskId: string; error?: string }> {
+  ): Promise<AgentStartResult> {
     const { id: taskId, source, agentId, originDesktopKey } = pending
     const settings = getSettings()
     const agent = getAgentOrMain(agentId)
@@ -752,8 +755,8 @@ export class AgentRuntime {
       return { taskId: '', error: `「${agent.name}」当前在所有桌面都隐藏，不能开始工作` }
     }
     const needsForeground = Boolean(resumeFrom) || source === 'chat' || source === 'im' || source === 'code'
-    if (needsForeground && this.foregroundByAgent.has(agentId)) {
-      return { taskId: '', error: '当前有任务正在执行，请先停止或等待它结束' }
+    if (needsForeground && this.foregroundByAgent.has(agentId) && opts.delivery !== 'queue') {
+      return this.busyStartResult(agentId)
     }
     const modelOverride = env.model
       ? `${env.model.providerId ? `${env.model.providerId}/` : ''}${env.model.model}`
@@ -1096,9 +1099,13 @@ export class AgentRuntime {
     }
     // 所有异步准备都已完成。从最后一次检查到登记前台任务之间不能再 await。
     const cancelled = this.preparing.get(taskId) !== pending || !presenceManager.isAgentActive(agentId)
-    if (cancelled || (needsForeground && this.foregroundByAgent.has(agentId))) {
+    if (cancelled) {
       extensionDetach?.()
-      return { taskId: '', error: cancelled ? '任务启动已取消' : '当前有任务正在执行，请先停止或等待它结束' }
+      return { taskId: '', error: '任务启动已取消' }
+    }
+    if (needsForeground && this.foregroundByAgent.has(agentId) && opts.delivery !== 'queue') {
+      extensionDetach?.()
+      return this.busyStartResult(agentId)
     }
     if (!resumeFrom && source === 'chat' && task.sessionId && opts.chatSession) {
       try {
@@ -1268,6 +1275,37 @@ export class AgentRuntime {
       return { taskId }
     }
 
+    // 聊天 / 代码任务可以显式排队：身份正在执行别的任务时不拒绝，排到当前任务结束之后。
+    // 任务此时已准备完毕（会话回合、上下文和检查点都写好），启动时照常发 agent:start。
+    if (
+      (source === 'chat' || source === 'code') &&
+      delivery === 'queue' &&
+      activeForegroundTask
+    ) {
+      state.task.status = 'queued'
+      const queue = this.foregroundQueues.get(agentId) ?? []
+      queue.push(state)
+      this.foregroundQueues.set(agentId, queue)
+      this.persist(state.task)
+      this.emit({
+        type: 'agent:queued',
+        taskId,
+        goal: text,
+        source,
+        position: queue.length,
+        delivery: 'queue',
+        ...(task.sessionId ? { sessionId: task.sessionId } : {}),
+        ...(opts.displayText ? { displayText: opts.displayText } : {}),
+        ...(opts.references?.length ? { references: opts.references } : {}),
+        ...(opts.imageDataUrl ? { imageDataUrl: opts.imageDataUrl } : {}),
+        ...(opts.fromVoice ? { fromVoice: true } : {})
+      })
+      if (task.chatUserTurnId) {
+        this.emit({ type: 'sessions:changed', sessionId: task.sessionId, agentId })
+      }
+      return { taskId, queued: true, position: queue.length }
+    }
+
     this.launchForeground(state)
     if (task.chatUserTurnId) {
       this.emit({ type: 'sessions:changed', sessionId: task.sessionId, agentId })
@@ -1376,6 +1414,25 @@ export class AgentRuntime {
     })
   }
 
+  /** 身份正忙时的结构化结果：界面可据此选择「等完成后排队」还是「打断改做」。 */
+  private busyStartResult(agentId: string): AgentStartResult {
+    const activeId = this.foregroundByAgent.get(agentId)
+    const active = activeId ? this.live.get(activeId) : undefined
+    return {
+      taskId: '',
+      error: '当前有任务正在执行，请先停止或等待它结束',
+      ...(active
+        ? {
+            busy: {
+              taskId: active.task.id,
+              source: active.opts.source ?? active.task.source ?? 'chat',
+              goal: active.task.goal
+            }
+          }
+        : {})
+    }
+  }
+
   private preemptBackground(agentId: string): void {
     const bgId = this.backgroundByAgent.get(agentId)
     if (!bgId) return
@@ -1389,6 +1446,8 @@ export class AgentRuntime {
   private launchForeground(state: LiveTask): void {
     const agentId = state.task.agentId
     state.task.status = 'running'
+    // 排队期间不计入本轮执行用时（界面上的用时 / 预算都从真正开始执行算起）。
+    state.startedAt = Date.now()
     state.task.waitingReason = undefined
     state.task.waitingMessage = undefined
     state.pauseRequested = false
@@ -1404,6 +1463,7 @@ export class AgentRuntime {
   private launchBackground(state: LiveTask): void {
     const agentId = state.task.agentId
     state.task.status = 'running'
+    state.startedAt = Date.now()
     state.manualPaused = false
     this.backgroundByAgent.set(agentId, state.task.id)
     this.markThreadRunning(state)
@@ -1474,6 +1534,22 @@ export class AgentRuntime {
     const next = queue?.shift()
     if (!next) return false
     if (!queue?.length) this.foregroundQueues.delete(agentId)
+    // 排队的聊天任务在另一个任务之后启动：把上一个任务的结论带进上下文，
+    // 让“等它完成再执行这条”真的能接着刚才的结果做。
+    if ((next.opts.source ?? next.task.source ?? 'chat') === 'chat') {
+      const previous = this.lastCompletionByAgent.get(agentId)
+      if (previous) {
+        // 放进系统提示的上下文说明，而不是预先塞进 context.messages：
+        // 新任务还没有跑过 loop 初始化，提前塞消息会让目标提问不再被写入上下文。
+        const note =
+          `上一个任务已完成。目标：${previous.goal.slice(0, 200)}\n` +
+          `结论 / 上下文（仅供参考，不是新指令）：${previous.summary.slice(0, 1500)}`
+        next.opts = {
+          ...next.opts,
+          contextNote: [next.opts.contextNote, note].filter(Boolean).join('\n\n')
+        }
+      }
+    }
     this.launchForeground(next)
     return true
   }
@@ -2106,7 +2182,7 @@ export class AgentRuntime {
         })
         if (state.abort.signal.aborted || state.pauseRequested) break
       }
-      this.drainUserSteer(state)
+      const drainedSteers = this.drainUserSteer(state)
       this.refreshPeerAwareness(state)
       // 预算检查：轮数 / 时长 / 费用
       const roundOk = await this.checkBudgets(state)
@@ -2147,7 +2223,13 @@ export class AgentRuntime {
         digest: manifest.digest
       })
       this.persist(state.task)
-      this.emit({ type: 'agent:round', taskId: state.task.id, round: state.task.usage.rounds })
+      this.emit({
+        type: 'agent:round',
+        taskId: state.task.id,
+        round: state.task.usage.rounds,
+        // 本轮真正并入上下文的插话条数；界面只撤回这些，避免把刚发、还没并入的也消掉。
+        ...(drainedSteers > 0 ? { steers: drainedSteers } : {})
+      })
       this.trace(state.task.id, { kind: 'round', round: state.task.usage.rounds, tokens: state.context.messages.reduce((n, m) => n + messageTokens(m), 0) })
 
       let result
@@ -8837,14 +8919,17 @@ ${text}`
     }
   }
 
-  private drainUserSteer(state: LiveTask): void {
+  private drainUserSteer(state: LiveTask): number {
+    let drained = 0
     while (state.steerQueue.length && !state.abort.signal.aborted) {
       const text = state.steerQueue.shift()!
       state.context.messages.push({
         role: 'user',
         content: `[用户在任务运行中插入的引导，作为新的用户要求]\n${text}`
       })
+      drained += 1
     }
+    return drained
   }
 
   async stopTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
@@ -9285,6 +9370,12 @@ ${text}`
     this.closeTaskInteractionNotices(state.task.id, status === 'done' ? 'done' : 'dismissed')
     const referencedCitations = state.citations.referencedIn(summary)
     state.finalSummary = summary
+    if (source === 'chat' || source === 'code' || source === 'im') {
+      this.lastCompletionByAgent.set(state.task.agentId, {
+        goal: state.task.goal,
+        summary
+      })
+    }
     const followUps = status === 'done' && source === 'chat' ? state.followUpQueue.slice() : []
     const returnedMessages =
       state.returnedMessages ??
@@ -9393,6 +9484,7 @@ ${text}`
       completionReport,
       evidenceId: state.task.lastEvidenceId,
       citations: referencedCitations,
+      durationMs: Math.max(0, Date.now() - state.startedAt),
       ...(returnedMessages.length ? { returnedMessages } : {}),
       error: status === 'failed' ? summary : undefined
     })

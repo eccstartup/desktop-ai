@@ -48,6 +48,17 @@ export function registerCodeIpc(handle: Handler): void {
     const taskId = typeof evt['taskId'] === 'string' ? evt['taskId'] : ''
     if (!taskId) return
     const type = String(evt['type'] ?? '')
+    if (type === 'agent:start') {
+      const session = codeWorkspace.sessionForTask(taskId)
+      if (!session) return
+      // 排队任务轮到执行：把会话状态从 queued 切到 running，重新打开窗口也不会继续显示「排队中」。
+      codeWorkspace.setSessionTask(session.sessionId, taskId, 'running')
+      emitAll({
+        type: 'code:event',
+        event: { type: 'code:task-started', root: session.root, sessionId: session.sessionId, detail: taskId }
+      })
+      return
+    }
     if (type === 'agent:done') {
       const session = codeWorkspace.sessionForTask(taskId)
       if (!session) return
@@ -264,23 +275,33 @@ export function registerCodeIpc(handle: Handler): void {
         sessionId,
         observe: false,
         silentDone: true,
+        // 同一个身份正在聊天 / 别的任务里工作时，代码任务排队，等它结束后自动开始，
+        // 而不是把「聊天的时候不能写代码」变成一道死路。
+        delivery: 'queue',
         codeWorkspace: { root, mode, authorized: true }
       })
       if (started.error) {
         codeWorkspace.appendSessionMessage(sessionId, { role: 'system', text: `无法开始任务：${started.error}`, error: started.error })
         return { ok: false, sessionId, error: started.error }
       }
-      codeWorkspace.setSessionTask(sessionId, started.taskId, 'running')
+      const queued = started.queued === true
+      if (queued) {
+        codeWorkspace.appendSessionMessage(sessionId, {
+          role: 'system',
+          text: '知了正在执行其他任务，这条代码任务已排队，当前任务结束后会自动开始。'
+        })
+      }
+      codeWorkspace.setSessionTask(sessionId, started.taskId, queued ? 'queued' : 'running')
       emitAll({
         type: 'code:event',
         event: {
-          type: 'code:task-started',
+          type: queued ? 'code:task-queued' : 'code:task-started',
           root,
           sessionId,
           detail: started.taskId
         }
       })
-      return { ok: true, taskId: started.taskId, sessionId }
+      return { ok: true, taskId: started.taskId, sessionId, ...(queued ? { queued: true } : {}) }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }

@@ -3806,6 +3806,211 @@ html:not([data-motion='on']) .pet-svg--anim .cat-tail {
   margin-bottom: 0;
 }
 
+/* 思考过程：外层折叠 → 单步摘要 → 单步细节（与 DSH 的过程流同一套交互） */
+.tool-step-list {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tool-step {
+  border-top: 1px solid var(--line);
+}
+
+.tool-step:first-child {
+  border-top: 0;
+}
+
+.tool-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 5px 2px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--text-dim);
+}
+
+.tool-step-row:hover {
+  background: rgba(var(--fg-rgb), 0.045);
+  color: var(--text);
+}
+
+.tool-step-glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.tool-step-title {
+  flex: none;
+  color: var(--text-soft);
+}
+
+.tool-step-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tool-step-status {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.tool-step.is-ok .tool-step-status {
+  color: var(--ok-text);
+}
+
+.tool-step.is-fail .tool-step-status,
+.tool-step.is-fail .tool-step-title {
+  color: var(--danger-text);
+}
+
+.tool-step.is-running .tool-step-status {
+  color: var(--accent);
+}
+
+.tool-step-detail {
+  padding: 0 4px 8px 22px;
+}
+
+.tool-step-field-label {
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.tool-step-detail .plan-output {
+  margin: 4px 0 0;
+  max-height: 200px;
+}
+
+/* 底部状态行：既是进度 / 用时显示，也是长列表滚到底后的「收起」入口 */
+.tool-timeline-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 2px;
+  padding: 7px 2px 2px;
+  border: 0;
+  border-top: 1px dashed var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-timeline-foot:hover {
+  color: var(--text);
+}
+
+.tool-timeline-foot.is-running {
+  color: var(--link-blue);
+}
+
+.tool-timeline-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tool-timeline-foot.is-running .tool-timeline-dot {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.tool-timeline-foot-hint {
+  flex: none;
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+/* 输入框上方的待生效指令 */
+.pending-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.pending-instruction {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(var(--fg-rgb), 0.04);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pending-instruction-kind {
+  flex: none;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.pending-instruction--followup .pending-instruction-kind {
+  color: var(--link-blue);
+}
+
+.pending-instruction-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+}
+
+.pending-instruction-state {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.msg-queued {
+  color: var(--muted);
+}
+
+.send-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.send-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.send-mode .chip {
+  padding: 4px 8px;
+}
+
 .briefing {
   flex: 1;
   min-height: 0;

@@ -77,6 +77,8 @@ describe('agent capability prompt', () => {
       expect(system).toContain('document_read')
       expect(system).toContain('document_edit')
       expect(system).toContain('document_providers')
+      expect(system).toContain('当前工作区与文件位置')
+      expect(system).toContain('不要擅自写进 tmp/')
     } finally {
       globalThis.fetch = original
     }

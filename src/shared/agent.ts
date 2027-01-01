@@ -516,7 +516,10 @@ export interface AgentStartOptions {
   agentId?: string
   /** 发起桌面；不传时前台任务取当前指针桌面，系统任务记为 system */
   originDesktopKey?: string
-  /** 对等消息 / 委托的目标忙时投递方式；默认插进来 */
+  /**
+   * 目标忙时的投递方式。对等消息默认插进来（insert）；
+   * 聊天 / 代码任务传 queue 时排到当前任务之后，不互相拒绝。
+   */
   delivery?: 'insert' | 'queue'
   /** 对等线程 id（由 Peer service 创建） */
   threadId?: string
@@ -595,6 +598,27 @@ export interface AgentStartOptions {
   }
   /** 强制要求独立只读复核 */
   requireReview?: boolean
+}
+
+/** `agent:start` 直接拒绝（或排队）时，告诉界面是谁占着这个身份。 */
+export interface AgentStartBusy {
+  taskId: string
+  source?: string
+  goal: string
+}
+
+/**
+ * 启动任务的结果：
+ * - taskId 有值且没有 queued：任务已开始（或恢复）；
+ * - taskId 有值且 queued=true：已排到当前任务之后，启动时再发 agent:start；
+ * - taskId 为空且 busy 有值：身份正在别处执行，界面可以选择排队 / 打断 / 取消。
+ */
+export interface AgentStartResult {
+  taskId: string
+  error?: string
+  queued?: boolean
+  position?: number
+  busy?: AgentStartBusy
 }
 
 export interface ToolCall {

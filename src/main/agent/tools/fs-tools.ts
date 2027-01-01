@@ -179,7 +179,7 @@ export function outsideWorkspace(
   const realRoot = physicalPath(root)
   const realTarget = physicalPath(target)
   if (insideRoot(realRoot, realTarget)) return null
-  return `路径在工作区外，当前身份权限不允许访问：${realTarget}（工作区：${realRoot}）`
+  return `路径在工作区外，当前身份权限不允许访问：${realTarget}（工作区：${realRoot}）。用户明确要求访问这个目录时，调用 request_task_grant 申请该目录；不要改写到 tmp/ 充当交付，也不要用 shell 绕过。`
 }
 
 function walk(dir: string, maxDepth: number, onEntry: (full: string, stat: fs.Stats) => boolean | void): void {
@@ -374,7 +374,7 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
     {
       name: 'fs_write',
       title: '写入文件',
-      description: '写入文本文件（原子写 + 写前备份，可撤销）。',
+      description: '写入文本文件（原子写 + 写前备份，可撤销）。相对路径基于当前工作区；交付文件默认写到工作区根目录或用户指定位置，不要擅自放进 tmp/。',
       inputSchema: {
         type: 'object',
         properties: { path: { type: 'string' }, content: { type: 'string' } },
@@ -406,7 +406,7 @@ export function registerFsTools(registry: ToolRegistry, options: FsToolOptions =
     {
       name: 'fs_append',
       title: '追加文件',
-      description: '向文本文件追加内容（写前备份）。',
+      description: '向文本文件追加内容（写前备份）。相对路径基于当前工作区；不要用 tmp/ 代替用户要的交付位置。',
       inputSchema: {
         type: 'object',
         properties: { path: { type: 'string' }, content: { type: 'string' } },

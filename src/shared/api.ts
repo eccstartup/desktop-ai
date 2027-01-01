@@ -1,5 +1,5 @@
 import type { AgentCapture, AgentStep, AgentStepResult, AskPayload, ChatResizeEdge, ChatSession, HistoryItem, Permissions, ScreenMap, SessionMeta, SessionPatch, Settings, ShotResult, Stats, VoiceInfo } from './types'
-import type { AgentStartOptions, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
+import type { AgentStartOptions, AgentStartResult, AgentTask, AppNotification, AskRequest, Automation, ChannelConfig, CommitmentCandidate, ConfirmRequest, DailyBriefing, EvidenceSummary, MaterialCitation, MaterialCitationDetail, MaterialMeta, MaterialSearchHit, MemoryCandidate, MemoryKind, MemoryRecord, MemoryScope, MemorySearchOpts, MemoryShare, MemoryVersion, PlanStep, PreferenceRule, ProactiveGoal, ProactiveMetrics, ProactivePolicyRule, ReviewCandidate, SkillCandidate, SkillMeta, StageAnchor, TaskBrief, TaskCompletionReport, TaskVerification, Watch } from './agent'
 import type { ConfigInfo, ConfigSaveResult, ProviderKeyStatus, ProbeModelsInput, ProbeModelsResult } from './config'
 import type { SettingsTarget } from './settings-registry'
 import type { SupervisorStatusView, UpdateCheckResult, UpdateDownloadResult, UpdateProgressEvent } from './update'
@@ -118,8 +118,8 @@ export type AppEvent =
   | { type: 'code:event'; event: CodeEvent }
   | { type: 'agent:preparing'; taskId: string; sessionId: string }
   | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
-  | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number }
-  | { type: 'agent:round'; taskId: string; round: number }
+  | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number; sessionId?: string; displayText?: string; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean; delivery?: 'insert' | 'queue' }
+  | { type: 'agent:round'; taskId: string; round: number; steers?: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
   | { type: 'agent:brief'; taskId: string; brief?: TaskBrief }
   | { type: 'agent:task'; taskId: string; task: AgentTask }
@@ -134,7 +134,7 @@ export type AppEvent =
   | { type: 'agent:review-proposed'; taskId: string; candidate: unknown }
   | { type: 'agent:context-compacted'; taskId: string; beforeTokens: number; afterTokens: number; dropped?: number; summary?: string }
   | { type: 'agent:budget-exceeded'; taskId: string; kind: string; used: number; limit: number; message?: string }
-  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[]; completionReport?: TaskCompletionReport }
+  | { type: 'agent:done'; taskId: string; status: string; summary?: string; error?: string; usage?: unknown; sources?: Array<{ id: number; title: string; url: string; date?: string; siteName?: string }>; evidence?: string; artifacts?: string[]; images?: string[]; verification?: TaskVerification; evidenceId?: string; citations?: MaterialCitation[]; returnedMessages?: string[]; completionReport?: TaskCompletionReport; durationMs?: number }
   | { type: 'agent:stopped'; taskId: string; returnedMessages?: string[] }
   | { type: 'agent:paused'; taskId: string; reason?: string }
   | { type: 'agent:resumed'; taskId: string }
@@ -538,7 +538,7 @@ export interface ZhiliaoApi {
   composerFiles(query: string): Promise<ComposerFileCandidate[]>
   composerPickFiles(kind: 'file' | 'folder'): Promise<{ canceled: boolean; items: ComposerFileCandidate[] }>
   composerTargets(): Promise<ComposerTargets>
-  agentStart(goal: string, opts?: AgentStartOptions): Promise<{ taskId: string; error?: string }>
+  agentStart(goal: string, opts?: AgentStartOptions): Promise<AgentStartResult>
   agentStop(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentPause(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentSteer(taskId: string, text: string, mode?: 'steer' | 'followup'): Promise<{ ok: boolean; error?: string }>
@@ -1044,7 +1044,7 @@ export interface ZhiliaoApi {
   codeGitAction(input: CodeGitActionInput): Promise<CodeGitActionResult>
   codeRun(input: CodeRunInput): Promise<{ ok: boolean; run?: CodeRunView; error?: string }>
   codeCancelRun(runId: string): Promise<{ ok: boolean }>
-  codeAsk(input: CodeAskInput): Promise<{ ok: boolean; taskId?: string; sessionId?: string; error?: string }>
+  codeAsk(input: CodeAskInput): Promise<{ ok: boolean; taskId?: string; sessionId?: string; queued?: boolean; error?: string }>
   codeStopTask(taskId: string): Promise<{ ok: boolean; error?: string }>
   codePickRoot(): Promise<{ canceled?: boolean; root?: string; error?: string }>
   codeProjects(): Promise<CodeProjectsView>

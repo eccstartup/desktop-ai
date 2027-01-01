@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppEvent } from '../../../../shared/api'
 import type { CodeIntentMode, CodeSessionView } from '../../../../shared/code'
 import { SendIcon, StopIcon } from '../Icons'
+import { AgentToolTimeline, type AgentToolStep } from '../AgentToolTimeline'
 import { errorText, isTerminalTaskStatus } from './helpers'
 
 interface Props {
@@ -19,14 +20,7 @@ interface Props {
   onSessionId: (id: string) => void
 }
 
-interface ToolEntry {
-  callId: string
-  name: string
-  title?: string
-  running: boolean
-  ok?: boolean
-  error?: string
-}
+type ToolEntry = AgentToolStep
 
 interface ChatMessage {
   id: string
@@ -70,6 +64,7 @@ export function CodeChat({
   const [input, setInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [taskId, setTaskId] = useState<string | null>(null)
+  const [queued, setQueued] = useState(false)
   const [stopping, setStopping] = useState(false)
 
   const listRef = useRef<HTMLDivElement>(null)
@@ -127,6 +122,7 @@ export function CodeChat({
     if (!status || isTerminalTaskStatus(status)) return
     taskIdRef.current = initialTaskId
     setTaskId(initialTaskId)
+    setQueued(status === 'queued')
   }, [initialTaskId, initialTaskStatus])
 
   useEffect(() => {
@@ -203,7 +199,7 @@ export function CodeChat({
         pending: false,
         live: false,
         error: messageError,
-        tools: (turn.tools ?? []).map((tool) => (tool.running ? { ...tool, running: false } : tool))
+        tools: (turn.tools ?? []).map((tool) => (tool.pending ? { ...tool, pending: false } : tool))
       }
     }
 
@@ -243,6 +239,7 @@ export function CodeChat({
       awaitingTaskRef.current = false
       pendingGoalRef.current = null
       setTaskId(null)
+      setQueued(false)
       setSubmitting(false)
       setStopping(false)
     }
@@ -252,7 +249,26 @@ export function CodeChat({
 
     const off = window.zhiliao.onEvent((event: AppEvent) => {
       switch (event.type) {
+        case 'agent:queued': {
+          // 宿主已经收下任务、排在当前任务之后：先接上 taskId，等真正的 agent:start 再切执行中。
+          const sessionMatch = !!event.sessionId && event.sessionId === sessionIdRef.current
+          const goalMatch =
+            pendingGoalRef.current !== null && event.goal === pendingGoalRef.current
+          if ((sessionMatch || goalMatch) && event.taskId) {
+            taskIdRef.current = event.taskId
+            awaitingTaskRef.current = false
+            pendingGoalRef.current = null
+            setTaskId(event.taskId)
+            setQueued(true)
+            setSubmitting(false)
+          }
+          return
+        }
         case 'agent:start': {
+          if (taskIdRef.current && event.taskId === taskIdRef.current) {
+            setQueued(false)
+            return
+          }
           if (taskIdRef.current || !awaitingTaskRef.current) return
           const sessionMatch =
             !!event.sessionId && event.sessionId === sessionIdRef.current
@@ -277,7 +293,15 @@ export function CodeChat({
             pending: true,
             tools: [
               ...(turn.tools ?? []),
-              { callId: event.callId, name: event.name, title: event.title, running: true }
+              {
+                callId: event.callId,
+                name: event.name,
+                title: event.title,
+                args: event.args,
+                risk: event.risk,
+                source: event.source,
+                pending: true
+              }
             ]
           }))
           return
@@ -291,8 +315,9 @@ export function CodeChat({
               const next = tools.slice()
               next[index] = {
                 ...next[index],
-                running: false,
+                pending: false,
                 ok: event.ok,
+                output: event.output,
                 error: event.error,
                 name: next[index].name || event.name || '工具'
               }
@@ -305,8 +330,9 @@ export function CodeChat({
                 {
                   callId: event.callId,
                   name: event.name ?? '工具',
-                  running: false,
+                  pending: false,
                   ok: event.ok,
+                  output: event.output,
                   error: event.error
                 }
               ]
@@ -397,6 +423,7 @@ export function CodeChat({
         taskIdRef.current = result.taskId
         awaitingTaskRef.current = false
         setTaskId(result.taskId)
+        setQueued(result.queued === true)
         setSubmitting(false)
       } else {
         // 宿主可能先返回 ok，随后通过 agent:start 给出 taskId。
@@ -484,7 +511,15 @@ export function CodeChat({
       <div className="code-chat-head">
         <strong>知了</strong>
         <span className="code-chat-sub">
-          {running ? '执行中…' : submitting ? '发送中…' : canSend ? '在这个仓库里改代码' : '已锁定'}
+          {queued
+            ? '排队中…'
+            : running
+              ? '执行中…'
+              : submitting
+                ? '发送中…'
+                : canSend
+                  ? '在这个仓库里改代码'
+                  : '已锁定'}
         </span>
         <button
           type="button"
@@ -518,23 +553,11 @@ export function CodeChat({
               {message.role === 'user' ? '你' : message.role === 'system' ? '系统' : '知了'}
             </div>
             {message.tools && message.tools.length > 0 && (
-              <ul className="code-tools">
-                {message.tools.map((tool) => (
-                  <li
-                    key={tool.callId}
-                    className={`code-tool ${
-                      tool.running ? 'is-running' : tool.ok ? 'is-ok' : 'is-fail'
-                    }`}
-                    title={tool.error || tool.title || tool.name}
-                  >
-                    <span className="code-tool-dot" aria-hidden="true" />
-                    <span className="code-tool-name">{tool.title || tool.name}</span>
-                    <span className="code-tool-status">
-                      {tool.running ? '执行中' : tool.ok ? '成功' : '失败'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <AgentToolTimeline
+                tools={message.tools}
+                pending={message.pending === true}
+                startedAt={message.pending ? message.at : undefined}
+              />
             )}
             {message.text && <div className="code-msg-text">{message.text}</div>}
             {message.pending && !message.text && (
@@ -574,8 +597,10 @@ export function CodeChat({
           </button>
         </div>
         <div className="code-chat-hint">
-          {running
-            ? '任务在后台继续运行；关闭窗口不会停止它。'
+          {queued
+            ? '知了正在执行其他任务；这条任务已排队，轮到它时自动开始。'
+            : running
+              ? '任务在后台继续运行；关闭窗口不会停止它。'
             : '就绪状态不通过时不会发送；任务进度与工具结果实时显示。'}
         </div>
       </div>

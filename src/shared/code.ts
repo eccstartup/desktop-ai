@@ -297,6 +297,7 @@ export interface CodeEvent {
     | 'code:runs-changed'
     | 'code:run-output'
     | 'code:task-started'
+    | 'code:task-queued'
     | 'code:task-event'
     | 'code:open'
   root?: string

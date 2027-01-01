@@ -272,6 +272,9 @@ describe('agent runtime user control', () => {
       expect(starts).toHaveLength(1)
       expect(calls).toBeGreaterThanOrEqual(2)
       expect(bodies.slice(1).join('\n')).toContain('改用 B 方案')
+      // 界面按本轮真正并入的插话条数撤回待生效提示。
+      const rounds = c.events.filter((e) => e['type'] === 'agent:round')
+      expect(rounds.some((e) => e['steers'] === 1)).toBe(true)
     } finally {
       c.off()
       globalThis.fetch = original

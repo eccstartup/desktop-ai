@@ -225,6 +225,15 @@ export function buildSystemPrompt(
   const preferencePrompt = buildPreferencePrompt(state.task.agentId)
   if (preferencePrompt) parts.push(preferencePrompt)
   const names = new Set(specs.map((s) => s.name))
+  if (state.env.workspaceRoot && !state.opts.codeWorkspace) {
+    parts.push(
+      '# 当前工作区与文件位置\n' +
+        `- 当前工作区（fs_* 与 shell 的默认目录）：${state.env.workspaceRoot}\n` +
+        '- 交付给用户的文件默认写到工作区根目录或用户指定的位置；不要擅自写进 tmp/、系统临时目录或应用缓存。\n' +
+        '- 只有中间临时文件才放在工作区的 tmp/ 下；最终交付要给出用户真正需要打开的文件路径。\n' +
+        `- 用户要求写工作区外的目录时，${names.has('request_task_grant') ? '先用 request_task_grant 申请该目录，' : ''}不要改写到 tmp/ 充当交付，也不要用 shell 绕过工作区限制。`
+    )
+  }
   if (!state.cuaEnabled) {
     parts.push(names.has(LEGACY_DESKTOP_TOOL) ? LEGACY_DESKTOP_PROMPT : CUA_DISABLED_PROMPT)
   }
