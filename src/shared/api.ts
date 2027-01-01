@@ -171,6 +171,7 @@ export type AppEvent =
   | { type: 'agent:peer-result'; taskId: string; result?: unknown }
   | { type: 'peer:thread'; thread?: PeerThread }
   | { type: 'messenger:open'; target?: MessengerOpenTarget }
+  | { type: 'messenger:read' }
   | { type: 'mission:changed'; missionId?: string }
   | { type: 'documents:open'; path?: string }
   | { type: 'presence:changed'; presence?: PresenceSettings }

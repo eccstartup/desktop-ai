@@ -2608,7 +2608,8 @@ export function ChatApp() {
         evt.type === 'peer:thread' ||
         evt.type === 'sessions:changed' ||
         evt.type === 'agents:changed' ||
-        evt.type === 'presence:changed'
+        evt.type === 'presence:changed' ||
+        evt.type === 'messenger:read'
       ) {
         refresh()
       }

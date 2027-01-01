@@ -1050,11 +1050,14 @@ export function registerIpc(): void {
   handle('messengerUnreadCount', () => messengerUnreadCount())
   handle('messengerMarkRead', (_e, input: { kind?: unknown; id?: unknown; agentId?: unknown }) => {
     if (!input || typeof input !== 'object') return { ok: false, error: '请求无效' }
-    return markMessengerRead({
+    const result = markMessengerRead({
       kind: input.kind === 'peer' ? 'peer' : 'chat',
       id: typeof input.id === 'string' ? input.id : '',
       ...(typeof input.agentId === 'string' ? { agentId: input.agentId } : {})
     })
+    // 消息中心清掉未读后，主窗口入口角标也要立刻重算，不能等下一次会话事件。
+    if (result.ok) emitAll({ type: 'messenger:read' })
+    return result
   })
   handle('messengerChatGet', (event, sessionId: string, agentId: string) => {
     if (contextForSender(event.sender)?.role !== 'messages') return null
