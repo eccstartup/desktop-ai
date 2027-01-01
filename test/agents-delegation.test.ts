@@ -481,16 +481,16 @@ describe('peer delegation lifecycle', () => {
     }
   })
 
-  it('asks the user to choose insert / queue when the target is busy', async () => {
+  it('starts a peer message as an independent task when the target is busy in another conversation', async () => {
     const target = setupTarget()
     process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
     const originalFetch = globalThis.fetch
     const started = deferred()
     let callerCalls = 0
-    let deliveryEvent: Record<string, unknown> | null = null
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { system, firstUser } = parseRequest(init)
       if (system.includes(`你是「${target.name}」`)) {
+        if (firstUser.includes('给忙碌目标的消息')) return finish('协作线程里的独立任务完成')
         started.resolve()
         await new Promise<void>((_resolve, reject) => {
           const timer = setTimeout(() => reject(new Error('aborted')), 5000)
@@ -506,15 +506,10 @@ describe('peer delegation lifecycle', () => {
         if (callerCalls === 1) {
           return toolCall('message_agent', { to: target.id, text: '给忙碌目标的消息' })
         }
-        return finish('消息已排队')
+        return finish('消息已发到独立任务')
       }
       return finish('其他完成')
     }) as typeof fetch
-    const offDelivery = agentRuntime.onEvent((evt) => {
-      if (evt['type'] !== 'agent:peer-delivery') return
-      deliveryEvent = evt
-      void agentRuntime.peerDelivery(String(evt['requestId']), 'queue')
-    })
     const { waitFor, off } = collect()
     try {
       const longTask = await agentRuntime.startTask('忙碌目标', {
@@ -538,16 +533,18 @@ describe('peer delegation lifecycle', () => {
       })
       expect(caller.error).toBeUndefined()
       await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === caller.taskId)
-      expect(deliveryEvent).toBeTruthy()
-      expect(String(deliveryEvent?.['targetName'] ?? '')).toContain('目标')
       const thread = listPeerThreads().find(
         (t) => t.callerAgentId === MAIN_AGENT_ID && t.targetAgentId === target.id
       )
-      expect(thread?.delivery).toBe('queue')
-      expect(thread?.status).toBe('queued')
+      expect(thread?.id).toBeTruthy()
+      await waitThread(thread!.id, 'done')
+      // 目标的另一个聊天会话仍在跑；协作消息在自己的任务里完成，不需要打断它。
+      expect(agentRuntime.getTask(longTask.taskId)?.status).toBe('running')
+      const peerTask = agentRuntime.getTask(thread!.taskId!)
+      expect(peerTask?.source).toBe('peer')
+      expect(peerTask?.status).toBe('done')
       await agentRuntime.stopTask(longTask.taskId)
     } finally {
-      offDelivery()
       off()
       globalThis.fetch = originalFetch
     }

@@ -32,6 +32,7 @@ const DEFAULTS: Settings = {
   position: null,
   agent: {
     enabled: true,
+    busySend: 'insert',
     desktopMode: 'cua',
     cuaEnabled: true,
     nativeTools: true,

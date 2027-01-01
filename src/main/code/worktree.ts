@@ -45,7 +45,7 @@ function safeName(text: string): string {
 
 /**
  * 在受信任仓库上建立一个全新的独立工作树（新分支，基于当前 HEAD）。
- * 同一身份同一时间只运行一个前台任务，这里只负责创建并返回路径。
+ * 调用它的代码任务已经在工作区 lane 里串行；这里只负责创建并返回路径。
  */
 export async function createEvolutionWorktree(
   repoInput: string,

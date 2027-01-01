@@ -3,7 +3,13 @@ import { MAIN_AGENT_ID } from '../src/shared/agents'
 import { createAgent, deleteAgent, resetAgentRegistry, updateAgent } from '../src/main/agents/identity-registry'
 import { presenceManager } from '../src/main/agents/presence'
 import { targetDesktopKey } from '../src/main/agents/desktop'
-import { deletePeerThreadsForAgent, getPeerThread, listPeerThreads } from '../src/main/agents/peer'
+import {
+  createPeerThread,
+  deletePeerThreadsForAgent,
+  getPeerThread,
+  listPeerThreads,
+  trustPeer
+} from '../src/main/agents/peer'
 import { agentRuntime } from '../src/main/agent/runtime'
 
 const DESKTOP = 'rt-d1'
@@ -232,6 +238,17 @@ describe('per-identity runtime', () => {
 
   it('inserts a peer message at a safe boundary and resumes the paused work', async () => {
     const targetId = setupTarget()
+    trustPeer(MAIN_AGENT_ID, targetId)
+    const createdThread = createPeerThread({
+      callerAgentId: MAIN_AGENT_ID,
+      targetAgentId: targetId,
+      participantAgentIds: [MAIN_AGENT_ID, targetId],
+      originDesktopKey: DESKTOP,
+      status: 'done',
+      allowEmpty: true
+    })
+    expect(createdThread.ok).toBe(true)
+    const threadId = createdThread.thread?.id as string
     process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
     const originalFetch = globalThis.fetch
     let longAttempts = 0
@@ -245,7 +262,12 @@ describe('per-identity runtime', () => {
       if (user.includes('请发送插队消息')) {
         callerCalls++
         if (callerCalls === 1) {
-          return toolCall('message_agent', { to: targetId, text: '插队消息', delivery: 'insert' })
+          return toolCall('message_agent', {
+            to: targetId,
+            text: '插队消息',
+            threadId,
+            delivery: 'insert'
+          })
         }
         return finish('插队消息已发送')
       }
@@ -271,8 +293,9 @@ describe('per-identity runtime', () => {
     const { events, waitFor, off } = collectEvents()
     try {
       const long = await agentRuntime.startTask('长时间任务', {
-        source: 'chat',
+        source: 'peer',
         agentId: targetId,
+        threadId,
         originDesktopKey: DESKTOP,
         observe: false,
         silentDone: true,
@@ -294,7 +317,7 @@ describe('per-identity runtime', () => {
       await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === long.taskId)
       await waitFor((e) => e['type'] === 'agent:done' && e['taskId'] === caller.taskId)
       const thread = listPeerThreads().find(
-        (t) => t.callerAgentId === MAIN_AGENT_ID && t.targetAgentId === targetId
+        (t) => t.id === threadId
       )
       expect(thread).toBeTruthy()
       await waitThread(thread!.id, 'done')

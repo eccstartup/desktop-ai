@@ -637,6 +637,10 @@ export function MessengerApp() {
   const [askDrafts, setAskDrafts] = useState<Record<string, string>>({})
   const [targetChoice, setTargetChoice] = useState('')
   const [streams, setStreams] = useState<Record<string, ChatStream>>({})
+  /** 已交给当前任务、还没生效的插话 / 排队；只显示当前会话任务的那几条。 */
+  const [pendingInstructions, setPendingInstructions] = useState<
+    Array<{ id: string; taskId: string; text: string; mode: 'steer' | 'followup' }>
+  >([])
   const [loadingSession, setLoadingSession] = useState(false)
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
 
@@ -984,17 +988,68 @@ export function MessengerApp() {
         case 'agent:start': {
           if (evt.originSurface !== 'messages' || !evt.sessionId) break
           const pending = pendingTasksRef.current.get(evt.sessionId)
-          if (!pending || streamsRef.current[evt.taskId]) break
-          pendingTasksRef.current.delete(evt.sessionId)
-          setStreamsBoth((prev) => ({
-            ...prev,
-            [evt.taskId]: {
-              id: evt.taskId,
-              mode: 'task',
-              ...pending,
-              text: ''
+          if (pending && !streamsRef.current[evt.taskId]) {
+            pendingTasksRef.current.delete(evt.sessionId)
+            setStreamsBoth((prev) => ({
+              ...prev,
+              [evt.taskId]: {
+                id: evt.taskId,
+                mode: 'task',
+                ...pending,
+                text: ''
+              }
+            }))
+            break
+          }
+          // 排队指令在上一个任务结束后自动开成新任务：没有新的本地 pending，也要接上这一轮。
+          if (!streamsRef.current[evt.taskId] && evt.agentId && evt.source === 'chat') {
+            const sessionId = evt.sessionId
+            const agentId = evt.agentId
+            const sessionKey = `chat:${agentId}:${sessionId}`
+            setStreamsBoth((prev) => ({
+              ...prev,
+              [evt.taskId]: {
+                id: evt.taskId,
+                mode: 'task',
+                sessionKey,
+                sessionId,
+                agentId,
+                text: '',
+                userTurnId: ''
+              }
+            }))
+            void window.zhiliao.messengerChatGet(sessionId, agentId).then((session) => {
+              if (session && activeSessionRef.current?.key === sessionKey) setChatSession(session)
+            })
+            scheduleRefresh()
+          }
+          break
+        }
+        case 'agent:steered': {
+          if (!streamsRef.current[evt.taskId]) break
+          setPendingInstructions((prev) => [
+            ...prev.slice(-9),
+            {
+              id: `${evt.taskId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              taskId: evt.taskId,
+              text: evt.text,
+              mode: evt.mode
             }
-          }))
+          ])
+          break
+        }
+        case 'agent:round': {
+          if (!evt.steers) break
+          setPendingInstructions((prev) => {
+            let remaining = evt.steers ?? 0
+            return prev.filter((item) => {
+              if (item.taskId === evt.taskId && remaining > 0 && item.mode === 'steer') {
+                remaining -= 1
+                return false
+              }
+              return true
+            })
+          })
           break
         }
         case 'agent:message-delta': {
@@ -1034,6 +1089,7 @@ export function MessengerApp() {
           setAsks((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setConfirms((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setBudget((current) => (current?.taskId === evt.taskId ? null : current))
+          setPendingInstructions((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           break
         }
         case 'agent:stopped': {
@@ -1041,6 +1097,7 @@ export function MessengerApp() {
           setAsks((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setConfirms((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           setBudget((current) => (current?.taskId === evt.taskId ? null : current))
+          setPendingInstructions((prev) => prev.filter((item) => item.taskId !== evt.taskId))
           break
         }
         case 'agent:budget-exceeded': {
@@ -1062,7 +1119,9 @@ export function MessengerApp() {
         }
         case 'agent:ui-waiting': {
           if (streamForActiveSession(evt.taskId)) {
-            setError(`任务在等待：请先在桌面点击「${evt.agentName}」把它设为当前宠物。`)
+            setError(
+              `任务在等待：${evt.reason ?? `请先在桌面点击「${evt.agentName}」把它设为当前宠物。`}`
+            )
           }
           break
         }
@@ -1524,12 +1583,48 @@ export function MessengerApp() {
     }
   }
 
-  const send = async (): Promise<void> => {
+  /** 当前会话的智能体任务正在运行：按设置把输入插入当前任务，或排在它完成之后。 */
+  const steerActive = async (
+    stream: ChatStream,
+    text: string,
+    invertMode: boolean
+  ): Promise<void> => {
+    if (sending) return
+    setSending(true)
+    setError('')
+    try {
+      const settings = await window.zhiliao.getSettings()
+      const preferred = settings.agent.busySend === 'queue' ? 'followup' : 'steer'
+      const mode = invertMode
+        ? preferred === 'followup'
+          ? 'steer'
+          : 'followup'
+        : preferred
+      const res = await window.zhiliao.agentSteer(stream.id, text, mode)
+      if (!res.ok) {
+        setError(res.error ?? '发送失败')
+        return
+      }
+      setDrafts((prev) =>
+        prev[stream.sessionKey] === draft ? { ...prev, [stream.sessionKey]: '' } : prev
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const send = async (invertMode = false): Promise<void> => {
     const text = draft.trim()
     if (!text || !activeConversation || !activeSession) return
     if (sending) return
     if (activeSession.kind === 'chat') {
-      await sendHuman(activeSession, text)
+      if (activeStream && activeStream.mode === 'task') {
+        await steerActive(activeStream, text, invertMode)
+      } else {
+        await sendHuman(activeSession, text)
+      }
     } else if (peerThread) {
       await sendPeer(peerThread, text)
     }
@@ -2062,6 +2157,28 @@ export function MessengerApp() {
                     正在和 {nameOf(agents, activeConversation.participantAgentIds[0] ?? '')} 对话 · 当前 session 独立于其日常工作。
                   </div>
                 )}
+                {activeStream &&
+                  activeStream.mode === 'task' &&
+                  pendingInstructions.filter((item) => item.taskId === activeStream.id).length > 0 && (
+                    <div className="pending-instructions" aria-label="等待生效的指令">
+                      {pendingInstructions
+                        .filter((item) => item.taskId === activeStream.id)
+                        .map((item) => (
+                          <div
+                            key={item.id}
+                            className={`pending-instruction pending-instruction--${item.mode}`}
+                          >
+                            <span className="pending-instruction-kind">
+                              {item.mode === 'followup' ? '排队' : '插话'}
+                            </span>
+                            <span className="pending-instruction-text">{item.text}</span>
+                            <span className="pending-instruction-state">
+                              {item.mode === 'followup' ? '完成后执行' : '下个安全点生效'}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 <div className="msgr-input-row">
                   <textarea
                     ref={inputRef}
@@ -2079,7 +2196,7 @@ export function MessengerApp() {
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                         event.preventDefault()
-                        void send()
+                        void send(event.metaKey || event.ctrlKey)
                       }
                     }}
                   />
@@ -2093,7 +2210,9 @@ export function MessengerApp() {
                     disabled={
                       !draft.trim() ||
                       sending ||
-                      (activeSession.kind === 'chat' && Boolean(activeStream))
+                      (activeSession.kind === 'chat' &&
+                        Boolean(activeStream) &&
+                        activeStream?.mode !== 'task')
                     }
                     onClick={() => void send()}
                     title="发送"
@@ -2103,7 +2222,13 @@ export function MessengerApp() {
                 </div>
                 <div className="msgr-composer-foot">
                   <span>Enter 发送 · Shift+Enter 换行</span>
-                  {activeSession.kind === 'chat' && activeStream ? <span>正在接收回复…</span> : null}
+                  {activeSession.kind === 'chat' && activeStream ? (
+                    <span>
+                      {activeStream.mode === 'task'
+                        ? '任务执行中 · Enter 按设置插话或排队 · ⌘/Ctrl+Enter 相反行为'
+                        : '正在接收回复…'}
+                    </span>
+                  ) : null}
                   {activeSession.kind === 'peer' && activeRunning ? <span>成员正在处理，可继续等待或插话</span> : null}
                 </div>
               </footer>

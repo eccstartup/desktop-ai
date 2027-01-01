@@ -66,6 +66,31 @@ export function CodeChat({
   const [taskId, setTaskId] = useState<string | null>(null)
   const [queued, setQueued] = useState(false)
   const [stopping, setStopping] = useState(false)
+  /** 已交给当前任务、还没生效的插话 / 排队；设置决定默认行为。 */
+  const [pendingInstructions, setPendingInstructions] = useState<
+    Array<{ id: string; text: string; mode: 'steer' | 'followup' }>
+  >([])
+  /** 设置里统一配置的繁忙发送行为，仅用于界面提示；真正发送时再看最新设置。 */
+  const [busyFollow, setBusyFollow] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    void window.zhiliao
+      .getSettings()
+      .then((settings) => {
+        if (alive) setBusyFollow(settings.agent?.busySend === 'queue')
+      })
+      .catch(() => undefined)
+    const off = window.zhiliao.onEvent((event) => {
+      if (event.type === 'settings:changed' && event.settings) {
+        setBusyFollow(event.settings.agent?.busySend === 'queue')
+      }
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
 
   const listRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -269,9 +294,42 @@ export function CodeChat({
             setQueued(false)
             return
           }
-          if (taskIdRef.current || !awaitingTaskRef.current) return
           const sessionMatch =
             !!event.sessionId && event.sessionId === sessionIdRef.current
+          // 上一条排队指令在当前任务结束后自动开成新任务：接上并显示成新的一轮。
+          if (
+            !taskIdRef.current &&
+            !awaitingTaskRef.current &&
+            sessionMatch &&
+            event.source === 'code' &&
+            event.taskId
+          ) {
+            taskIdRef.current = event.taskId
+            setTaskId(event.taskId)
+            setQueued(false)
+            setSubmitting(false)
+            setPendingInstructions([])
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: newId(),
+                role: 'user',
+                text: event.displayText ?? event.goal,
+                at: Date.now()
+              },
+              {
+                id: newId(),
+                role: 'assistant',
+                text: '',
+                at: Date.now(),
+                pending: true,
+                live: true,
+                tools: []
+              }
+            ])
+            return
+          }
+          if (taskIdRef.current || !awaitingTaskRef.current) return
           const goalMatch =
             pendingGoalRef.current !== null && event.goal === pendingGoalRef.current
           if ((sessionMatch || goalMatch) && event.taskId) {
@@ -279,6 +337,32 @@ export function CodeChat({
             awaitingTaskRef.current = false
             setTaskId(event.taskId)
           }
+          return
+        }
+        case 'agent:steered': {
+          if (!matches(event.taskId)) return
+          setPendingInstructions((prev) => [
+            ...prev.slice(-9),
+            {
+              id: `${event.taskId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              text: event.text,
+              mode: event.mode
+            }
+          ])
+          return
+        }
+        case 'agent:round': {
+          if (!matches(event.taskId) || !event.steers) return
+          setPendingInstructions((prev) => {
+            let remaining = event.steers ?? 0
+            return prev.filter((item) => {
+              if (remaining > 0 && item.mode === 'steer') {
+                remaining -= 1
+                return false
+              }
+              return true
+            })
+          })
           return
         }
         case 'agent:message-delta': {
@@ -342,11 +426,21 @@ export function CodeChat({
         }
         case 'agent:done': {
           if (!matches(event.taskId)) return
+          if (event.returnedMessages?.length) {
+            const returned = event.returnedMessages
+            setInput((prev) => [prev.trim(), ...returned].filter(Boolean).join('\n'))
+          }
+          setPendingInstructions([])
           finish(event.status, event.summary, event.error)
           return
         }
         case 'agent:stopped': {
           if (!matches(event.taskId)) return
+          if (event.returnedMessages?.length) {
+            const returned = event.returnedMessages
+            setInput((prev) => [prev.trim(), ...returned].filter(Boolean).join('\n'))
+          }
+          setPendingInstructions([])
           finish('stopped', undefined, undefined, true)
           return
         }
@@ -384,11 +478,37 @@ export function CodeChat({
     })
   }
 
-  const send = async (): Promise<void> => {
+  const send = async (invertMode = false): Promise<void> => {
     const text = input.trim()
     const targetRoot = root
     if (!text || !targetRoot || !canSend) return
-    if (awaitingTaskRef.current || taskIdRef.current) return
+    if (stopping) return
+    if (taskIdRef.current) {
+      // 任务执行中：按设置把这条输入插入当前任务，或排在它完成之后。
+      setInput('')
+      const settings = await window.zhiliao.getSettings().catch(() => null)
+      const preferred = settings?.agent?.busySend === 'queue' ? 'followup' : 'steer'
+      const result = await window.zhiliao.agentSteer(
+        taskIdRef.current,
+        text,
+        invertMode ? (preferred === 'followup' ? 'steer' : 'followup') : preferred
+      )
+      if (!result.ok) {
+        setInput((prev) => prev || text)
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: newId(),
+            role: 'system',
+            text: result.error ?? '发送失败',
+            at: Date.now(),
+            error: result.error ?? '发送失败'
+          }
+        ])
+      }
+      return
+    }
+    if (awaitingTaskRef.current) return
     setInput('')
     setMessages((prev) => [
       ...prev,
@@ -478,7 +598,7 @@ export function CodeChat({
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      void send()
+      void send(event.metaKey || event.ctrlKey)
     }
   }
 
@@ -493,18 +613,18 @@ export function CodeChat({
   }
 
   const running = taskId !== null
-  const sendDisabled = running ? stopping : !canSend || !input.trim() || submitting
-  const sendTitle = running
-    ? stopping
-      ? '正在停止…'
-      : '停止当前任务'
-    : !canSend
+  const sendDisabled = stopping || !canSend || !input.trim() || submitting
+  const sendTitle = !canSend
       ? disabledReason || '当前就绪状态不允许发送'
       : submitting
         ? '正在提交任务…'
         : !input.trim()
           ? '输入要让知了做的事'
-          : '发送'
+          : running
+            ? busyFollow
+              ? '排队发送：当前任务结束后执行（⌘/Ctrl+Enter 插话）'
+              : '插话发送：下个安全点生效（⌘/Ctrl+Enter 排队）'
+            : '发送'
 
   return (
     <aside className="code-chat" aria-label="知了聊天">
@@ -572,6 +692,24 @@ export function CodeChat({
       </div>
 
       <div className="code-chat-composer">
+        {pendingInstructions.length > 0 && (
+          <div className="pending-instructions" aria-label="等待生效的指令">
+            {pendingInstructions.map((item) => (
+              <div
+                key={item.id}
+                className={`pending-instruction pending-instruction--${item.mode}`}
+              >
+                <span className="pending-instruction-kind">
+                  {item.mode === 'followup' ? '排队' : '插话'}
+                </span>
+                <span className="pending-instruction-text">{item.text}</span>
+                <span className="pending-instruction-state">
+                  {item.mode === 'followup' ? '完成后执行' : '下个安全点生效'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="code-chat-input-row">
           <textarea
             className="code-chat-input"
@@ -585,22 +723,36 @@ export function CodeChat({
             disabled={!canSend}
             aria-label="给知了的代码任务"
           />
+          {running && (
+            <button
+              type="button"
+              className="code-chat-send code-chat-send--stop"
+              onClick={() => void stop()}
+              disabled={stopping}
+              title={stopping ? '正在停止…' : '停止当前任务'}
+              aria-label={stopping ? '正在停止…' : '停止当前任务'}
+            >
+              <StopIcon size={16} />
+            </button>
+          )}
           <button
             type="button"
-            className={`code-chat-send${running ? ' code-chat-send--stop' : ''}`}
-            onClick={() => void (running ? stop() : send())}
+            className="code-chat-send"
+            onClick={() => void send()}
             disabled={sendDisabled}
             title={sendTitle}
             aria-label={sendTitle}
           >
-            {running ? <StopIcon size={16} /> : <SendIcon size={16} />}
+            <SendIcon size={16} />
           </button>
         </div>
         <div className="code-chat-hint">
           {queued
             ? '知了正在执行其他任务；这条任务已排队，轮到它时自动开始。'
             : running
-              ? '任务在后台继续运行；关闭窗口不会停止它。'
+              ? busyFollow
+                ? '执行中 · Enter 排队，完成后执行 · ⌘/Ctrl+Enter 插话'
+                : '执行中 · Enter 插话，下个安全点生效 · ⌘/Ctrl+Enter 排队'
             : '就绪状态不通过时不会发送；任务进度与工具结果实时显示。'}
         </div>
       </div>

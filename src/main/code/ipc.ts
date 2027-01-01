@@ -275,8 +275,8 @@ export function registerCodeIpc(handle: Handler): void {
         sessionId,
         observe: false,
         silentDone: true,
-        // 同一个身份正在聊天 / 别的任务里工作时，代码任务排队，等它结束后自动开始，
-        // 而不是把「聊天的时候不能写代码」变成一道死路。
+        // 代码任务按真实工作区排队：不同工作区 / 不同聊天会话可以同时执行，
+        // 同一个仓库的重复提交排到当前任务之后，避免两个任务同时改同一份文件。
         delivery: 'queue',
         codeWorkspace: { root, mode, authorized: true }
       })

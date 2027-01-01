@@ -792,9 +792,6 @@ export function registerIpc(): void {
         : agentRuntime.budgetDecision(taskId, decision, extension)
     }
   )
-  handle('agent:peer-delivery', (event, requestId: string, delivery: 'insert' | 'queue') =>
-    agentRuntime.peerDelivery(requestId, delivery, agentIdForSender(event.sender) ?? undefined)
-  )
   handle('agent:ui-desktop-choice', (event, requestId: string, desktopKey: string) =>
     agentRuntime.uiDesktopChoice(requestId, desktopKey, agentIdForSender(event.sender) ?? undefined)
   )

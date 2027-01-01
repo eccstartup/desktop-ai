@@ -12,7 +12,7 @@ import { msgsFromStored, savedTurnsOf, taskToMsg, type Msg } from '../lib/chatMe
 import { useRealtimeTranscript } from '../hooks/useRealtimeTranscript'
 import type { RealtimeVoiceEvent } from '../../../shared/realtime'
 import type { AgentStep, AgentStepResult, ChatResizeEdge, ChatSession, ScreenMap, SessionMeta, SessionPatch, Settings, ShotIntent, ShotResult, StoredTurn } from '../../../shared/types'
-import type { AgentStartBusy, AgentTask, AskRequest, ConfirmRequest, PlanStep, TaskBrief } from '../../../shared/agent'
+import type { AgentTask, AskRequest, ConfirmRequest, PlanStep, TaskBrief } from '../../../shared/agent'
 import type { ExternalOperation } from '../../../shared/operations'
 import { SAVE_SKILL_TOOL, type SkillDraft } from '../../../shared/agent'
 import type { AgentIdentity } from '../../../shared/agents'
@@ -831,27 +831,10 @@ export function ChatApp() {
   const [capturing, setCapturing] = useState(false)
   const [autoRunning, setAutoRunning] = useState(false)
   const [autoPaused, setAutoPaused] = useState(false)
-  /** 任务执行中按 Enter 的行为：插话引导当前任务，或排到当前任务完成之后。 */
-  const [sendMode, setSendMode] = useState<'steer' | 'followup'>('steer')
   /** 已经交给当前任务、还没生效的插话 / 排队（显示在输入框上方，避免以为没发出去）。 */
   const [pendingInstructions, setPendingInstructions] = useState<
     Array<{ id: string; text: string; mode: 'steer' | 'followup' }>
   >([])
-  /** 这个身份正在别处执行任务时，暂存用户刚发来的请求，让用户选择排队或打断改做。 */
-  const [busyElsewhere, setBusyElsewhere] = useState<{
-    busy: AgentStartBusy
-    goal: string
-    priorHistory?: ChatArgs['history']
-    extra?: {
-      references?: ComposerReference[]
-      contextNote?: string
-      displayText?: string
-      imageDataUrl?: string
-    }
-    displayText: string
-    references: ComposerReference[]
-    imageDataUrl?: string
-  } | null>(null)
   const [tempChat, setTempChat] = useState(false)
   const [agentDeep, setAgentDeep] = useState(false)
   /** 输入框里用 @ / 指令显式添加的参考资料（发送后清空） */
@@ -903,12 +886,6 @@ export function ChatApp() {
     request: ConfirmRequest
   } | null>(null)
   const [historyTask, setHistoryTask] = useState<{ taskId: string; evidenceId?: string } | null>(null)
-  const [peerDelivery, setPeerDelivery] = useState<{
-    taskId: string
-    requestId: string
-    targetAgentId: string
-    targetName: string
-  } | null>(null)
   const [uiDesktop, setUiDesktop] = useState<{
     taskId: string
     requestId: string
@@ -1530,9 +1507,7 @@ export function ChatApp() {
     agentAsk ? `ask:${agentAsk.request.questionId}` : '',
     agentBudget ? `budget:${agentBudget.taskId}:${agentBudget.kind}:${agentBudget.used}` : '',
     agentConfirm ? `confirm:${agentConfirm.request.callId}` : '',
-    peerDelivery ? `peer:${peerDelivery.requestId}` : '',
-    uiDesktop ? `desktop:${uiDesktop.requestId}` : '',
-    busyElsewhere ? `busy:${busyElsewhere.busy.taskId}:${busyElsewhere.goal}` : ''
+    uiDesktop ? `desktop:${uiDesktop.requestId}` : ''
   ]
     .filter(Boolean)
     .join('|')
@@ -3051,17 +3026,9 @@ export function ChatApp() {
         case 'agent:confirm-request':
           setAgentConfirm({ taskId: evt.taskId, request: evt.request as ConfirmRequest })
           break
-        case 'agent:peer-delivery':
-          setPeerDelivery({
-            taskId: evt.taskId,
-            requestId: evt.requestId,
-            targetAgentId: evt.targetAgentId,
-            targetName: evt.targetName
-          })
-          break
         case 'agent:ui-waiting':
           showToastRef.current(
-            `任务在等待：请在某个桌面点击「${evt.agentName}」把它设为当前宠物`,
+            `任务在等待：${evt.reason ?? `请在某个桌面点击「${evt.agentName}」把它设为当前宠物`}`,
             'warn',
             5000
           )
@@ -3147,7 +3114,6 @@ export function ChatApp() {
           setAgentAsk((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setAgentBudget((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setAgentConfirm((cur) => (cur?.taskId === evt.taskId ? null : cur))
-          setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           {
             if (isVoiceTask) {
@@ -3192,7 +3158,6 @@ export function ChatApp() {
                 : m
             )
           )
-          setPeerDelivery((cur) => (cur?.taskId === evt.taskId ? null : cur))
           setUiDesktop((cur) => (cur?.taskId === evt.taskId ? null : cur))
           if (agentTaskRef.current === evt.taskId) {
             if (evt.returnedMessages?.length) {
@@ -3256,9 +3221,7 @@ export function ChatApp() {
         contextNote?: string
         displayText?: string
         imageDataUrl?: string
-      },
-      /** 身份正忙时的处理：排队等当前任务结束，或打断当前任务改做这条。 */
-      behavior?: { delivery?: 'queue'; replaceTaskId?: string }
+      }
     ) => {
       if (startingRef.current) return false
       const starting = { sessionId, stopped: false }
@@ -3266,14 +3229,6 @@ export function ChatApp() {
       setAutoRunning(true)
       setAutoPaused(false)
       try {
-        if (behavior?.replaceTaskId) {
-          const stopped = await window.zhiliao.agentStop(behavior.replaceTaskId)
-          if (!stopped.ok && stopped.error && !/不存在|已结束/.test(stopped.error)) {
-            setAutoRunning(false)
-            showToast(stopped.error, 'warn')
-            return false
-          }
-        }
         const res = await window.zhiliao.agentStart(goal, {
           source: 'chat',
           sessionId,
@@ -3284,24 +3239,31 @@ export function ChatApp() {
           ...(extra?.references?.length ? { references: extra.references } : {}),
           ...(extra?.contextNote ? { contextNote: extra.contextNote } : {}),
           ...(extra?.displayText ? { displayText: extra.displayText } : {}),
-          ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {}),
-          ...(behavior?.delivery ? { delivery: behavior.delivery } : {})
+          ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {})
         })
         if (sessionIdRef.current !== sessionId) return false
         if (res.error || !res.taskId) {
           setAutoRunning(false)
           if (res.busy) {
-            // 身份在别的窗口 / 代码工作台里工作：不直接报错，留给用户选择排队或打断改做。
-            setBusyElsewhere({
-              busy: res.busy,
-              goal,
-              priorHistory: priorHistory ?? historyOf(turnsRef.current),
-              ...(extra ? { extra } : {}),
-              displayText: extra?.displayText ?? goal,
-              references: extra?.references ?? [],
-              ...(extra?.imageDataUrl ? { imageDataUrl: extra.imageDataUrl } : {})
-            })
-            return false
+            // 同一个会话里已经有任务在跑（例如另一个窗口刚启动的），按设置把它插进当前任务或排在它后面。
+            if (extra?.imageDataUrl || extra?.references?.length) {
+              showToast('这个会话有任务正在执行；图片和参考资料请等它结束再发', 'warn', 3200)
+              return false
+            }
+            const mode =
+              settingsRef.current?.agent.busySend === 'queue' ? 'followup' : 'steer'
+            agentTaskRef.current = res.busy.taskId
+            setAutoRunning(true)
+            const steered = await window.zhiliao.agentSteer(res.busy.taskId, goal, mode)
+            if (!steered.ok) {
+              agentTaskRef.current = null
+              setAutoRunning(false)
+              if (!starting.stopped) {
+                showToast(steered.error ?? '任务仍在执行，请稍后再发', 'warn')
+              }
+              return false
+            }
+            return !starting.stopped
           }
           if (!starting.stopped && res.error !== 'NO_KEY') showToast(res.error ?? '任务未启动', 'warn')
           return false
@@ -3319,41 +3281,6 @@ export function ChatApp() {
       }
     },
     [sessionId, sessionOptions, showToast, tempChat, agentDeep]
-  )
-
-  /** 身份在别处工作时，处理「排队等它完成」或「打断它，改做这条」。 */
-  const resolveBusyElsewhere = useCallback(
-    async (choice: 'queue' | 'replace') => {
-      const cur = busyElsewhere
-      if (!cur) return
-      setBusyElsewhere(null)
-      const started = await runAgent(
-        cur.goal,
-        cur.priorHistory,
-        cur.extra,
-        choice === 'queue'
-          ? { delivery: 'queue' }
-          : { replaceTaskId: cur.busy.taskId }
-      )
-      if (!started) return
-      // 只在输入框里仍是刚才那条消息时才清空，避免覆盖用户刚改的新草稿。
-      if (inputRef.current?.value.trim() === cur.displayText.trim()) {
-        setInput('')
-        setComposerTrigger(null)
-        setComposerLauncherOpen(false)
-        setComposerDismissed('')
-      }
-      if (cur.imageDataUrl && imageRef.current === cur.imageDataUrl) setImage(null)
-      if (
-        cur.references.length &&
-        composerRefs
-          .map(composerReferenceKey)
-          .join('\u0000') === cur.references.map(composerReferenceKey).join('\u0000')
-      ) {
-        setComposerRefs([])
-      }
-    },
-    [busyElsewhere, composerRefs, runAgent]
   )
 
   /**
@@ -3388,7 +3315,7 @@ export function ChatApp() {
     [showToast]
   )
 
-  const sendTyped = useCallback(async () => {
+  const sendTyped = useCallback(async (overrideMode?: 'steer' | 'followup') => {
     const text = input.trim()
     const img = image
     const refs = composerRefs
@@ -3438,7 +3365,9 @@ export function ChatApp() {
         return
       }
       if (!text) return
-      const mode = sendMode === 'followup' ? 'followup' : 'steer'
+      const mode =
+        overrideMode ??
+        (settingsRef.current?.agent.busySend === 'queue' ? 'followup' : 'steer')
       const r = await window.zhiliao.agentSteer(agentTaskRef.current, text, mode)
       if (!r.ok) showToast(r.error ?? '引导发送失败', 'warn')
       else {
@@ -3497,7 +3426,6 @@ export function ChatApp() {
     autoPaused,
     autoRunning,
     callPeerDirect,
-    sendMode,
     composerRefs,
     image,
     input,
@@ -3587,9 +3515,7 @@ export function ChatApp() {
     agentTaskRef.current = null
     setAutoRunning(false)
     setAutoPaused(false)
-    setSendMode('steer')
     setPendingInstructions([])
-    setBusyElsewhere(null)
     cancelInflightChats()
     if (callRef.current) endCallRef.current()
     streamRef.current.clear()
@@ -3921,6 +3847,8 @@ export function ChatApp() {
       : image
         ? '图挂好了，说说你想做什么'
         : '回答好了'
+  /** 设置 → 外观与交互 → 交互与快捷键：执行中 Enter / 发送按钮的行为。 */
+  const busyFollow = settings?.agent?.busySend === 'queue'
   const isCall = callPhase !== 'off'
   const canSend = Boolean(input.trim() || image || composerRefs.length)
   const runningScripts = scripts.filter((s) => s.status === 'running')
@@ -4176,34 +4104,6 @@ export function ChatApp() {
           </div>
         </section>
       )}
-      {peerDelivery && (
-        <section className="interaction-card" aria-label={`「${peerDelivery.targetName}」正在工作`}>
-          <div className="interaction-title">「{peerDelivery.targetName}」正在工作</div>
-          <div className="interaction-body">
-            这条对等消息 / 委托要插进来，还是排到它当前工作之后？不选择会在 20 秒后按「插进来」处理。
-          </div>
-          <div className="interaction-actions">
-            <button
-              className="btn btn--primary btn--sm"
-              onClick={() => {
-                void window.zhiliao.agentPeerDelivery(peerDelivery.requestId, 'insert')
-                setPeerDelivery(null)
-              }}
-            >
-              插进来（默认）
-            </button>
-            <button
-              className="btn btn--sm"
-              onClick={() => {
-                void window.zhiliao.agentPeerDelivery(peerDelivery.requestId, 'queue')
-                setPeerDelivery(null)
-              }}
-            >
-              排队
-            </button>
-          </div>
-        </section>
-      )}
       {uiDesktop && (
         <section className="interaction-card" aria-label={`「${uiDesktop.agentName}」同时在多个桌面`}>
           <div className="interaction-title">「{uiDesktop.agentName}」同时在多个桌面</div>
@@ -4223,55 +4123,6 @@ export function ChatApp() {
                 {option.label}
               </button>
             ))}
-          </div>
-        </section>
-      )}
-      {busyElsewhere && (
-        <section className="interaction-card" aria-label="智能体正在执行其他任务">
-          <div className="interaction-title">
-            {agent?.name ?? '知了'} 正在
-            {busyElsewhere.busy.source === 'code'
-              ? '代码工作台'
-              : busyElsewhere.busy.source === 'chat'
-                ? '另一个聊天窗口'
-                : busyElsewhere.busy.source === 'automation'
-                  ? '自动化任务'
-                  : busyElsewhere.busy.source === 'watch'
-                    ? '关注任务'
-                    : busyElsewhere.busy.source === 'mission'
-                      ? '协作任务'
-                      : busyElsewhere.busy.source === 'im'
-                        ? '消息渠道'
-                        : '其他任务'}
-            里工作
-          </div>
-          <div className="interaction-body">
-            <div className="msg-note">当前任务：{busyElsewhere.busy.goal.slice(0, 140)}</div>
-            你刚发的「{busyElsewhere.displayText.slice(0, 140)}」要等它完成后排队执行，
-            还是打断当前任务立即改做？
-          </div>
-          <div className="interaction-actions">
-            <button
-              type="button"
-              className="btn btn--primary btn--sm"
-              onClick={() => void resolveBusyElsewhere('queue')}
-            >
-              等它完成，再执行
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--sm"
-              onClick={() => void resolveBusyElsewhere('replace')}
-            >
-              打断并改做
-            </button>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => setBusyElsewhere(null)}
-            >
-              取消
-            </button>
           </div>
         </section>
       )}
@@ -5211,7 +5062,11 @@ export function ChatApp() {
             if (e.defaultPrevented) return
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              sendTyped()
+              const inverse = e.metaKey || e.ctrlKey
+              const preferred =
+                settingsRef.current?.agent.busySend === 'queue' ? 'followup' : 'steer'
+              const other = preferred === 'followup' ? 'steer' : 'followup'
+              void sendTyped(inverse ? other : undefined)
             }
           }}
           onBlur={() => {
@@ -5328,37 +5183,17 @@ export function ChatApp() {
                 >
                   接管
                 </button>
-                <div className="send-mode" role="group" aria-label="执行中发送方式">
-                  <button
-                    type="button"
-                    className={`chip ${sendMode === 'steer' ? 'chip--on' : ''}`}
-                    title="插话：把收到的内容交给当前任务，在下一个安全点生效，已完成的步骤保留"
-                    aria-pressed={sendMode === 'steer'}
-                    onClick={() => setSendMode('steer')}
-                  >
-                    插话
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip ${sendMode === 'followup' ? 'chip--on' : ''}`}
-                    title="排队：当前任务结束后，再带着它的结论执行这条"
-                    aria-pressed={sendMode === 'followup'}
-                    onClick={() => setSendMode('followup')}
-                  >
-                    排队
-                  </button>
-                </div>
               </>
             )}
             <span className="composer-hint">
               {autoPaused
-                ? sendMode === 'followup'
+                ? busyFollow
                   ? '已暂停 · Enter 排队，当前任务完成后执行'
                   : '已暂停 · Enter 插话，点继续后生效'
                 : autoRunning
-                ? sendMode === 'followup'
-                  ? '执行中 · Enter 排队，完成后执行'
-                  : '执行中 · Enter 插话，下个安全点生效'
+                ? busyFollow
+                  ? '执行中 · Enter 排队，完成后执行 · ⌘/Ctrl+Enter 插话'
+                  : '执行中 · Enter 插话，下个安全点生效 · ⌘/Ctrl+Enter 排队'
                 : 'Enter 发送 · Shift+Enter 换行'}
             </span>
           </div>
@@ -5385,11 +5220,11 @@ export function ChatApp() {
                 title={
                   image || composerRefs.length > 0
                     ? '执行中只能追加文字；图片和参考资料请等任务结束再发'
-                    : sendMode === 'followup'
+                    : busyFollow
                       ? '排队发送：当前任务结束后执行'
                       : '插话发送：下个安全点生效'
                 }
-                aria-label={sendMode === 'followup' ? '排队发送' : '插话发送'}
+                aria-label={busyFollow ? '排队发送' : '插话发送'}
               >
                 <SendIcon size={16} />
               </button>

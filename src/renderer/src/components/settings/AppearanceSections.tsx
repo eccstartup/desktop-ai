@@ -367,9 +367,31 @@ const STOP_SHORTCUTS: Array<{ value: string; label: string }> = [
 export function ShortcutsSettings({ settings, patch }: BaseProps) {
   const current = settings.stopShortcut || 'Alt+Shift+Escape'
   const known = STOP_SHORTCUTS.some((x) => x.value === current)
+  const busySend = settings.agent?.busySend === 'queue' ? 'queue' : 'insert'
   return (
     <section className="sec">
-      <h2>快捷键</h2>
+      <h2>交互与快捷键</h2>
+      <div className="row">
+        <div className="row-main">
+          <div className="row-label">繁忙时的发送行为</div>
+          <div className="row-desc">
+            智能体运行时 Enter 键和发送按钮的行为；⌘/Ctrl+Enter 使用另一行为。
+          </div>
+        </div>
+        <select
+          className="select"
+          aria-label="繁忙时的发送行为"
+          value={busySend}
+          onChange={(e) =>
+            void patch({
+              agent: { ...settings.agent, busySend: e.target.value === 'queue' ? 'queue' : 'insert' }
+            })
+          }
+        >
+          <option value="insert">插话发送</option>
+          <option value="queue">排队发送</option>
+        </select>
+      </div>
       <div className="row">
         <div className="row-main">
           <div className="row-label">停止 / 打断</div>

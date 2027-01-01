@@ -166,7 +166,7 @@ export function registerExtraTools(
             delivery: {
               type: 'string',
               enum: ['insert', 'queue'],
-              description: '目标忙时：insert 在安全边界插进来（默认）；queue 排到当前工作之后'
+              description: '同一协作线程已有任务时：insert 在安全边界插进来（默认）；queue 排到该线程当前任务之后。目标在其它会话里忙不会阻塞这条消息'
             },
             threadId: { type: 'string', description: '可选：继续已有会话 session' },
             newSession: { type: 'boolean', description: 'true：在同一逻辑对话中新开上下文隔离的 session' },
@@ -202,7 +202,11 @@ export function registerExtraTools(
               description: '显式选择要共享的文本片段 / 记忆片段 / 文件或产物引用'
             },
             note: { type: 'string' },
-            delivery: { type: 'string', enum: ['insert', 'queue'] },
+            delivery: {
+              type: 'string',
+              enum: ['insert', 'queue'],
+              description: '同一协作线程已有任务时：insert 在安全边界插进来（默认）；queue 排到该线程当前任务之后'
+            },
             threadId: { type: 'string' }
           },
           required: ['to', 'items']
@@ -255,7 +259,11 @@ export function registerExtraTools(
               description: '目标智能体 id 或名字；多个目标会创建 / 使用群聊'
             },
             goal: { type: 'string' },
-            delivery: { type: 'string', enum: ['insert', 'queue'] },
+            delivery: {
+              type: 'string',
+              enum: ['insert', 'queue'],
+              description: '同一协作线程已有任务时：insert 在安全边界插进来（默认）；queue 排到该线程当前任务之后'
+            },
             threadId: { type: 'string', description: '指定继续某个已有会话 session' },
             newSession: { type: 'boolean', description: '在同一逻辑对话中新开一个上下文隔离的 session' },
             newGroup: { type: 'boolean', description: 'to 是多人时：true 会新建一个独立群聊（参与者可与已有群聊相同）' },

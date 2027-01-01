@@ -217,7 +217,7 @@ describe('协作任务模型', () => {
     expect(badCheck.ok).toBe(false)
   })
 
-  it('按依赖和每身份单任务调度，最后自动汇总并完成', async () => {
+  it('按依赖和并发上限调度，最后自动汇总并完成', async () => {
     const id = createBasicMission()
     await manager.flush()
     let mission = manager.get(id)
@@ -314,7 +314,7 @@ describe('协作任务模型', () => {
     expect(mission?.finalReport).toContain('核对全部交付物与验收标准')
   })
 
-  it('同一身份的不同子任务不会同时执行', async () => {
+  it('同一身份的不同子任务可以同时执行', async () => {
     const id = createBasicMission({
       subtasks: [
         { title: '一', instructions: '一', assigneeAgentId: workerA.id },
@@ -323,7 +323,9 @@ describe('协作任务模型', () => {
       autoFinalize: false
     })
     await manager.flush()
-    expect(runtime.tasks.size).toBe(1)
+    // 一个身份不再被限制为同时只能接一个协作子任务；并发由任务自己的 maxParallel 限制。
+    expect(runtime.tasks.size).toBe(2)
+    expect([...runtime.tasks.values()].every((task) => task.opts.agentId === workerA.id)).toBe(true)
     await completeTask(workerA, {}, '一完成')
     expect(runtime.tasks.size).toBe(1)
     await completeTask(workerA, {}, '二完成')

@@ -1229,7 +1229,8 @@ export class MissionManager {
     mission = getMission(missionId)
     if (!mission || (mission.status !== 'running' && mission.status !== 'verifying')) return
 
-    // 一个身份同一时间只派发一个协作子任务，其余留在队列里等待。
+    // 并发只由任务自己的 maxParallel 限制；同一个智能体可以同时拿多个子任务，
+    // 每个子任务各自是一条独立的运行时 lane，不抢占用户对话或其它协作任务。
     while (mission.subtasks.filter((s) => s.status === 'running').length < mission.budget.maxParallel) {
       const next = this.nextReadyOrdinary(mission)
       if (!next) break
@@ -1329,18 +1330,14 @@ export class MissionManager {
   }
 
   private nextReadyOrdinary(mission: Mission): MissionSubtask | null {
-    const activeAgents = new Set(
-      mission.subtasks.filter((s) => s.status === 'running').map((s) => s.assigneeAgentId)
-    )
     const done = new Set(mission.subtasks.filter((s) => s.status === 'done').map((s) => s.id))
     return (
       mission.subtasks
         .filter(
           (s) =>
-            s.role !== 'finalizer' &&
-            s.status === 'pending' &&
-            !activeAgents.has(s.assigneeAgentId) &&
-            s.dependencyIds.every((id) => done.has(id))
+          s.role !== 'finalizer' &&
+          s.status === 'pending' &&
+          s.dependencyIds.every((id) => done.has(id))
         )
         .sort((a, b) => a.createdAt - b.createdAt)[0] ?? null
     )

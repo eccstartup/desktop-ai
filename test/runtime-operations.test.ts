@@ -187,10 +187,10 @@ describe('long operation waits', () => {
       // Simulate a restart: only the persisted task/checkpoint and operation remain.
       const internals = agentRuntime as unknown as {
         live: Map<string, unknown>
-        foregroundByAgent: Map<string, string>
+        foregroundByLane: Map<string, string>
       }
       internals.live.delete(started.taskId)
-      internals.foregroundByAgent.delete(MAIN_AGENT_ID)
+      internals.foregroundByLane.clear()
       expect(agentRuntime.getTask(started.taskId)?.status).toBe('waiting')
       expect(calls).toBe(1)
 
@@ -253,10 +253,10 @@ describe('long operation waits', () => {
       // 模拟重启：只剩持久化的 waiting 任务；随后另一个 chat 任务占住前台。
       const internals = agentRuntime as unknown as {
         live: Map<string, unknown>
-        foregroundByAgent: Map<string, string>
+        foregroundByLane: Map<string, string>
       }
       internals.live.delete(first.taskId)
-      internals.foregroundByAgent.delete(MAIN_AGENT_ID)
+      internals.foregroundByLane.clear()
       const second = await agentRuntime.startTask('占用前台的短任务', {
         source: 'chat',
         observe: false,
@@ -608,6 +608,87 @@ describe('long operation waits', () => {
       expect(archived).toContain('SECOND-ASSISTANT-TEXT-SENTINEL')
     } finally {
       off()
+      globalThis.fetch = originalFetch
+    }
+  }, 15000)
+
+  it('wakes a waiting task in its own chat session while another session is still running', async () => {
+    process.env['DEEPSEEK_API_KEY'] = 'sk-mock-key'
+    const originalFetch = globalThis.fetch
+    const events: Array<Record<string, unknown>> = []
+    const done = new Set<string>()
+    const finishOrder: string[] = []
+    const off = agentRuntime.onEvent((event) => {
+      events.push(event)
+      if (event['type'] === 'agent:done') {
+        done.add(String(event['taskId']))
+        finishOrder.push(String(event['taskId']))
+      }
+    })
+    let aRequests = 0
+    const starts: Record<string, number> = {}
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ role?: string; content?: unknown }>
+      }
+      const text = (body.messages ?? [])
+        .map((message) => (typeof message.content === 'string' ? message.content : ''))
+        .join('\n')
+      if (text.includes('WAIT-LANE-A')) {
+        starts['A'] = Date.now()
+        aRequests += 1
+        if (aRequests === 1) {
+          return toolCall('call_wait_lane_script', 'start_script', {
+            command: 'sleep 0.25; printf own-lane-wake',
+            label: '等待后只回到自己的会话',
+            waitForCompletion: true
+          })
+        }
+        return toolCall('call_finish_lane_a', 'finish', { summary: '等待的 A 任务完成' })
+      }
+      if (text.includes('WAIT-LANE-B')) {
+        starts['B'] = Date.now()
+        // B 故意还在等模型；A 的操作完成后应只回到自己的 session lane，不用等 B。
+        await delay(900)
+        return toolCall('call_finish_lane_b', 'finish', { summary: '慢慢做的 B 任务完成' })
+      }
+      return toolCall('call_finish_unknown', 'finish', { summary: '未知任务' })
+    }) as typeof fetch
+    try {
+      const first = await agentRuntime.startTask('WAIT-LANE-A 等一个后台脚本', {
+        source: 'chat',
+        sessionId: 'lane-operation-a',
+        observe: false,
+        allowTools: ['start_script', 'finish'],
+        silentDone: true,
+        noMemory: true
+      })
+      expect(first.error).toBeUndefined()
+      await waitFor(() =>
+        events.some(
+          (event) =>
+            event['type'] === 'agent:operation-waiting' && event['taskId'] === first.taskId
+        )
+      )
+      const second = await agentRuntime.startTask('WAIT-LANE-B 慢慢做', {
+        source: 'chat',
+        sessionId: 'lane-operation-b',
+        observe: false,
+        allowTools: ['finish'],
+        silentDone: true,
+        noMemory: true
+      })
+      expect(second.error).toBeUndefined()
+      await waitFor(() => starts['B'] !== undefined)
+
+      await waitFor(() => done.has(first.taskId))
+      // 另一个 session 仍在等模型；A 没有被它堵在队列里。
+      expect(done.has(second.taskId)).toBe(false)
+      await waitFor(() => done.has(second.taskId))
+      expect(finishOrder.indexOf(first.taskId)).toBeLessThan(finishOrder.indexOf(second.taskId))
+    } finally {
+      off()
+      agentRuntime.stopAll()
       globalThis.fetch = originalFetch
     }
   }, 15000)

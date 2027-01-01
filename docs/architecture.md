@@ -356,11 +356,11 @@ interface MemoryPrincipal {
 
 - 输入框在任务运行中仍有意义：Enter 发送引导，工具栏可暂停/继续/接管/后续；停止后队列中的消息退回输入框。
 - 任务状态、检查点、问题、审批和交付先原子写入磁盘（临时文件、`fsync`、rename、目录 `fsync`），再通知窗口；窗口只是订阅者，重建后从持久任务补回任务卡。问题与确认不再自动超时：任务保持 `waiting` 并进入收件箱，用户回来对同一个任务回答或审批。
-- 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。同一身份同一时间仍只有一个前台执行位。
+- 暂停任务释放 UI lease、清空 `uiDesktopKey`；恢复时重新获取资格并先 observe，旧 AX id 和坐标不复用。调度按会话 / 协作线程 / 工作区 lane 串行，同一个身份可以同时占用多个 lane；只有需要界面时才竞争全局 UI 租约。
 - 有交付的复杂任务先形成 `TaskBrief`：目标、交付物、约束、非目标、输入、验收、假设、写入范围和预算快照；简单问答不强制契约。模型只能追加约束 / 交付物 / 验收，不能删除用户确认的必需项、改预算或扩权；每次修改版本递增，旧版本保留在事件中。计划步骤带 `outputs` / `doneWhen` / `evidenceIds`，决定与尝试进入任务事件并在每轮注入上下文；结束时生成 `completionReport`（已验证、未验证、缺失、假设、未决项和下一步）。
 - 普通任务不会因为建立了交付契约就逐次确认可回滚写入、测试 / 构建命令或查询步骤；显式安全确认（敏感工具、确认模式、严格权限档案、自动化逐次确认）与危险命令拦截继续生效。用户明确要求限定范围时，一次任务范围授权由用户确认并绑定任务 ID，任务结束即失效；路径按真实落点解析（父目录符号链接、目标符号链接、`..`、同前缀兄弟目录），并禁止根目录、整个 home、系统目录和知了配置 / 状态目录。显式授权范围内可备份撤销的写入和列明命令可自动执行；范围外写入 / 命令、删除等动作仍按各自规则确认，模型不能修改审批策略；联网是否逐次确认由联网设置决定。审批绑定工具、任务、目标、前像 / 后像或参数摘要，文件在等待期间变化、目标被替换或命令参数变化都会使旧同意失效。文件写入按真实物理目标串行化。
-- 运行时在解析附件、加载工具和执行预检前把任务登记到 `preparing`。按任务、身份、桌面或全局停止时同时撤销匹配的启动请求。准备完成后再次核对登记、身份可见性及前台占用，检查与进入 `live` 和前台调度之间保持同步，防止两个窗口同时占用同一身份的前台。
-- 工具执行前先写 `tool_intent`（含效果绑定），执行后写 `tool_result`。启动时 `recoverInterruptedTasks` 核对未决工具意图的本地写入前后像，按分类恢复：安全中断任务由 `autoResumeInterruptedTasks` 自动续跑（同一身份仍前台串行，忙时稍后重试）；待回答 / 审批恢复原卡片；用户手动暂停、预算 / 上下文等待保持手动；外部发送 / UI / 网络等无法确认的副作用转为 `unknown_effect` 等用户处理，不自动重放。恢复沿用原契约、原范围授权、原权限和原预算，不因重启扩权或重置预算。
+- 运行时在解析附件、加载工具和执行预检前把任务登记到 `preparing`。按任务、身份、桌面或全局停止时同时撤销匹配的启动请求。准备完成后再次核对登记、身份可见性及 lane 占用，检查与进入 `live` 和调度之间保持同步，防止同一会话 / 线程 / 工作区同时启动两个任务。
+- 工具执行前先写 `tool_intent`（含效果绑定），执行后写 `tool_result`。启动时 `recoverInterruptedTasks` 核对未决工具意图的本地写入前后像，按分类恢复：安全中断任务由 `autoResumeInterruptedTasks` 自动续跑（回到自己的 lane；同 lane 忙时稍后重试，其它 lane 可并行）；待回答 / 审批恢复原卡片；用户手动暂停、预算 / 上下文等待保持手动；外部发送 / UI / 网络等无法确认的副作用转为 `unknown_effect` 等用户处理，不自动重放。恢复沿用原契约、原范围授权、原权限和原预算，不因重启扩权或重置预算。
 - 宿主验收检查文件 / 哈希 / JSON / 表格与文稿结构、测试命令及退出码；必需验收失败或缺失不能让任务标为已验证完成，纯文本回复也不能绕过必需契约。需要复核时另起无工具、只读的第二读者，只给契约、交付物和宿主记录的读取 / 执行清单；blocking 问题回到执行者修复，执行者可答辩一次，仍有分歧交给用户并原样写进完成报告；复核失败或无可靠模型时明确标为未验证。
 - 四个内置工作 Skill（调研决策、代码修改、数据分析、文档 / 演示交付）写明何时用 / 不用、步骤、质量门槛和失败换法；代码 / 数据类任务先由宿主只读预检项目类型、可用命令、数据结构和上次失败证据，查不到就写未知。任务里用户连续补充生成的偏好候选、按模式成功生成的 Skill 候选和失败教训都先进入候选；只有用户确认后才成为可撤销的长期规则（保留来源、版本和旧文本），一次成功只记为低信任经历。
 - 重启时仍未回答/确认的交互会把原来的提问/确认卡片重新显示出来；用户给出真实回答或决定后任务才继续，不伪造回答。
@@ -513,7 +513,7 @@ notify_user / ask_user / 确认 → NotificationManager：观察候选 / 预算 
 2. Agent 失败后产生的 review candidate 以前没有身份；接受教训时会写进主身份（默认）记忆。`ReviewCandidate` 增 `agentId`，runtime 创建时带上，`acceptReviewCandidate` 按该身份写。
 3. `shareTaskSummary` 以前把摘要写进该身份所有活动线程——一个无关的私人任务也会被发给同身份的其他合作方。现在只写给 `callerTaskId` / `taskId` 等于当前任务的线程；`autoShareSummary` 开关仍保留。
 4. `refreshPeerAwareness` 以前把**全机**活动协作线程（谁 ↔ 谁、类型、状态）塞进每个身份的对等状态。现在 `peerThreadsForAgent` 只保留与当前身份有关的会话（含群聊参与者）；未读回复预览也只在本 session 的参与者之间传递。
-5. 用户身份窗口的 `agent:start` 以前信任渲染层传入的 `agentId`（可以把任务起成别的身份）；taskId 操作（stop / pause / steer / answer / confirm / compact / resume / rollback / exportTask / budget 决策 / peer-delivery / ui-desktop-choice）也没有按发送窗口身份校验。现在 `task-access.ts` 的 `agentCanAccessTask` / `agentStartIdentityError` 在 IPC 层拦住：有身份的窗口只能操作自己的任务并为自己的身份起任务；设置等无身份窗口仍可全局管理。runtime 的 `answer` / `confirm` / `peerDelivery` / `uiDesktopChoice` 增加可选 `agentId` 过滤供 IPC 传入。
+5. 用户身份窗口的 `agent:start` 以前信任渲染层传入的 `agentId`（可以把任务起成别的身份）；taskId 操作（stop / pause / steer / answer / confirm / compact / resume / rollback / exportTask / budget 决策 / ui-desktop-choice）也没有按发送窗口身份校验。现在 `task-access.ts` 的 `agentCanAccessTask` / `agentStartIdentityError` 在 IPC 层拦住：有身份的窗口只能操作自己的任务并为自己的身份起任务；设置等无身份窗口仍可全局管理。runtime 的 `answer` / `confirm` / `uiDesktopChoice` 增加可选 `agentId` 过滤供 IPC 传入。
 6. React 侧对所有带 `agentId` 的事件再加一层 owner 过滤；`agent:start` 用 `displayText` 显示用户原文。发送 `/call` 等产生的 references 只解析给当前任务，`displayText` 不进入模型上下文。
 
 **仍然按设计共享的**（需要改行为时动这里）：同一身份跨桌面窗口共享会话 / 记忆 / 任务（`sessions:changed` 会同步）；子智能体继承父身份的环境与长期记忆读取（同一身份，不是另一个对等宠物），但不继承父任务上下文，且写入先进入候选；`share_context` 只在用户每次确认后发送所选片段；跨身份长期记忆读取只通过显式、可撤销、过期的只读活链接（`memory_shares`）；任务摘要只在开启 `autoShareSummary` 时分享给它实际参与的线程；设置窗口（无身份上下文）可以查看全部身份的配置 / 线程并由用户操作。

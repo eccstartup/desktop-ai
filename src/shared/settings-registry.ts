@@ -72,7 +72,7 @@ export interface SettingsSectionDef {
 }
 
 export const SETTINGS_GROUPS: SettingsGroupDef[] = [
-  { id: 'appearance', label: '外观与交互', summary: '桌面、主题、语音与快捷键' },
+  { id: 'appearance', label: '外观与交互', summary: '桌面、主题、语音、发送行为与快捷键' },
   { id: 'models', label: '模型与判断', summary: '主模型、自动判断、语音模型与密钥' },
   { id: 'agents', label: '智能体与协作', summary: '使用方式、身份、协作、运行与子代理' },
   { id: 'capabilities', label: '能力与连接', summary: '联网、Skills、MCP、IM 与能力包' },
@@ -151,9 +151,20 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'appearance/shortcuts',
     group: 'appearance',
-    label: '快捷键',
-    description: '全局快捷键与常用按键说明。',
-    aliases: ['快捷键', '热键', 'shortcut', 'hotkey', '键盘']
+    label: '交互与快捷键',
+    description: '智能体执行中按 Enter / 发送的行为，以及全局快捷键与常用按键说明。',
+    aliases: [
+      '快捷键',
+      '热键',
+      'shortcut',
+      'hotkey',
+      '键盘',
+      '交互',
+      '繁忙',
+      '插话',
+      '排队',
+      '发送行为'
+    ]
   },
   {
     id: 'models/keys',

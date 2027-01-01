@@ -65,6 +65,8 @@ export interface StreamDone {
 export interface AgentSettings {
   /** 总开关：关闭后回到普通问答，不启用主进程自动工具循环 */
   enabled: boolean
+  /** 智能体执行中按 Enter / 发送按钮的行为：插话进入当前任务，或排队等当前任务结束。Cmd/Ctrl+Enter 用另一行为。 */
+  busySend: 'insert' | 'queue'
   /** 桌面操作方式：CUA / 旧版快速自动执行 / 关闭。旧配置缺省时按 cuaEnabled 推导 */
   desktopMode?: DesktopMode
   /** 允许 Agent 使用 CUA 观察并操作桌面（抓屏、无障碍树、鼠标键盘） */

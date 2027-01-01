@@ -6,10 +6,7 @@ import type {
   PendingInteraction,
   ToolSpec
 } from '../../shared/agent'
-import type {
-  PeerDelivery,
-  ResolvedAgentEnvironment
-} from '../../shared/agents'
+import type { ResolvedAgentEnvironment } from '../../shared/agents'
 import type { AgentSession } from '../../../vendor/zhiliao-core/src/session'
 import type { ScreenSnapshot } from './hooks'
 import type { ToolRegistry } from './tools/registry'
@@ -41,6 +38,8 @@ export interface PendingConfirm {
 
 export interface LiveTask {
   task: AgentTask
+  /** 调度 lane：同一聊天会话 / 协作线程 / 代码工作区共享，身份本身不限制并行。 */
+  laneKey: string
   abort: AbortController
   opts: AgentStartOptions
   env: ResolvedAgentEnvironment
@@ -71,7 +70,6 @@ export interface LiveTask {
   pendingAsks: Map<string, PendingAsk>
   pendingConfirms: Map<string, PendingConfirm>
   budgetWaiters: Map<string, { resolve: (d: import('../../shared/agent').BudgetDecision) => void }>
-  pendingPeerDeliveries: Map<string, { resolve: (delivery: PeerDelivery) => void; timer: NodeJS.Timeout }>
   pendingUiChoices: Map<string, { resolve: (desktopKey: string | null) => void; timer: NodeJS.Timeout }>
   finish?: { summary: string; evidence?: string }
   consecutiveFailures: number

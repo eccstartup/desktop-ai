@@ -288,26 +288,30 @@ export class AgentRuntime {
       messages?: boolean
     }
   >()
-  /** 每个身份当前正在执行的前台任务；不同身份可以并行 */
-  private foregroundByAgent = new Map<string, string>()
+  /**
+   * 当前占着执行队列的前台任务：key 是会话 / 协作线程 / 工作区对应的 lane，不是身份。
+   * 一个身份可以同时占多个 lane；同一 lane 内仍按顺序执行。
+   * 需要操作桌面 UI 时还要按顺序取得全局 uiLease，所以并行的任务不会同时抢鼠标键盘。
+   */
+  private foregroundByLane = new Map<string, string>()
   /** 每个身份当前正在执行的后台任务（automation / watch） */
   private backgroundByAgent = new Map<string, string>()
   private backgroundQueues = new Map<string, LiveTask[]>()
-  /** 对等消息的「插进来」与「排队」队列，按目标身份分开 */
+  /** 对等消息的「插进来」与「排队」队列，按目标 lane 分开 */
   private insertQueues = new Map<string, LiveTask[]>()
   private foregroundQueues = new Map<string, LiveTask[]>()
-  /** 每个身份最近一次完成的任务（目标 + 结论），供排在其后的聊天任务接续上下文。 */
-  private lastCompletionByAgent = new Map<string, { goal: string; summary: string }>()
-  /** 被「插进来」消息暂停的前台任务栈；插进来的任务处理完后按后进先出恢复 */
-  private pausedForegroundByAgent = new Map<string, string[]>()
+  /** 每个 lane 最近一次完成的任务（目标 + 结论），供排在其后的聊天任务接续上下文。 */
+  private lastCompletionByLane = new Map<string, { goal: string; summary: string }>()
+  /** 被「插进来」消息暂停的前台任务栈；lane 内的插队任务处理完后按后进先出恢复 */
+  private pausedForegroundByLane = new Map<string, string[]>()
   /** 全局唯一 UI 执行权；desktopKey 可以是任务发起桌面以外的桌面 */
   private uiLease: { taskId: string; agentId: string; desktopKey: string } | null = null
   /** 对等工具 wait_agent_task / 同步 call_agent 用的任务完成等待者 */
   private taskWaiters = new Map<string, Array<(result: TaskCompletion) => void>>()
   /** 重启后正在从等待检查点恢复的任务，避免重复唤醒。 */
   private resumingOperationTasks = new Set<string>()
-  /** 同一身份同一时刻只恢复一个 stored waiting 任务；其它的等下一次 tick 重试。 */
-  private resumingOperationAgents = new Set<string>()
+  /** 同一 lane 同一时刻只恢复一个 stored waiting 任务；其它的等下一次 tick 重试。 */
+  private resumingOperationLanes = new Set<string>()
   /** 同一次 wake 恢复失败只提示一次，避免前台忙时每个 tick 都弹 toast。 */
   private operationResumeNotices = new Set<string>()
   /** 后台任务提问对应的注意力项，用户在其他入口回答后也要同步关闭 */
@@ -418,7 +422,7 @@ export class AgentRuntime {
 
   /**
    * 应用启动后自动续跑安全任务；待回答/审批的任务恢复原卡片。
-   * 同一身份仍保持前台串行，忙时稍后重试，不抢当前任务。
+   * 恢复按任务自己的 lane 排队；同 lane 忙时稍后重试，其它 lane 的任务可以并行。
    */
   async autoResumeInterruptedTasks(): Promise<string[]> {
     try {
@@ -461,6 +465,85 @@ export class AgentRuntime {
   onEvent(cb: (evt: Record<string, unknown>) => void): () => void {
     this.listeners.add(cb)
     return () => this.listeners.delete(cb)
+  }
+
+  /** 当前真正占着执行队列、属于该身份的前台任务。 */
+  private activeForegroundStates(agentId: string): LiveTask[] {
+    const states: LiveTask[] = []
+    for (const id of this.foregroundByLane.values()) {
+      const state = this.live.get(id)
+      if (state && state.task.agentId === agentId) states.push(state)
+    }
+    return states
+  }
+
+  /**
+   * 任务归属的执行 lane。只有会破坏会话顺序的任务才共享 lane：
+   * - 同一聊天 / 代码会话（代码任务按真实工作区，避免两个任务同时改同一个仓库）
+   * - 同一智能体在同一协作线程里的任务
+   * 其它任务（例如每个协作子任务、没带会话的语音任务）各自独立。
+   */
+  private laneKeyFor(input: {
+    id: string
+    agentId: string
+    source: Source
+    sessionId?: string
+    threadId?: string
+    codeRoot?: string
+  }): string {
+    const { id, agentId, source } = input
+    if (source === 'peer') {
+      return input.threadId ? `peer:${agentId}:${input.threadId}` : `task:${id}`
+    }
+    if (source === 'mission') return `task:${id}`
+    if (source === 'code') {
+      if (input.codeRoot) return `workspace:${input.codeRoot}`
+      if (input.sessionId) return `session:${agentId}:${input.sessionId}`
+      return `default:${agentId}:code`
+    }
+    if (source === 'chat' || source === 'im') {
+      return input.sessionId
+        ? `session:${agentId}:${input.sessionId}`
+        : `default:${agentId}:${source}`
+    }
+    return `task:${id}`
+  }
+
+  /** lane 里已有执行中、被插队暂停或排队的任务。 */
+  private laneOccupied(lane: string): boolean {
+    return (
+      this.foregroundByLane.has(lane) ||
+      Boolean(this.insertQueues.get(lane)?.length) ||
+      Boolean(this.foregroundQueues.get(lane)?.length) ||
+      Boolean(this.pausedForegroundByLane.get(lane)?.length)
+    )
+  }
+
+  /**
+   * 新任务会与哪个正在执行的任务冲突。
+   * 只比较同一个会话 / 协作线程 / 工作区 lane：不同 lane 的任务可以同时运行。
+   * peer 的插话 / 排队与 mission 的宿主调度在后面的分支单独处理，启动阶段不拒绝。
+   */
+  private startConflict(
+    agentId: string,
+    source: Source,
+    opts: AgentStartOptions,
+    resumeFrom?: AgentTask
+  ): LiveTask | undefined {
+    if (!resumeFrom && (source === 'peer' || source === 'mission')) return undefined
+    const lane = this.laneKeyFor({
+      id: resumeFrom?.id ?? '',
+      agentId,
+      source,
+      sessionId: opts.sessionId ?? resumeFrom?.sessionId,
+      threadId: opts.threadId ?? resumeFrom?.threadId,
+      codeRoot: opts.codeWorkspace?.root ?? resumeFrom?.codeWorkspace?.root
+    })
+    const activeId = this.foregroundByLane.get(lane)
+    const active = activeId ? this.live.get(activeId) : undefined
+    return active && !['done', 'failed', 'stopped'].includes(active.task.status)
+      ? active
+      : undefined
   }
 
   private emit(evt: Record<string, unknown>): void {
@@ -755,8 +838,11 @@ export class AgentRuntime {
       return { taskId: '', error: `「${agent.name}」当前在所有桌面都隐藏，不能开始工作` }
     }
     const needsForeground = Boolean(resumeFrom) || source === 'chat' || source === 'im' || source === 'code'
-    if (needsForeground && this.foregroundByAgent.has(agentId) && opts.delivery !== 'queue') {
-      return this.busyStartResult(agentId)
+    const conflictAtStart = needsForeground
+      ? this.startConflict(agentId, source, opts, resumeFrom)
+      : undefined
+    if (conflictAtStart && opts.delivery !== 'queue') {
+      return this.busyStartResult(conflictAtStart.task.id)
     }
     const modelOverride = env.model
       ? `${env.model.providerId ? `${env.model.providerId}/` : ''}${env.model.model}`
@@ -1047,8 +1133,17 @@ export class AgentRuntime {
       ...(mcpToolSnapshot ? { mcpTools: mcpToolSnapshot } : {}),
       registry
     })
+    const laneKey = this.laneKeyFor({
+      id: taskId,
+      agentId,
+      source,
+      sessionId: task.sessionId,
+      threadId: task.threadId,
+      codeRoot: codeModeBinding?.root
+    })
     const state: LiveTask = {
       task,
+      laneKey,
       abort: new AbortController(),
       opts,
       env,
@@ -1067,7 +1162,6 @@ export class AgentRuntime {
       pendingAsks: new Map(),
       pendingConfirms: new Map(),
       budgetWaiters: new Map(),
-      pendingPeerDeliveries: new Map(),
       pendingUiChoices: new Map(),
       consecutiveFailures: 0,
       lastSignature: '',
@@ -1103,9 +1197,12 @@ export class AgentRuntime {
       extensionDetach?.()
       return { taskId: '', error: '任务启动已取消' }
     }
-    if (needsForeground && this.foregroundByAgent.has(agentId) && opts.delivery !== 'queue') {
+    const conflict = needsForeground
+      ? this.startConflict(agentId, source, opts, resumeFrom)
+      : undefined
+    if (conflict && opts.delivery !== 'queue') {
       extensionDetach?.()
-      return this.busyStartResult(agentId)
+      return this.busyStartResult(conflict.task.id)
     }
     if (!resumeFrom && source === 'chat' && task.sessionId && opts.chatSession) {
       try {
@@ -1192,17 +1289,20 @@ export class AgentRuntime {
       return { taskId }
     }
 
-    const activeForegroundId = this.foregroundByAgent.get(agentId)
-    const activeForegroundTask = activeForegroundId ? this.live.get(activeForegroundId) : undefined
+    const lane = state.laneKey
+    const activeForegroundId = this.foregroundByLane.get(lane)
+    const activeForegroundTask = activeForegroundId
+      ? this.live.get(activeForegroundId)
+      : undefined
     const delivery: PeerDelivery | undefined =
       opts.delivery ?? (source === 'peer' ? 'insert' : undefined)
 
     if (source === 'peer' && delivery === 'insert') {
-      if (activeForegroundTask && activeForegroundTask.task.status === 'running') {
+      if (activeForegroundTask) {
         state.task.status = 'queued'
-        const queue = this.insertQueues.get(agentId) ?? []
+        const queue = this.insertQueues.get(lane) ?? []
         queue.push(state)
-        this.insertQueues.set(agentId, queue)
+        this.insertQueues.set(lane, queue)
         this.persist(state.task)
         this.emit({
           type: 'agent:queued',
@@ -1212,9 +1312,12 @@ export class AgentRuntime {
           position: 0,
           delivery: 'insert'
         })
-        // 在下一个安全边界暂停当前工作：只 abort 当前模型 / 工具请求，循环会收尾到 paused
-        activeForegroundTask.pauseRequested = true
-        activeForegroundTask.abort.abort()
+        // 只有正在执行的同一 lane 任务能被安全边界插队；等回答 / 已暂停的任务
+        // 继续占着 lane，插进来的消息会在它收尾后自动接上。
+        if (activeForegroundTask.task.status === 'running') {
+          activeForegroundTask.pauseRequested = true
+          activeForegroundTask.abort.abort()
+        }
         return { taskId }
       }
       this.launchForeground(state)
@@ -1222,15 +1325,11 @@ export class AgentRuntime {
     }
 
     if (source === 'peer' && delivery === 'queue') {
-      if (
-        activeForegroundTask ||
-        this.pausedForegroundByAgent.has(agentId) ||
-        this.backgroundByAgent.has(agentId)
-      ) {
+      if (this.laneOccupied(lane)) {
         state.task.status = 'queued'
-        const queue = this.foregroundQueues.get(agentId) ?? []
+        const queue = this.foregroundQueues.get(lane) ?? []
         queue.push(state)
-        this.foregroundQueues.set(agentId, queue)
+        this.foregroundQueues.set(lane, queue)
         this.persist(state.task)
         this.emit({
           type: 'agent:queued',
@@ -1246,46 +1345,24 @@ export class AgentRuntime {
       return { taskId }
     }
 
-    // 协作任务由宿主确定性调度器派发：不抢占用户前台对话，也不插队；
-    // 同一身份当前有任务 / 后台任务 / 排队任务时先进入前台队列，等 agent 空闲再运行。
+    // 协作任务由宿主确定性调度器按依赖 / maxParallel 派发；每个子任务是独立的 lane，
+    // 不再因为负责人正在做自己的聊天或另一个子任务而等待。
     if (source === 'mission') {
-      if (
-        activeForegroundTask ||
-        this.pausedForegroundByAgent.has(agentId) ||
-        this.backgroundByAgent.has(agentId) ||
-        Boolean(this.foregroundQueues.get(agentId)?.length) ||
-        Boolean(this.insertQueues.get(agentId)?.length)
-      ) {
-        state.task.status = 'queued'
-        const queue = this.foregroundQueues.get(agentId) ?? []
-        queue.push(state)
-        this.foregroundQueues.set(agentId, queue)
-        this.persist(state.task)
-        this.emit({
-          type: 'agent:queued',
-          taskId,
-          goal: text,
-          source,
-          position: queue.length,
-          delivery: 'queue'
-        })
-        return { taskId }
-      }
       this.launchForeground(state)
       return { taskId }
     }
 
-    // 聊天 / 代码任务可以显式排队：身份正在执行别的任务时不拒绝，排到当前任务结束之后。
+    // 聊天 / 代码任务可以显式排队：排在同一个 lane 的当前任务结束之后。
     // 任务此时已准备完毕（会话回合、上下文和检查点都写好），启动时照常发 agent:start。
     if (
       (source === 'chat' || source === 'code') &&
       delivery === 'queue' &&
-      activeForegroundTask
+      this.laneOccupied(lane)
     ) {
       state.task.status = 'queued'
-      const queue = this.foregroundQueues.get(agentId) ?? []
+      const queue = this.foregroundQueues.get(lane) ?? []
       queue.push(state)
-      this.foregroundQueues.set(agentId, queue)
+      this.foregroundQueues.set(lane, queue)
       this.persist(state.task)
       this.emit({
         type: 'agent:queued',
@@ -1306,6 +1383,7 @@ export class AgentRuntime {
       return { taskId, queued: true, position: queue.length }
     }
 
+    // 每个 lane 到点就启动；身份不再有“主前台”和“并行任务”之分。
     this.launchForeground(state)
     if (task.chatUserTurnId) {
       this.emit({ type: 'sessions:changed', sessionId: task.sessionId, agentId })
@@ -1414,10 +1492,9 @@ export class AgentRuntime {
     })
   }
 
-  /** 身份正忙时的结构化结果：界面可据此选择「等完成后排队」还是「打断改做」。 */
-  private busyStartResult(agentId: string): AgentStartResult {
-    const activeId = this.foregroundByAgent.get(agentId)
-    const active = activeId ? this.live.get(activeId) : undefined
+  /** 同一 lane 已经有任务在跑时的结构化结果：调用方据此把输入插入当前任务或排在它后面。 */
+  private busyStartResult(taskId: string): AgentStartResult {
+    const active = this.live.get(taskId)
     return {
       taskId: '',
       error: '当前有任务正在执行，请先停止或等待它结束',
@@ -1453,7 +1530,7 @@ export class AgentRuntime {
     state.pauseRequested = false
     state.manualPaused = false
     state.abort = new AbortController()
-    this.foregroundByAgent.set(agentId, state.task.id)
+    this.foregroundByLane.set(state.laneKey, state.task.id)
     this.markThreadRunning(state)
     this.preemptBackground(agentId)
     this.emitStarted(state)
@@ -1471,37 +1548,33 @@ export class AgentRuntime {
     this.runLoop(state)
   }
 
-  /** 当前前台任务在安全边界被暂停：接上插进来的对等任务，处理完再恢复原任务 */
+  /** 当前 lane 的任务在安全边界被暂停：接上插进来的对等任务，处理完再恢复原任务 */
   private handleForegroundPaused(state: LiveTask): void {
     const agentId = state.task.agentId
-    if (this.foregroundByAgent.get(agentId) === state.task.id) {
-      this.foregroundByAgent.delete(agentId)
-    }
+    const lane = state.laneKey
+    if (this.foregroundByLane.get(lane) === state.task.id) this.foregroundByLane.delete(lane)
     state.task.status = 'paused'
     state.task.updatedAt = Date.now()
     this.releaseUiLease(state.task.id)
     state.task.uiDesktopKey = undefined
     this.persist(state.task)
     this.emit({ type: 'agent:paused', taskId: state.task.id, reason: 'peer-insert' })
-    const queue = this.insertQueues.get(agentId)
-    const next = queue?.shift()
-    if (next) {
-      if (!queue?.length) this.insertQueues.delete(agentId)
-      const paused = this.pausedForegroundByAgent.get(agentId) ?? []
+    if (this.insertQueues.get(lane)?.length) {
+      const paused = this.pausedForegroundByLane.get(lane) ?? []
       if (!paused.includes(state.task.id)) paused.push(state.task.id)
-      this.pausedForegroundByAgent.set(agentId, paused)
-      this.launchForeground(next)
+      this.pausedForegroundByLane.set(lane, paused)
+      this.launchNextInsert(lane)
       return
     }
     // 没有插进来的任务，但可能有排队任务
-    this.advanceAgent(agentId)
+    this.advanceLane(agentId, lane)
   }
 
-  private resumePausedForeground(agentId: string): boolean {
-    const paused = this.pausedForegroundByAgent.get(agentId)
+  private resumePausedForeground(lane: string): boolean {
+    const paused = this.pausedForegroundByLane.get(lane)
     const pausedId = paused?.pop()
     if (!pausedId) return false
-    if (!paused?.length) this.pausedForegroundByAgent.delete(agentId)
+    if (!paused?.length) this.pausedForegroundByLane.delete(lane)
     const state = this.live.get(pausedId)
     if (!state || state.task.status === 'stopped') return false
     state.pauseRequested = false
@@ -1514,30 +1587,30 @@ export class AgentRuntime {
     state.task.waitingReason = undefined
     state.task.waitingMessage = undefined
     state.task.updatedAt = Date.now()
-    this.foregroundByAgent.set(agentId, state.task.id)
+    this.foregroundByLane.set(lane, state.task.id)
     this.emit({ type: 'agent:resumed', taskId: state.task.id })
     this.runLoop(state)
     return true
   }
 
-  private launchNextInsert(agentId: string): boolean {
-    const queue = this.insertQueues.get(agentId)
+  private launchNextInsert(lane: string): boolean {
+    const queue = this.insertQueues.get(lane)
     const next = queue?.shift()
     if (!next) return false
-    if (!queue?.length) this.insertQueues.delete(agentId)
+    if (!queue?.length) this.insertQueues.delete(lane)
     this.launchForeground(next)
     return true
   }
 
-  private launchNextForegroundQueue(agentId: string): boolean {
-    const queue = this.foregroundQueues.get(agentId)
+  private launchNextForegroundQueue(lane: string): boolean {
+    const queue = this.foregroundQueues.get(lane)
     const next = queue?.shift()
     if (!next) return false
-    if (!queue?.length) this.foregroundQueues.delete(agentId)
+    if (!queue?.length) this.foregroundQueues.delete(lane)
     // 排队的聊天任务在另一个任务之后启动：把上一个任务的结论带进上下文，
     // 让“等它完成再执行这条”真的能接着刚才的结果做。
     if ((next.opts.source ?? next.task.source ?? 'chat') === 'chat') {
-      const previous = this.lastCompletionByAgent.get(agentId)
+      const previous = this.lastCompletionByLane.get(lane)
       if (previous) {
         // 放进系统提示的上下文说明，而不是预先塞进 context.messages：
         // 新任务还没有跑过 loop 初始化，提前塞消息会让目标提问不再被写入上下文。
@@ -1554,14 +1627,16 @@ export class AgentRuntime {
     return true
   }
 
-  /** 一个前台任务收尾 / 暂停后，按 插入 → 恢复被暂停任务 → 排队 → 后台 的顺序推进 */
-  private advanceAgent(agentId: string): void {
-    if (this.foregroundByAgent.has(agentId)) return
-    if (this.launchNextInsert(agentId)) return
-    if (this.pausedForegroundByAgent.has(agentId)) {
-      if (this.resumePausedForeground(agentId)) return
+  /** 一个 lane 的前台任务收尾 / 暂停后，按 插入 → 恢复被暂停任务 → 排队 → 后台 的顺序推进。 */
+  private advanceLane(agentId: string, lane: string): void {
+    if (this.foregroundByLane.has(lane)) return
+    if (this.launchNextInsert(lane)) return
+    if (this.pausedForegroundByLane.has(lane)) {
+      if (this.resumePausedForeground(lane)) return
     }
-    if (this.launchNextForegroundQueue(agentId)) return
+    if (this.launchNextForegroundQueue(lane)) return
+    // 后台任务仍按身份串行，并且等这个身份的所有前台 lane 都空下来才恢复。
+    if (this.activeForegroundStates(agentId).length) return
     this.resumePausedBackground(agentId)
   }
 
@@ -2537,17 +2612,21 @@ export class AgentRuntime {
           }
           if ('draft' in prepared) call.args = { ...prepared.draft }
         }
-        const fgActive = this.foregroundByAgent.get(state.task.agentId)
+        const fgActive = this.activeForegroundStates(state.task.agentId).length > 0
         if (
           spec.risk === 'ui' &&
           state.opts.source !== 'chat' &&
           state.opts.source !== 'im' &&
           state.opts.source !== 'peer' &&
           state.opts.source !== 'mission' &&
+          state.opts.source !== 'code' &&
           fgActive
         ) {
           // 后台任务不抢前台焦点：等前台任务结束
-          while (this.foregroundByAgent.get(state.task.agentId) && !state.abort.signal.aborted) {
+          while (
+            this.activeForegroundStates(state.task.agentId).length > 0 &&
+            !state.abort.signal.aborted
+          ) {
             await new Promise((r) => setTimeout(r, 500))
           }
           if (state.abort.signal.aborted) break
@@ -4617,9 +4696,11 @@ export class AgentRuntime {
       taskId: state.task.id,
       operations
     })
-    const wasForeground = this.foregroundByAgent.get(state.task.agentId) === state.task.id
-    if (wasForeground) this.foregroundByAgent.delete(state.task.agentId)
-    if (wasForeground) this.advanceAgent(state.task.agentId)
+    const agentId = state.task.agentId
+    const lane = state.laneKey
+    const wasForeground = this.foregroundByLane.get(lane) === state.task.id
+    if (wasForeground) this.foregroundByLane.delete(lane)
+    if (wasForeground) this.advanceLane(agentId, lane)
     if (this.pendingOperationWakes(state).length) {
       queueMicrotask(() => this.handleOperationWake(state.task.id))
     }
@@ -4711,19 +4792,21 @@ export class AgentRuntime {
     this.activateResumedTask(state)
   }
 
-  /** 操作唤醒的模型循环重新占用前台执行位；已有任务时排到当前任务之后。 */
+  /** 操作唤醒的模型循环回到自己的 lane；同 lane 正忙时排到当前任务之后，不影响其它 lane。 */
   private activateResumedTask(state: LiveTask): void {
     const source = state.opts.source ?? 'chat'
     const isForeground =
       source === 'chat' || source === 'im' || source === 'peer' || source === 'mission' || source === 'code'
     const agentId = state.task.agentId
-    if (!isForeground || !this.foregroundByAgent.has(agentId)) {
+    const lane = state.laneKey
+    const laneActive = isForeground ? this.foregroundByLane.get(lane) : undefined
+    if (!isForeground || !laneActive || laneActive === state.task.id) {
       state.task.status = 'running'
       state.task.waitingReason = undefined
       state.task.waitingMessage = undefined
       state.task.updatedAt = Date.now()
       if (isForeground) {
-        this.foregroundByAgent.set(agentId, state.task.id)
+        this.foregroundByLane.set(lane, state.task.id)
         this.preemptBackground(agentId)
       }
       this.markThreadRunning(state)
@@ -4735,9 +4818,9 @@ export class AgentRuntime {
     state.task.status = 'queued'
     state.task.waitingReason = 'peer'
     state.task.updatedAt = Date.now()
-    const queue = this.foregroundQueues.get(agentId) ?? []
+    const queue = this.foregroundQueues.get(lane) ?? []
     queue.push(state)
-    this.foregroundQueues.set(agentId, queue)
+    this.foregroundQueues.set(lane, queue)
     this.persist(state.task)
     this.emit({
       type: 'agent:queued',
@@ -4772,16 +4855,25 @@ export class AgentRuntime {
       return
     }
     const agentId = stored.agentId ?? MAIN_AGENT_ID
+    const source = stored.source ?? 'chat'
+    const lane = this.laneKeyFor({
+      id: taskId,
+      agentId,
+      source,
+      sessionId: stored.sessionId,
+      threadId: stored.threadId,
+      codeRoot: stored.codeWorkspace?.root
+    })
     const noticeKey = `${wake.operationId}:${wake.reason}:${wake.version}`
-    // 恢复要走前台队列的同一把锁：前台被占或同一身份正在恢复另一个 waiting 任务时，
+    // 恢复要走 lane 的同一把锁：同 lane 被占或正在恢复另一个 waiting 任务时，
     // 不消费这次 wake（释放内存去重），下一个 tick 再试。以前这里只弹 toast，
     // 而 OperationManager 的 signalled 永不释放，任务会永远卡在 waiting。
-    if (this.foregroundByAgent.has(agentId) || this.resumingOperationAgents.has(agentId)) {
+    if (this.foregroundByLane.has(lane) || this.resumingOperationLanes.has(lane)) {
       operationManager.releaseWake(wake)
       return
     }
     this.resumingOperationTasks.add(taskId)
-    this.resumingOperationAgents.add(agentId)
+    this.resumingOperationLanes.add(lane)
     void this.resumeTask(taskId, true, { skipResumeObserve: true }).then((res) => {
       if (res.taskId) {
         this.operationResumeNotices.delete(noticeKey)
@@ -4810,7 +4902,7 @@ export class AgentRuntime {
       operationManager.releaseWake(wake)
     }).finally(() => {
       this.resumingOperationTasks.delete(taskId)
-      this.resumingOperationAgents.delete(agentId)
+      this.resumingOperationLanes.delete(lane)
     })
   }
 
@@ -5426,49 +5518,6 @@ export class AgentRuntime {
     )
   }
 
-  private askPeerDelivery(state: LiveTask, targetId: string, targetName: string): Promise<PeerDelivery> {
-    // 自动化 / 对等任务里没有用户在场，按默认插进来
-    if ((state.opts.source ?? 'chat') !== 'chat') return Promise.resolve('insert')
-    const requestId = `pd_${crypto.randomBytes(4).toString('hex')}`
-    return new Promise<PeerDelivery>((resolve) => {
-      const timer = setTimeout(() => {
-        state.pendingPeerDeliveries.delete(requestId)
-        resolve('insert')
-      }, 20_000)
-      timer.unref?.()
-      state.pendingPeerDeliveries.set(requestId, {
-        resolve: (delivery) => {
-          clearTimeout(timer)
-          resolve(delivery)
-        },
-        timer
-      })
-      this.emit({
-        type: 'agent:peer-delivery',
-        taskId: state.task.id,
-        requestId,
-        targetAgentId: targetId,
-        targetName
-      })
-    })
-  }
-
-  async peerDelivery(
-    requestId: string,
-    delivery: PeerDelivery,
-    agentId?: string
-  ): Promise<{ ok: boolean }> {
-    for (const state of this.live.values()) {
-      if (agentId && state.task.agentId !== agentId) continue
-      const pending = state.pendingPeerDeliveries.get(requestId)
-      if (!pending) continue
-      state.pendingPeerDeliveries.delete(requestId)
-      pending.resolve(delivery === 'queue' ? 'queue' : 'insert')
-      return { ok: true }
-    }
-    return { ok: false }
-  }
-
   private peerActorName(actor: string): string {
     if (actor === 'user') return '用户'
     if (actor === 'system') return '系统'
@@ -5896,7 +5945,8 @@ export class AgentRuntime {
       text,
       threadId,
       kind: 'message',
-      delivery: 'queue',
+      // 设置里的「繁忙时的发送行为」也适用于消息中心的多智能体会话。
+      delivery: getSettings().agent.busySend === 'insert' ? 'insert' : 'queue',
       originDesktopKey: thread.originDesktopKey
     })
   }
@@ -6060,10 +6110,9 @@ export class AgentRuntime {
       }
     }
 
-    let resolvedDelivery: PeerDelivery = delivery ?? 'insert'
-    if (!delivery && this.isAgentBusy(targets[0].id)) {
-      resolvedDelivery = await this.askPeerDelivery(state, targets[0].id, targets[0].name)
-    }
+    // 对方正在别的会话里工作，不妨碍这条消息在自己的协作线程里成为独立任务；
+    // 只有显式传入 delivery 才按调用方的要求插话或排队，不再弹身份级选择卡。
+    const resolvedDelivery: PeerDelivery = delivery ?? 'insert'
     return this.sendPeerConversationInternal({
       fromAgentId: state.task.agentId,
       targetAgentIds: targets.map((target) => target.id),
@@ -6427,7 +6476,7 @@ export class AgentRuntime {
       taskId: state.task.id,
       agentId: state.task.agentId,
       agentName: agent.name,
-      reason: '需要你先把这个宠物设为某个桌面的当前宠物'
+      reason: '需要等待界面操作权：先在目标桌面把此宠物设为当前宠物，或等另一个任务结束界面操作'
     })
     try {
       const isStopped = (): boolean => state.task.status === 'stopped'
@@ -8835,8 +8884,8 @@ ${text}`
   }
 
   private handleManualPause(state: LiveTask): void {
-    const agentId = state.task.agentId
-    if (this.foregroundByAgent.get(agentId) === state.task.id) this.foregroundByAgent.delete(agentId)
+    const lane = state.laneKey
+    if (this.foregroundByLane.get(lane) === state.task.id) this.foregroundByLane.delete(lane)
     state.task.status = 'paused'
     state.task.updatedAt = Date.now()
     this.releaseUiLease(state.task.id)
@@ -8844,15 +8893,17 @@ ${text}`
     this.persist(state.task)
     appendTaskEvent(state.task.id, 'paused', { reason: 'user' })
     this.emit({ type: 'agent:paused', taskId: state.task.id, reason: 'user' })
+    // 手动暂停保留同 lane 的排队输入，等用户继续这个任务；其它 lane 的任务不受影响。
   }
 
   private resumeLiveTask(state: LiveTask): { ok: boolean; error?: string } {
     if (!state.manualPaused && state.task.status !== 'paused') {
       return { ok: false, error: '任务没有暂停' }
     }
-    const agentId = state.task.agentId
-    const foregroundTaskId = this.foregroundByAgent.get(agentId)
-    if (foregroundTaskId && foregroundTaskId !== state.task.id) {
+    const lane = state.laneKey
+    const laneActive = this.foregroundByLane.get(lane)
+    const other = laneActive && laneActive !== state.task.id ? this.live.get(laneActive) : undefined
+    if (other) {
       return { ok: false, error: '当前有另一个任务在运行，请先等待或停止它' }
     }
     if (state.task.waitingOperationIds?.length) this.resumeWaitingAfterUserAction(state, true)
@@ -8865,7 +8916,7 @@ ${text}`
       state.task.waitingReason = state.pendingAsks.size ? 'answer' : 'approval'
       state.task.updatedAt = Date.now()
       this.persist(state.task)
-      this.foregroundByAgent.set(agentId, state.task.id)
+      this.foregroundByLane.set(lane, state.task.id)
       appendTaskEvent(state.task.id, 'resumed', { source: 'live-waiting' })
       this.emit({ type: 'agent:resumed', taskId: state.task.id })
       return { ok: true }
@@ -8877,7 +8928,7 @@ ${text}`
     state.needsReobserve =
       state.opts.observe !== false &&
       ((state.opts.source ?? 'chat') === 'chat' || (state.opts.source ?? 'chat') === 'im')
-    this.foregroundByAgent.set(agentId, state.task.id)
+    this.foregroundByLane.set(lane, state.task.id)
     appendTaskEvent(state.task.id, 'resumed', { source: 'live' })
     this.emit({ type: 'agent:resumed', taskId: state.task.id })
     this.runLoop(state)
@@ -8948,13 +8999,14 @@ ${text}`
     removeFromQueues(this.backgroundQueues)
     removeFromQueues(this.insertQueues)
     removeFromQueues(this.foregroundQueues)
-    const paused = this.pausedForegroundByAgent.get(agentId)
+    const lane = state.laneKey
+    const paused = this.pausedForegroundByLane.get(lane)
     if (paused?.includes(taskId)) {
       const next = paused.filter((id) => id !== taskId)
-      if (next.length) this.pausedForegroundByAgent.set(agentId, next)
-      else this.pausedForegroundByAgent.delete(agentId)
+      if (next.length) this.pausedForegroundByLane.set(lane, next)
+      else this.pausedForegroundByLane.delete(lane)
     }
-    if (this.foregroundByAgent.get(agentId) === taskId) this.foregroundByAgent.delete(agentId)
+    if (this.foregroundByLane.get(lane) === taskId) this.foregroundByLane.delete(lane)
     if (this.backgroundByAgent.get(agentId) === taskId) this.backgroundByAgent.delete(agentId)
     state.pauseRequested = false
     state.task.status = 'stopped'
@@ -8977,11 +9029,6 @@ ${text}`
       this.settleConfirmNotice(id, false)
       p.resolve(false)
       state.pendingConfirms.delete(id)
-    }
-    for (const [id, p] of state.pendingPeerDeliveries) {
-      clearTimeout(p.timer)
-      p.resolve('insert')
-      state.pendingPeerDeliveries.delete(id)
     }
     for (const [id, p] of state.pendingUiChoices) {
       clearTimeout(p.timer)
@@ -9371,12 +9418,15 @@ ${text}`
     const referencedCitations = state.citations.referencedIn(summary)
     state.finalSummary = summary
     if (source === 'chat' || source === 'code' || source === 'im') {
-      this.lastCompletionByAgent.set(state.task.agentId, {
+      this.lastCompletionByLane.set(state.laneKey, {
         goal: state.task.goal,
         summary
       })
     }
-    const followUps = status === 'done' && source === 'chat' ? state.followUpQueue.slice() : []
+    const followUps =
+      status === 'done' && (source === 'chat' || source === 'code')
+        ? state.followUpQueue.slice()
+        : []
     const returnedMessages =
       state.returnedMessages ??
       (status !== 'done' ? [...state.steerQueue, ...state.followUpQueue] : [])
@@ -9392,13 +9442,14 @@ ${text}`
     state.extensionDetach = undefined
     recordDesktopTaskEnd(agentId, { taskId: state.task.id, summary, status })
     this.live.delete(state.task.id)
-    if (this.foregroundByAgent.get(agentId) === state.task.id) this.foregroundByAgent.delete(agentId)
+    const lane = state.laneKey
+    if (this.foregroundByLane.get(lane) === state.task.id) this.foregroundByLane.delete(lane)
     if (this.backgroundByAgent.get(agentId) === state.task.id) this.backgroundByAgent.delete(agentId)
-    const paused = this.pausedForegroundByAgent.get(agentId)
+    const paused = this.pausedForegroundByLane.get(lane)
     if (paused?.includes(state.task.id)) {
       const next = paused.filter((id) => id !== state.task.id)
-      if (next.length) this.pausedForegroundByAgent.set(agentId, next)
-      else this.pausedForegroundByAgent.delete(agentId)
+      if (next.length) this.pausedForegroundByLane.set(lane, next)
+      else this.pausedForegroundByLane.delete(lane)
     }
     this.releaseUiLease(state.task.id)
     // 知了和用户交互时，把最终回答直接写到屏幕中央；同一桌面只保留最新一条。
@@ -9579,22 +9630,50 @@ ${state.task.goal}\n\n# 步骤\n${planText}\n\n# 注意
       this.publishTaskCompletionToSharedInbox(state, status, summary)
       this.emitTaskNotification(state, status, summary)
     }
-    if (wasBackground || wasForeground) this.advanceAgent(agentId)
+    if (wasForeground) this.advanceLane(agentId, lane)
+    else if (wasBackground && !this.activeForegroundStates(agentId).length) {
+      this.resumePausedBackground(agentId)
+    }
     if (followUps.length) {
       const combined = followUps.join('\n\n')
+      const followCodeWorkspace =
+        source === 'code' && state.task.codeWorkspace ? state.task.codeWorkspace : undefined
       setTimeout(() => {
-        void this.startTask(combined, {
-          source: 'chat',
-          agentId,
-          originDesktopKey: state.task.originDesktopKey,
-          sessionId: state.task.sessionId,
-          originSurface: state.task.originSurface,
-          ...(state.task.chatUserTurnId ? { chatSession: {} } : {}),
-          noMemory: state.opts.noMemory,
-          deepPlan: state.opts.deepPlan,
-          observe: state.opts.observe,
-          contextNote: `上一个任务已完成：${state.task.goal.slice(0, 200)}\n结论/上下文：${summary.slice(0, 2000)}`
-        }).then((r) => {
+        const sessionId = state.task.sessionId
+        if (followCodeWorkspace && sessionId) {
+          // 代码任务的「排队」也接在同一个代码会话上：先登记用户回合，任务启动时再把新 taskId 绑回会话。
+          codeWorkspace.setSessionGoal(sessionId, combined)
+          codeWorkspace.appendSessionMessage(sessionId, { role: 'user', text: combined })
+        }
+        void this.startTask(
+          combined,
+          {
+            source: followCodeWorkspace ? 'code' : 'chat',
+            agentId,
+            originDesktopKey: state.task.originDesktopKey,
+            sessionId,
+            originSurface: state.task.originSurface,
+            ...(followCodeWorkspace
+              ? {
+                  codeWorkspace: followCodeWorkspace,
+                  observe: false,
+                  silentDone: true
+                }
+              : {
+                  ...(state.task.chatUserTurnId ? { chatSession: {} } : {}),
+                  noMemory: state.opts.noMemory,
+                  deepPlan: state.opts.deepPlan,
+                  observe: state.opts.observe
+                }),
+            contextNote: `上一个任务已完成：${state.task.goal.slice(0, 200)}\n结论/上下文：${summary.slice(0, 2000)}`
+          },
+          undefined,
+          followCodeWorkspace && sessionId
+            ? (taskId) => {
+                codeWorkspace.setSessionTask(sessionId, taskId, 'running')
+              }
+            : undefined
+        ).then((r) => {
           if (r.error) {
             this.emit({
               type: 'toast',

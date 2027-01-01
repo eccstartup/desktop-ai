@@ -107,8 +107,6 @@ const api: ZhiliaoApi = {
     ipcRenderer.invoke('agent:confirm', callId, allow, remember, taskId),
   agentBudgetDecision: (taskId, decision, extension) =>
     ipcRenderer.invoke('agent:budget-decision', taskId, decision, extension),
-  agentPeerDelivery: (requestId, delivery) =>
-    ipcRenderer.invoke('agent:peer-delivery', requestId, delivery),
   agentUiDesktopChoice: (requestId, desktopKey) =>
     ipcRenderer.invoke('agent:ui-desktop-choice', requestId, desktopKey),
   agentCompact: (taskId) => ipcRenderer.invoke('agent:compact', taskId),

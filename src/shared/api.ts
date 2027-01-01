@@ -117,7 +117,7 @@ export type AppEvent =
   | { type: 'update:progress'; progress: UpdateProgressEvent }
   | { type: 'code:event'; event: CodeEvent }
   | { type: 'agent:preparing'; taskId: string; sessionId: string }
-  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
+  | { type: 'agent:start'; taskId: string; goal: string; source?: string; budget?: unknown; agentId?: string; displayText?: string; sessionId?: string; originSurface?: 'chat' | 'messages'; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean }
   | { type: 'agent:queued'; taskId: string; goal: string; source?: string; position: number; sessionId?: string; displayText?: string; references?: ComposerReference[]; imageDataUrl?: string; fromVoice?: boolean; delivery?: 'insert' | 'queue' }
   | { type: 'agent:round'; taskId: string; round: number; steers?: number }
   | { type: 'agent:plan'; taskId: string; plan: PlanStep[]; explanation?: string }
@@ -155,7 +155,6 @@ export type AppEvent =
       options: Array<{ desktopKey: string; label: string }>
     }
   | { type: 'agent:peer-result'; taskId: string; result?: unknown }
-  | { type: 'agent:peer-delivery'; taskId: string; requestId: string; targetAgentId: string; targetName: string }
   | { type: 'peer:thread'; thread?: PeerThread }
   | { type: 'messenger:open'; target?: MessengerOpenTarget }
   | { type: 'mission:changed'; missionId?: string }
@@ -551,7 +550,6 @@ export interface ZhiliaoApi {
     taskId?: string
   ): Promise<{ ok: boolean }>
   agentBudgetDecision(taskId: string, decision: 'continue' | 'extend' | 'stop', extension?: number): Promise<{ ok: boolean }>
-  agentPeerDelivery(requestId: string, delivery: 'insert' | 'queue'): Promise<{ ok: boolean }>
   agentUiDesktopChoice(requestId: string, desktopKey: string): Promise<{ ok: boolean }>
   agentCompact(taskId: string): Promise<{ ok: boolean; error?: string }>
   agentTasks(): Promise<AgentTask[]>
